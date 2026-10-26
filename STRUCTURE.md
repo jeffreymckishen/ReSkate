@@ -142,7 +142,7 @@ commands and a `Test/` folder.
 | `News/` | launcher/game news feed |
 | `Objects/` | object placement and the Park Editor (`ParkEditor/`), park object sets, park mods |
 | `Plugins/` | the Luau plugin host and its `reskate.*` API (see below) |
-| `Profile/` | offline profile storage: skater, progress, missions, objects, preferences |
+| `Profile/` | offline profile storage: skater, progress, missions, objects, preferences; the game's own local storage in an isolated offline development launch |
 | `Progression/` | challenges, entitlements, neighborhood unlocks, fast travel unlock, rip score, board wear |
 | `Rendering/` | graphics controls and labels, display startup, replay export |
 | `ReplayKeyframes/` | replay keyframe curves and settings |

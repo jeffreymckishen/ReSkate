@@ -1,4 +1,4 @@
-#include "Extension/BMX/bmx_local_profile_path.h"
+#include "Extension/Profile/offline_dev_profile_path.h"
 #include <cstdlib>
 #include <functional>
 #include <iostream>
@@ -7,7 +7,8 @@
 #include <string_view>
 
 namespace {
-namespace paths = dingosdk::bmx::local_profile_path;
+namespace paths = dingosdk::offline_dev_profile_path;
+namespace layout = dingosdk::addr::offline_dev_profile;
 constexpr std::uintptr_t base_address=0x10000000, platform_address=0x20000;
 constexpr std::uintptr_t configuration_address=0x30000, path_address=0x40000;
 void check(bool value, const char* message) {
@@ -37,7 +38,7 @@ struct Memory {
         return paths::inspect_storage_path(image,platform,configuration,
             [&](std::uintptr_t address,void* data,std::size_t size){return read(address,data,size);});
     }
-    Memory(){put(platform_address,base_address+paths::pc_storage_vtable_rva);
+    Memory(){put(platform_address,base_address+layout::pc_storage_vtable);
         put(configuration_address+0x90,path_address);path("C:\\tests\\reskate\\Game\\Skate\\data");}
 };
 void payloads() {
@@ -62,7 +63,7 @@ void malformed() {
         "261 nonzero bytes are rejected without an unbounded search");
     Memory unterminated;unterminated.bytes.erase(path_address+31);
     check(!unterminated.inspect().coherent,"unreadable payload or terminator is rejected");
-    Memory wrong_type;wrong_type.put(platform_address,base_address+paths::pc_storage_vtable_rva+8);
+    Memory wrong_type;wrong_type.put(platform_address,base_address+layout::pc_storage_vtable+8);
     check(!wrong_type.inspect().coherent,"only exact native PC storage type is supported");
     Memory null_path;null_path.put(configuration_address+0x90,std::uintptr_t{});
     check(!null_path.inspect().coherent,"null path pointer is rejected");
@@ -89,9 +90,9 @@ void races() {
             if(address!=path_address||size<=1)return;
             if(kind==0&&memory.content_reads==1)memory.put(path_address,'D');
             if(kind==1&&memory.content_reads==1)memory.put(configuration_address+0x90,path_address+0x100);
-            if(kind==2&&memory.content_reads==1)memory.put(platform_address,base_address+paths::pc_storage_vtable_rva+8);
+            if(kind==2&&memory.content_reads==1)memory.put(platform_address,base_address+layout::pc_storage_vtable+8);
             if(kind==3&&memory.content_reads==2)memory.put(path_address,'D');
-            if(kind==4&&memory.content_reads==2)memory.put(platform_address,base_address+paths::pc_storage_vtable_rva+8);
+            if(kind==4&&memory.content_reads==2)memory.put(platform_address,base_address+layout::pc_storage_vtable+8);
         };
         const auto result=memory.inspect();
         check(!result.coherent&&std::string_view(result.status)=="changed","content, pointer and platform-type races are rejected");
@@ -101,4 +102,4 @@ void races() {
     check(!result.coherent&&std::string_view(result.status)=="reader_exception","reader exceptions fail closed");
 }
 }
-int main(){payloads();malformed();races();std::cout<<"BMX native storage-path snapshot cases passed\n";}
+int main(){payloads();malformed();races();std::cout<<"Offline development profile storage-path snapshot cases passed\n";}

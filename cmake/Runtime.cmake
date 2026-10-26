@@ -37,7 +37,6 @@ add_library(dingosdk_runtime SHARED
     Extension/BMX/bmx_prepare_diagnostics.cpp
     Extension/BMX/bmx_player_startup.cpp
     Extension/BMX/bmx_ecs_diagnostics.cpp
-    Extension/BMX/bmx_local_profile.cpp
     Extension/BMX/bmx_visual.cpp
     Extension/BMX/bmx_world.cpp
     Extension/BMX/bmx_rider.cpp
@@ -246,6 +245,7 @@ add_library(dingosdk_runtime SHARED
     Extension/Profile/local_profile_preferences.cpp
     Extension/Profile/local_profile_objects.cpp
     Extension/Profile/local_profile_missions.cpp
+    Extension/Profile/offline_dev_profile.cpp
     Extension/Customization/local_cosmetic_catalog.cpp
     Extension/Customization/item_origins.cpp
     Extension/Customization/local_customization_runtime.cpp

@@ -534,17 +534,23 @@ with an ordinary Alt+F4; their checkpoints and `RESULT.md` files record each ste
 4. **Prelaunch.** `pwsh -File build\bmx\<operator>\prelaunch.ps1 -ExecuteRoot` checks the hashes and
    that every storage path is absent, then writes `prelaunch.json`.
 5. **Launch.** `build\bmx\ce2-profile-boot-launch-root-v1.ps1 -ExecuteRoot` clears
-   `RESKATE_STARTUP_COMMANDS` and sets `RESKATE_BMX_LOCAL_PROFILE=1` in its own child environment
-   only. It starts `ReSkateLauncher.exe --no-gui --no-update --offline --no-discord --dev-data-root C:\Users\Jeffr\Desktop\reskate\build\bmx-user-data-luau-native-body`,
-   hidden and with no `-map`. It then waits up to 15 s for the one `Skate.exe` child with
+   `RESKATE_STARTUP_COMMANDS` in its own child environment only. It starts `ReSkateLauncher.exe --no-gui --no-update --offline --no-discord --dev-data-root C:\Users\Jeffr\Desktop\reskate\build\bmx-user-data-luau-native-body`,
+   hidden and with no `-map`. `--offline` together with `--dev-data-root` turns on ReSkate's offline
+   development profile, which keeps the game's local storage working; nothing else needs setting.
+   The script also sets `RESKATE_BMX_LOCAL_PROFILE=1`, which only a `ReSkate.dll` built before the
+   profile left `Extension/BMX` reads, and such a DLL needs it. It then waits up to 15 s for the one `Skate.exe` child with
    `ReSkate.dll` loaded, and writes `actual-new-owner.json` (example:
    `E:\RESKATE DEV\ce2-profile-boot-launch-20261025T075648878Z\actual-new-owner.json`). The
    FILETIME must come from `Get-Process` `StartTime.ToUniversalTime().ToFileTimeUtc()`; CIM rounds
    it, and a 300 ns difference was once refused.
 6. **Bind.** `bind-attempt.ps1 -ExecuteRoot -OwnerReceipt <actual-new-owner.json>` writes
    `owner.json` and `binding.json` and creates the `E:` case folder.
-7. **Admission.** `ReSkate.log` must show, in this order, "BMX native storage path verified inside
-   the isolated test profile." and "BMX native local storage configuration returned 0."
+7. **Admission.** `ReSkate.log` must show, in this order, "Offline development profile: storage
+   hooks ready for this isolated offline launch.", "Offline development profile: native storage path
+   verified inside the development data root." and "Offline development profile: native local
+   storage configuration returned 0." A `ReSkate.dll` built before the profile left `Extension/BMX`
+   has no ready line and logs the other two as "BMX native storage path verified inside the isolated
+   test profile." and "BMX native local storage configuration returned 0."
 8. **Reach gameplay.** Escape twice closes the character menu. Insert opens the ReSkate overlay; use
    its travel control to go to MPR, then Insert closes it. Wait for the skater factory, then confirm
    an on-foot skater in a screenshot.
@@ -579,7 +585,7 @@ with an ordinary Alt+F4; their checkpoints and `RESULT.md` files record each ste
 
 | Symptom | Cause found | What to do |
 | --- | --- | --- |
-| MPR stays on "Loading…" | Launch without `RESKATE_BMX_LOCAL_PROFILE=1` (three stalls) | Launch as in step 5. The underlying timeout is unexplained. |
+| MPR stays on "Loading…" | Launch without the offline development profile: not both `--offline` and `--dev-data-root`, or an older `ReSkate.dll` without `RESKATE_BMX_LOCAL_PROFILE=1` (three stalls) | Launch as in step 5 and check step 7's lines. The underlying timeout is unexplained. |
 | Plugin fails at startup | Page title longer than 24 characters | Keep titles at 24 characters or fewer. |
 | Lease refused with `source_unavailable` | Armed before the virtual pad was connected (`Engine/Game/Input/input_lease_policy.h:21`) | Start the gate first so the pad is held neutral, then Arm. A driver readback does not prove the game polled the pad. |
 | Driver aborts on lateness | A 50 Hz report more than 120 ms late (`Bmx-VirtualGamepad.py:28`) | Keep the machine quiet (HID HOLD). AboveNormal priority passed once; that it caused the pass is unproven. One diagnostic on PID 40988 failed at 1,141 ms even so. |

@@ -1,13 +1,14 @@
-#include "bmx_local_profile.h"
-#include "bmx_local_profile_guard.h"
-#include "bmx_local_profile_path.h"
-#include "bmx_ecs_diagnostics_guard.h"
+#include "offline_dev_profile.h"
+#include "offline_dev_profile_guard.h"
+#include "offline_dev_profile_path.h"
 #include "Engine/Core/Hooks/hooks.h"
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Core/Platform/launcher_support.h"
 #include "Engine/Core/Platform/memory.h"
 #include "Engine/Core/Platform/user_data_paths.h"
+#include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/image_identity.h"
+#include "Engine/Game/Build/20260929/offline_dev_profile.h"
 #include <Windows.h>
 #include <intrin.h>
 #include <array>
@@ -15,26 +16,18 @@
 #include <mutex>
 #include <sstream>
 
-namespace dingosdk::bmx {
+namespace dingosdk {
 namespace {
-// This native predicate is bool(). The two inspected callers both
+namespace layout = addr::offline_dev_profile;
+namespace guard = offline_dev_profile_guard;
+namespace paths = offline_dev_profile_path;
+// The game's settings gate is bool(query). The two inspected callers both
 // leave their real settings query in RCX. Preserve that register through the
 // trampoline and use it only to restrict the offline adaptation to group zero.
 using Gate = bool (__fastcall*)(std::uintptr_t);
 using Configure = std::uint32_t (__fastcall*)(std::uintptr_t, std::uintptr_t);
-constexpr std::uintptr_t gate_rva = 0x5c6700;
-constexpr std::uintptr_t configure_rva = 0x5493080;
-constexpr std::array<std::uint8_t, 19> configure_prefix{
-    0x40,0x53,0x48,0x81,0xec,0x40,0x01,0x00,0x00,0x48,
-    0x8b,0x05,0x30,0x13,0xd3,0x01,0x48,0x33,0xc4};
-constexpr std::array<std::uint8_t, 20> gate_prefix{
-    0x48,0x89,0x5c,0x24,0x18,0x56,0x48,0x83,0xec,0x20,
-    0x48,0x89,0x7c,0x24,0x30,0xe8,0xac,0x5d,0x2e,0x01};
-struct Call { std::uintptr_t instruction; std::array<std::uint8_t, 5> bytes; };
-constexpr std::array<Call, 2> calls{{
-    {0x5d2450, {0xe8,0xab,0x42,0xff,0xff}}, // ordinary query update
-    {0x5cc638, {0xe8,0xc3,0xa0,0xff,0xff}}, // actual list/read request
-}};
+// What the gate sees as its return address from the two callers whose false answer may change.
+constexpr std::array<std::uintptr_t, 2> adapted_returns{layout::query_update_return, layout::list_read_return};
 struct State {
     std::atomic<Gate> original{};
     std::atomic<Configure> configure{};
@@ -64,16 +57,16 @@ std::uint32_t __fastcall isolated_storage(std::uintptr_t platform, std::uintptr_
     const auto reject = [&](const char* reason) {
         s.path_status.store(reason, std::memory_order_relaxed);
         s.paths_rejected.fetch_add(1, std::memory_order_relaxed);
-        try { logging::log(logging::Level::warning, logging::Channel::runtime,
-            "BMX isolated storage configuration rejected: {}", reason); } catch (...) {}
+        try { logging::log(logging::Level::warning, logging::Channel::profile,
+            "Offline development profile: native storage configuration rejected: {}", reason); } catch (...) {}
         SetLastError(incoming_error);
-        return std::uint32_t{11}; // native invalid-path result, handled by native storage
+        return layout::configure_invalid_path; // handled by native storage
     };
     try {
         const auto base = s.base.load(std::memory_order_acquire);
-        const auto path = local_profile_path::inspect_storage_path(base, platform, configuration, read);
+        const auto path = paths::inspect_storage_path(base, platform, configuration, read);
         if (!path.coherent) return reject(path.status);
-        std::array<wchar_t, 261> wide{};
+        std::array<wchar_t, layout::maximum_path_bytes + 1> wide{};
         const auto wide_length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.text.data(),
             static_cast<int>(path.length), wide.data(), static_cast<int>(wide.size()));
         if (!wide_length) return reject("invalid_path_encoding");
@@ -83,20 +76,20 @@ std::uint32_t __fastcall isolated_storage(std::uintptr_t platform, std::uintptr_
         std::error_code error;
         const auto resolved = std::filesystem::weakly_canonical(supplied, error);
         if (error || resolved.empty() || !user_data::detail::within(resolved, s.root)) return reject("outside_test_root");
-        const auto again = local_profile_path::inspect_storage_path(base, platform, configuration, read);
+        const auto again = paths::inspect_storage_path(base, platform, configuration, read);
         if (!again.coherent || again.path_pointer != path.path_pointer || again.length != path.length || again.text != path.text)
             return reject("configuration_changed");
     } catch (...) { return reject("path_validation_failed"); }
     s.path_status.store("isolated", std::memory_order_relaxed);
     s.paths_allowed.fetch_add(1, std::memory_order_relaxed);
-    try { logging::write(logging::Level::info, logging::Channel::runtime,
-        "BMX native storage path verified inside the isolated test profile."); } catch (...) {}
+    try { logging::write(logging::Level::info, logging::Channel::profile,
+        "Offline development profile: native storage path verified inside the development data root."); } catch (...) {}
     SetLastError(incoming_error);
     const auto result = s.configure.load(std::memory_order_acquire)(platform, configuration);
     const auto native_error = GetLastError();
     s.configure_result.store(result, std::memory_order_relaxed);
-    try { logging::log(logging::Level::info, logging::Channel::runtime,
-        "BMX native local storage configuration returned {}.", result); } catch (...) {}
+    try { logging::log(logging::Level::info, logging::Channel::profile,
+        "Offline development profile: native local storage configuration returned {}.", result); } catch (...) {}
     SetLastError(native_error);
     return result;
 }
@@ -114,12 +107,12 @@ bool __fastcall local_gate(std::uintptr_t query) {
     else if (s.ready.load(std::memory_order_acquire)) {
         const auto base = s.base.load(std::memory_order_acquire);
         bool known_caller{};
-        for (const auto& call : calls) known_caller = known_caller || caller == base + call.instruction + 5;
+        for (const auto returns : adapted_returns) known_caller = known_caller || caller == base + returns;
         if (known_caller) {
-            const auto primary = ecs_detail::inspect_profile_query(base + 0x71eff00, read);
-            const auto native_query = ecs_detail::inspect_native_profile_query(base, primary, read);
-            const auto user = local_profile_guard::inspect_primary_user(base, read);
-            const auto again = ecs_detail::inspect_profile_query(base + 0x71eff00, read);
+            const auto primary = guard::inspect_profile_query(base + layout::settings_manager, read);
+            const auto native_query = guard::inspect_native_profile_query(base, primary, read);
+            const auto user = guard::inspect_primary_user(base, read);
+            const auto again = guard::inspect_profile_query(base + layout::settings_manager, read);
             s.user_status.store(user.status, std::memory_order_relaxed);
             // Never manufacture a user, storage handle, request, or completion.
             // The existing native update performs real local I/O and dispatches
@@ -136,36 +129,41 @@ bool __fastcall local_gate(std::uintptr_t query) {
 }
 }
 
-bool initialize_local_profile(std::uintptr_t base) noexcept {
+bool initialize_offline_dev_profile(std::uintptr_t base) noexcept {
     PreserveError preserve;
     auto& s = state();
+    // Only an isolated offline development launch reaches this point, so say what happened.
+    const auto refuse = [&s](const char* status) {
+        s.status.store(status);
+        logging::log(logging::Level::warning, logging::Channel::profile,
+            "Offline development profile unavailable: {}.", status);
+        return false;
+    };
     try {
         std::lock_guard lock(s.mutex);
         if (s.attempted) return s.ready.load(std::memory_order_acquire) && s.base.load() == base;
         s.attempted = true;
-        std::array<wchar_t, 2> flag{};
-        if (GetEnvironmentVariableW(L"RESKATE_BMX_LOCAL_PROFILE", flag.data(), static_cast<DWORD>(flag.size())) != 1 || flag[0] != L'1') return false;
+        // --offline sets RESKATE_OFFLINE and --dev-data-root sets RESKATE_DATA_ROOT. Without both,
+        // nothing is installed and the game keeps its own answers.
+        if (!launcher::offline_mode() || !user_data::development_requested()) return false;
         const auto root = user_data::override_root();
-        if (!launcher::offline_mode() || !user_data::development_requested() || !root) {
-            s.status.store("requires_isolated_offline_launch"); return false;
-        }
-        if (!supported_build::running_image_matches(base) || !matches(base + gate_rva, gate_prefix) ||
-            !matches(base + configure_rva, configure_prefix)) {
-            s.status.store("image_or_gate_rejected"); return false;
-        }
-        for (const auto& call : calls) if (!matches(base + call.instruction, call.bytes)) {
-            s.status.store("caller_rejected"); return false;
-        }
-        auto* target = reinterpret_cast<void*>(base + gate_rva);
-        auto* storage_target = reinterpret_cast<void*>(base + configure_rva);
+        if (!root) return refuse("requires_isolated_offline_launch");
+        if (!supported_build::running_image_matches(base) ||
+            !matches(base + layout::storage_gate, layout::storage_gate_prefix) ||
+            !matches(base + layout::configure_storage, layout::configure_storage_prefix))
+            return refuse("image_or_gate_rejected");
+        if (!matches(base + layout::query_update_call, layout::query_update_call_prefix) ||
+            !matches(base + layout::list_read_call, layout::list_read_call_prefix))
+            return refuse("caller_rejected");
+        auto* target = reinterpret_cast<void*>(base + layout::storage_gate);
+        auto* storage_target = reinterpret_cast<void*>(base + layout::configure_storage);
         void* relay{};
-        if (hook_prepare(target, reinterpret_cast<void*>(&local_gate), &relay) != HookOk || !relay) {
-            s.status.store("prepare_failed"); return false;
-        }
+        if (hook_prepare(target, reinterpret_cast<void*>(&local_gate), &relay) != HookOk || !relay)
+            return refuse("prepare_failed");
         void* storage_relay{};
         if (hook_prepare(storage_target, reinterpret_cast<void*>(&isolated_storage), &storage_relay) != HookOk || !storage_relay) {
             (void)hook_remove(target);
-            s.status.store("storage_prepare_failed"); return false;
+            return refuse("storage_prepare_failed");
         }
         s.root = *root;
         s.base.store(base, std::memory_order_release);
@@ -177,17 +175,20 @@ bool initialize_local_profile(std::uintptr_t base) noexcept {
             s.ready.store(false, std::memory_order_release);
             (void)hook_remove(target);
             (void)hook_remove(storage_target);
-            s.status.store("enable_failed"); return false;
+            return refuse("enable_failed");
         }
-        s.status.store("ready"); return true;
-    } catch (...) { s.status.store("initialization_failed"); return false; }
+        s.status.store("ready");
+        logging::write(logging::Level::info, logging::Channel::profile,
+            "Offline development profile: storage hooks ready for this isolated offline launch.");
+        return true;
+    } catch (...) { return refuse("initialization_failed"); }
 }
 
-std::string local_profile_status() {
+std::string offline_dev_profile_status() {
     PreserveError preserve;
     const auto& s = state();
     std::ostringstream out;
-    out << "BMX isolated local profile: ready=" << s.ready.load() << "; status=" << s.status.load()
+    out << "Offline development profile: ready=" << s.ready.load() << "; status=" << s.status.load()
         << "; calls=" << s.invocations.load() << "; native_allowed=" << s.native_allowed.load()
         << "; adapted=" << s.adapted.load() << "; rejected=" << s.rejected.load();
     out << "; user=" << s.user_status.load();

@@ -30,7 +30,7 @@ if(WIN32)
     include(cmake/CrashReport.cmake)
 endif()
 
-option(DINGOSDK_BUILD_TESTS "Build logging and user data path regression tests" OFF)
+option(DINGOSDK_BUILD_TESTS "Build logging, user data path and offline development profile regression tests" OFF)
 option(DINGOSDK_BUILD_PARK_EDITOR_TESTS "Build park editor regression tests" OFF)
 option(DINGOSDK_BUILD_TRAINER_TESTS "Build the trainer's tools and regression tests" OFF)
 if(DINGOSDK_BUILD_PARK_EDITOR_TESTS)
@@ -368,6 +368,12 @@ if(DINGOSDK_BUILD_TESTS AND WIN32)
     add_executable(dingosdk_user_data_paths_tests Engine/Core/Platform/Test/user_data_paths_tests.cpp)
     target_link_libraries(dingosdk_user_data_paths_tests PRIVATE shell32 ole32 uuid)
     add_test(NAME user_data_paths COMMAND dingosdk_user_data_paths_tests)
+    # The reads behind the offline development profile (Extension/Profile/offline_dev_profile.h): the
+    # first settings query and the primary native user, and the storage path the game configures.
+    add_executable(dingosdk_offline_dev_profile_guard_tests Extension/Profile/Test/offline_dev_profile_guard_tests.cpp)
+    add_test(NAME offline_dev_profile_guard COMMAND dingosdk_offline_dev_profile_guard_tests)
+    add_executable(dingosdk_offline_dev_profile_path_tests Extension/Profile/Test/offline_dev_profile_path_tests.cpp)
+    add_test(NAME offline_dev_profile_path COMMAND dingosdk_offline_dev_profile_path_tests)
 endif()
 
 # Header-only game contracts belong to the runtime's subsystem tree.

@@ -48,7 +48,6 @@
 #include "Extension/Skater/skater_observer.h"
 #include "Extension/BMX/bmx_spawn_diagnostics.h"
 #include "Extension/BMX/bmx_prepare_diagnostics.h"
-#include "Extension/BMX/bmx_local_profile.h"
 #include "Extension/UI/NativeMenu/native_menu.h"
 #include "Extension/UI/NativeMenu/ui_sound.h"
 #include "Extension/Throwdowns/throwdown_lab.h"
@@ -57,6 +56,7 @@
 #include "Extension/Multiplayer/Hud/custom_nametags.h"
 #include "Extension/Profile/local_profile.h"
 #include "Extension/Profile/local_profile_runtime.h"
+#include "Extension/Profile/offline_dev_profile.h"
 #include "Extension/Progression/fixed_stop_entitlement_provider.h"
 #include "Extension/Progression/mission_progression_override.h"
 #include "Extension/Progression/neighborhood_unlock_override.h"
@@ -182,7 +182,7 @@ extern "C" __declspec(dllexport) BOOL WINAPI DingoSDKDebugInitialize() {
         dingosdk::initialize_client_source_spawn(r.base);
         std::string bootstrap_failure;
         if (!dingosdk::runtime::initialize_bootstrap(r.base, bootstrap_failure)) return startup_failed(bootstrap_failure);
-        (void)dingosdk::bmx::initialize_local_profile(r.base);
+        (void)dingosdk::initialize_offline_dev_profile(r.base);
 
         // Skate imports its graphics factory from the sibling Streamline
         // interposer. Load that ordinary dependency while the game is still

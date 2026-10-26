@@ -10,7 +10,7 @@
 #include "bmx_spawn_diagnostics.h"
 #include "bmx_prepare_diagnostics.h"
 #include "bmx_player_startup.h"
-#include "bmx_local_profile.h"
+#include "Extension/Profile/offline_dev_profile.h"
 #include "bmx_private_input_status_export.h"
 #include "Extension/Boot/offline_boot.h"
 #include "Extension/Objects/local_object_runtime.h"
@@ -149,7 +149,7 @@ void register_bmx_commands(Commands& registry) {
         out(bmx::spawn_diagnostics(reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr))));
         out(bmx::prepare_diagnostics());
         out(bmx::player_startup_status());
-        out(bmx::local_profile_status());
+        out(offline_dev_profile_status());
         const auto input = overlay::read_bmx_input();
         const auto ui = multiplayer::read_game_ui_state(reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr)));
         out("BMX input readiness: overlay=" + std::to_string(input.overlay_ready) +

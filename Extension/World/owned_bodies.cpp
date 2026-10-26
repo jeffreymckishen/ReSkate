@@ -94,7 +94,7 @@ struct Service {
     std::array<Slot, retained_capacity> slots{};
     std::atomic<Synchronize> original{};
     std::atomic<bool> hooked{};
-    bool hook_attempted{}, listener{}, initialization_requested{};
+    bool hook_attempted{}, initialization_requested{};
     std::uintptr_t base{}, client{}, world{}, state{}, context{};
     DWORD thread{};
     bool eligible{};
@@ -422,7 +422,7 @@ bool initialize() noexcept {
     }
     // After the batch, the existing attached target answers without another transaction.
     if (hook_enable(target) != HookOk || !add_no_bail_step_listener(&physics_step)) return false;
-    service.listener = true; service.hooked.store(true, std::memory_order_release); return true;
+    service.hooked.store(true, std::memory_order_release); return true;
 }
 bool eligible() noexcept {
     if (!service.eligible || GetCurrentThreadId() != service.thread || GetTickCount64() - service.tick_at >= 250) return false;

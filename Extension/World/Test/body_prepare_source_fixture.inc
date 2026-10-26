@@ -6,7 +6,7 @@ bool prepare_slots_empty() {
 void prepare_cold_queues_only_deferred_setup() {
     Fixture f;
     service.slots={};service.hooked=false;service.hook_attempted=false;
-    service.initialization_requested=false;service.listener=false;service.original=nullptr;service.api={};
+    service.initialization_requested=false;service.original=nullptr;service.api={};
     test_facts::forbidden_links=0;
     const auto generation=service.generation,world_generation=service.world_generation;
     const auto shared_clock_serial=clock_feed.serial;
@@ -40,7 +40,7 @@ void prepare_cold_queues_only_deferred_setup() {
 void prepare_deferred_failure_is_terminal_without_retry() {
     Fixture f;
     service.slots={};service.hooked=false;service.hook_attempted=false;
-    service.initialization_requested=false;service.listener=false;service.original=nullptr;service.api={};
+    service.initialization_requested=false;service.original=nullptr;service.api={};
     test_facts::forbidden_links=0;
     check(prepare()=="native body producer setup pending; call prepare again explicitly",
         "explicit preparation did not queue generic setup");

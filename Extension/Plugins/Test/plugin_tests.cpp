@@ -56,7 +56,6 @@ struct FakeGame final : Game {
     unsigned body_prepares{};
     std::string body_prepare_error;
     std::string body_prepare() override { ++body_prepares; return body_prepare_error; }
-    bool test_body_release_refused{};
     std::string test_body_create_refusal;
     unsigned body_create_calls{}, body_read_calls{};
     bool test_body_read_unavailable{};
@@ -211,7 +210,6 @@ struct FakeGame final : Game {
     }
     std::string body_release(std::uint64_t owner, const owned_body::Handle& h) override {
         ++body_release_calls;
-        if (test_body_release_refused) return "constructed unknown park";
         auto* b = body_of(owner, h); if (!b) return "owner or generation";
         b->released = true; b->mailbox.cancel();
         return {};

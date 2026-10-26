@@ -709,7 +709,7 @@ void deferred_initialization_stays_outside_create_and_service_lock() {
     const auto definition=f.slot().definition;
     const auto read_api=service.api;
     service.slots={};service.hooked=false;service.hook_attempted=false;
-    service.initialization_requested=false;service.listener=false;service.original=nullptr;
+    service.initialization_requested=false;service.original=nullptr;
     service.api={};test_facts::forbidden_links=0;
     const auto no_allocation=[] {
         return std::none_of(service.slots.begin(),service.slots.end(),[](const Slot& slot){return slot.attempted;});

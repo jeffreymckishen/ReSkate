@@ -242,66 +242,87 @@ There are three harnesses:
   and the Host was not rerun for this table.
 - **Luau runner**: the tracked [`luau-runner`](../luau-runner/README.md) registers
   every `*_tests.lua` and `tests.lua` in `plugin/` as its own CTest,
-  `bmx_lua.<suite>`, and stages the qualified Ride copy itself. Its last run in
-  `build/luau-runner` passed 39 of 39 tests at 19:49-19:50Z on 2026-10-25, against
-  the working tree of that time. It has not been run at `2584bcd`, where its glob
-  finds 31 suites and it would register 40 tests.
+  `bmx_lua.<suite>`, and stages the qualified copies itself. Its composed suites
+  stand in for the Host cases: `equipment_oracle_tests`, `force_oracle_tests` and
+  `spawn_math_tests` run the plugin's suites and modules with the frozen C++
+  reference rows ([`../test-data`](../test-data/README.md)), four more run the
+  Host-only cases against counting fake services, and two run the lab folders' own
+  suites, `fixture_tests` (as `equipment_interruption_tests`) and `sampler_tests`.
+  It pins the counts the Host checked. At `40213faf` its glob finds 36 suites in
+  `plugin/`, and on 2026-10-26 all 67 of its tests passed; the last column below is
+  that run.
 - **Pure runner**: the private `presentation_luau_tests.exe <plugin folder> <module>`
-  runs one module in vendored Luau with no `reskate` API and no time limits. The
+  runs one module in vendored Luau with no `reskate` API and no time limits. Its
   counts below come from a copy of the 77 tracked `plugin/` files taken out of git at
   `2584bcd` (blob hashes checked), run on 2026-10-25 at 21:39Z. All 31 suites
   passed: 668 cases, 479,538 assertions.
 
-| Suite | Host case | Host count (06:59Z) | Pure runner at `2584bcd` |
-| --- | --- | --- | --- |
-| `tests` | `bmx_lua_policy_runs_as_modules_and_the_inspector_starts_inert` | 12 cases, 1,216 assertions | 12 / 1,216 |
-| `equipment_tests` | `bmx_lua_equipment_requests_match_the_retained_gesture_rules` (adds C++ reference rows) | 8 cases, 1,269 assertions, 160 C++ comparisons | 7 / 309 |
-| `equipment_transition_tests` | `bmx_lua_equipment_transitions_keep_cleanup_and_target_observation_separate` | 32 cases, 2,538 assertions | 32 / 2,538 |
-| `equipment_runtime_tests` | `bmx_lua_equipment_runtime_uses_typed_services_without_native_permissions` | 13 cases, 260 assertions | 13 / 260 |
-| `recovery_tests` | `bmx_lua_recovery_policy_keeps_native_cleanup_separate` | 18 cases, 379 assertions | 18 / 379 |
-| `trick_tests` | `bmx_lua_trick_policy_uses_actual_package_modules` | 16 cases, over 300 assertions | 16 / 371 |
-| `force_tests` | `bmx_lua_forces_use_actual_modules_and_match_the_portable_kernel` (adds C++ reference rows; `call_ms` 2000) | 25 cases, 2,618 assertions | 23 / 217 |
-| `ride_runtime_tests` | `bmx_lua_contacts_use_actual_decoder_and_force_modules` | 48 cases, 128 assertions | 48 / 128 (fixture) |
-| `bike_runtime_core_persist_tests` | `bmx_lua_persistence_keeps_terminal_records_and_public_fault_gates` (added in `ad1516e`) | not in that receipt | 5 / 78 |
-| `runtime_progress_fault_tests` | the same case | not in that receipt | 1 / 12 |
-| `ride_runtime_join_tests` | none | not run | 4 / 16 (fixture) |
-| `ride_runtime_b10_b16_tests` | none | not run | 25 / 66 (fixture) |
-| `lease_source_tests` | none | not run | 43 / 178 |
-| `ride_input_tests` | none | not run | 52 / 247 |
-| `ride_input_mapping_tests` | none | not run | 42 / 321 |
-| `rider_alignment_tests` | none | not run | 21 / 3,494 |
-| `recovery_runtime_tests` | none | not run | 22 / 533 |
-| `contact_runtime_preset_echo_tests` | none | not run | 32 / 91 |
-| `core_ride_staging_tests` | none | not run | 2 / 130 |
-| `bail_policy_tests` | none | not run | 21 / 1,430 |
-| `camera_policy_tests` | none | not run | 20 / 57,198 |
-| `grind_policy_tests` | none | not run | 15 / 1,019 |
-| `input_presets_tests` | none | not run | 13 / 99,231 |
-| `manual_balance_tests` | none | not run | 28 / 11,915 |
-| `rail_probe_tests` | none | not run | 25 / 477 |
-| `ride_composer_tests` | none | not run | 27 / 72,222 |
-| `rider_presentation_tests` | none | not run | 27 / 12,226 |
-| `rubric_metrics_tests` | none | not run | 16 / 3,933 |
-| `sim_tests` | none | not run | 12 / 208,006 |
-| `trick_presentation_tests` | none | not run | 18 / 866 |
-| `trick_runtime_tests` | none | not run | 28 / 431 |
-| `../equipment-interruption-trial/plugin/fixture_tests` | `equipment_interruption_fixture_keeps_effects_one_shot` (`call_ms` 2000) | 13 cases, 1,542 assertions | Host only |
-| `../stationary-anchor-observer/plugin/sampler_tests` | none | not run | 46 / 104 (its own folder at `2584bcd`; not in the 668 total) |
+| Suite | Host case | Host count (06:59Z) | Pure runner at `2584bcd` | Luau runner at `40213faf` |
+| --- | --- | --- | --- | --- |
+| `tests` | `bmx_lua_policy_runs_as_modules_and_the_inspector_starts_inert` | 12 cases, 1,216 assertions | 12 / 1,216 | 12 / 1,216 |
+| `equipment_tests` | `bmx_lua_equipment_requests_match_the_retained_gesture_rules` (adds C++ reference rows) | 8 cases, 1,269 assertions, 160 C++ comparisons | 7 / 309 | 7 / 309; with the frozen rows, `equipment_oracle_tests` 8 / 1,269 and 160 comparisons |
+| `equipment_transition_tests` | `bmx_lua_equipment_transitions_keep_cleanup_and_target_observation_separate` | 32 cases, 2,538 assertions | 32 / 2,538 | 32 / 2,538 |
+| `equipment_runtime_tests` | `bmx_lua_equipment_runtime_uses_typed_services_without_native_permissions` | 13 cases, 260 assertions | 13 / 260 | 13 / 260 |
+| `recovery_tests` | `bmx_lua_recovery_policy_keeps_native_cleanup_separate` | 18 cases, 379 assertions | 18 / 379 | 18 / 379 |
+| `trick_tests` | `bmx_lua_trick_policy_uses_actual_package_modules` | 16 cases, over 300 assertions | 16 / 371 | 16 / 371 |
+| `force_tests` | `bmx_lua_forces_use_actual_modules_and_match_the_portable_kernel` (adds C++ reference rows; `call_ms` 2000) | 25 cases, 2,618 assertions | 23 / 217 | 23 / 217; with the frozen rows, `force_oracle_tests` 25 / 2,618, 83 comparisons and 18 projections |
+| `ride_runtime_tests` | `bmx_lua_contacts_use_actual_decoder_and_force_modules` | 48 cases, 128 assertions | 48 / 128 (fixture) | 48 / 128 (fixture) |
+| `bike_runtime_core_persist_tests` | `bmx_lua_persistence_keeps_terminal_records_and_public_fault_gates` (added in `ad1516e`) | not in that receipt | 5 / 78 | 17 / 185 |
+| `runtime_progress_fault_tests` | the same case | not in that receipt | 1 / 12 | 1 / 12 |
+| `ride_runtime_join_tests` | none | not run | 4 / 16 (fixture) | 4 / 16 (fixture) |
+| `ride_runtime_b10_b16_tests` | none | not run | 25 / 66 (fixture) | 25 / 66 (fixture) |
+| `lease_source_tests` | none | not run | 43 / 178 | 43 / 178 |
+| `ride_input_tests` | none | not run | 52 / 247 | 52 / 247 |
+| `ride_input_mapping_tests` | none | not run | 42 / 321 | 42 / 321 |
+| `rider_alignment_tests` | none | not run | 21 / 3,494 | 21 / 3,494 |
+| `recovery_runtime_tests` | none | not run | 22 / 533 | 22 / 533 |
+| `contact_runtime_preset_echo_tests` | none | not run | 32 / 91 | 32 / 91 |
+| `core_ride_staging_tests` | none | not run | 2 / 130 | 3 / 132 |
+| `bail_policy_tests` | none | not run | 21 / 1,430 | 21 / 1,430 |
+| `camera_policy_tests` | none | not run | 20 / 57,198 | 20 / 57,198 |
+| `grind_policy_tests` | none | not run | 15 / 1,019 | 15 / 1,019 |
+| `input_presets_tests` | none | not run | 13 / 99,231 | 13 / 99,231 |
+| `manual_balance_tests` | none | not run | 28 / 11,915 | 28 / 11,915 |
+| `rail_probe_tests` | none | not run | 25 / 477 | 25 / 477 |
+| `ride_composer_tests` | none | not run | 27 / 72,222 | 27 / 72,223 |
+| `rider_presentation_tests` | none | not run | 27 / 12,226 | 27 / 12,226 |
+| `rubric_metrics_tests` | none | not run | 16 / 3,933 | 16 / 3,933 |
+| `sim_tests` | none | not run | 12 / 208,006 | 12 / 208,006 |
+| `trick_presentation_tests` | none | not run | 18 / 866 | 18 / 866 |
+| `trick_runtime_tests` | none | not run | 28 / 431 | 28 / 431 |
+| `contact_runtime_category_lane_tests` | none | not run | not tracked yet | 21 / 50 (fixture) |
+| `core_category_lane_tests` | none | not run | not tracked yet | 25 / 59 |
+| `ride_category_lane_tests` | none | not run | not tracked yet | 21 / 72 (fixture) |
+| `ride_composer_contract_tests` | none | not run | not tracked yet | 215 / 861 |
+| `mounted_pose_tests` | none | not run | not tracked yet | 27 / 47,612 (fixture) |
+| `../equipment-interruption-trial/plugin/fixture_tests` | `equipment_interruption_fixture_keeps_effects_one_shot` (`call_ms` 2000) | 13 cases, 1,542 assertions | not run | 13 / 1,542, as `equipment_interruption_tests` |
+| `../stationary-anchor-observer/plugin/sampler_tests` | none | not run | 46 / 104 (its own folder at `2584bcd`; not in the 668 total) | 46 / 104 |
 
 The Host also runs `bmx_lua_spawn_uses_owned_chassis_and_measured_part_placement`
 (22 scenarios, 2,048 comparisons) and three cases that print no count:
 `bmx_lua_first_ride_imports_stay_inert`,
 `bmx_lua_public_bike_facade_denies_mount_before_service_access` and
-`bmx_lua_menu_switches_explicit_slots_and_retains_cleanup_duty`.
+`bmx_lua_menu_switches_explicit_slots_and_retains_cleanup_duty`. In the Luau runner,
+`spawn_math_tests` and `spawn_preflight_tests` stand in for the first, and
+`first_ride_import_tests`, `bike_facade_tests` and `menu_stock_switch_tests` for the
+other three; [`../luau-runner/README.md`](../luau-runner/README.md) gives their counts
+and what they still leave to the Host.
 
-"Fixture" means the suite needs `ride_runtime_qualified_fixture.lua`: a copy of
-`ride_runtime.lua` with `local ACTIVATION_QUALIFIED = false` changed to `true`.
-Without it, those three suites fail on the missing file. The Host builds it in
-memory (`Extension/Plugins/Test/bmx_contact_runtime_host_fixture.inc`), and the
-Luau runner's `bmx_lua.stage_qualified_ride` test writes it into its own copy,
-`build/luau-runner/qualified-plugin/`. For the private pure runner, build it in a
-copied folder, never in this one; the public gate stays off. Equipment and forces
-count differently in the two harnesses because the Host adds C++ reference rows.
+"Fixture" means the suite runs against the Luau runner's qualified copy of the
+plugin, which holds modules with one gate flipped that must never ship.
+`ride_runtime_tests`, and through it `ride_runtime_join_tests`,
+`ride_runtime_b10_b16_tests` and `ride_category_lane_tests`, need
+`ride_runtime_qualified_fixture.lua`: a copy of `ride_runtime.lua` with
+`local ACTIVATION_QUALIFIED = false` changed to `true`. The two category-lane suites
+need `contact_runtime_category_qualified_fixture.lua`, and `mounted_pose_tests` needs
+`mounted_pose_qualified_fixture.lua`. Without its fixture a suite fails on the
+missing file. The Host
+builds the Ride copy in memory (`Extension/Plugins/Test/bmx_contact_runtime_host_fixture.inc`),
+and the Luau runner's `bmx_lua.stage_qualified_ride` test writes all three into its
+own copy, `qualified-plugin/` in its build folder. For the private pure runner, build
+them in a copied folder, never in this one; the public gates stay off. Equipment and
+forces count differently with and without the C++ reference rows: the Host added
+them, and the Luau runner adds the frozen copy only in its two oracle suites.
 
 Earlier figures elsewhere in this file, such as the 2026-10-23 counts, are kept as
 dated history. The 14-suite total of 341 cases and 10,115 assertions at `aad4248`

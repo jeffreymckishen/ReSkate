@@ -87,7 +87,10 @@ build/oracle-freeze/Release/bmx_oracle_freeze.exe --source-commit (git rev-parse
 The first two commands must print nothing. `RESKATE_SOURCE_DIR` defaults to the checkout this folder
 is in; pass `-DRESKATE_SOURCE_DIR=<checkout>` with an absolute path to freeze from another one, for
 example a worktree of the tag `bmx-native-final`. (CMake itself resolves a relative path given that
-way from the folder you run `cmake` in.) The program is built `/W4 /WX`.
+way from the folder you run `cmake` in.) Then run the two `git` commands in that checkout
+(`git -C <checkout> ...`) and pass its commit, `--source-commit (git -C <checkout> rev-parse HEAD)`.
+The committed rows were made that way, from `cb1c246`, which has no `oracle-freeze/`
+([`../test-data/README.md`](../test-data/README.md) has the commands). The program is built `/W4 /WX`.
 
 It refuses, and writes nothing, when any of the three modules already exists. Frozen rows cannot be
 made again once the native code is gone, so replacing them has to start with deleting them on

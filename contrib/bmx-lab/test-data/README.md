@@ -8,19 +8,30 @@ suites, so those comparisons go on after ReSkate no longer carries `Engine/Game/
 The three modules below are written once by [`../oracle-freeze`](../oracle-freeze/README.md) and
 committed beside this file, in the same commit as the generator that wrote them. If one is missing,
 configuring the runner warns, and `bmx_lua.stage_equipment_oracle`, `bmx_lua.stage_force_oracle` or
-`bmx_lua.stage_spawn_math` fails, naming the missing file. To make them, from a Developer PowerShell
-at the root of a ReSkate checkout that still has the native code and no local changes to it:
+`bmx_lua.stage_spawn_math` fails, naming the missing file.
+
+The generator and the native code it replays were in two checkouts. The source commit `cb1c246`
+(the tag `bmx-native-final`) has no `oracle-freeze/`, so the generator was built from the checkout
+that holds this folder and pointed at a checkout of `cb1c246` with `RESKATE_SOURCE_DIR`, as
+[`../oracle-freeze/README.md`](../oracle-freeze/README.md) describes. Each module records this as
+`generator.in_source_checkout = false`. To make them that way, from a Developer PowerShell at the
+root of the checkout that holds this folder, with `$source` the absolute path of a checkout at the
+source commit, which must still have the native code and no local changes to it:
 
 ```powershell
-git status --porcelain -- Engine/Game/BMX Extension/BMX Engine/Core/Json External/rapidjson External/manifest.json Extension/Plugins/Test/plugin_tests.cpp
-git ls-files --eol -- Engine/Game/BMX Extension/BMX Engine/Core/Json External/manifest.json Extension/Plugins/Test/plugin_tests.cpp | Select-String -NotMatch '^i/lf '
-cmake -S contrib/bmx-lab/oracle-freeze -B build/oracle-freeze -G "Visual Studio 17 2022" -A x64
+$source = "C:/src/reskate-native-final"
+git -C $source status --porcelain -- Engine/Game/BMX Extension/BMX Engine/Core/Json External/rapidjson External/manifest.json Extension/Plugins/Test/plugin_tests.cpp
+git -C $source ls-files --eol -- Engine/Game/BMX Extension/BMX Engine/Core/Json External/manifest.json Extension/Plugins/Test/plugin_tests.cpp | Select-String -NotMatch '^i/lf '
+cmake -S contrib/bmx-lab/oracle-freeze -B build/oracle-freeze -G "Visual Studio 17 2022" -A x64 "-DRESKATE_SOURCE_DIR=$source"
 cmake --build build/oracle-freeze --config Release
-build/oracle-freeze/Release/bmx_oracle_freeze.exe --source-commit (git rev-parse HEAD) --out contrib/bmx-lab/test-data
+build/oracle-freeze/Release/bmx_oracle_freeze.exe --source-commit (git -C $source rev-parse HEAD) --out contrib/bmx-lab/test-data
 ```
 
-The first two commands must print nothing. Then run the runner: the oracle suites pin the counts in
-the table below.
+The two `git` commands check the source checkout and must print nothing, and `--source-commit` is
+that checkout's commit, not this one's. In a checkout that holds both the generator and the native
+code, `RESKATE_SOURCE_DIR` can keep its default and every command runs in that one checkout; the
+modules then record `in_source_checkout = true` and that checkout's commit. Then run the runner: the
+oracle suites pin the counts in the table below.
 
 ## Why here
 

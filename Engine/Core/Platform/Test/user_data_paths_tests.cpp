@@ -104,7 +104,7 @@ int main(int argc, char** argv) {
         }
         Environment keep_root(L"RESKATE_DATA_ROOT"), keep_local(L"LOCALAPPDATA"), keep_temp(L"TEMP"),
             keep_tmp(L"TMP"), keep_logs(L"RESKATE_LOG_DIRECTORY"), keep_favorites(L"RESKATE_FAVORITES_FILE");
-        const auto scratch = fs::absolute(argc > 1 ? fs::path(argv[1]) : fs::path("build/bmx/path-fixtures")) /
+        const auto scratch = fs::absolute(argc > 1 ? fs::path(argv[1]) : fs::path("build/test/path-fixtures")) /
             (L"run-" + std::to_wstring(GetCurrentProcessId()));
         fs::create_directories(scratch);
         const auto fake_local = scratch / L"local";

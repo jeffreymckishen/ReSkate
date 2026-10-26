@@ -43,14 +43,14 @@ int main() {
     live = published;
     check(validated_protection_owner(published, true, published.selector, &Owner::selector, resolve),
         "independent offboard mount guard validates its selector against the same ownership chain");
-    // A released manual slot does not invalidate the independent BMX slot, and vice versa.
-    const auto protected_by_either = [&](bool manual, bool bmx) {
+    // A released manual slot does not invalidate an independent second slot, and vice versa.
+    const auto protected_by_either = [&](bool manual, bool other) {
         return validated_protection_owner(published, manual, published.rig, &Owner::rig, resolve) ||
-            validated_protection_owner(published, bmx, published.rig, &Owner::rig, resolve);
+            validated_protection_owner(published, other, published.rig, &Owner::rig, resolve);
     };
     check(protected_by_either(true, false) && protected_by_either(false, true) && !protected_by_either(false, false),
         "each protection owner releases independently without clearing the other");
     if (failures) std::printf("%d protection owner check(s) failed\n", failures);
-    else std::printf("BMX protection owner checks passed\n");
+    else std::printf("Protection owner checks passed\n");
     return failures ? 1 : 0;
 }

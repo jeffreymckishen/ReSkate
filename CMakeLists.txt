@@ -484,7 +484,6 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS AND WIN32)
     # and ray functions it calls; do not add a second object for any of them.
     add_executable(dingosdk_owned_body_source_tests Extension/World/Test/owned_body_source_tests.cpp)
     target_include_directories(dingosdk_owned_body_source_tests PRIVATE "${PROJECT_SOURCE_DIR}")
-    target_compile_definitions(dingosdk_owned_body_source_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(dingosdk_owned_body_source_tests PRIVATE /Gy /Gw)
     target_link_options(dingosdk_owned_body_source_tests PRIVATE /OPT:REF)
     add_test(NAME owned_body_source COMMAND dingosdk_owned_body_source_tests)

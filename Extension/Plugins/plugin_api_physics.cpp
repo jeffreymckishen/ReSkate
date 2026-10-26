@@ -323,9 +323,10 @@ void install_physics_api(Plugin&, lua_State* L) {
     metatable(L, handle_type); metatable(L, epoch_type);
     luaL_newmetatable(L, hit_owner_type); lua_pushstring(L, "locked"); lua_setfield(L, -2, "__metatable");
     lua_pushcfunction(L, hit_owner_equal, "hit owner equality"); lua_setfield(L, -2, "__eq"); lua_setreadonly(L, -1, true); lua_pop(L, 1);
-    lua_getfield(L, -1, "world"); lua_setreadonly(L, -1, false);
+    // reskate.world is read-only by now; add_functions opens it for the new field and closes it.
+    lua_getfield(L, -1, "world");
     add_functions(L, "physics", {{"prepare", PhysicsApi::prepare}, {"create", PhysicsApi::create}, {"read", PhysicsApi::read}, {"submit", PhysicsApi::submit},
         {"receipt", PhysicsApi::receipt}, {"acknowledge", PhysicsApi::acknowledge}, {"release", PhysicsApi::release}, {"probe_batch", PhysicsApi::probe_batch}});
-    lua_setreadonly(L, -1, true); lua_pop(L, 1);
+    lua_pop(L, 1);
 }
 } // namespace dingosdk::plugins

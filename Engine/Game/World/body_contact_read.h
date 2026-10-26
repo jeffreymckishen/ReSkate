@@ -35,6 +35,8 @@ bool ring_value(Read& read, std::uintptr_t state, std::uintptr_t field, std::uin
     if (!field_span(state, field, sizeof(Ring)) || !read(state+field, ring) || !ring.values ||
         !ring.elements || ring.elements>1048576 || index>=ring.elements ||
         !ring.planes || ring.planes>64 || ring.current>=ring.planes) return false;
+    // A plane is elements 16-byte lanes padded to 64 bytes, as the game sizes it. The game does
+    // this in 32 bits with the count masked to 27 bits; within the bound above both agree.
     const auto stride = ((std::uint64_t{ring.elements}*16+60) & ~std::uint64_t{63});
     const auto displacement = stride*ring.current + std::uint64_t{index}*sizeof(V4);
     if (displacement>UINTPTR_MAX || !field_span(ring.values, static_cast<std::uintptr_t>(displacement), sizeof(V4)) ||

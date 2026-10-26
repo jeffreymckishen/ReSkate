@@ -435,20 +435,12 @@ Slot* lookup(std::uint64_t owner, const Handle& handle) noexcept {
 bool fresh(const Slot& s) noexcept {
     Anchor a; return eligible() && capture(a) && s.anchor.same(a) && pool_current(s, s.active);
 }
-struct Ring {
-    std::uintptr_t values{}; std::uint32_t elements{}; std::uint16_t current{}, planes{};
-    bool operator==(const Ring&) const = default;
-};
-static_assert(sizeof(Ring) == 16);
+// The native ring header, its bounds and its plane stride are body_contact_read's, which the
+// contact measurement reads too; the service adds the user-address check its pointers get.
+using Ring = body_contact_read::Ring;
 bool ring(const Slot& s, std::uintptr_t offset, Ring& header, V4& value) noexcept {
-    if (!peek(s.anchor.state + offset, header) || !pointer(header.values) || !header.elements || header.elements > 1048576 ||
-        s.body.index >= header.elements || !header.planes || header.planes > 64 || header.current >= header.planes) return false;
-    const std::uint32_t quads = header.elements * 4;
-    const std::uint32_t bytes = (((quads & 0x7ffffffU) * 4 + 0x3cU) & 0xffffffc0U);
-    const auto at = header.values + std::uintptr_t{bytes} * header.current + std::uintptr_t{s.body.index} * sizeof(V4);
-    if (at < header.values || !peek(at, value)) return false;
-    for (float v : value) if (!std::isfinite(v) || std::abs(v) > 1000000) return false;
-    return true;
+    const auto read = [](std::uintptr_t at, auto& out) { return peek(at, out); };
+    return body_contact_read::ring_value(read, s.anchor.state, offset, s.body.index, header, value) && pointer(header.values);
 }
 // Reads the body twice between two equal clock epochs and publishes nothing; sample()
 // publishes latest and may attach a mailbox successor.

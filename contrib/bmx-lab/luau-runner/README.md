@@ -36,6 +36,36 @@ The same project can be built inside the BMX development harness with
 `cmake -S contrib/bmx-lab -B <dir> -DRESKATE_BMX_LUAU_RUNNER=ON`. The option is off by default, and
 the root build never includes either.
 
+## Build from another checkout
+
+Everything the runner reads is a cache path, so it builds from any ReSkate checkout and from the
+mod's own repository. Each defaults to this checkout's folder. Pass absolute paths. A relative path
+given as `-D<name>=<path>` is made absolute by CMake itself, from the folder you run `cmake` in, before
+the runner sees it; only a value that reaches the runner still relative (`-D<name>:PATH=<path>`, for
+one) is taken from this folder.
+
+| Cache variable | Default | What it must hold |
+| --- | --- | --- |
+| `RESKATE_SOURCE_DIR` | `../../..` (this checkout) | `External/luau` and `External/manifest.json`. That is all the runner takes from ReSkate. |
+| `BMX_PLUGIN_DIR` | `../bmx-plugin` | `reskate-plugin.json` and the `plugin/` modules the suites test |
+| `BMX_TEST_DATA_DIR` | `../test-data` | the frozen oracle rows ([`../test-data`](../test-data/README.md)) |
+| `BMX_LAB_DIR` | `..` | the lab trials and observers, `equipment-interruption-trial` and `stationary-anchor-observer` among them |
+
+Configuring fails, and says which variable to pass, when a folder is missing or lacks what it must
+hold. Before anything is compiled it checks `External/luau` against `External/manifest.json`: every
+file listed for `luau` must have its SHA-256 (or its declared local patch hash), and every file in
+the five compiled parts must be listed. Any difference fails configuring with the list of missing,
+changed and unlisted files, so the suites never run on a Luau other than the one the Host vendors.
+The manifest and the listed files are configure dependencies, so a later edit is checked again on the
+next build. For example, from the mod's own repository:
+
+```powershell
+cmake -S luau-runner -B build/runner -G "Visual Studio 17 2022" -A x64 `
+    -DRESKATE_SOURCE_DIR=C:/src/reskate -DBMX_PLUGIN_DIR=C:/src/reskate-bmx/mod -DBMX_LAB_DIR=C:/src/reskate-bmx/lab
+cmake --build build/runner --config Release --parallel 2
+ctest --test-dir build/runner -C Release --output-on-failure
+```
+
 ## Suites
 
 The suite list is a `CONFIGURE_DEPENDS` glob, so a new `*_tests.lua` is registered as

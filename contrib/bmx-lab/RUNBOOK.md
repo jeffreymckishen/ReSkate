@@ -334,6 +334,12 @@ cmake --build build/luau-runner --config Release --parallel 2
 ctest --test-dir build/luau-runner -C Release --output-on-failure
 ```
 
+The ReSkate checkout, the plugin folder, the frozen rows and the lab trials are the cache paths
+`RESKATE_SOURCE_DIR`, `BMX_PLUGIN_DIR`, `BMX_TEST_DATA_DIR` and `BMX_LAB_DIR`, defaulting to this
+checkout's; pass absolute paths. Configuring checks `External/luau` against
+`External/manifest.json` and fails on any missing, changed or unlisted file
+(`luau-runner/README.md`).
+
 Before each run that needs it, `bmx_lua.stage_qualified_ride` copies the plugin's modules into
 `build/luau-runner/qualified-plugin/` and writes the qualified fixture there, so the three fixture
 suites run against that copy. The `bmx_lua_runner.*` tests check the runner's own boundaries and

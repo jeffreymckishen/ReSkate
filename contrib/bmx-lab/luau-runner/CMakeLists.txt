@@ -5,16 +5,102 @@ project(ReSkateBmxLuauRunner LANGUAGES CXX)
 # no shared build output, so it can run while the main tree is mid-build or broken. The static
 # runtime keeps the test executable runnable without a Visual Studio environment on PATH.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-get_filename_component(luau_runner_source_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+
+# What the runner reads, as cache paths, so it builds from any ReSkate checkout and from the mod's own
+# repository. Each defaults to this checkout's folder. Pass absolute paths: CMake turns a relative path
+# given as -D<name>=<path> into an absolute one from the folder cmake runs in, before this file sees it,
+# and only a value that is still relative here (-D<name>:PATH=<path>, for one) is taken from this folder.
+# From ReSkate it needs only the Luau sources, which must match the checkout's External/manifest.json.
+get_filename_component(luau_runner_default_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+set(RESKATE_SOURCE_DIR "${luau_runner_default_root}" CACHE PATH
+    "ReSkate checkout whose External/luau the runner compiles, checked against its External/manifest.json")
+set(BMX_PLUGIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../bmx-plugin" CACHE PATH
+    "The BMX plugin folder: its reskate-plugin.json and the plugin/ modules the suites test")
+set(BMX_TEST_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../test-data" CACHE PATH
+    "The native reference rows ../oracle-freeze froze for the oracle suites")
+set(BMX_LAB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE PATH
+    "The folder holding the lab trials and observers, whose own suites run through packages")
+get_filename_component(luau_runner_source_root "${RESKATE_SOURCE_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+get_filename_component(luau_runner_plugin_root "${BMX_PLUGIN_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+get_filename_component(luau_runner_test_data "${BMX_TEST_DATA_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+get_filename_component(luau_runner_lab "${BMX_LAB_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(luau_runner_luau "${luau_runner_source_root}/External/luau")
-set(luau_runner_plugin "${luau_runner_source_root}/contrib/bmx-lab/bmx-plugin/plugin")
+set(luau_runner_manifest "${luau_runner_source_root}/External/manifest.json")
+set(luau_runner_plugin "${luau_runner_plugin_root}/plugin")
+if(NOT IS_DIRECTORY "${luau_runner_luau}" OR NOT EXISTS "${luau_runner_manifest}")
+    message(FATAL_ERROR "RESKATE_SOURCE_DIR (${luau_runner_source_root}) is not a ReSkate checkout: it has no "
+        "External/luau or no External/manifest.json. Pass -DRESKATE_SOURCE_DIR=<a ReSkate checkout>.")
+endif()
+if(NOT EXISTS "${luau_runner_plugin_root}/reskate-plugin.json" OR NOT IS_DIRECTORY "${luau_runner_plugin}")
+    message(FATAL_ERROR "BMX_PLUGIN_DIR (${luau_runner_plugin_root}) is not the BMX plugin folder: it has no "
+        "reskate-plugin.json or no plugin/ folder. Pass -DBMX_PLUGIN_DIR=<the folder holding reskate-plugin.json>.")
+endif()
+if(NOT IS_DIRECTORY "${luau_runner_test_data}")
+    message(FATAL_ERROR "BMX_TEST_DATA_DIR (${luau_runner_test_data}) does not exist. Pass -DBMX_TEST_DATA_DIR=<the "
+        "folder of the frozen oracle rows>; contrib/bmx-lab/test-data/README.md says what belongs there.")
+endif()
+foreach(luau_runner_lab_folder equipment-interruption-trial stationary-anchor-observer)
+    if(NOT IS_DIRECTORY "${luau_runner_lab}/${luau_runner_lab_folder}/plugin")
+        message(FATAL_ERROR "BMX_LAB_DIR (${luau_runner_lab}) has no ${luau_runner_lab_folder}/plugin. Pass "
+            "-DBMX_LAB_DIR=<the folder holding the lab trials>.")
+    endif()
+endforeach()
+
+# The Luau compiled here must be the pinned one, so the suites run on the VM the Host runs: every
+# file External/manifest.json lists for luau, byte for byte (its local patch hash where it declares
+# one), and no file in the five compiled parts that the manifest does not list.
+file(READ "${luau_runner_manifest}" luau_runner_manifest_text)
+string(JSON luau_runner_luau_commit ERROR_VARIABLE luau_runner_json_error GET "${luau_runner_manifest_text}" luau commit)
+if(NOT luau_runner_json_error)
+    string(JSON luau_runner_luau_count ERROR_VARIABLE luau_runner_json_error LENGTH "${luau_runner_manifest_text}" luau files)
+endif()
+if(luau_runner_json_error OR NOT luau_runner_luau_count GREATER 0)
+    message(FATAL_ERROR "${luau_runner_manifest} has no luau commit and files list to check External/luau against: "
+        "${luau_runner_json_error}")
+endif()
+math(EXPR luau_runner_luau_last "${luau_runner_luau_count} - 1")
+set(luau_runner_luau_listed "")
+set(luau_runner_luau_problems "")
+foreach(luau_runner_index RANGE ${luau_runner_luau_last})
+    string(JSON luau_runner_name MEMBER "${luau_runner_manifest_text}" luau files ${luau_runner_index})
+    string(JSON luau_runner_expected GET "${luau_runner_manifest_text}" luau files "${luau_runner_name}")
+    string(JSON luau_runner_patched ERROR_VARIABLE luau_runner_unpatched GET "${luau_runner_manifest_text}"
+        luau local_patches "${luau_runner_name}" sha256)
+    if(NOT luau_runner_unpatched)
+        set(luau_runner_expected "${luau_runner_patched}")
+    endif()
+    list(APPEND luau_runner_luau_listed "${luau_runner_name}")
+    if(NOT EXISTS "${luau_runner_luau}/${luau_runner_name}")
+        list(APPEND luau_runner_luau_problems "missing ${luau_runner_name}")
+    else()
+        file(SHA256 "${luau_runner_luau}/${luau_runner_name}" luau_runner_actual)
+        if(NOT luau_runner_actual STREQUAL luau_runner_expected)
+            list(APPEND luau_runner_luau_problems "changed ${luau_runner_name}")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${luau_runner_luau}/${luau_runner_name}")
+    endif()
+endforeach()
+file(GLOB_RECURSE luau_runner_luau_present RELATIVE "${luau_runner_luau}" LIST_DIRECTORIES false
+    "${luau_runner_luau}/Common/*" "${luau_runner_luau}/Ast/*" "${luau_runner_luau}/Bytecode/*"
+    "${luau_runner_luau}/Compiler/*" "${luau_runner_luau}/VM/*")
+foreach(luau_runner_name IN LISTS luau_runner_luau_present)
+    if(NOT luau_runner_name IN_LIST luau_runner_luau_listed)
+        list(APPEND luau_runner_luau_problems "not in the manifest: ${luau_runner_name}")
+    endif()
+endforeach()
+if(luau_runner_luau_problems)
+    list(JOIN luau_runner_luau_problems "\n  " luau_runner_luau_report)
+    message(FATAL_ERROR "External/luau in ${luau_runner_source_root} does not match its External/manifest.json "
+        "(luau ${luau_runner_luau_commit}):\n  ${luau_runner_luau_report}")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${luau_runner_manifest}")
+message(STATUS "BMX Lua runner: Luau ${luau_runner_luau_commit} from ${luau_runner_source_root}, "
+    "${luau_runner_luau_count} files match External/manifest.json; plugin ${luau_runner_plugin_root}")
+
 set(luau_runner_qualified "${CMAKE_CURRENT_BINARY_DIR}/qualified-plugin")
-# Composed suites (suites/) and the native reference rows frozen by ../oracle-freeze (../test-data).
+# Composed suites (suites/) and the native reference rows frozen by ../oracle-freeze (BMX_TEST_DATA_DIR).
 # Neither is part of the plugin, and the shipped plugin needs neither.
 set(luau_runner_suite_dir "${CMAKE_CURRENT_SOURCE_DIR}/suites")
-set(luau_runner_test_data "${luau_runner_source_root}/contrib/bmx-lab/test-data")
-# The lab trials and observers, whose own suites run through packages too.
-set(luau_runner_lab "${luau_runner_source_root}/contrib/bmx-lab")
 set(luau_runner_packages "${CMAKE_CURRENT_BINARY_DIR}/packages")
 
 # The same five parts as cmake/Dependencies.cmake, compiled into this build tree only: no CodeGen,
@@ -26,7 +112,7 @@ file(GLOB luau_runner_vendored_sources CONFIGURE_DEPENDS
     "${luau_runner_luau}/Compiler/src/*.cpp"
     "${luau_runner_luau}/VM/src/*.cpp")
 if(NOT luau_runner_vendored_sources)
-    message(FATAL_ERROR "External/luau is missing from ${luau_runner_source_root}")
+    message(FATAL_ERROR "External/luau in ${luau_runner_source_root} has no sources to compile")
 endif()
 add_library(bmx_luau_runner_luau STATIC ${luau_runner_vendored_sources})
 target_include_directories(bmx_luau_runner_luau SYSTEM PUBLIC

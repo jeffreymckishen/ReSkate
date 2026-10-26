@@ -578,7 +578,7 @@ struct FakeGame final : Game {
         const auto probe = world_probe(from, to);
         return {cast_count && cast_count == query_cast_cost ? probe : WorldProbe{}, cast_count};
     }
-    std::optional<WorldPick> world_pick(const Vec3& from, const Vec3&) override {
+    std::optional<WorldPick> world_pick(const Vec3& from, const Vec3&) {
         ++world_picks;
         if (from[1] > 50) return std::nullopt; // the sky: nothing met
         WorldPick pick{{1, 0, 2}, true, std::array<float, 16>{0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 3, 1}, "World/Props/TrashCan_01"};
@@ -1070,7 +1070,7 @@ struct TestEnvironment final : Environment {
         teleports.emplace_back(position, heading);
         return Teleport::sent;
     }
-    std::optional<Vec3> raycast(const Vec3& from, const Vec3& to) override {
+    std::optional<Vec3> raycast(const Vec3& from, const Vec3& to) {
         ++rays;
         if ((from[1] > 0) == (to[1] > 0)) return std::nullopt;
         const float f = from[1] / (from[1] - to[1]);

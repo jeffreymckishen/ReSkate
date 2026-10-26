@@ -294,9 +294,6 @@ public:
         const auto p = probe_local_surface_counted(from, to);
         return {{p.available, p.hit, p.position, p.fraction}, p.native_casts};
     }
-    std::optional<WorldPick> world_pick(const Vec3& from, const Vec3& to) override {
-        return convert_pick(local_world_pick(from, to));
-    }
     CountedPick world_pick_bounded(const Vec3& from, const Vec3& to, unsigned allowed) override {
         CountedPick out;
         // Metadata may allocate after the cast. Even a failed conversion must return its calls.

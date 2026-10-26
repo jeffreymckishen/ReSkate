@@ -339,8 +339,7 @@ public:
         std::optional<std::array<float, 16>> matrix;
         std::string blueprint;
     };
-    virtual std::optional<WorldPick> world_pick(const Vec3& /*from*/, const Vec3& /*to*/) { return std::nullopt; }
-    // The same pick within the VM's native cast budget, as world_probe_bounded counts its casts.
+    // Within the VM's native cast budget, counted as world_probe_bounded counts its casts.
     struct CountedPick { std::optional<WorldPick> pick; unsigned native_casts{}; };
     virtual CountedPick world_pick_bounded(const Vec3&, const Vec3&, unsigned) { return {}; }
     // kind "tod" (key: morning, noon, afternoon, evening, night, weatherday, weathernight, default),

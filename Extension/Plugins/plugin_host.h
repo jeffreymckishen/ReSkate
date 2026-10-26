@@ -34,7 +34,6 @@ public:
     // The game (Services, plugin_vm.h). Where there is none, there is no skater and nothing to hit.
     virtual std::optional<SkaterState> skater() { return std::nullopt; }
     virtual Teleport teleport(std::string_view /*plugin*/, const Vec3&, float) { return Teleport::unavailable; }
-    virtual std::optional<Vec3> raycast(const Vec3&, const Vec3&) { return std::nullopt; }
     virtual Game::CountedProbe raycast_bounded(const Vec3&, const Vec3&, unsigned) { return {}; }
     virtual std::optional<ScoreState> score() { return std::nullopt; }
     virtual void toast(std::string_view /*plugin*/, LogLevel, std::string_view) {}
@@ -133,7 +132,6 @@ private:
     Teleport teleport(std::string_view plugin, const Vec3& position, float heading) override {
         return environment_.teleport(plugin, position, heading);
     }
-    std::optional<Vec3> raycast(const Vec3& from, const Vec3& to) override { return environment_.raycast(from, to); }
     Game::CountedProbe raycast_bounded(const Vec3& from, const Vec3& to, unsigned allowed) override {
         return environment_.raycast_bounded(from, to, allowed);
     }

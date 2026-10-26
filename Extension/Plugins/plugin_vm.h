@@ -144,11 +144,10 @@ public:
     virtual std::optional<SkaterState> skater() = 0;
     // `plugin`: whose call it is (a throwdown match of its own may let it through, kit::allows_teleports).
     virtual Teleport teleport(std::string_view plugin, const Vec3& position, float heading) = 0;
-    // Where the line first meets the world's collision, or empty when it is clear (or not loaded).
-    virtual std::optional<Vec3> raycast(const Vec3& from, const Vec3& to) = 0;
-    // The same ray within `allowed` native casts. The count includes failed native calls; the
-    // allowance is a hard bound.
-    virtual Game::CountedProbe raycast_bounded(const Vec3&, const Vec3&, unsigned) { return {}; }
+    // Where the line first meets the world's collision: a hit, a clear ray or a query that did not
+    // run (nothing loaded), within `allowed` native casts. The count includes failed native calls;
+    // the allowance is a hard bound.
+    virtual Game::CountedProbe raycast_bounded(const Vec3& from, const Vec3& to, unsigned allowed) = 0;
     // The score HUD now, or empty without one.
     virtual std::optional<ScoreState> score() = 0;
     virtual void toast(std::string_view plugin, LogLevel level, std::string_view text) = 0;

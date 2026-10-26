@@ -90,7 +90,6 @@ public:
         }
         return teleport_local_skater_heading(position, heading) ? Teleport::sent : Teleport::unavailable;
     }
-    std::optional<Vec3> raycast(const Vec3& from, const Vec3& to) override { return local_surface_hit(from, to); }
     Game::CountedProbe raycast_bounded(const Vec3& from, const Vec3& to, unsigned allowed) override {
         if (!allowed) return {};
         const auto p = probe_local_surface_counted(from, to);

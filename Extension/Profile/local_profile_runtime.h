@@ -95,10 +95,6 @@ bool local_skater_teleport_pending();
 // `bottom`, from the client physics world (the park editor's native ray). Empty when nothing
 // is there yet (collision still streaming) or the query is unavailable. Client update thread.
 std::optional<float> local_ground_height(float x, float z, float top, float bottom);
-// The first collision surface along the line from `from` to `to` (world positions), from the same
-// client physics world. Empty when the line is clear, collision is still streaming, or the query
-// is unavailable. Client update thread.
-std::optional<std::array<float, 3>> local_surface_hit(const std::array<float, 3>& from, const std::array<float, 3>& to);
 // One counted ray into the same client physics world, for the plugins' world queries
 // (reskate.world.raycast, probe, session.raycast's wall check and world.physics.probe_batch).
 // Client update thread. available is false when the query could not run or its result was

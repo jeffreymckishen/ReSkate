@@ -98,3 +98,4 @@ function(dingosdk_configure_target target)
 endfunction()
 
 set(DINGOSDK_TEST_GAME_ROOT "" CACHE PATH "Optional Skate folder for tests that read the installed game's data")
+set(DINGOSDK_TEST_MODS_ROOT "" CACHE PATH "Optional Mods folder whose plugins the plugin tests load, tick and unload")

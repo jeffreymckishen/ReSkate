@@ -42,10 +42,17 @@ namespace {
 void check(bool value, const std::string& message) { if (!value) throw std::runtime_error(message); }
 
 std::filesystem::path scratch;
+// DINGOSDK_TEST_MODS_ROOT, the tests' first argument: a Mods folder on this machine whose plugins
+// are loaded through the host, or empty when none was given.
+std::filesystem::path supplied_mods;
 
 
 // The wider set's game, faked: it records what plugins asked of it and answers as told.
 struct FakeGame final : Game {
+    // Input leases are refused here, as the interface's defaults refuse them; closing a VM still
+    // releases them under its owner, and this records that it did.
+    std::vector<std::uint64_t> input_lease_releases;
+    void input_lease_release_all(std::uint64_t owner) override { input_lease_releases.push_back(owner); }
     struct InputPulse { std::uint64_t owner{}; game_input_pulse::Receipt receipt{}; };
     std::map<std::uint64_t, InputPulse> input_pulses;
     std::vector<std::uint64_t> input_pulse_releases;
@@ -1323,9 +1330,12 @@ struct FakeGame final : Game {
 };
 
 struct TestEnvironment final : Environment {
-    std::vector<std::string> logs, lines;
+    std::vector<std::string> logs, lines, errors; // errors: the lines logged as errors, also in logs
     double now = 1000;
-    void log(LogLevel, std::string_view text) override { logs.emplace_back(text); }
+    void log(LogLevel level, std::string_view text) override {
+        logs.emplace_back(text);
+        if (level == LogLevel::error) errors.emplace_back(text);
+    }
     void console(std::string_view text) override { lines.emplace_back(text); }
     double now_ms() override { return now; }
     std::filesystem::path storage_root() override { return scratch / "storage"; }
@@ -6659,6 +6669,116 @@ void discovery_finds_the_plugins_among_the_mods_left_on() {
     check(again[0].fingerprint != before, "A changed file changes the fingerprint, which reloads it");
 }
 
+// A test that needs something this run was not given: main reports it skipped, not failed.
+struct Unsupplied {
+    std::string what;
+};
+// Every plugin a supplied Mods folder (DINGOSDK_TEST_MODS_ROOT: a game's, or one a mod release was
+// unpacked into) leaves on, found and run as the game finds and runs it. The runners a mod keeps in
+// its own repository cannot check what only this host does: the package's files, the permissions it
+// declares, the call and tick limits, storage and closing the VM. This checks them for any mod
+// without naming one.
+void plugins_in_a_supplied_mods_folder_load_tick_and_unload() {
+    if (supplied_mods.empty()) throw Unsupplied{"no Mods folder was given (DINGOSDK_TEST_MODS_ROOT), so no plugin was loaded from one"};
+    auto mods_root = std::filesystem::absolute(supplied_mods).lexically_normal();
+    if (!mods_root.has_filename()) mods_root = mods_root.parent_path(); // it ended in a separator
+    // Discovery reads <data root>/Mods, as the game does, so the folder given must be that one.
+    const auto data_root = mods_root.parent_path();
+    std::error_code error;
+    check(std::filesystem::is_directory(mods_root, error), "DINGOSDK_TEST_MODS_ROOT is not a folder: " + mods_root.string());
+    check(std::filesystem::equivalent(data_root / mods::mods_folder, mods_root, error),
+          "DINGOSDK_TEST_MODS_ROOT must be a folder named Mods, the one the game reads: " + mods_root.string());
+    const auto list = mods::scan_mods(data_root);
+    check(list.issue.empty(), "The supplied Mods folder's mods.json keeps every mod from loading: " + list.issue);
+    FileChecks checks;
+    std::vector<ModInfo> listed;
+    const auto found = discover(data_root, checks, &listed);
+    check(!found.empty(), "The supplied Mods folder leaves no plugin on: " + mods_root.string());
+    std::cout << "Mods folder " << mods_root.string() << ": " << found.size() << " plugin(s) left on\n";
+    for (const auto& candidate : found) {
+        const auto& id = candidate.id;
+        const auto who = "Mods folder plugin " + id + ": ";
+        const auto refused = check_package_files(candidate.directory);
+        check(refused.empty() && candidate.refusal.empty(),
+              who + "its files are refused: " + (refused.empty() ? candidate.refusal : refused));
+        // A server plugin loads only on a server, and a client's host takes the rest. One whose
+        // manifest cannot be read goes to a client's host, which says why it does not load.
+        auto side = Side::client;
+        try {
+            std::ifstream file(candidate.directory / manifest_file, std::ios::binary);
+            if (parse_manifest(std::string(std::istreambuf_iterator<char>(file), {})).side == Side::server) side = Side::server;
+        } catch (const std::exception&) {}
+        // The fake game as it starts: no skater, flat ground at y = 0, the menu closed. Storage starts
+        // empty, as on a first install, and the limits are the defaults the game runs plugins under.
+        // Nothing is written to the supplied folder: storage goes to the tests' scratch folder, and the
+        // fake game keeps a plugin's data folder (Mods/.reskate_plugin_data in the game) in memory.
+        TestEnvironment environment;
+        environment.mod_list = listed;
+        std::filesystem::remove_all(environment.storage_root() / id);
+        Host host(environment, side);
+        const auto alive = [&](const std::string& when) {
+            const auto status = status_of(host, id);
+            check(status.state == "running",
+                  who + "it should run " + when + ", and is " + status.state + ": " + status.reason + "\n" + environment.all());
+            check(environment.errors.empty(), who + "it logged an error " + when + ":\n" + environment.all());
+        };
+        int ticked = 0;
+        const auto tick = [&](int count) {
+            ticks(host, environment, count);
+            ticked += count;
+        };
+        host.apply({candidate});
+        alive("once loaded");
+        tick(1); // the first tick publishes the menu's pages
+        alive("after its first tick");
+        std::vector<std::string> opened;
+        for (const auto& page : std::vector(environment.pages)) {
+            if (page.plugin != id) continue;
+            environment.panels.clear();
+            environment.panels_open = true;
+            environment.shown = id;
+            tick(7); // a page is built ten times a second while the menu shows it
+            alive("with its page \"" + page.title + "\" open");
+            check(std::any_of(environment.panels.begin(), environment.panels.end(),
+                              [&](const auto& panel) { return panel.plugin == id && !panel.screen; }),
+                  who + "its page \"" + page.title + "\" built nothing");
+            environment.panels_open = false;
+            environment.shown.clear();
+            opened.push_back(page.title);
+        }
+        constexpr int seconds = 5; // more than the 3 s over its tick budget that would stop it
+        tick(seconds * 60);
+        alive(std::format("after {} s of ticks", seconds));
+        const auto status = status_of(host, id);
+        // Closing a VM releases, under the VM's owner, each kind of hold the fake game records: input
+        // leases, input pulses, input traces, native recoveries, native actions and bodies. The host
+        // then releases what the game keeps under the plugin's id.
+        const auto& game = environment.fake;
+        const std::vector<std::uint64_t>* closed[] = {&game.input_lease_releases, &game.input_pulse_releases,
+            &game.input_trace_releases, &game.native_recovery_releases, &game.native_action_releases, &game.body_releases};
+        std::vector<std::size_t> before;
+        for (const auto* releases : closed) before.push_back(releases->size());
+        const auto named_before = game.released.size();
+        host.apply({});
+        check(host.status().empty(), who + "the host still lists it after it was unloaded");
+        check(environment.errors.empty(), who + "it logged an error unloading:\n" + environment.all());
+        std::set<std::uint64_t> owners;
+        for (std::size_t i = 0; i < std::size(closed); ++i) {
+            check(closed[i]->size() > before[i], who + "its VM was not closed when it unloaded");
+            owners.insert(closed[i]->begin() + static_cast<std::ptrdiff_t>(before[i]), closed[i]->end());
+        }
+        check(owners.size() == 1 && *owners.begin(), who + "its VM was closed under more than one owner, or none");
+        check(std::find(game.released.begin() + static_cast<std::ptrdiff_t>(named_before), game.released.end(), id) != game.released.end(),
+              who + "the host did not release what the game keeps under its id when it unloaded");
+        std::string pages;
+        for (const auto& title : opened) pages += (pages.empty() ? "" : ", ") + ("\"" + title + "\"");
+        std::cout << who << "files pass, loaded on a " << side_name(side) << " host, page "
+                  << (pages.empty() ? std::string("none") : pages) << " opened, " << ticked << " ticks at "
+                  << std::format("{:.3f}", status.tick_ms) << " ms a tick, " << status.memory / 1024
+                  << " KiB, unloaded with its VM closed\n";
+    }
+}
+
 // contrib/plugins, kept on this machine and out of the repository: a test of one that is not here
 // is skipped (main reports it), not failed.
 struct Absent {
@@ -8538,7 +8658,9 @@ void bmx_lua_spawn_uses_owned_chassis_and_measured_part_placement() {
 #include "shape_categories_host_fixture.inc"
 #include "exclusion_facts_host_fixture.inc"
 
-int main() {
+// dingosdk_plugin_tests [Mods folder]: CMake passes DINGOSDK_TEST_MODS_ROOT, empty when it is not set.
+int main(int argc, char** argv) {
+    if (argc > 1 && *argv[1]) supplied_mods = argv[1];
     unsigned skipped = 0;
     const auto run = [&](void (*test)()) {
         try {
@@ -8546,6 +8668,9 @@ int main() {
         } catch (const Absent& absent) {
             ++skipped;
             std::cout << "skipped: contrib/plugins/" << absent.id << " is not on this machine\n";
+        } catch (const Unsupplied& missing) {
+            ++skipped;
+            std::cout << "skipped: " << missing.what << "\n";
         }
     };
     try {
@@ -8669,6 +8794,8 @@ int main() {
         run(the_throwdowns_page_lists_the_stock_cards_and_plugin_modes);
         run(plugins_add_throwdown_modes);
         run(reskate_hostile_is_stopped_or_refused_every_time);
+        // Last, so a plugin from the supplied folder that fails leaves every other result standing.
+        run(plugins_in_a_supplied_mods_folder_load_tick_and_unload);
         std::filesystem::remove_all(scratch);
         std::cout << "plugin tests passed" << (skipped ? " (" + std::to_string(skipped) + " skipped)" : std::string()) << "\n";
         return 0;

@@ -609,9 +609,10 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS)
         # The Linux plugins library leaves out finding plugins among the mods; the tests need it.
         target_sources(dingosdk_plugin_tests PRIVATE Extension/Plugins/plugin_discovery.cpp Engine/Vfs/mod_list.cpp)
     endif()
-    # It also runs the test plugins in contrib/plugins.
+    # It also runs the test plugins in contrib/plugins, and every plugin a Mods folder given as
+    # DINGOSDK_TEST_MODS_ROOT leaves on (skipped when it is empty).
     target_compile_definitions(dingosdk_plugin_tests PRIVATE "RESKATE_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\"")
-    add_test(NAME plugins COMMAND dingosdk_plugin_tests)
+    add_test(NAME plugins COMMAND dingosdk_plugin_tests "${DINGOSDK_TEST_MODS_ROOT}")
 endif()
 if(DINGOSDK_BUILD_PLUGIN_TESTS AND WIN32)
     # A question must fence fresh input admission before the next UI/client poll.

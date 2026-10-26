@@ -34,7 +34,7 @@ void copied_routing(const Json& actual, const dingosdk::body_sync_probe::Routing
 void the_tracked_passive_sync_routes_trial_copies_validated_route_counts() {
     using namespace passive_sync_routes_trial_test;
     namespace sync = dingosdk::body_sync_probe;
-    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "contrib" / "bmx-lab" / "passive-sync-routes-trial";
+    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "Extension" / "Plugins" / "Test" / "fixtures" / "passive-sync-routes";
     const std::map<std::string, std::string> exact{{manifest_file, contents(directory / manifest_file)},
         {"plugin/main.lua", contents(directory / "plugin" / "main.lua")}};
     check(check_package_files(directory).empty(), "required V2 routing fixture contains sandbox source only");

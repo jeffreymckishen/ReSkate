@@ -2,7 +2,7 @@
 
 This explicitly started Lua mod checks three measured contacts at one capsule
 placement. Loading only reads its prior ledger and registers the **Measured
-contacts** page. It issues no force, torque, impulse, input, or rider commands.
+contacts** page. It issues no force, torque, impulse, input, or skater commands.
 The six manifest permissions cover physics, raycasts, skater and focus reads,
 menu, and storage. Actor exclusion is always requested as false.
 
@@ -53,10 +53,9 @@ release text must not be promoted to such proof. Failed/unknown outcomes remain
 failed/unknown and never rearm.
 
 The one-metre horizontal actor clearance check uses two observed endpoints.
-It does not prove continuous clearance, complete rider/equipment exclusion,
-static-world membership, all geometry support, or a mounted/drivable bicycle.
-Even a successful native run demonstrates three contacts at one placement,
-not BMX handling or likeness.
+It does not prove continuous clearance, complete actor exclusion,
+static-world membership, or all geometry support. Even a successful native run
+demonstrates three contacts at one placement and nothing more.
 
 ## Normal Host regression fixture
 

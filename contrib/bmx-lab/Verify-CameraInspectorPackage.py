@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGE = Path(__file__).resolve().with_name("camera-inspector")
+PACKAGE = ROOT / "Extension" / "Plugins" / "Test" / "fixtures" / "camera-inspector"
 
 
 def verify():

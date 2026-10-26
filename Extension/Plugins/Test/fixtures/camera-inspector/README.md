@@ -23,20 +23,19 @@ copying fields does not move the camera or player. Presets are snapshots, never
 an automatic follow mode. Coordinates are limited to the existing camera API's
 100 km bounds; eye/target separation must exceed 1 cm; FOV is 40–120 degrees.
 
-For alignment evidence, choose a fresh side or oblique view of the actual hands
-and bars and record the visible result. A camera pose/readback is not proof of
-renderer completion or correct hand contact. This tool contains no BMX-specific
+For alignment evidence, choose a fresh side or oblique view of what you are
+lining up and record the visible result. A camera pose/readback is not proof of
+renderer completion or correct contact. This tool contains no feature-specific
 offsets, new SDK modes, native addresses or controller schedules.
 
 This is source for review. Nothing here launches, installs or enables the mod.
 Private installation and native verification follow independent review.
 
-Static package/API checks run with `Verify-CameraInspectorPackage.py` in the
-parent directory. The actual Luau compiler/Host sandbox case is
+The Luau compiler/Host sandbox case is
 `camera_inspector_prepares_then_explicitly_requests_a_view` in
 `Extension/Plugins/Test/plugin_tests.cpp`, built by `dingosdk_plugin_tests`.
 It exercises the real manifest/menu/camera API with a fake game: no automatic
 ownership, explicit preparation/apply/release, invalid coordinates, permission
 denial, an existing camera owner, queued/held status and unload cleanup. It does
 not attach to a game. Build/run it in a quiet window before private installation;
-JSON/static checks alone are not Luau compilation or native visual validation.
+it is not native visual validation.

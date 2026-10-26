@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <string>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 #include "Engine/Game/World/park_rotation.h"
@@ -13,6 +14,7 @@
 #include "Engine/Game/Profile/progression.h"
 #include "Engine/Game/Profile/object_persistence_model.h"
 #include "Engine/Game/World/park_editor.h"
+#include "Engine/Game/World/body_query.h"
 #include "Engine/Game/Input/controller_bindings.h"
 #include "Engine/Game/UI/menu_scale.h"
 #include "Engine/Core/Json/json.h"
@@ -98,6 +100,41 @@ std::optional<float> local_ground_height(float x, float z, float top, float bott
 // client physics world. Empty when the line is clear, collision is still streaming, or the query
 // is unavailable. Client update thread.
 std::optional<std::array<float, 3>> local_surface_hit(const std::array<float, 3>& from, const std::array<float, 3>& to);
+// One counted ray into the same client physics world, for the plugins' bounded queries
+// (reskate.world.raycast, pick, probe and world.physics.probe_batch). Client update thread.
+// available is false when the query could not run or its result was malformed; a clear ray
+// is available without a hit. A clear ray is not proof that collision for the whole region
+// has streamed. The native identities are diagnostics for the caller to qualify again.
+struct LocalSurfaceProbe {
+    bool available{}, hit{};
+    std::array<float, 3> position{};
+    float fraction{};
+    std::uintptr_t context{}, world{}; // the client TLS context and its resolved world
+    std::uint64_t hit_entity{};
+    std::array<std::uint64_t, 2> hit_body{};
+    unsigned excluded_bodies{};
+    std::array<float, 3> normal{};
+    bool normal_available{};
+};
+// native_casts counts every native ray made, failed ones and exclusion retries included, and
+// never exceeds maximum_casts (1 or 2). An exclusion still unresolved when the casts run out
+// is budget_exhausted, never clear.
+struct BoundedLocalSurfaceProbe {
+    LocalSurfaceProbe surface;
+    unsigned native_casts{};
+    std::uint64_t elapsed_microseconds{};
+    bool budget_exhausted{};
+};
+// ignored_bodies must belong to the resolved world; ignore_local_entity is a packed entity key
+// for the native picking/root lookup, not a SkaterEntity pointer.
+BoundedLocalSurfaceProbe probe_local_surface_bounded(const std::array<float, 3>& from, const std::array<float, 3>& to,
+    unsigned maximum_casts, std::span<const std::array<std::uint64_t, 2>> ignored_bodies = {}, std::uint64_t ignore_local_entity = 0);
+// One geometry query, with no native owner ignore list, entity lookup or retry.
+// hit_body holds the native picking reader's shape handle; it is not a body.
+// measure_contact also reads the hit's normal; preset picks the native filter only,
+// and an unknown value makes no native call.
+BoundedLocalSurfaceProbe probe_local_surface_geometry_bounded(const std::array<float, 3>& from, const std::array<float, 3>& to,
+    unsigned maximum_casts, bool measure_contact = false, body_query::QueryPreset preset = body_query::QueryPreset::camera);
 // Small allowlisted progression commands, executed on the game update thread.
 bool set_local_progression(const std::vector<std::string>& arguments);
 // Small ReSkate-owned booleans saved beside the profile under a "ReSkate."

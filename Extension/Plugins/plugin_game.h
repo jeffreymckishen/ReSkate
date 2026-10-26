@@ -260,6 +260,21 @@ struct Progress {
 class Game {
 public:
     virtual ~Game() = default;
+    // ---- native bodies a plugin owns (reskate.world.physics; Extension/World/owned_bodies.h) ------
+    // Owned by one VM instance, not by a reloadable plugin name. Client phase only; the typed
+    // handles and epochs reach Lua only inside opaque userdata.
+    // Generic deferred producer setup and readiness only; no owner or definition is kept.
+    virtual std::string body_prepare() { return unavailable; }
+    virtual std::string body_create(std::uint64_t, const owned_body::Definition&, owned_body::Handle&) { return unavailable; }
+    virtual std::string body_read(std::uint64_t, const owned_body::Handle&, owned_body::Sample&) { return unavailable; }
+    // allowed is the VM's remaining native cast budget; the result counts every native call made.
+    virtual body_query::Result body_probe_batch(std::uint64_t, const owned_body::Handle&, const body_query::Request&, unsigned) { return {}; }
+    virtual std::string body_submit(std::uint64_t, const owned_body::Handle&, const owned_body::Command&, std::uint64_t&) { return unavailable; }
+    virtual std::string body_receipt(std::uint64_t, const owned_body::Handle&, std::uint64_t, owned_body::Receipt&) { return unavailable; }
+    virtual std::string body_acknowledge(std::uint64_t, const owned_body::Handle&, std::uint64_t) { return unavailable; }
+    virtual std::string body_release(std::uint64_t, const owned_body::Handle&) { return unavailable; }
+    // When the VM closes: every body it still owns is released (retained and parked).
+    virtual void body_release_all(std::uint64_t) {}
     // ---- the local skater ----------------------------------------------------------------------
     // Its physics state (100s riding, 200s in the air, 300 a wipeout, 400s grinding, 504 off the
     // board), or empty without a skater; and how many wipeouts it has had this session.

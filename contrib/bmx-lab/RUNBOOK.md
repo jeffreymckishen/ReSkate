@@ -334,8 +334,16 @@ ctest --test-dir build/luau-runner -C Release --output-on-failure
 
 Before each run that needs it, `bmx_lua.stage_qualified_ride` copies the plugin's modules into
 `build/luau-runner/qualified-plugin/` and writes the qualified fixture there, so the three fixture
-suites run against that copy. Eight `bmx_lua_runner.*` tests check the runner's own boundaries and
+suites run against that copy. The `bmx_lua_runner.*` tests check the runner's own boundaries and
 its staging refusals. `ctest -V` shows each suite's counts.
+
+The composed suites in `luau-runner/suites/` each run against a package the runner stages for them
+(`bmx_lua.stage_<package>`): exactly the modules the Host test they replace packaged, plus what they
+need from `test-data/`. `equipment_oracle_tests`, `force_oracle_tests` and `spawn_math_tests` compare
+the Lua against native reference rows that `oracle-freeze/` freezes once into `test-data/`. CTest
+pins their counts to the Host's: 8 cases, 1,269 assertions and 160 comparisons; 25 cases, 2,618
+assertions, 83 comparisons and 18 projections; 2,048 comparisons (`test-data/README.md`). Until the
+rows are frozen, their staging tests fail and name the missing file.
 
 Its last run in this checkout passed 39 of 39 tests at 19:49-19:50Z on 2026-10-25
 (`build\luau-runner\Testing\Temporary\LastTest.log`): 30 suites, the staging test and the eight
@@ -374,7 +382,8 @@ for this runbook.
 | `bmx_lua_first_ride_imports_stay_inert`, `bmx_lua_public_bike_facade_denies_mount_before_service_access`, `bmx_lua_menu_switches_explicit_slots_and_retains_cleanup_duty` | imports, facade, menu | no count printed |
 
 The Host adds C++ reference rows for equipment and forces, so its counts differ from the pure
-runner's for those two suites. At HEAD the Host runs 10 of the 31 suites in `bmx-plugin/plugin`.
+runner's for those two suites. The Luau runner's `equipment_oracle_tests` and `force_oracle_tests`
+add the same rows, frozen, and CTest pins them to the Host's counts. At HEAD the Host runs 10 of the 31 suites in `bmx-plugin/plugin`.
 The other 21 run only on the pure runner and the Luau runner: `lease_source_tests`,
 `ride_input_tests`, `ride_input_mapping_tests`, `rider_alignment_tests`, `recovery_runtime_tests`,
 `ride_runtime_join_tests`, `ride_runtime_b10_b16_tests`, `contact_runtime_preset_echo_tests`,

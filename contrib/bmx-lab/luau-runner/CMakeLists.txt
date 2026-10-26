@@ -9,6 +9,11 @@ get_filename_component(luau_runner_source_root "${CMAKE_CURRENT_SOURCE_DIR}/../.
 set(luau_runner_luau "${luau_runner_source_root}/External/luau")
 set(luau_runner_plugin "${luau_runner_source_root}/contrib/bmx-lab/bmx-plugin/plugin")
 set(luau_runner_qualified "${CMAKE_CURRENT_BINARY_DIR}/qualified-plugin")
+# Composed suites (suites/) and the native reference rows frozen by ../oracle-freeze (../test-data).
+# Neither is part of the plugin, and the shipped plugin needs neither.
+set(luau_runner_suite_dir "${CMAKE_CURRENT_SOURCE_DIR}/suites")
+set(luau_runner_test_data "${luau_runner_source_root}/contrib/bmx-lab/test-data")
+set(luau_runner_packages "${CMAKE_CURRENT_BINARY_DIR}/packages")
 
 # The same five parts as cmake/Dependencies.cmake, compiled into this build tree only: no CodeGen,
 # Analysis, CLI or Require. The vendored sources keep their own warning level, as there.
@@ -90,6 +95,108 @@ endforeach()
 list(LENGTH luau_runner_suites luau_runner_suite_count)
 message(STATUS "BMX Lua suites: ${luau_runner_suite_count}; against the qualified copy: ${luau_runner_staged_suites}")
 
+# Composed suites. Each runs against a package of its own, which --stage-package copies before every
+# run that needs it the way the Host test it replaces assembled its package: exactly the named
+# modules, from the plugin, the frozen test data and suites/, and nothing else, so a module the
+# package leaves out cannot be required. A module name given twice is refused. GENERATED modules are
+# written once by ../oracle-freeze; until one exists its package's staging test fails and names it.
+function(bmx_luau_package name)
+    cmake_parse_arguments(PARSE_ARGV 1 package "" "" "MODULES;GENERATED;SUITES")
+    if(package_UNPARSED_ARGUMENTS OR NOT package_SUITES OR NOT package_MODULES)
+        message(FATAL_ERROR "bmx_luau_package(${name}) takes MODULES, optional GENERATED, and SUITES")
+    endif()
+    set(stems "")
+    foreach(module IN LISTS package_MODULES package_GENERATED)
+        get_filename_component(stem "${module}" NAME_WLE)
+        list(APPEND stems "${stem}")
+    endforeach()
+    foreach(module IN LISTS package_MODULES)
+        if(NOT EXISTS "${module}")
+            message(FATAL_ERROR "BMX Lua package ${name} names ${module}, which does not exist")
+        endif()
+    endforeach()
+    foreach(module IN LISTS package_GENERATED)
+        if(NOT EXISTS "${module}")
+            message(WARNING "BMX Lua package ${name} needs ${module}, which is not frozen yet. Its suites fail until "
+                "contrib/bmx-lab/oracle-freeze writes it; contrib/bmx-lab/test-data/README.md has the command.")
+        endif()
+    endforeach()
+    foreach(suite IN LISTS package_SUITES)
+        if(NOT suite IN_LIST stems)
+            message(FATAL_ERROR "BMX Lua package ${name} runs ${suite}, which is not one of its modules")
+        endif()
+    endforeach()
+    string(MAKE_C_IDENTIFIER "${name}" fixture)
+    set(copy "${luau_runner_packages}/${name}")
+    add_test(NAME bmx_lua.stage_${fixture} COMMAND bmx_luau_tests --stage-package "${copy}" ${package_MODULES} ${package_GENERATED})
+    set_tests_properties(bmx_lua.stage_${fixture} PROPERTIES FIXTURES_SETUP bmx_lua_package_${fixture} TIMEOUT 60 LABELS bmx_lua)
+    foreach(suite IN LISTS package_SUITES)
+        add_test(NAME bmx_lua.${suite} COMMAND bmx_luau_tests "${copy}" "${suite}")
+        set_tests_properties(bmx_lua.${suite} PROPERTIES FIXTURES_REQUIRED bmx_lua_package_${fixture} TIMEOUT 120 LABELS bmx_lua)
+    endforeach()
+    set_property(GLOBAL APPEND PROPERTY bmx_luau_composed_suites ${package_SUITES})
+    set_property(GLOBAL APPEND PROPERTY bmx_luau_packaged_modules ${package_MODULES} ${package_GENERATED})
+endfunction()
+# The plugin modules a package takes by name, as the Host test listed them.
+function(bmx_luau_plugin_modules out)
+    set(paths "")
+    foreach(name IN LISTS ARGN)
+        list(APPEND paths "${luau_runner_plugin}/${name}.lua")
+    endforeach()
+    set(${out} "${paths}" PARENT_SCOPE)
+endfunction()
+
+# The three native oracles, each with the modules its Host test packaged and the rows that test
+# compared: equipment 8 cases / 1,269 assertions / 160 comparisons, force 25 / 2,618 / 83 and 18
+# projections, spawn 2,048 comparisons (contrib/bmx-lab/test-data/README.md).
+bmx_luau_plugin_modules(luau_runner_equipment_modules equipment equipment_tests)
+bmx_luau_package(equipment-oracle
+    MODULES ${luau_runner_equipment_modules} "${luau_runner_suite_dir}/equipment_oracle_tests.lua"
+    GENERATED "${luau_runner_test_data}/equipment_reference_rows.lua"
+    SUITES equipment_oracle_tests)
+bmx_luau_plugin_modules(luau_runner_force_modules force_math tire brake pump force_solver forces force_tests)
+bmx_luau_package(force-oracle
+    MODULES ${luau_runner_force_modules} "${luau_runner_suite_dir}/force_oracle_tests.lua"
+    GENERATED "${luau_runner_test_data}/force_reference_rows.lua"
+    SUITES force_oracle_tests)
+bmx_luau_plugin_modules(luau_runner_spawn_math_modules force_math bike_geometry bike_visual bike_spawn)
+bmx_luau_package(spawn-math
+    MODULES ${luau_runner_spawn_math_modules} "${luau_runner_suite_dir}/spawn_math_tests.lua"
+    GENERATED "${luau_runner_test_data}/spawn_reference_rows.lua"
+    SUITES spawn_math_tests)
+
+# Counts, pinned so they outlive the plugin Host tests that checked them (separation step 6
+# removes those tests). The driver prints its count line only after run() returned: "module=<suite>
+# cases=<n> assertions=<n>", then every other number or boolean run() returned, sorted by name. A pin
+# is a regular expression for that line after the module name, and it must reach the line's end
+# ([^ -~] is the line break). CTest ignores the exit code of a test with PASS_REGULAR_EXPRESSION, so a
+# "bmx_luau_tests failed" line fails it as well.
+function(bmx_luau_pin suite fields)
+    if(NOT TEST bmx_lua.${suite})
+        message(FATAL_ERROR "bmx_lua.${suite} has a count pin but is not registered: a pinned suite was renamed or removed")
+    endif()
+    set_tests_properties(bmx_lua.${suite} PROPERTIES
+        PASS_REGULAR_EXPRESSION "bmx_luau_tests: module=${suite} ${fields}[^ -~]"
+        FAIL_REGULAR_EXPRESSION "bmx_luau_tests failed")
+endfunction()
+# The oracle suites replace a Host test with a composed one, so they pin what the Host run recorded in
+# its receipt of 2026-10-25 06:59Z (../test-data/README.md). The Host test asserted 8 cases, more than
+# 1,000 assertions and 160 comparisons; 25, more than 1,800, 83 and 18 projections; 2,048 comparisons.
+bmx_luau_pin(equipment_oracle_tests "cases=8 assertions=1269 comparisons=160 native_actions=0")
+bmx_luau_pin(force_oracle_tests "cases=25 assertions=2618 comparisons=83 native_actions=0 projections=18")
+bmx_luau_pin(spawn_math_tests "cases=9 assertions=2340 comparisons=2048 native_actions=0")
+
+# A composed suite that no package runs would pass by never running.
+file(GLOB luau_runner_composed_files CONFIGURE_DEPENDS LIST_DIRECTORIES false "${luau_runner_suite_dir}/*_tests.lua")
+get_property(luau_runner_composed GLOBAL PROPERTY bmx_luau_composed_suites)
+foreach(suite_file IN LISTS luau_runner_composed_files)
+    get_filename_component(suite "${suite_file}" NAME_WLE)
+    if(NOT suite IN_LIST luau_runner_composed)
+        message(FATAL_ERROR "${suite_file} is a composed suite, but no bmx_luau_package runs it")
+    endif()
+endforeach()
+message(STATUS "BMX Lua composed suites: ${luau_runner_composed}")
+
 # The runner's own boundary: require is ./name in one folder, globals are read only, there is no
 # reskate API, and a bad name or a module without run() is refused with its reason.
 add_test(NAME bmx_lua_runner.self_test COMMAND bmx_luau_tests --self-test "${luau_runner_plugin}")
@@ -107,13 +214,14 @@ set_tests_properties(bmx_lua_runner.self_test bmx_lua_runner.refuses_path_name
 
 # Staging's refusals and manifest. Each case fills a scratch folder of its own, which it must find
 # absent, with a two-module stand-in plugin and its destinations, so the real plugin is neither read
-# nor written and a case never removes a file it did not make. The setup test clears the three
+# nor written and a case never removes a file it did not make. The setup test clears the case
 # folders first. They are siblings, not one parent, so cases running in parallel never race to make
 # a shared folder.
 set(luau_runner_stage_scratch "${CMAKE_CURRENT_BINARY_DIR}/stage-regression")
 add_test(NAME bmx_lua_runner.stage_regression_reset COMMAND "${CMAKE_COMMAND}" -E rm -rf
     "${luau_runner_stage_scratch}-unrelated-destination" "${luau_runner_stage_scratch}-planted-fixture"
-    "${luau_runner_stage_scratch}-exact-manifest" "${luau_runner_stage_scratch}-category-manifest")
+    "${luau_runner_stage_scratch}-exact-manifest" "${luau_runner_stage_scratch}-category-manifest"
+    "${luau_runner_stage_scratch}-package-sources")
 set_tests_properties(bmx_lua_runner.stage_regression_reset PROPERTIES FIXTURES_SETUP bmx_lua_stage_regression)
 # Unrelated .lua files alone, beside a fixture-named file (the old heuristic deleted them there) and
 # inside a real earlier copy: each refused, with every byte left as it was.
@@ -127,8 +235,13 @@ add_test(NAME bmx_lua_runner.stage_writes_exact_manifest COMMAND bmx_luau_tests 
     exact-manifest "${luau_runner_stage_scratch}-exact-manifest")
 add_test(NAME bmx_lua_runner.stage_writes_category_manifest COMMAND bmx_luau_tests --stage-regression
     category-manifest "${luau_runner_stage_scratch}-category-manifest")
+# A package: two modules with one name, a non-module, a missing module, a generated Ride fixture and a
+# copy inside a module's folder refused; exactly the named modules and their manifest, twice over.
+add_test(NAME bmx_lua_runner.stage_package_takes_exactly_its_modules COMMAND bmx_luau_tests --stage-regression
+    package-sources "${luau_runner_stage_scratch}-package-sources")
 set_tests_properties(bmx_lua_runner.stage_refuses_unrelated_destination bmx_lua_runner.stage_refuses_planted_fixture
-    bmx_lua_runner.stage_writes_exact_manifest bmx_lua_runner.stage_writes_category_manifest PROPERTIES FIXTURES_REQUIRED bmx_lua_stage_regression)
+    bmx_lua_runner.stage_writes_exact_manifest bmx_lua_runner.stage_writes_category_manifest
+    bmx_lua_runner.stage_package_takes_exactly_its_modules PROPERTIES FIXTURES_REQUIRED bmx_lua_stage_regression)
 set_tests_properties(bmx_lua_runner.stage_regression_reset bmx_lua_runner.stage_refuses_unrelated_destination
-    bmx_lua_runner.stage_refuses_planted_fixture bmx_lua_runner.stage_writes_exact_manifest bmx_lua_runner.stage_writes_category_manifest PROPERTIES
-    TIMEOUT 60 LABELS bmx_lua_runner)
+    bmx_lua_runner.stage_refuses_planted_fixture bmx_lua_runner.stage_writes_exact_manifest bmx_lua_runner.stage_writes_category_manifest
+    bmx_lua_runner.stage_package_takes_exactly_its_modules PROPERTIES TIMEOUT 60 LABELS bmx_lua_runner)

@@ -3,9 +3,10 @@
 // sandboxed), but this is not the plugin Host: there is no reskate API, no permission, no call or
 // tick time limit, no multiplayer and no game. A suite passes only when its run() returns whole,
 // positive cases and assertions counts; a failed assert reaches here with its message and stack.
-// --stage-qualified-ride builds the test-only copy the Ride suites need, and --stage-regression checks
-// that staging against a stand-in plugin. They are the only modes that write: the first only into the
-// copy folder it is given, the second only inside a scratch folder that must not exist yet.
+// --stage-qualified-ride builds the test-only copy the Ride suites need, --stage-package the package a
+// composed suite runs against, and --stage-regression checks both against stand-ins. They are the only
+// modes that write: the first two only into the copy folder they are given, the last only inside a
+// scratch folder that must not exist yet.
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
@@ -167,6 +168,71 @@ bool has_directory_ancestor(const std::filesystem::path& path, const std::filesy
     return false;
 }
 
+// Fills a fresh or empty copy folder with exactly `files`, or replaces an earlier copy this runner
+// made. A nonempty folder must hold `manifest` naming exactly the files beside it, `required` among
+// them when one is given; anything else is someone else's, so it is refused and nothing is removed.
+// Everything is checked before the first entry is created, removed or overwritten, and ownership is
+// committed last, so a partial stage is never silently adopted. `label` names the copy in refusals.
+void replace_owned_copy(const std::filesystem::path& wanted, std::string_view label, const std::filesystem::path& manifest,
+                        std::string_view manifest_header, const std::filesystem::path& required,
+                        const std::map<std::filesystem::path, std::string>& files) {
+    namespace fs = std::filesystem;
+    std::set<fs::path> owned;
+    bool earlier_copy = false;
+    std::string problem;
+    if (fs::exists(wanted)) {
+        if (!fs::is_directory(wanted)) throw std::runtime_error("the " + std::string(label) + " is not a folder");
+        std::set<fs::path> actual;
+        for (const auto& entry : fs::directory_iterator(wanted)) {
+            refuse_reparse_path(entry.path());
+            if (!entry.is_regular_file()) throw std::runtime_error("unexpected staging entry: " + entry.path().generic_string());
+            actual.insert(entry.path().filename());
+        }
+        if (!actual.empty()) {
+            // A legacy copy, a mistyped folder or anyone else's files: none of it is this runner's to remove.
+            if (!actual.contains(manifest))
+                throw std::runtime_error(wanted.generic_string() + " holds files but no " + manifest.string() +
+                    " owned-file manifest, so this runner did not make it; nothing was removed: stage into a fresh folder");
+            const auto text = read_text(wanted / manifest, problem);
+            if (!problem.empty()) throw std::runtime_error(problem);
+            std::istringstream lines(text);
+            std::string line;
+            if (!std::getline(lines, line) || line != manifest_header)
+                throw std::runtime_error("nonempty " + std::string(label) + " needs its explicit owned-file manifest");
+            while (std::getline(lines, line)) {
+                const fs::path name(line);
+                if (!stage_module_name(name)) throw std::runtime_error("invalid owned staging filename");
+                for (const auto& earlier : owned)
+                    if (within(earlier, name) && within(name, earlier)) throw std::runtime_error("duplicate owned staging filename");
+                owned.insert(name);
+            }
+            auto expected = owned;
+            expected.insert(manifest);
+            if ((!required.empty() && !owned.contains(required)) || actual != expected)
+                throw std::runtime_error(std::string(label) + " has unexpected or missing files; nothing was removed");
+            earlier_copy = true;
+        }
+    }
+
+    fs::create_directories(wanted);
+    // Unlink the declared entries first, so even an owned hardlink is never truncated in place.
+    for (const auto& name : owned)
+        if (!fs::remove(wanted / name)) throw std::runtime_error("could not remove owned staging file: " + name.string());
+    if (earlier_copy && !fs::remove(wanted / manifest)) throw std::runtime_error("could not replace staging manifest");
+    const auto write = [&](const fs::path& name, const std::string& text) {
+        std::ofstream out(wanted / name, std::ios::binary);
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+        out.close();
+        if (!out) throw std::runtime_error("could not write " + (wanted / name).generic_string());
+    };
+    std::string ownership = std::string(manifest_header) + '\n';
+    for (const auto& [name, text] : files) {
+        write(name, text);
+        ownership += name.generic_string() + '\n';
+    }
+    write(manifest, ownership); // Commit ownership last; a partial stage is not silently adopted.
+}
+
 // The copy the qualified Ride suites run against, made the way
 // Extension/Plugins/Test/bmx_contact_runtime_host_fixture.inc makes it in memory: every plugin module
 // byte for byte, plus ride_runtime_qualified_fixture.lua, which is ride_runtime.lua with its one
@@ -232,61 +298,57 @@ void stage_qualified_ride(const std::filesystem::path& plugin_folder, const std:
         files.emplace(category_fixture, std::move(contact));
     }
 
-    std::set<fs::path> owned;
-    bool earlier_copy = false;
-    if (fs::exists(wanted)) {
-        if (!fs::is_directory(wanted)) throw std::runtime_error("the qualified copy is not a folder");
-        std::set<fs::path> actual;
-        for (const auto& entry : fs::directory_iterator(wanted)) {
-            refuse_reparse_path(entry.path());
-            if (!entry.is_regular_file()) throw std::runtime_error("unexpected staging entry: " + entry.path().generic_string());
-            actual.insert(entry.path().filename());
-        }
-        if (!actual.empty()) {
-            // A legacy copy, a mistyped folder or anyone else's files: none of it is this runner's to remove.
-            if (!actual.contains(manifest))
-                throw std::runtime_error(wanted.generic_string() + " holds files but no " + manifest.string() +
-                    " owned-file manifest, so this runner did not make it; nothing was removed: stage into a fresh folder");
-            const auto text = read_text(wanted / manifest, problem);
-            if (!problem.empty()) throw std::runtime_error(problem);
-            std::istringstream lines(text);
-            std::string line;
-            if (!std::getline(lines, line) || line != manifest_header)
-                throw std::runtime_error("nonempty qualified copy needs its explicit owned-file manifest");
-            while (std::getline(lines, line)) {
-                const fs::path name(line);
-                if (!stage_module_name(name)) throw std::runtime_error("invalid owned staging filename");
-                for (const auto& earlier : owned)
-                    if (within(earlier, name) && within(name, earlier)) throw std::runtime_error("duplicate owned staging filename");
-                owned.insert(name);
-            }
-            auto expected = owned;
-            expected.insert(manifest);
-            if (!owned.contains(fixture) || actual != expected)
-                throw std::runtime_error("qualified copy has unexpected or missing files; nothing was removed");
-            earlier_copy = true;
-        }
-    }
-
-    fs::create_directories(wanted);
-    // Unlink the declared entries first, so even an owned hardlink is never truncated in place.
-    for (const auto& name : owned)
-        if (!fs::remove(wanted / name)) throw std::runtime_error("could not remove owned staging file: " + name.string());
-    if (earlier_copy && !fs::remove(wanted / manifest)) throw std::runtime_error("could not replace staging manifest");
-    const auto write = [&](const fs::path& name, const std::string& text) {
-        std::ofstream out(wanted / name, std::ios::binary);
-        out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        out.close();
-        if (!out) throw std::runtime_error("could not write " + (wanted / name).generic_string());
-    };
-    std::string ownership = std::string(manifest_header) + '\n';
-    for (const auto& [name, text] : files) {
-        write(name, text);
-        ownership += name.generic_string() + '\n';
-    }
-    write(manifest, ownership); // Commit ownership last; a partial stage is not silently adopted.
+    replace_owned_copy(wanted, "qualified copy", manifest, manifest_header, fixture, files);
     std::cout << "bmx_luau_tests: staged " << modules << " modules and qualified test fixtures in "
               << wanted.generic_string() << '\n';
+}
+
+// --stage-package <copy-folder> <module.lua>...: the package a composed suite runs against, assembled
+// the way the Host test it replaces assembled its package: exactly the named modules, byte for byte,
+// each under its own file name, from wherever they live (the plugin, the frozen test data, a lab trial,
+// the runner's own suites). The copy holds nothing else, so a module the package leaves out cannot be
+// required. Two modules with one name, in any case, are refused, so neither data nor a runner module
+// can shadow a plugin module. The copy is owned the way the qualified Ride copy is.
+void stage_package(const std::filesystem::path& copy_folder, const std::vector<std::filesystem::path>& modules) {
+    namespace fs = std::filesystem;
+    const fs::path manifest = ".bmx-runner-package-files-v1";
+    constexpr std::string_view manifest_header = "bmx-runner-package-files-v1";
+    if (modules.empty()) throw std::runtime_error("a package names at least one module");
+    refuse_reparse_path(copy_folder);
+    const auto wanted = fs::weakly_canonical(copy_folder);
+
+    // Read and validate every module before the copy folder is touched.
+    std::map<fs::path, std::string> files;
+    std::set<fs::path> folders;
+    std::string problem;
+    for (const auto& source : modules) {
+        refuse_reparse_path(source);
+        std::error_code code;
+        const auto file = fs::canonical(source, code);
+        if (code || !fs::is_regular_file(file, code))
+            throw std::runtime_error("a package module is missing or not a file: " + source.generic_string());
+        const auto name = source.filename();
+        if (!stage_module_name(name)) throw std::runtime_error("invalid package module name: " + source.generic_string());
+        // Generated test fixtures belong to the qualified Ride copy alone.
+        if (name == "ride_runtime_qualified_fixture.lua" || name == "contact_runtime_category_qualified_fixture.lua")
+            throw std::runtime_error(name.string() + " belongs only in the qualified Ride copy, not in a package");
+        for (const auto& [earlier, unused] : files) {
+            (void)unused;
+            if (within(earlier, name) && within(name, earlier))
+                throw std::runtime_error("two package modules share the name " + name.string() + ": " + source.generic_string());
+        }
+        auto text = read_text(file, problem);
+        if (!problem.empty()) throw std::runtime_error(problem);
+        files.emplace(name, std::move(text));
+        folders.insert(file.parent_path());
+    }
+    for (const auto& folder : folders)
+        if (within(folder, wanted) || within(wanted, folder) || has_directory_ancestor(wanted, folder) ||
+            (fs::exists(wanted) && has_directory_ancestor(folder, wanted)))
+            throw std::runtime_error("the package copy must be outside every module's folder: " + wanted.generic_string());
+
+    replace_owned_copy(wanted, "package copy", manifest, manifest_header, {}, files);
+    std::cout << "bmx_luau_tests: staged a package of " << files.size() << " modules in " << wanted.generic_string() << '\n';
 }
 
 // --stage-regression <case> <scratch-folder>: staging's refusals and manifest as CTest cases. A case
@@ -344,11 +406,12 @@ void make_stand_in(const std::filesystem::path& folder) {
 
 // Staging that must be refused for the given reason, leaving the destination exactly as it was, or
 // still absent.
-void expect_refused(const std::filesystem::path& source, const std::filesystem::path& destination, std::string_view reason) {
+template<class Stage>
+void expect_stage_refused(const Stage& stage, const std::filesystem::path& destination, std::string_view reason) {
     const bool existed = std::filesystem::exists(destination);
     const auto before = existed ? inventory(destination) : Inventory{};
     try {
-        stage_qualified_ride(source, destination);
+        stage();
     } catch (const std::exception& error) {
         const std::string message = error.what();
         expect(message.find(reason) != std::string::npos, "staging into " + destination.generic_string() +
@@ -360,6 +423,15 @@ void expect_refused(const std::filesystem::path& source, const std::filesystem::
     }
     expect(false, "staging into " + destination.generic_string() + " was accepted; it must be refused because of '" +
         std::string(reason) + "'");
+}
+
+void expect_refused(const std::filesystem::path& source, const std::filesystem::path& destination, std::string_view reason) {
+    expect_stage_refused([&] { stage_qualified_ride(source, destination); }, destination, reason);
+}
+
+void expect_package_refused(const std::filesystem::path& destination, const std::vector<std::filesystem::path>& modules,
+                            std::string_view reason) {
+    expect_stage_refused([&] { stage_package(destination, modules); }, destination, reason);
 }
 
 // A destination this runner did not make is refused and keeps every byte: someone's Lua alone; that Lua
@@ -463,13 +535,54 @@ void category_manifest(const std::filesystem::path& scratch) {
     expect_refused(source, scratch / "planted-copy", "belongs only in test copies");
 }
 
+// A package takes exactly the modules it names. Two with one name, a file that is not a module, a
+// missing module, a generated Ride fixture and a copy inside a module's folder are each refused with
+// nothing created; a valid package stages exactly its modules and their manifest, and a rerun leaves
+// it identical. The modules come from two folders, as a plugin module and frozen data do.
+void package_sources(const std::filesystem::path& scratch) {
+    const auto plugin = scratch / "plugin";
+    make_stand_in(plugin);
+    write_file(plugin / "ride_runtime_qualified_fixture.lua", regression_fixture);
+    const auto data = scratch / "data";
+    make_folder(data);
+    constexpr std::string_view rows = "return { rows = {} }\n";
+    write_file(data / "force_math.lua", "return { shadow = true }\n");
+    write_file(data / "rows.lua", rows);
+    const auto plugin_before = inventory(plugin);
+    const auto data_before = inventory(data);
+
+    expect_package_refused(scratch / "collision-copy", {plugin / "force_math.lua", data / "force_math.lua"},
+        "share the name force_math.lua");
+    expect_package_refused(scratch / "note-copy", {plugin / "notes.txt"}, "invalid package module name");
+    expect_package_refused(scratch / "missing-copy", {data / "absent.lua"}, "missing or not a file");
+    expect_package_refused(scratch / "fixture-copy", {plugin / "ride_runtime_qualified_fixture.lua"},
+        "belongs only in the qualified Ride copy");
+    expect_package_refused(data / "inside", {plugin / "force_math.lua", data / "rows.lua"}, "outside every module's folder");
+
+    const auto copy = scratch / "copy";
+    const std::vector<std::filesystem::path> modules{plugin / "force_math.lua", data / "rows.lua"};
+    const Inventory staged{
+        {".bmx-runner-package-files-v1", std::string("bmx-runner-package-files-v1\nforce_math.lua\nrows.lua\n")},
+        {"force_math.lua", std::string(regression_math)},
+        {"rows.lua", std::string(rows)}};
+    stage_package(copy, modules);
+    expect(inventory(copy) == staged, "a fresh package does not hold exactly its modules and their manifest");
+    stage_package(copy, modules);
+    expect(inventory(copy) == staged, "a rerun into its own package copy changed it");
+    write_file(copy / "unrelated.lua", regression_unrelated);
+    expect_package_refused(copy, modules, "unexpected or missing files");
+    expect(inventory(plugin) == plugin_before && inventory(data) == data_before, "staging a package changed a source folder");
+}
+
 void run_stage_regression(std::string_view name, const std::filesystem::path& scratch) {
     void (*stage_case)(const std::filesystem::path&) = nullptr;
     if (name == "unrelated-destination") stage_case = unrelated_destination;
     else if (name == "planted-fixture") stage_case = planted_fixture;
     else if (name == "exact-manifest") stage_case = exact_manifest;
     else if (name == "category-manifest") stage_case = category_manifest;
-    else throw std::runtime_error("the stage regression cases are unrelated-destination, planted-fixture, exact-manifest and category-manifest");
+    else if (name == "package-sources") stage_case = package_sources;
+    else throw std::runtime_error("the stage regression cases are unrelated-destination, planted-fixture, exact-manifest, "
+                                  "category-manifest and package-sources");
     refuse_reparse_path(scratch);
     if (std::filesystem::exists(scratch))
         throw std::runtime_error("the stage regression scratch folder must not exist yet, so a case never removes "
@@ -652,9 +765,16 @@ int main(int argc, char** argv) {
             run_stage_regression(arguments[1], std::filesystem::path(arguments[2]));
             return 0;
         }
+        if (arguments.size() >= 3 && arguments[0] == "--stage-package") {
+            std::vector<std::filesystem::path> sources;
+            for (std::size_t i = 2; i < arguments.size(); ++i) sources.emplace_back(arguments[i]);
+            stage_package(std::filesystem::path(arguments[1]), sources);
+            return 0;
+        }
         if (arguments.size() != 2 || arguments[0].starts_with("--"))
             throw std::runtime_error("usage: bmx_luau_tests <plugin-folder> <suite-name> | --self-test <plugin-folder> | "
                                      "--stage-qualified-ride <plugin-folder> <copy-folder> | "
+                                     "--stage-package <copy-folder> <module.lua>... | "
                                      "--stage-regression <case> <scratch-folder>");
         ModuleHost host{std::filesystem::path(arguments[0])};
         host.run_suite(arguments[1]);

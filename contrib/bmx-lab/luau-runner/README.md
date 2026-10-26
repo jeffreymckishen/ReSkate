@@ -2,7 +2,8 @@
 
 Runs every pure Lua suite of the BMX plugin (`../bmx-plugin/plugin/*_tests.lua` and `tests.lua`) as
 its own CTest, on the vendored Luau alone, plus the composed suites in [`suites/`](suites), which put
-plugin modules together with the frozen native reference rows in [`../test-data`](../test-data/README.md).
+plugin modules together with the frozen native reference rows in [`../test-data`](../test-data/README.md),
+with counting fake services in place of the Host, or with a lab folder's own modules.
 It compiles the same five Luau parts as `cmake/Dependencies.cmake` (Common, Ast, Bytecode, Compiler,
 VM) into its own build tree, builds no SDK target and reads no shared build output, so it works while
 the main tree is mid-build. The runner itself is built `/W4 /WX` (`-Wall -Wextra -Wpedantic -Werror`
@@ -70,12 +71,37 @@ enters the plugin.
 | `equipment-oracle` | `equipment_oracle_tests` | `bmx_lua_equipment_requests_match_the_retained_gesture_rules` | 8 cases, 1,269 assertions, 160 comparisons |
 | `force-oracle` | `force_oracle_tests` | `bmx_lua_forces_use_actual_modules_and_match_the_portable_kernel` | 25 cases, 2,618 assertions, 83 comparisons, 18 projections |
 | `spawn-math` | `spawn_math_tests` | the "bike-visual-math" package of `bmx_lua_spawn_uses_owned_chassis_and_measured_part_placement` | 9 cases, 2,340 assertions, 2,048 comparisons |
+| `first-ride-import` | `first_ride_import_tests` | `bmx_lua_first_ride_imports_stay_inert` | 3 cases, 117 assertions |
+| `bike-facade` | `bike_facade_tests` | `bmx_lua_public_bike_facade_denies_mount_before_service_access` | 4 cases, 15 assertions |
+| `menu-stock-switch` | `menu_stock_switch_tests` | `bmx_lua_menu_switches_explicit_slots_and_retains_cleanup_duty` | 8 cases, 68 assertions |
+| `spawn-preflight` | `spawn_preflight_tests` | the preflight and body-free scenarios of `bmx_lua_spawn_uses_owned_chassis_and_measured_part_placement` | 12 cases, 2,769 assertions |
+| `equipment-interruption` | `equipment_interruption_tests` | `equipment_interruption_fixture_keeps_effects_one_shot` (the trial's own `fixture_tests`) | 13 cases, 1,542 assertions, as the Host's |
+| `runner-json` | `runner_json_tests` | none: checks `runner_json` against the Host's JSON text and refusals | 3 cases, 38 assertions |
+| `stationary-anchor-observer` | `sampler_tests` | none: the observer's own suite, which neither the Host nor the runner ran before | 46 cases, 104 assertions |
 
-The rows those three need are frozen once by [`../oracle-freeze`](../oracle-freeze/README.md); until
-they are, configuring warns and each of the three staging tests fails, naming the missing file. The
-suites keep each Host test's own acceptance (case, comparison and projection counts, and more than
-1,000 or 1,800 assertions), and their counts are pinned (below);
-[`../test-data/README.md`](../test-data/README.md) says where the expected counts come from.
+The rows the first three need are frozen once by [`../oracle-freeze`](../oracle-freeze/README.md);
+until they are, configuring warns and each of their staging tests fails, naming the missing file.
+Those suites keep each Host test's own acceptance (case, comparison and projection counts, and more
+than 1,000 or 1,800 assertions), and their counts are pinned (below);
+[`../test-data/README.md`](../test-data/README.md) says where the expected counts come from. The
+counts of the later rows are what each suite makes when it passes, as measured on a hand-staged copy
+of the package. Of those only the interruption suite's is pinned: the Host tests the others replace
+counted nothing, and `sampler_tests` had no Host test.
+
+The four Host-only cases run against `suites/fake_host.lua`, a reskate-shaped services table that
+answers the way those Host tests' fake game answered, behind the Host's permission refusals and
+return shapes, and counts every call. `menu-stock-switch` stages the whole plugin, as the Host test
+packaged it, and hands its services to `bike_runtime.new`, the owner `main.lua` builds; the suite does
+what `main.lua`'s tick handler and page do. Its eight scenarios share one VM and module cache, where
+the Host built a fresh Host and VM for each. Module-level state (`bike_runtime.lua`'s cached
+`Admission` and `vm_attempt_used`, `bike_runtime_core.lua`'s `vm_attempt_used`) and the loaded modules
+therefore carry from one scenario to the next. Only mounting sets either `vm_attempt_used`, and the
+stock path never mounts, but only scenario 0 goes through the cold `require` of `bike_admission` and
+the stock modules. `bike-facade` stages `bike_runtime.lua` alone, as the Host test packaged it.
+`suites/runner_json.lua` stands in for `reskate.json` and for the round trip `reskate.storage` makes.
+Configuring fails when a lab folder's own `<folder>/plugin/*_tests.lua` (the plugin's aside) is in no
+package, so the interruption trial's suite, which once ran only in the Host, and the observer's, which
+ran nowhere, cannot drop out again.
 
 ## Count pins
 
@@ -90,9 +116,66 @@ pass expression). Configuring fails if a pinned suite is not registered.
 | `bmx_lua.equipment_oracle_tests` | `cases=8 assertions=1269 comparisons=160 native_actions=0` | the Host receipt of 2026-10-25 06:59Z |
 | `bmx_lua.force_oracle_tests` | `cases=25 assertions=2618 comparisons=83 native_actions=0 projections=18` | the receipt |
 | `bmx_lua.spawn_math_tests` | `cases=9 assertions=2340 comparisons=2048 native_actions=0` | the receipt's 2,048 comparisons; 2,340 counts the Host's bare asserts too (`../test-data/README.md`) |
+| `bmx_lua.equipment_interruption_tests` | `cases=13 assertions=1542 native_actions=0` | the receipt |
+| `bmx_lua.tests` | `cases=12 assertions=1216 native_actions=0` | asserted exactly, `plugin_tests.cpp:4911` |
+| `bmx_lua.equipment_runtime_tests` | `cases=13 assertions=260 native_actions=0` | asserted exactly, `:5140-5144` |
+| `bmx_lua.bike_runtime_core_persist_tests` | `cases=17 assertions=185 native_actions=0` | asserted exactly, `:5193-5198` |
+| `bmx_lua.runtime_progress_fault_tests` | `cases=1 assertions=12 native_actions=0` | asserted exactly, `:5206` |
+| `bmx_lua.ride_runtime_tests` | `cases=48 assertions=128` | asserted exactly, `bmx_contact_runtime_host_fixture.inc:56` |
+| `bmx_lua.equipment_transition_tests` | at least 10 cases and 100 assertions, `native_actions=0` | the Host's bounds, `:5099` (the receipt had 32 / 2,538) |
+| `bmx_lua.recovery_tests` | at least 8 cases and 100 assertions, `native_actions=0` | the Host's bounds, `:5416` (the receipt had 18 / 379) |
+| `bmx_lua.trick_tests` | 16 cases, more than 300 assertions, `native_actions=0` | the Host's bounds, `:5469` |
 
-They pin the receipt's counts, so a pass shows the composed suites equal the Host's run. A suite that
-adds or drops an assertion on purpose updates its pin in the same change.
+The four composed suites whose Host test the receipt counted pin the receipt's counts, so a pass
+shows they equal the Host's run. The plain plugin suites pin what their Host test asserted, exact or
+bounded, and nothing stricter. A suite that adds or drops an assertion on purpose updates its pin in
+the same change.
+
+## What still needs the real Host
+
+These checks were made by the plugin Host tests above and are not made here. The general Mods-folder
+test of separation step 5 loads the mod itself through the real Host; the rest needs a Host test of
+its own or the game.
+
+- **The Host's API itself.** Every suite here calls a fake or no API. That `reskate.input` really has
+  the ten lease and capture functions, that the real permission check refuses without
+  `input.control`, `input.lease` or `input.capture`, and that the Host's entity, pulse, storage and
+  JSON functions behave as `fake_host` and `runner_json` model them is the Host's own test suite's to
+  prove. Their texts were copied from `Extension/Plugins/plugin_api*.cpp` at `cb1c246` and can drift.
+  `world.physics.create` reads a definition as `plugin_api_physics.cpp` and `owned_body::valid` do,
+  raising as they raise, and counts only the calls that pass, as `FakeGame::body_create` did; then it
+  gives the scripted refusal. It checks the numbers as doubles where the Host first rounds them to
+  floats, so a definition exactly at a bound could be judged differently. `spawn_preflight_tests`
+  checks that every definition the Lua sent passed.
+- **The plugin's manifest and package.** The real permission list, `check_package_files`, the 50 ms
+  call and 2 ms tick limits, and loading `main.lua` and the trial entry through the Host (the
+  interruption trial's page title, its inert menu ticks and its untouched storage; the spawn trial's
+  page and its storage receipts). Step 5 covers the plugin's own entry; the two trial entries are not
+  covered.
+- **Require aliases and cold imports.** The first-ride fixture also checked that `lease_identity.lua`,
+  `lease_source`, `./ride_input_mapping.lua` and `ride_input` resolve to one module in the Host, that
+  each of six cold imports fits one tick, and that import, construction and sixty idle ticks reach no
+  Game or world callback beyond an empty plugin's. The runner refuses those require forms by design
+  and has no Game, so only construction is checked here.
+- **SDK cleanup on unload.** VM release-all ran six cleanup callbacks, matched an empty plugin's, and
+  kept an unresolved pulse's report duty (orphaned and quarantined, claim not released). Here only
+  the Lua side is checked: one cancel, no acknowledgement, the receipt still owed. Storage reached
+  disk on VM shutdown in the Host; here it is read back from the fake.
+- **Real JSON bytes.** The interruption fixture's 50,000-byte bounds were measured with the Host's
+  encoder. `runner_json` writes the same text in nearly every case, but not provably byte for byte.
+- **Spawn with a body.** Eight of the thirteen spawn scenarios (0 and 4-10) create, read, move and
+  release an owned body: visuals following the measured centre of mass, epochs above 2^53, a frozen
+  pose refused, an unknown release, release on unload, the stalled-observation watchdog and the
+  creation after a readiness retry. Two more run the spawn trial's own entry and page and read its
+  storage receipts, one of them after a creation refusal. `fake_host` models no owned body and the
+  runner cannot run an entry, so these ten are not ported; their Lua is checked only by that Host test
+  until step 6 removes it. For the same reason scenario 11 keeps its scripted refusal across the
+  explicit retry, where the Host cleared it (`plugin_tests.cpp:8162`); a wrong retry still fails, as
+  a second creation call.
+- **Fresh VMs.** The Host built a Host and VM for each menu scenario; the runner runs all eight in
+  one (above).
+- **The denied wipeout.** The Host checked that a plugin without `skater.control` cannot reach
+  `Game::wipeout`. That is an SDK permission check, not the mod's.
 
 ## What it is not
 

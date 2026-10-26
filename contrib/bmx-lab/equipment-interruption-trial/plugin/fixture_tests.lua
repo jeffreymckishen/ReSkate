@@ -2,14 +2,16 @@
 -- These observations cannot qualify a native wipeout or a gameplay transition.
 local Fixture=require("./fixture")
 local Tests={}
-function Tests.run()
+-- The Host test calls run() and the fixture measures records with reskate.json. The Luau runner has
+-- no reskate API, so it passes an encoder of the same shape.
+function Tests.run(json)
     local cases,assertions=0,0
     local function check(value,why) assertions+=1;assert(value,why) end
     local function copy(value)
         if type(value)~="table" then return value end
         local result={};for key,item in value do result[key]=copy(item) end;return result
     end
-    local encode=reskate.json.encode
+    local encode=(json or reskate.json).encode
     local key="equipment_interruption_v1"
     local terminal_key="bmx_equipment_terminal_v1"
     local function fake(state)

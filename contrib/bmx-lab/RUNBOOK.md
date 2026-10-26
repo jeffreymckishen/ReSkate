@@ -301,14 +301,16 @@ copying `ride_runtime.lua` with `local ACTIVATION_QUALIFIED = false` changed to 
 same in a second copied folder, never in the tracked tree; the receipt above did, and the copy
 differed from `ride_runtime.lua` only in that line. Without it, all three fail on the missing file.
 The Luau runner below stages it for you. `equipment-interruption-trial/plugin/fixture_tests` needs
-`bmx-plugin` modules beside it and only runs in the Host. Keep the copied folder's path short: from
+`bmx-plugin` modules beside it and a JSON encoder; the Luau runner stages it with both
+(`bmx_lua.equipment_interruption_tests`). Keep the copied folder's path short: from
 a 292-character folder (module paths of about 300 characters) every module once failed with
 "canonical: The system cannot find the path specified" although the files existed, and the same
 files passed from a short folder under `%TEMP%`. The Windows 260-character path limit is the likely
 cause.
 
-Outside `bmx-plugin`, the tracked observer has its own pure suite, which neither the Host nor the
-Luau runner runs. At 21:39Z, from `git archive 2584bcd`:
+Outside `bmx-plugin`, the tracked observer has its own pure suite, which the Host never ran. The
+Luau runner runs it in a package of its own (`bmx_lua.sampler_tests`). At 21:39Z, from
+`git archive 2584bcd`:
 
 ```powershell
 & '<runner>' '<copy of contrib\bmx-lab\stationary-anchor-observer\plugin>' sampler_tests
@@ -343,7 +345,13 @@ need from `test-data/`. `equipment_oracle_tests`, `force_oracle_tests` and `spaw
 the Lua against native reference rows that `oracle-freeze/` freezes once into `test-data/`. CTest
 pins their counts to the Host's: 8 cases, 1,269 assertions and 160 comparisons; 25 cases, 2,618
 assertions, 83 comparisons and 18 projections; 2,048 comparisons (`test-data/README.md`). Until the
-rows are frozen, their staging tests fail and name the missing file.
+rows are frozen, their staging tests fail and name the missing file. The cases only the Host used to
+check run there too: `first_ride_import_tests`, `bike_facade_tests`, `menu_stock_switch_tests` and
+`spawn_preflight_tests` against `suites/fake_host.lua`, which answers like the Host tests' fake game
+and counts every call, `equipment_interruption_tests` around the trial's own suite, and
+`sampler_tests`, the observer's. CTest also pins the counts the Host tests asserted for the plain
+suites they ran (`luau-runner/README.md`, "Count pins"). What still needs the real Host is listed in
+`luau-runner/README.md`.
 
 Its last run in this checkout passed 39 of 39 tests at 19:49-19:50Z on 2026-10-25
 (`build\luau-runner\Testing\Temporary\LastTest.log`): 30 suites, the staging test and the eight

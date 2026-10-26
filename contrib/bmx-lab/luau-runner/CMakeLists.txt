@@ -13,6 +13,8 @@ set(luau_runner_qualified "${CMAKE_CURRENT_BINARY_DIR}/qualified-plugin")
 # Neither is part of the plugin, and the shipped plugin needs neither.
 set(luau_runner_suite_dir "${CMAKE_CURRENT_SOURCE_DIR}/suites")
 set(luau_runner_test_data "${luau_runner_source_root}/contrib/bmx-lab/test-data")
+# The lab trials and observers, whose own suites run through packages too.
+set(luau_runner_lab "${luau_runner_source_root}/contrib/bmx-lab")
 set(luau_runner_packages "${CMAKE_CURRENT_BINARY_DIR}/packages")
 
 # The same five parts as cmake/Dependencies.cmake, compiled into this build tree only: no CodeGen,
@@ -165,6 +167,57 @@ bmx_luau_package(spawn-math
     GENERATED "${luau_runner_test_data}/spawn_reference_rows.lua"
     SUITES spawn_math_tests)
 
+# The Host-only cases, run against fake services that count every call (suites/fake_host.lua), and
+# the equipment interruption trial's own suite. suites/runner_json.lua stands in for reskate.json.
+bmx_luau_package(runner-json
+    MODULES "${luau_runner_suite_dir}/runner_json.lua" "${luau_runner_suite_dir}/runner_json_tests.lua"
+    SUITES runner_json_tests)
+bmx_luau_plugin_modules(luau_runner_first_ride_modules lease_identity lease_source ride_input_mapping ride_input input catalog)
+bmx_luau_package(first-ride-import
+    MODULES ${luau_runner_first_ride_modules} "${luau_runner_suite_dir}/first_ride_import_tests.lua"
+    SUITES first_ride_import_tests)
+bmx_luau_plugin_modules(luau_runner_facade_modules bike_runtime)
+bmx_luau_package(bike-facade
+    MODULES ${luau_runner_facade_modules} "${luau_runner_suite_dir}/bike_facade_tests.lua"
+    SUITES bike_facade_tests)
+# The whole plugin, as the Host test packaged it, so a lazily required module cannot be missing. The
+# eight scenarios share one VM where the Host made one for each (suites/menu_stock_switch_tests.lua).
+file(GLOB luau_runner_plugin_modules CONFIGURE_DEPENDS LIST_DIRECTORIES false "${luau_runner_plugin}/*.lua")
+bmx_luau_package(menu-stock-switch
+    MODULES ${luau_runner_plugin_modules} "${luau_runner_suite_dir}/fake_host.lua" "${luau_runner_suite_dir}/runner_json.lua"
+        "${luau_runner_suite_dir}/menu_stock_switch_tests.lua"
+    SUITES menu_stock_switch_tests)
+bmx_luau_plugin_modules(luau_runner_spawn_preflight_modules force_math bike_geometry bike_visual bike_spawn)
+bmx_luau_package(spawn-preflight
+    MODULES ${luau_runner_spawn_preflight_modules} "${luau_runner_suite_dir}/fake_host.lua" "${luau_runner_suite_dir}/runner_json.lua"
+        "${luau_runner_suite_dir}/spawn_preflight_tests.lua"
+    SUITES spawn_preflight_tests)
+# As the trial's README packages it: its fixture beside byte-identical copies of two plugin modules.
+set(luau_runner_interruption "${luau_runner_lab}/equipment-interruption-trial/plugin")
+bmx_luau_plugin_modules(luau_runner_interruption_modules equipment_runtime equipment_transition)
+bmx_luau_package(equipment-interruption
+    MODULES "${luau_runner_interruption}/fixture.lua" "${luau_runner_interruption}/fixture_tests.lua"
+        ${luau_runner_interruption_modules} "${luau_runner_suite_dir}/runner_json.lua"
+        "${luau_runner_suite_dir}/equipment_interruption_tests.lua"
+    SUITES equipment_interruption_tests)
+# The stationary rider observer's own suite needs only its sampler and bone list beside it.
+set(luau_runner_observer "${luau_runner_lab}/stationary-anchor-observer/plugin")
+bmx_luau_package(stationary-anchor-observer
+    MODULES "${luau_runner_observer}/sampler.lua" "${luau_runner_observer}/bones.lua" "${luau_runner_observer}/sampler_tests.lua"
+    SUITES sampler_tests)
+
+# A lab folder's own suite (<lab>/<folder>/plugin/*_tests.lua, the plugin's own aside) reaches the
+# runner only through a package. Configuring fails for one that no package stages, so it cannot go
+# unrun the way fixture_tests.lua and sampler_tests.lua did before this.
+file(GLOB luau_runner_lab_suites CONFIGURE_DEPENDS LIST_DIRECTORIES false "${luau_runner_lab}/*/plugin/*_tests.lua")
+get_property(luau_runner_packaged GLOBAL PROPERTY bmx_luau_packaged_modules)
+foreach(lab_suite IN LISTS luau_runner_lab_suites)
+    get_filename_component(lab_suite_folder "${lab_suite}" DIRECTORY)
+    if(NOT lab_suite_folder STREQUAL luau_runner_plugin AND NOT lab_suite IN_LIST luau_runner_packaged)
+        message(FATAL_ERROR "${lab_suite} is a lab folder's own suite, but no bmx_luau_package stages it")
+    endif()
+endforeach()
+
 # Counts, pinned so they outlive the plugin Host tests that checked them (separation step 6
 # removes those tests). The driver prints its count line only after run() returned: "module=<suite>
 # cases=<n> assertions=<n>", then every other number or boolean run() returned, sorted by name. A pin
@@ -179,12 +232,28 @@ function(bmx_luau_pin suite fields)
         PASS_REGULAR_EXPRESSION "bmx_luau_tests: module=${suite} ${fields}[^ -~]"
         FAIL_REGULAR_EXPRESSION "bmx_luau_tests failed")
 endfunction()
-# The oracle suites replace a Host test with a composed one, so they pin what the Host run recorded in
-# its receipt of 2026-10-25 06:59Z (../test-data/README.md). The Host test asserted 8 cases, more than
-# 1,000 assertions and 160 comparisons; 25, more than 1,800, 83 and 18 projections; 2,048 comparisons.
+# The oracle suites and the interruption suite replace a Host test with a composed one, so they pin
+# what the Host run recorded in its receipt of 2026-10-25 06:59Z (../test-data/README.md). The Host
+# test asserted 8 cases, more than 1,000 assertions and 160 comparisons; 25, more than 1,800, 83 and 18
+# projections; 2,048 comparisons; 13 cases and at least 50 assertions.
 bmx_luau_pin(equipment_oracle_tests "cases=8 assertions=1269 comparisons=160 native_actions=0")
 bmx_luau_pin(force_oracle_tests "cases=25 assertions=2618 comparisons=83 native_actions=0 projections=18")
 bmx_luau_pin(spawn_math_tests "cases=9 assertions=2340 comparisons=2048 native_actions=0")
+bmx_luau_pin(equipment_interruption_tests "cases=13 assertions=1542 native_actions=0")
+# The plugin suites the Host ran pin what its tests asserted (Extension/Plugins/Test/plugin_tests.cpp
+# and bmx_contact_runtime_host_fixture.inc at cb1c246): exact counts where they were exact, and the
+# bounds where they were bounds.
+bmx_luau_pin(tests "cases=12 assertions=1216 native_actions=0")
+bmx_luau_pin(equipment_runtime_tests "cases=13 assertions=260 native_actions=0")
+bmx_luau_pin(bike_runtime_core_persist_tests "cases=17 assertions=185 native_actions=0")
+bmx_luau_pin(runtime_progress_fault_tests "cases=1 assertions=12 native_actions=0")
+bmx_luau_pin(ride_runtime_tests "cases=48 assertions=128")
+# At least 10 cases and 100 assertions.
+bmx_luau_pin(equipment_transition_tests "cases=[1-9][0-9]+ assertions=[1-9][0-9][0-9]+ native_actions=0")
+# At least 8 cases and 100 assertions.
+bmx_luau_pin(recovery_tests "cases=([89]|[1-9][0-9]+) assertions=[1-9][0-9][0-9]+ native_actions=0")
+# 16 cases and more than 300 assertions.
+bmx_luau_pin(trick_tests "cases=16 assertions=(30[1-9]|3[1-9][0-9]|[4-9][0-9][0-9]|[1-9][0-9][0-9][0-9]+) native_actions=0")
 
 # A composed suite that no package runs would pass by never running.
 file(GLOB luau_runner_composed_files CONFIGURE_DEPENDS LIST_DIRECTORIES false "${luau_runner_suite_dir}/*_tests.lua")

@@ -145,7 +145,7 @@ void honest_cleanup(const Json& ledger, bool accepted, bool unknown_allocation =
 void the_tracked_passive_sync_trial_runs_once_and_keeps_observation_separate() {
     using namespace passive_sync_trial_test;
     namespace sync = dingosdk::body_sync_probe;
-    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "contrib" / "bmx-lab" / "passive-sync-trial";
+    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "Extension" / "Plugins" / "Test" / "fixtures" / "passive-sync";
     const std::map<std::string, std::string> exact{{manifest_file, contents(directory / manifest_file)},
         {"plugin/main.lua", contents(directory / "plugin" / "main.lua")}};
     check(check_package_files(directory).empty(), "required passive fixture is sandbox source only");

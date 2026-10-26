@@ -2,7 +2,7 @@
 
 This Lua mod creates one owned context capsule and reads one bounded passive
 actor-packet observation. It publishes no force, pose, follow, controller, or
-recovery request. It is a diagnostic, not a playable bike or a consumption proof.
+recovery request. It is a diagnostic, not a consumption proof.
 
 The main entry and manifest are exact copies of the independently reviewed
 source proposal v2: main SHA256
@@ -37,8 +37,8 @@ The normal plugin-test group requires this source folder and exercises the real
 Host, resolver, VM, UI limits, permissions and storage using explicitly constructed
 FakeGame facts. Its fault-only storage test wraps the exact body in a module and
 replaces only storage.set to throw; it does not claim the global entry unchanged
-in that fault case. Host success cannot establish retail callback behavior or
-BMX Streets likeness. Native/game execution requires separate recorded evidence.
+in that fault case. Host success cannot establish retail callback behavior.
+Native/game execution requires separate recorded evidence.
 
 On 2026-10-24 the Release plugin-test target built cleanly after correcting a
 test-helper const mismatch. The complete CTest plugins suite passed, including

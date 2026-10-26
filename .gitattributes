@@ -30,9 +30,13 @@ contrib/bmx-lab/native-geometry-trial/reskate-plugin.json text eol=lf
 External/luau/** -text
 External/luau/** whitespace=-blank-at-eol
 # Preserve the exact Lua diagnostic admitted by the mandatory Host fixture.
-contrib/bmx-lab/measured-contact-trial/plugin/main.lua text eol=lf
-contrib/bmx-lab/measured-contact-trial/reskate-plugin.json text eol=lf
-contrib/bmx-lab/passive-sync-trial/plugin/main.lua text eol=lf
-contrib/bmx-lab/passive-sync-trial/reskate-plugin.json text eol=lf
-contrib/bmx-lab/passive-sync-routes-trial/plugin/main.lua text eol=lf
-contrib/bmx-lab/passive-sync-routes-trial/reskate-plugin.json text eol=lf
+Extension/Plugins/Test/fixtures/measured-contact/plugin/main.lua text eol=lf
+Extension/Plugins/Test/fixtures/measured-contact/reskate-plugin.json text eol=lf
+Extension/Plugins/Test/fixtures/passive-sync/plugin/main.lua text eol=lf
+Extension/Plugins/Test/fixtures/passive-sync/reskate-plugin.json text eol=lf
+Extension/Plugins/Test/fixtures/passive-sync-routes/plugin/main.lua text eol=lf
+Extension/Plugins/Test/fixtures/passive-sync-routes/reskate-plugin.json text eol=lf
+Extension/Plugins/Test/fixtures/input-trace/plugin/main.lua text eol=lf
+Extension/Plugins/Test/fixtures/input-trace/reskate-plugin.json text eol=lf
+Extension/Plugins/Test/fixtures/native-recovery/plugin/main.lua text eol=lf
+Extension/Plugins/Test/fixtures/native-recovery/reskate-plugin.json text eol=lf

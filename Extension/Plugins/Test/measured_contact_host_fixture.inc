@@ -147,7 +147,7 @@ void vector_lanes(const Json& value, const std::array<double,3>& expected, const
 void measured_contact_host_fixture_v1() {
     namespace f = measured_contact_fixture_detail;
     const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) /
-        "contrib/bmx-lab/measured-contact-trial";
+        "Extension/Plugins/Test/fixtures/measured-contact";
     const std::map<std::string,std::string> files{
         {manifest_file,f::contents(directory / manifest_file)},
         {"plugin/main.lua",f::contents(directory / "plugin/main.lua")}

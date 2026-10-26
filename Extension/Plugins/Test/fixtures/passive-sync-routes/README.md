@@ -2,16 +2,15 @@
 
 This separately versioned diagnostic creates one 12 kg owned context capsule and
 reads one passive actor-packet observation. It publishes no command, force, pose,
-follow, controller or recovery request. It is not a playable bike, a native
-invocation count, or proof that an actor consumed a packet.
+follow, controller or recovery request. It is not a native invocation count, or
+proof that an actor consumed a packet.
 
-V1 remains at `contrib/bmx-lab/passive-sync-trial` with its source, 15 Host cases
-and separately recorded expired native history unchanged. V2 requires the
-additive generic SDK `routing` result field; do not run it with the older API.
-The normal plugin Host suite passed 17 constructed V2 cases (1/1 CTest, 5.48s;
-15 unrelated optional fixtures absent). The [execution receipt](../../../build/bmx/passive-sync-routes-host-integration-v1/execution.json)
-records the exact source and tested Host binary. These checks establish no
-native V2 game result.
+V1 remains in the `passive-sync` fixture beside this one, with its source,
+15 Host cases and separately recorded expired native history unchanged. V2
+requires the additive generic SDK `routing` result field; do not run it with the
+older API. The normal plugin Host suite passed 17 constructed V2 cases (1/1 CTest,
+5.48s; 15 unrelated optional fixtures absent). These checks establish no native
+V2 game result.
 
 The page is `Passive Sync Routes V2` (22 bytes), package label
 `LuaPassiveSyncProbe_20261024_v2`, run label

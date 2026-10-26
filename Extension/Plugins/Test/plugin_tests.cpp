@@ -4828,7 +4828,7 @@ void plugins_have_menu_panels() {
 }
 
 void camera_inspector_prepares_then_explicitly_requests_a_view() {
-    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "contrib" / "bmx-lab" / "camera-inspector";
+    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "Extension" / "Plugins" / "Test" / "fixtures" / "camera-inspector";
     const auto contents = [](const std::filesystem::path& path) {
         std::ifstream file(path, std::ios::binary);
         check(file.good(), "Camera Inspector source is available: " + path.string());
@@ -6674,7 +6674,7 @@ Candidate contributed(const std::string& id) {
     return {id, directory, "1", check_package_files(directory)};
 }
 void the_tracked_input_pulse_fixture_loads_and_ticks_inert() {
-    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "contrib" / "bmx-lab" / "input-pulse-trial";
+    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "Extension" / "Plugins" / "Test" / "fixtures" / "input-pulse";
     check(std::filesystem::is_regular_file(directory / manifest_file) &&
         std::filesystem::is_regular_file(directory / "plugin" / "main.lua"), "tracked input pulse fixture files are required");
     check(check_package_files(directory).empty(), "input pulse fixture is a source-only sandbox package");
@@ -6724,7 +6724,7 @@ void the_tracked_input_pulse_fixture_bounds_and_separates_active_observations() 
     using dingosdk::Json;
     namespace p = game_input_pulse;
     constexpr const char* id = "LuaInputPulse_20261023_v3";
-    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "contrib" / "bmx-lab" / "input-pulse-trial";
+    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "Extension" / "Plugins" / "Test" / "fixtures" / "input-pulse";
     const char* scenarios[] = {"late deadline", "terminal fall", "terminal readiness", "watching fall", "watching readiness", "clean revoked"};
     for (unsigned scenario = 0; scenario < std::size(scenarios); ++scenario) {
         const std::string why = std::string("tracked pulse ") + scenarios[scenario] + ": ";
@@ -6825,14 +6825,14 @@ void the_tracked_input_pulse_fixture_bounds_and_separates_active_observations() 
     }
     std::cout << "tracked input pulse active Host: six bounded classification cases, constructed receipts, native_actions=0\n";
 }
-void the_private_input_trace_fixture_loads_inert_when_present() {
-    for (const auto* version : {"v1", "v2"}) {
-    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "build" / "bmx" / (std::string("native-input-observer-trial-") + version) / "fixture";
-    if (!std::filesystem::exists(directory / manifest_file)) continue;
-    check(check_package_files(directory).empty(), "private input trace fixture is source only");
+void the_tracked_input_trace_fixture_loads_inert() {
+    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "Extension" / "Plugins" / "Test" / "fixtures" / "input-trace";
+    check(std::filesystem::is_regular_file(directory / manifest_file) &&
+        std::filesystem::is_regular_file(directory / "plugin" / "main.lua"), "tracked input trace fixture files are required");
+    check(check_package_files(directory).empty(), "input trace fixture is source only");
     TestEnvironment environment; Host host(environment, Side::client);
-    const auto id = std::string("LuaNativeInputTrace_20261023_") + version;
-    host.apply({{id, directory, "private-input-trace-inert-v1", {}}}); running(host, id, environment);
+    constexpr const char* id = "LuaNativeInputTrace_20261023_v1";
+    host.apply({{id, directory, "tracked-input-trace-inert-v1", {}}}); running(host, id, environment);
     environment.panels_open = true; environment.shown = id;
     ticks(host, environment, 10); running(host, id, environment);
     check(std::find(environment.pages.begin(), environment.pages.end(), plugin_ui::PageEntry{id, "Lua Input Trace"}) != environment.pages.end(),
@@ -6842,35 +6842,31 @@ void the_private_input_trace_fixture_loads_inert_when_present() {
         environment.fake.native_action_requests == 0 && environment.fake.native_recovery_requests == 0 &&
         environment.fake.body_creates == 0 && environment.fake.calls.empty() && environment.teleports.empty(),
         "input trace fixture is inert before explicit Arm");
-    }
 }
-void the_private_native_recovery_fixture_loads_inert_when_present() {
-    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "build" / "bmx" / "lua-native-recovery-v1" / "fixture";
-    if (!std::filesystem::exists(directory / manifest_file)) {
-        std::cout << "skipped private recovery inert-load fixture: build/bmx/lua-native-recovery-v1/fixture\n";
-        return;
-    }
-    check(std::filesystem::is_regular_file(directory / "plugin" / "main.lua"), "private recovery fixture entry is present");
-    check(check_package_files(directory).empty(), "private recovery fixture must be a source-only sandbox package");
+void the_tracked_native_recovery_fixture_loads_inert() {
+    const auto directory = std::filesystem::path(RESKATE_SOURCE_DIR) / "Extension" / "Plugins" / "Test" / "fixtures" / "native-recovery";
+    check(std::filesystem::is_regular_file(directory / manifest_file) &&
+        std::filesystem::is_regular_file(directory / "plugin" / "main.lua"), "tracked recovery fixture files are required");
+    check(check_package_files(directory).empty(), "recovery fixture must be a source-only sandbox package");
     TestEnvironment environment; Host host(environment, Side::client);
     constexpr const char* id = "LuaNativeRecovery_20261023_v1";
-    host.apply({{id, directory, "private-recovery-inert-v1", {}}});
+    host.apply({{id, directory, "tracked-recovery-inert-v1", {}}});
     running(host, id, environment);
     ticks(host, environment, 3);
     environment.panels_open = true; environment.shown = id;
     ticks(host, environment, 10); running(host, id, environment);
     check(std::find(environment.pages.begin(), environment.pages.end(), plugin_ui::PageEntry{id, "Lua Recovery V1"}) != environment.pages.end(),
-        "actual private recovery page title must satisfy Host bounds");
+        "actual recovery page title must satisfy Host bounds");
     check(!environment.panels.empty() && environment.panels.front().page && environment.panels.front().title == "Lua Recovery V1",
-        "actual private recovery page callback builds without Arm");
+        "actual recovery page callback builds without Arm");
     check(environment.fake.native_action_requests == 0 && environment.fake.native_action_reads == 0 &&
         environment.fake.native_action_cancels == 0 && environment.fake.native_action_acks == 0 &&
         environment.fake.native_recovery_requests == 0 && environment.fake.native_recovery_reads == 0 &&
         environment.fake.native_recovery_cancels == 0 && environment.fake.native_recovery_acks == 0,
-        "loading/opening/ticking private recovery fixture must not request or inspect an action before Arm");
+        "loading/opening/ticking recovery fixture must not request or inspect an action before Arm");
     check(environment.fake.calls.empty() && environment.fake.body_creates == 0 && environment.fake.body_submissions == 0 &&
         environment.teleports.empty() && environment.rays == 0, "inert recovery fixture reached native body/control services");
-    std::cout << "private recovery fixture inert-load passed: exact source/manifest and page, 0 action/recovery calls\n";
+    std::cout << "tracked recovery fixture inert-load passed: exact source/manifest and page, 0 action/recovery calls\n";
 }
 std::string printed_lines(const TestEnvironment& environment) {
     std::string text;
@@ -8588,8 +8584,8 @@ int main() {
         run(input_lease_capture_api_keeps_publication_duty_owner_scoped);
         run(the_tracked_input_pulse_fixture_loads_and_ticks_inert);
         run(the_tracked_input_pulse_fixture_bounds_and_separates_active_observations);
-        run(the_private_input_trace_fixture_loads_inert_when_present);
-        run(the_private_native_recovery_fixture_loads_inert_when_present);
+        run(the_tracked_input_trace_fixture_loads_inert);
+        run(the_tracked_native_recovery_fixture_loads_inert);
         run(owned_body_batches_are_permissioned_opaque_and_transactional);
         run(body_contact_details_are_known_and_epoch_bound);
         run(owned_body_batches_select_a_named_query_preset);

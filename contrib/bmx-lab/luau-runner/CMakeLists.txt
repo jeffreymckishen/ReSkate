@@ -278,6 +278,12 @@ bmx_luau_package(spawn-preflight
     MODULES ${luau_runner_spawn_preflight_modules} "${luau_runner_suite_dir}/fake_host.lua" "${luau_runner_suite_dir}/runner_json.lua"
         "${luau_runner_suite_dir}/spawn_preflight_tests.lua"
     SUITES spawn_preflight_tests)
+# The spawn scenarios that create, read, move and release fake_host's owned body, with the same
+# plugin modules as the preflight.
+bmx_luau_package(spawn-body
+    MODULES ${luau_runner_spawn_preflight_modules} "${luau_runner_suite_dir}/fake_host.lua" "${luau_runner_suite_dir}/runner_json.lua"
+        "${luau_runner_suite_dir}/spawn_body_tests.lua"
+    SUITES spawn_body_tests)
 # As the trial's README packages it: its fixture beside byte-identical copies of two plugin modules.
 set(luau_runner_interruption "${luau_runner_lab}/equipment-interruption-trial/plugin")
 bmx_luau_plugin_modules(luau_runner_interruption_modules equipment_runtime equipment_transition)
@@ -326,6 +332,13 @@ bmx_luau_pin(equipment_oracle_tests "cases=8 assertions=1269 comparisons=160 nat
 bmx_luau_pin(force_oracle_tests "cases=25 assertions=2618 comparisons=83 native_actions=0 projections=18")
 bmx_luau_pin(spawn_math_tests "cases=9 assertions=2340 comparisons=2048 native_actions=0")
 bmx_luau_pin(equipment_interruption_tests "cases=13 assertions=1542 native_actions=0")
+# The two spawn suites replace the twenty scenarios of the spawn Host test that do not run the spawn
+# trial's own entry.
+# The Host counted only that test's 2,048 comparisons (spawn_math_tests above) and asserted the rest
+# one by one, so these pin the counts the suites made when they were ported: one case per Host
+# scenario, and every Host assertion and per-tick bound counted.
+bmx_luau_pin(spawn_preflight_tests "cases=12 assertions=2769 native_actions=0")
+bmx_luau_pin(spawn_body_tests "cases=8 assertions=354 native_actions=0")
 # The plugin suites the Host ran pin what its tests asserted (Extension/Plugins/Test/plugin_tests.cpp
 # and bmx_contact_runtime_host_fixture.inc at cb1c246): exact counts where they were exact, and the
 # bounds where they were bounds.

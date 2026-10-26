@@ -2,11 +2,11 @@
 -- the way those tests' fake game and environment answered (Extension/Plugins/Test/plugin_tests.cpp,
 -- FakeGame and TestEnvironment at cb1c246), behind the Host's own permission refusals and return
 -- shapes (Extension/Plugins/plugin_api*.cpp): input focus and pulses, skater reads, level, time,
--- storage, JSON, mesh bounds and entities. Every function counts its calls by path, refused or not,
--- and the parts the Host's fake counted are counted again under the same names. Anything else the API
--- has is a stub that counts and raises, so a suite sees any reach it did not expect. This is a fake: it
--- shows what the Lua asks of the API and what it does with these answers, never what the SDK or the
--- game does.
+-- storage, JSON, mesh bounds, entities and owned bodies (create, read, release). Every function
+-- counts its calls by path, refused or not, and the parts the Host's fake counted are counted again
+-- under the same names. Anything else the API has is a stub that counts and raises, so a suite sees
+-- any reach it did not expect. This is a fake: it shows what the Lua asks of the API and what it does
+-- with these answers, never what the SDK or the game does.
 local Json=require("./runner_json")
 local FakeHost={}
 FakeHost.__index=FakeHost
@@ -46,6 +46,10 @@ function FakeHost.make_telemetry(fields)
     for key,value in fields or {} do if key~="watch" then out[key]=value end end
     return out
 end
+
+-- What static_cast<float> makes of a number. The Host keeps a body's definition and sample and an
+-- entity's matrix as floats, and a Luau vector holds floats too.
+function FakeHost.float(value) return vector.create(value,0,0).x end
 
 local function valid_button(bit) return bit>0 and bit<=65535 and bit%1==0 and bit32.band(bit,bit-1)==0 and bit32.band(bit,0x0c00)==0 end
 
@@ -135,6 +139,11 @@ local function valid_definition(d)
     if not valid then
         error("invalid native body: mass 1..1000, inertia .01..10000, unit XYZW rotation, capsule endpoints +/-10m and radius .01..2m",0)
     end
+    -- The Definition the game receives: every number a float (vectors are already).
+    for _,c in shapes do c.radius=FakeHost.float(c.radius) end
+    local quaternion={}
+    for index=1,4 do quaternion[index]=FakeHost.float(rawget(rotation,index)) end
+    return {count=#shapes,capsules=shapes,mass=FakeHost.float(mass),inertia=inertia,position=position,rotation=quaternion}
 end
 
 -- Instance fields new() leaves nil. An unset field finds FakeHost's own member of that name through
@@ -153,9 +162,11 @@ function FakeHost.new(options)
         pulses={},pulse_order={},handles={},control_second=0,controls=0,
         -- FakeGame's mesh bounds and placed entities.
         entity_boxes={},entities={},entity_fail_id=0,forbid_blueprint_enumeration=false,bounds_names={},
-        body_create_refusal="",
+        -- FakeGame's owned bodies by generation, the handles it gave out, and its two refusals.
+        owned={},body_handles={},body_create_refusal="",body_release_refused=false,
         game={input_pulse_requests=0,input_pulse_reads=0,input_pulse_cancels=0,input_pulse_acks=0,focus_reads=0,
-            telemetry_reads=0,bounds_lookups=0,blueprint_enumerations=0,body_create_calls=0,body_creates=0,entity_sets=0},
+            telemetry_reads=0,bounds_lookups=0,blueprint_enumerations=0,body_create_calls=0,body_creates=0,entity_sets=0,
+            body_read_calls=0,body_release_calls=0,body_release_alls=0},
     },FakeHost)
     for _,permission in options.permissions or FakeHost.plugin_permissions do h.permissions[permission]=true end
     local services={}
@@ -316,15 +327,32 @@ function FakeHost.new(options)
         table.sort(names)
         return names
     end)
-    api("entities.set","world.entities","reskate.entities.set",function(id,asset,_,hidden)
+    -- A transform as plugin_api_world.cpp's transform_of reads it: a table, whose {matrix = {16
+    -- numbers}} is kept as the 16 floats the game receives. The other forms are accepted unread.
+    local function transform(value)
+        if type(value)~="table" then error("invalid argument #3 to 'set' (table expected, got "..typeof(value)..")",0) end
+        local matrix=value.matrix
+        if matrix==nil then return nil end
+        if type(matrix)~="table" then error("bad argument to 'set' (table expected for matrix, got "..typeof(matrix)..")",0) end
+        if #matrix~=16 then error("a matrix is 16 numbers",0) end
+        local out={}
+        for index=1,16 do
+            local v=rawget(matrix,index)
+            if type(v)~="number" then error("bad argument to 'set' (number expected in matrix, got "..typeof(v)..")",0) end
+            out[index]=FakeHost.float(v)
+        end
+        return out
+    end
+    api("entities.set","world.entities","reskate.entities.set",function(id,asset,placement,hidden)
         entity_id(id,"set")
         if type(asset)~="string" then error("bad argument #2 to 'set' (an asset name)",0) end
+        local matrix=transform(placement)
         h.game.entity_sets+=1
         if id==h.entity_fail_id then return false,"constructed part failure" end
         local count=0
         for _ in h.entities do count+=1 end
         if count>=600 then return false,"too many" end
-        h.entities[id]={asset=asset,hidden=hidden==true}
+        h.entities[id]={asset=asset,hidden=hidden==true,matrix=matrix}
         return true
     end)
     api("entities.status","world.entities","reskate.entities.status",function(id)
@@ -338,16 +366,62 @@ function FakeHost.new(options)
     stub("entities.clear","world.entities")
     stub("entities.ready","world.entities")
 
-    -- Owned bodies: the definition is read as the Host reads it, and then only a creation refusal is
-    -- modelled. FakeGame::body_create counted the calls that passed the API, then refused a full body
-    -- table (none is ever held here) and only then gave the scripted refusal. A body itself needs the Host.
+    -- Owned bodies, as FakeGame kept them (body_create, body_read and body_release) behind
+    -- plugin_api_physics.cpp's create, read and release. create reads the definition as the API reads
+    -- it, then, as FakeGame did, counts the call, refuses once 8 bodies are held (released ones stay
+    -- held, as there), gives the scripted refusal, and otherwise holds a body whose sample is the
+    -- definition at epoch serial 100, time 3 s and steps of 1/60 s, in world 77. The handle is opaque
+    -- and locked. A suite moves a body by changing host.owned[generation].sample, as the Host test
+    -- changed FakeGame's. read gives a new table each time, in push_sample's shape with a new opaque
+    -- epoch, or refuses a released body; release marks the body released, again if it already was,
+    -- unless the scripted refusal is set. Commands, receipts, probes and follow are not modelled.
+    local function owned_body(name,value)
+        local generation=h.body_handles[value]
+        if not generation then
+            error("invalid argument #1 to '"..name.."' (reskate.world.physics.body expected, got "..typeof(value)..")",0)
+        end
+        return h.owned[generation]
+    end
+    local function locked()
+        local value=newproxy(true)
+        getmetatable(value).__metatable="locked"
+        return value
+    end
     api("world.physics.create","world.physics","reskate.world.physics",function(definition)
-        valid_definition(definition)
+        local d=valid_definition(definition)
         h.game.body_create_calls+=1
+        local held=0
+        for _ in h.owned do held+=1 end
+        if held>=8 then return nil,"definition or capacity" end
         if h.body_create_refusal~="" then return nil,h.body_create_refusal end
-        error("fake_host: owned body creation is not modelled; a scenario that creates a body still needs the plugin Host",0)
+        h.game.body_creates+=1
+        local generation=h.game.body_creates
+        local handle=locked()
+        h.body_handles[handle]=generation
+        h.owned[generation]={handle=handle,generation=generation,slot=generation-1,definition=d,released=false,
+            sample={epoch={world=77,body=generation,serial="100",time=3,seconds=FakeHost.float(1/60)},
+                position=table.clone(d.position),velocity={0,0,0},angular_velocity={0,0,0},
+                inertia=table.clone(d.inertia),rotation=table.clone(d.rotation),mass=d.mass}}
+        return handle
     end)
-    for _,name in {"read","release","submit","receipt","acknowledge","probe_batch"} do stub("world.physics."..name,"world.physics") end
+    api("world.physics.read","world.physics","reskate.world.physics",function(value)
+        local body=owned_body("read",value)
+        h.game.body_read_calls+=1
+        if body.released then return nil,"owner or generation" end
+        local s=body.sample
+        local function v(x) return vector.create(x[1],x[2],x[3]) end
+        return {epoch=locked(),serial=s.epoch.serial,time=s.epoch.time,seconds=s.epoch.seconds,
+            position=v(s.position),velocity=v(s.velocity),angular_velocity=v(s.angular_velocity),inertia=v(s.inertia),
+            mass=s.mass,rotation={s.rotation[1],s.rotation[2],s.rotation[3],s.rotation[4]}}
+    end)
+    api("world.physics.release","world.physics","reskate.world.physics",function(value)
+        local body=owned_body("release",value)
+        h.game.body_release_calls+=1
+        if h.body_release_refused then return false,"constructed unknown park" end
+        body.released=true
+        return true
+    end)
+    for _,name in {"submit","receipt","acknowledge","probe_batch"} do stub("world.physics."..name,"world.physics") end
     for _,name in {"reserve_follow","publish_follow","read_follow","stop_follow","acknowledge_follow"} do
         stub("world.physics."..name,"world.physics.follow")
     end
@@ -381,6 +455,13 @@ function FakeHost:entity_count()
     local count=0
     for _ in self.entities do count+=1 end
     return count
+end
+
+-- What closing the VM does to its owned bodies, after its unload handlers ran (plugin_vm.cpp,
+-- Plugin::close, and FakeGame::body_release_all): every body is released with no release call.
+function FakeHost:release_all_bodies()
+    self.game.body_release_alls+=1
+    for _,body in self.owned do body.released=true end
 end
 
 return FakeHost

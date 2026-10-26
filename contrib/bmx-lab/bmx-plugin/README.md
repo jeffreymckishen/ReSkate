@@ -250,7 +250,8 @@ There are three harnesses:
   suites, `fixture_tests` (as `equipment_interruption_tests`) and `sampler_tests`.
   It pins the counts the Host checked. At `40213faf` its glob finds 36 suites in
   `plugin/`, and on 2026-10-26 all 67 of its tests passed; the last column below is
-  that run.
+  that run. Since then `spawn_body_tests` runs the spawn scenarios with an owned
+  body against the same fake services, which makes 69 tests.
 - **Pure runner**: the private `presentation_luau_tests.exe <plugin folder> <module>`
   runs one module in vendored Luau with no `reskate` API and no time limits. Its
   counts below come from a copy of the 77 tracked `plugin/` files taken out of git at
@@ -303,7 +304,8 @@ The Host also runs `bmx_lua_spawn_uses_owned_chassis_and_measured_part_placement
 `bmx_lua_first_ride_imports_stay_inert`,
 `bmx_lua_public_bike_facade_denies_mount_before_service_access` and
 `bmx_lua_menu_switches_explicit_slots_and_retains_cleanup_duty`. In the Luau runner,
-`spawn_math_tests` and `spawn_preflight_tests` stand in for the first, and
+`spawn_math_tests`, `spawn_preflight_tests` and `spawn_body_tests` stand in for the
+first, all but its two scenarios that run the spawn trial's own entry, and
 `first_ride_import_tests`, `bike_facade_tests` and `menu_stock_switch_tests` for the
 other three; [`../luau-runner/README.md`](../luau-runner/README.md) gives their counts
 and what they still leave to the Host.

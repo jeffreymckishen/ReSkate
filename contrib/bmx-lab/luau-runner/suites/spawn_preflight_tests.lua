@@ -3,13 +3,13 @@
 -- 8045-8350 at cb1c246): bike_spawn.lua gets fake_host's reskate-shaped services with the test's
 -- constructed meshes, skater and focus, and is ticked every 16.7 ms as the Host ticked it. On every tick
 -- it may look up at most one exact mesh's bounds and may never enumerate blueprints. The seven bounded
--- preflight scenarios are repeated, and the five of the Host's thirteen spawn scenarios that need no
+-- preflight scenarios are repeated, and the five of the Host's thirteen spawn scenarios that end with no
 -- owned body: a missing fork, a rear wheel of the wrong size, a part whose placement is refused, a
--- partial creation refusal and a second readiness refusal. None creates a body, and none may reach any
--- API but focus, the skater, mesh bounds, entities and body-creation refusals. Each creation call goes
--- through fake_host's copy of the Host's definition checks first, so the Lua's definition is one the
--- API would pass to the game. Scenario 11 keeps its refusal across the retry where the Host cleared it
--- (see there).
+-- partial creation refusal and a second readiness refusal. None may create a body or reach any API but
+-- focus, the skater, mesh bounds, entities and body creation. Each creation call goes through
+-- fake_host's copy of the Host's definition checks first, so the Lua's definition is one the API would
+-- pass to the game. Scenario 11 clears its refusal before the explicit retry, as the Host did, so a
+-- retry the Lua wrongly allowed would create a body. The other eight are in spawn_body_tests.
 local Spawn=require("./bike_spawn")
 local G=require("./bike_geometry")
 local FakeHost=require("./fake_host")
@@ -83,15 +83,15 @@ function suite.run()
                 why.."only exact preallocation readiness refusal makes a separate retry available")
             bounded_ticks(host,bike,10)
             check(bike:status().creation_attempts==1,why.."readiness does not silently retry")
-            -- The Host cleared the scripted refusal here for scenario 11 (plugin_tests.cpp:8162), so a
-            -- wrong retry would have created a body. fake_host models no body, so scenario 11 keeps the
-            -- refusal: a wrong retry still shows, as a second creation call and a retry that answered true.
+            -- As the Host did for scenarios 10 and 11 (plugin_tests.cpp:8162 at cb1c246), the refusal is
+            -- cleared before the retry, so a wrong retry in scenario 11 would create a body.
+            if scenario==11 then host.body_create_refusal="" end
             check(bike:retry_after_clock_warmup()==warmup,why.."the explicit readiness retry is offered only after a readiness refusal")
             bounded_ticks(host,bike,9)
             local state=bike:status()
             if scenario==11 then
-                check(state.phase=="cleanup_unknown" and state.creation_attempts==1 and host.game.body_create_calls==1,
-                    why.."partial/unknown create can never enter readiness retry")
+                check(state.phase=="cleanup_unknown" and state.creation_attempts==1 and host.game.body_creates==0
+                    and host.game.body_create_calls==1,why.."partial/unknown create can never enter readiness retry")
             else
                 check(state.phase=="closed" and state.creation_attempts==2 and host.game.body_create_calls==2,
                     why.."second exact readiness refusal closes the bounded trial")

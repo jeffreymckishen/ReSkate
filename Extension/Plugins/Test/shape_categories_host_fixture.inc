@@ -6,7 +6,7 @@ void shape_categories_host_fixture_v1() {
     TestEnvironment environment; Host host(environment, Side::client); auto& game = environment.fake;
     const std::string shapes = R"lua(
         local hit_fields={status=true,position=true,fraction=true,motion=true,normal_available=true,
-            surface_velocity_available=true,normal=true,surface_velocity=true,body=true}
+            surface_velocity_available=true,normal=true,surface_velocity=true}
         local batch_fields={status=true,reason=true,native_casts=true,budget_exhausted=true,epoch=true,
             local_actor_excluded=true,owned_bodies_excluded=true,rays=true}
         local function count(t,allowed,extra)
@@ -51,7 +51,7 @@ void shape_categories_host_fixture_v1() {
                 assert(out.status=="available" and out.native_casts==2) plain_batch(out)
                 for _,r in out.rays do
                     assert(r.status=="hit" and r.in_categories==nil,"a stray backend category escaped")
-                    assert(count(r,hit_fields)==7,"hit field count without the option")
+                    assert(count(r,hit_fields)==6,"hit field count without the option")
                 end
             end
         end)
@@ -62,13 +62,13 @@ void shape_categories_host_fixture_v1() {
             for i,r in out.rays do
                 assert(r.status=="hit" and type(r.in_categories)=="number" and r.in_categories==expected[i],tostring(r.in_categories))
                 assert(r.in_categories>=0 and math.floor(r.in_categories)==r.in_categories,"category is not an exact unsigned value")
-                assert(count(r,hit_fields,"in_categories")==8,"hit field count with the option")
+                assert(count(r,hit_fields,"in_categories")==7,"hit field count with the option")
             end
         end)
         reskate.console.command("cat-missing","",function()
             local out=P.probe_batch(h,epoch,rays(2),{include_shape_categories=true})
             assert(out.status=="available" and out.rays[1].in_categories==0,"a known zero mask was dropped")
-            assert(out.rays[2].status=="hit" and out.rays[2].in_categories==nil and count(out.rays[2],hit_fields)==7,
+            assert(out.rays[2].status=="hit" and out.rays[2].in_categories==nil and count(out.rays[2],hit_fields)==6,
                 "an unavailable category became a value")
         end)
         reskate.console.command("cat-clear","",function()

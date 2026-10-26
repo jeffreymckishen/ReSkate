@@ -104,7 +104,6 @@ void ready(TestEnvironment& environment, const std::string& id) {
     environment.local_skater = SkaterState{{0,0,0},0,0,0,false,0};
     environment.fake.focus_now = {true,true,true};
     environment.fake.batch_contact_mode = 1;
-    environment.fake.batch_unqualified = true;
     environment.fake.batch_ground_plane = true;
     environment.panels_open = true;
     environment.shown = id;
@@ -239,7 +238,7 @@ void measured_contact_host_fixture_v1() {
     // Production binding types/opaque epochs and actual vector serialization, with a constructed Game.
     {
         TestEnvironment environment; Host host(environment,Side::client);
-        auto& game=environment.fake; game.batch_contact_mode=1; game.batch_unqualified=true;
+        auto& game=environment.fake; game.batch_contact_mode=1;
         host.apply({script("measured-physics-contract",R"(
             local P,v=reskate.world.physics,vector.create
             local d={mass=12,inertia=v(.4,.1,.4),position=v(2,1.5,0),rotation={0,0,0,1},

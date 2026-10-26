@@ -70,9 +70,6 @@ struct Hit {
     Status status{};
     Vec position{};
     float fraction{};
-    // An SDK-assigned ordinal, comparable only inside this batch. It is not a
-    // native body index or a collider/face identity. Zero means unqualified.
-    std::uint32_t body{};
     Vec normal{}, surface_velocity{};
     bool normal_available{}, surface_velocity_available{};
     // Opt-in: the hit shape's InCategories DWORD as read after the hit qualified.
@@ -172,7 +169,7 @@ inline bool consistent(const Ray& ray, const Hit& hit) noexcept {
     }
     if (hit.surface_velocity_available && !owned_body::finite(hit.surface_velocity, 100)) return false;
     if (hit.status != Status::hit || !std::isfinite(hit.fraction) || hit.fraction < 0 || hit.fraction > 1 ||
-        !owned_body::finite(hit.position, 100000) || hit.body > maximum_rays) return false;
+        !owned_body::finite(hit.position, 100000)) return false;
     for (std::size_t i = 0; i < ray.from.size(); ++i)
         if (std::abs(hit.position[i] - (ray.from[i] + (ray.to[i] - ray.from[i]) * hit.fraction)) > .025f) return false;
     return true;

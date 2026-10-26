@@ -79,7 +79,7 @@ local function query(rays, before)
     if type(batch.rays)=="table" then
         for i,ray in batch.rays do
             row.response.rays[i]={status=ray.status,position=vec(ray.position) and xyz(ray.position) or nil,
-                fraction=ray.fraction,motion=ray.motion,body_token=ray.body~=nil,
+                fraction=ray.fraction,motion=ray.motion,
                 normal_available=ray.normal_available,surface_velocity_available=ray.surface_velocity_available,
                 normal=vec(ray.normal) and xyz(ray.normal) or nil,
                 surface_velocity=vec(ray.surface_velocity) and xyz(ray.surface_velocity) or nil}

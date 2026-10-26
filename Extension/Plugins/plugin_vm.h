@@ -333,7 +333,6 @@ private:
     int log_lines_{};
     int raycasts_{};                    // since the last tick
     body_query::Budget native_casts_{}; // shared by every Lua world query, failed casts included
-    std::uint64_t body_query_sequence_{}; // ray batches this VM made, for their hit body tokens
     unsigned body_prepares_{};          // explicit native body preparation calls since the last tick
     std::optional<float> touch_reach_;
     std::map<std::uint64_t, Contact> contacts_;

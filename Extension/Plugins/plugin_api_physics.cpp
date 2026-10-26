@@ -4,7 +4,6 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
-#include <limits>
 #include <new>
 
 namespace dingosdk::plugins {
@@ -12,17 +11,8 @@ namespace {
 using namespace owned_body;
 constexpr char handle_type[] = "reskate.world.physics.body";
 constexpr char epoch_type[] = "reskate.world.physics.epoch";
-constexpr char hit_body_type[] = "reskate.world.physics.hit_body";
 struct BodyValue { std::uint64_t owner{}; Handle handle{}; };
 struct EpochValue { std::uint64_t owner{}; Handle handle{}; Sample sample{}; };
-// Equality only inside one returned batch. This is not a usable owned-body handle,
-// native identity, feature identity, or claim about the body's motion.
-struct HitBodyValue { std::uint64_t owner{}, batch{}; std::uint32_t ordinal{}; };
-int hit_body_equal(lua_State* L) {
-    const auto& a = *static_cast<const HitBodyValue*>(luaL_checkudata(L, 1, hit_body_type));
-    const auto& b = *static_cast<const HitBodyValue*>(luaL_checkudata(L, 2, hit_body_type));
-    lua_pushboolean(L, a.owner == b.owner && a.batch == b.batch && a.ordinal == b.ordinal); return 1;
-}
 constexpr char hit_owner_type[] = "reskate.world.physics.hit_owner";
 // Equality only: two hit shapes with the same read-time owner slot, inside one
 // plugin instance, SDK world generation and measured epoch serial. It names no
@@ -255,12 +245,10 @@ struct PhysicsApi {
                 (!out.named_actor_categories_absent || request.require_named_actor_categories_absent) &&
                 !(out.local_actor_excluded && out.named_actor_categories_absent);
             for (std::size_t i = 0; i < request.count && valid; ++i) valid = body_query::consistent(request.rays[i], out.rays[i]) &&
-                out.rays[i].body <= request.count && (!request.require_contact || out.rays[i].status!=body_query::Status::hit ||
+                (!request.require_contact || out.rays[i].status!=body_query::Status::hit ||
                     (out.rays[i].normal_available && out.rays[i].surface_velocity_available));
             if (!valid) { out.available = false; out.failure = body_query::Failure::backend; }
         }
-        if (p.body_query_sequence_ == std::numeric_limits<std::uint64_t>::max()) return fail(L, "ray batch identity sequence exhausted");
-        const auto batch = ++p.body_query_sequence_;
         lua_createtable(L, 0, 5);
         lua_pushstring(L, out.available ? "available" : "unavailable"); lua_setfield(L, -2, "status");
         if (!out.available) { lua_pushstring(L, body_query::name(out.failure == body_query::Failure::none ? body_query::Failure::unavailable : out.failure)); lua_setfield(L, -2, "reason"); }
@@ -289,7 +277,6 @@ struct PhysicsApi {
                 lua_pushboolean(L,hit.surface_velocity_available); lua_setfield(L,-2,"surface_velocity_available");
                 if (hit.normal_available) { push_position(L,hit.normal); lua_setfield(L,-2,"normal"); }
                 if (hit.surface_velocity_available) { push_position(L,hit.surface_velocity); lua_setfield(L,-2,"surface_velocity"); }
-                if (hit.body) { opaque(L, HitBodyValue{p.instance(), batch, hit.body}, hit_body_type); lua_setfield(L, -2, "body"); }
                 // Only a request that opted in sees it; absent means unavailable, never zero.
                 if (request.include_shape_categories && hit.in_categories_available) { lua_pushnumber(L, hit.in_categories); lua_setfield(L, -2, "in_categories"); }
                 // Absent when the slot could not be read. An assigned slot becomes an
@@ -334,8 +321,6 @@ struct PhysicsApi {
 };
 void install_physics_api(Plugin&, lua_State* L) {
     metatable(L, handle_type); metatable(L, epoch_type);
-    luaL_newmetatable(L, hit_body_type); lua_pushstring(L, "locked"); lua_setfield(L, -2, "__metatable");
-    lua_pushcfunction(L, hit_body_equal, "hit body equality"); lua_setfield(L, -2, "__eq"); lua_setreadonly(L, -1, true); lua_pop(L, 1);
     luaL_newmetatable(L, hit_owner_type); lua_pushstring(L, "locked"); lua_setfield(L, -2, "__metatable");
     lua_pushcfunction(L, hit_owner_equal, "hit owner equality"); lua_setfield(L, -2, "__eq"); lua_setreadonly(L, -1, true); lua_pop(L, 1);
     lua_getfield(L, -1, "world"); lua_setreadonly(L, -1, false);

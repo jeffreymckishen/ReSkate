@@ -508,7 +508,8 @@ void service_shape_categories_are_opt_in_shape_bound_and_fenced() {
             out.rays[0].in_categories_available && out.rays[0].in_categories==0x80000000U &&
             out.rays[1].in_categories_available && out.rays[1].in_categories==0xffffffffU,
             "the Service lost, mixed or body-indexed its hit shape categories");
-        check(out.rays[0].status==body_query::Status::hit && !out.rays[0].body,"categories minted a hit identity");
+        check(out.rays[0].status==body_query::Status::hit && !out.rays[0].owner && !out.rays[0].owner_available,
+            "categories minted a hit owner");
         pin(f,false);out=probe_batch(owner,f.handle,request,64);
         check(out.available && out.native_casts==2 && none(out),"a getter byte mismatch refused the batch or still read categories");
         pin(f,true);request.exclude_local_actor=true;const auto calls=f.calls;

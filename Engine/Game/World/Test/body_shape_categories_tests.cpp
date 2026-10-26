@@ -298,7 +298,7 @@ struct Adapter {
             if ((selected.include_shape_categories || selected.require_named_actor_categories_absent) && layout &&
                 !sidecars.capture(index, Fixture::world, Fixture::state, shape, Fixture::mapped_body, f.memory, f.oracle()))
                 return q::Probe{{}, 1};
-            return q::Probe{{q::Status::hit, {1, 0, 3}, .5f, 0}, 1};
+            return q::Probe{{q::Status::hit, {1, 0, 3}, .5f}, 1};
         }, [&] {
             if (ordinal == selected.count && closing) std::exchange(closing, {})();
             return !closing_refused && sidecars.current(f.memory, f.oracle());

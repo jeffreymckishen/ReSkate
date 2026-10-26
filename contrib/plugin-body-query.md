@@ -63,14 +63,9 @@ were checked against the owned bodies; it is not native filtering, and not proof
 is empty.
 
 Each available ray has `status = "clear"|"hit"`. A hit adds its `position` and `fraction` on the
-segment, the flags `normal_available` and `surface_velocity_available`, `motion`, and optionally
-an opaque `body` token. With the default options the measurements are left out and `motion` is
-`"unknown"`. A clear ray has no geometry, measurements or token.
-
-The `body` token compares equal **only within its batch**: two qualified hits on the same current
-native body are equal, and tokens from different batches never are. It cannot be submitted, read,
-released or used as an exclusion, and it says nothing about a collider, face or feature, or
-whether the contact is moving. The native backend does not set it today.
+segment, the flags `normal_available` and `surface_velocity_available`, and `motion`. With the
+default options the measurements are left out and `motion` is `"unknown"`. A clear ray has no
+geometry or measurements. No hit names the body, collider, face or feature it met.
 
 ## Measured contact
 

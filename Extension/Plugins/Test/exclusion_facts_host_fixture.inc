@@ -9,7 +9,7 @@ void exclusion_facts_host_fixture_v1() {
     TestEnvironment environment; Host host(environment, Side::client); auto& game = environment.fake;
     const std::string shapes = R"lua(
         local hit_fields={status=true,position=true,fraction=true,motion=true,normal_available=true,
-            surface_velocity_available=true,normal=true,surface_velocity=true,body=true}
+            surface_velocity_available=true,normal=true,surface_velocity=true}
         local batch_fields={status=true,reason=true,native_casts=true,budget_exhausted=true,epoch=true,
             local_actor_excluded=true,owned_bodies_excluded=true,rays=true}
         -- Counts t's fields; each must be an allowed one or one of the named extras.
@@ -51,7 +51,7 @@ void exclusion_facts_host_fixture_v1() {
                 local out=options and P.probe_batch(h,epoch,rays(2),options) or P.probe_batch(h,epoch,rays(2))
                 assert(out.status=="available" and out.native_casts==2 and out.local_actor_excluded==false and out.owned_bodies_excluded)
                 assert(count(out,batch_fields)==7,"an earlier call's batch fields changed")
-                for _,r in out.rays do assert(r.status=="hit" and count(r,hit_fields)==7,"an earlier call's hit fields changed") end
+                for _,r in out.rays do assert(r.status=="hit" and count(r,hit_fields)==6,"an earlier call's hit fields changed") end
             end
             reskate.log("earlier calls keep their tables")
         end)
@@ -65,7 +65,7 @@ void exclusion_facts_host_fixture_v1() {
                 assert(out.status=="available" and out.named_actor_categories_absent==false and out.local_actor_excluded==false,
                     "the named requirement alone became a fact")
                 assert(count(out,batch_fields,"named_actor_categories_absent")==8,"the requirement added another batch field")
-                for _,r in out.rays do assert(count(r,hit_fields)==7,"the requirement added a hit field") end
+                for _,r in out.rays do assert(count(r,hit_fields)==6,"the requirement added a hit field") end
             end
             out=P.probe_batch(h,epoch,rays(1),{exclude_local_actor=true,require_named_actor_categories_absent=true})
             assert(out.status=="available" and out.local_actor_excluded==false and out.named_actor_categories_absent==false,
@@ -81,7 +81,7 @@ void exclusion_facts_host_fixture_v1() {
             for _,r in out.rays do
                 assert(r.status=="hit" and r.motion=="measured" and r.in_categories==nil and r.owner==nil and r.owner_assigned==nil,
                     "the requirement showed a category or an owner")
-                assert(count(r,hit_fields)==9,"hit field count under the requirement")
+                assert(count(r,hit_fields)==8,"hit field count under the requirement")
             end
             reskate.log("named requirement ran with world.physics and world.raycast")
         end)
@@ -101,7 +101,7 @@ void exclusion_facts_host_fixture_v1() {
             local out=P.probe_batch(h,epoch,rays(2),{query_preset="all"})
             assert(out.status=="available" and out.native_casts==2 and out.requested_query_preset=="all" and out.local_actor_excluded==false)
             assert(out.named_actor_categories_absent==nil and count(out,batch_fields,"requested_query_preset")==8,"all added another batch field")
-            for _,r in out.rays do assert(r.status=="hit" and count(r,hit_fields)==7,"all added a hit field") end
+            for _,r in out.rays do assert(r.status=="hit" and count(r,hit_fields)==6,"all added a hit field") end
             reskate.log("all ran with world.physics.observe")
         end)
         reskate.console.command("facts-all-named","",function()
@@ -133,12 +133,12 @@ void exclusion_facts_host_fixture_v1() {
             local out=P.probe_batch(h,epoch,rays(4),{include_hit_owner=true})
             assert(out.status=="available" and out.native_casts==4 and count(out,batch_fields)==7,"the owner option added a batch field")
             local a,b,c,d=out.rays[1],out.rays[2],out.rays[3],out.rays[4]
-            assert(a.status=="hit" and a.owner_assigned==false and a.owner==nil and count(a,hit_fields,"owner_assigned")==8,
+            assert(a.status=="hit" and a.owner_assigned==false and a.owner==nil and count(a,hit_fields,"owner_assigned")==7,
                 "an unassigned owner slot became a token")
             for _,r in {b,c,d} do
                 assert(r.status=="hit" and r.owner_assigned==true and type(r.owner)=="userdata" and getmetatable(r.owner)=="locked",
                     "an assigned owner slot is not an opaque token")
-                assert(count(r,hit_fields,"owner_assigned","owner")==9,"hit field count with an owner token")
+                assert(count(r,hit_fields,"owner_assigned","owner")==8,"hit field count with an owner token")
             end
             assert(b.owner==c.owner and b.owner~=d.owner and c.owner~=d.owner,"owner equality does not follow the slot")
             assert(b.owner~=b.body and b.owner~=42 and b.owner~=true,"an owner token equals another kind of value")
@@ -157,7 +157,7 @@ void exclusion_facts_host_fixture_v1() {
             local out=P.probe_batch(h,epoch,rays(2),{include_hit_owner=true})
             assert(out.status=="available","an unreadable owner slot refused the batch")
             local a,b=out.rays[1],out.rays[2]
-            assert(a.status=="hit" and a.owner_assigned==nil and a.owner==nil and count(a,hit_fields)==7,
+            assert(a.status=="hit" and a.owner_assigned==nil and a.owner==nil and count(a,hit_fields)==6,
                 "an unreadable owner slot became a field")
             assert(b.owner_assigned==true and type(b.owner)=="userdata","a readable owner slot was lost")
             reskate.log("an unreadable owner slot is absent")

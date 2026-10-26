@@ -63,7 +63,7 @@ struct FakeGame final : Game {
     bool batch_ground_plane{};
     std::uint64_t body_command_sequence{};
     unsigned batch_calls{}, batch_rays{};
-    bool batch_available{true}, batch_clear{}, batch_unqualified{}, batch_change_after{}, batch_bad_count{};
+    bool batch_available{true}, batch_clear{}, batch_change_after{}, batch_bad_count{};
     unsigned batch_drift_field{};
     unsigned batch_failure_ray{std::numeric_limits<unsigned>::max()};
     body_query::Failure batch_refusal{body_query::Failure::none};
@@ -150,7 +150,7 @@ struct FakeGame final : Game {
             if (!batch_available || !cast_count || out.budget_exhausted || index == batch_failure_ray) return out;
             out.hit.status = batch_clear ? body_query::Status::clear : body_query::Status::hit;
             for (std::size_t i = 0; i < ray.from.size(); ++i) out.hit.position[i] = (ray.from[i] + ray.to[i]) * .5f;
-            out.hit.fraction = .5f; out.hit.body = batch_unqualified || batch_clear ? 0 : 1;
+            out.hit.fraction = .5f;
             if (batch_ground_plane && !batch_clear) {
                 // Constructed fixture geometry only; the shared query fences still apply.
                 const float dy = ray.to[1] - ray.from[1];
@@ -1512,12 +1512,11 @@ void owned_body_batches_are_permissioned_opaque_and_transactional() {
         assert(out.local_actor_excluded==false,"a request flag alone became an exclusion fact")
         local a,b=out.rays[1],out.rays[2]
         assert(a.status=="hit" and a.position==v(0,0,0) and a.fraction==.5 and a.motion=="unknown")
-        assert(type(a.body)=="userdata" and getmetatable(a.body)=="locked" and a.body==b.body)
+        assert(b.status=="hit" and a.body==nil and b.body==nil,"a hit carries no body token")
         assert(not a.normal and not a.velocity and not a.surface_velocity and not a.feature and not a.world)
-        assert(not pcall(P.read,a.body) and not pcall(P.probe_batch,a.body,epoch,rays(1)),"hit identity is not an owned handle")
         assert(not pcall(P.probe_batch,h,{},rays(1)) and not pcall(P.probe_batch,other,epoch,rays(1)),"epoch transplant")
         local next=P.probe_batch(h,epoch,rays(1))
-        assert(next.status=="available" and a.body~=next.rays[1].body,"body equality has only batch scope")
+        assert(next.status=="available" and next.rays[1].body==nil)
         assert(not pcall(P.probe_batch,h,epoch,{}) and not pcall(P.probe_batch,h,epoch,rays(33)),"batch bound")
         assert(not pcall(P.probe_batch,h,epoch,{ray,raw_pointer=123}),"array keys")
         assert(not pcall(P.probe_batch,h,epoch,{{from=ray.from,to=ray.to,normal=v(0,1,0)}}),"geometry policy input")
@@ -1690,8 +1689,8 @@ void owned_body_batches_share_actual_and_logical_query_limits() {
     check(host.run_console("batch-once invalid_query_backend_result 0") && game.batch_calls == before + 1, "malformed backend accounting did not close tick\n" + environment.all());
     ticks(host, environment, 1); game.batch_bad_count = false; game.batch_clear = true;
     check(host.run_console("batch-clear"), "all-clear full batch failed\n" + environment.all());
-    ticks(host, environment, 1); game.batch_clear = false; game.batch_unqualified = true;
-    check(host.run_console("batch-unknown"), "unknown BODY identity was fabricated\n" + environment.all());
+    ticks(host, environment, 1); game.batch_clear = false;
+    check(host.run_console("batch-unknown"), "a hit carried a body token\n" + environment.all());
     const auto canonical = game.last_batch.observation;
     auto& selected = game.owned.at(1);
     const auto sequence = game.body_command_sequence;

@@ -32,9 +32,9 @@ nonzero, with the message and Lua stack, on a load, compile or assertion failure
 not return whole, positive `cases` and `assertions` counts. The executable judges nothing else in that
 line; the count pins below are CTest's.
 
-The same project can be built inside the BMX development harness with
-`cmake -S contrib/bmx-lab -B <dir> -DRESKATE_BMX_LUAU_RUNNER=ON`. The option is off by default, and
-the root build never includes either.
+ReSkate's root build never includes the runner. Separation step 9 retired the lab harness
+(`contrib/bmx-lab/CMakeLists.txt`) that could also build it with `-DRESKATE_BMX_LUAU_RUNNER=ON`; that
+harness is still in the tag `bmx-native-final` ([lab README](../README.md#build-and-fixtures)).
 
 ## Build from another checkout
 

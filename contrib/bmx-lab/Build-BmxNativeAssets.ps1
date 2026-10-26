@@ -5,9 +5,9 @@ $gameExe = Join-Path $GameRoot 'Skate.exe'
 if ((Get-FileHash -LiteralPath $gameExe -Algorithm SHA256).Hash -ne 'FBCE74D5E28EF525DBBA2CB4ADBEBC13405BDBD88F31BC940BCA45E4AE88B8F9') {
     throw 'Use the separate supported game build as the read-only asset source.'
 }
-$builder = Join-Path $repoRoot 'build\vs2022-x64\Release\dingosdk_bmx_native_pack_builder.exe'
+$builder = Join-Path $repoRoot 'build\pack-builder\Release\bmx_native_pack_builder.exe'
 $sourceGeometry = Join-Path $repoRoot 'assets\models\bmx\reference\bike_geometry.bin'
-if (-not (Test-Path -LiteralPath $builder)) { throw 'Build the dingosdk_bmx_native_pack_builder CMake target first.' }
+if (-not (Test-Path -LiteralPath $builder)) { throw 'Build contrib\bmx-lab\pack-builder first; see its README.md.' }
 if (-not (Test-Path -LiteralPath $sourceGeometry)) { throw 'The private local reference geometry has not been prepared.' }
 $artifactRoot = Join-Path $repoRoot ('build\bmx-native-assets\generated-' + [guid]::NewGuid().ToString('N'))
 $template = Join-Path $artifactRoot 'template'

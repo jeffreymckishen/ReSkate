@@ -148,7 +148,7 @@ are not assumed to accept BMX. They stay unavailable while riding until adapted 
 | `Engine/Game/Input/bmx_input_sample.h`; `Extension/UI/Overlay/overlay_input.cpp`; `input_capture.cpp` | Normalized Xbox/PlayStation controls and an expiring BMX input-capture lease | Menus, prompts and other capture owners retain priority; ordinary riding still requires focus and release-to-rearm |
 | `Extension/Multiplayer/Net/protocol.h`; `protocol.cpp`; `pose_codec.h` | Pose transport, validation and interpolation infrastructure | Protocol 52 is strictly versioned and its pose explicitly contains skater and skateboard data |
 | `Extension/Skater/physics_tuning.h` | Existing tuning UI and host-policy patterns | Shared skate tuning is not a separate vehicle model and must not be globally repurposed for BMX |
-| `assets/models/bmx/`; `contrib/bmx-lab/build_native_bike_pack.cpp` | Local geometry extraction and private six-part native model pack | Extracted geometry is ignored/local-only, not a redistributable release asset |
+| `assets/models/bmx/`; `contrib/bmx-lab/pack-builder/build_native_bike_pack.cpp` | Local geometry extraction and private six-part native model pack | Extracted geometry is ignored/local-only, not a redistributable release asset |
 | `Engine/Core/Platform/user_data_paths.h`; launcher/runtime redirection and local-profile guards | Validated isolated development roots and fail-closed test writers | Ordinary defaults still share production data; overrides are not an OS filesystem sandbox |
 
 The source pins Steam build `25414733` in `Engine/Game/Build/supported_build.h`. Keep that identity

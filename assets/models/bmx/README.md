@@ -42,7 +42,8 @@ This is an initial native content pack; appearance still requires in-game inspec
 
 ## Rebuild the earlier reference pack
 
-Build the `dingosdk_bmx_native_pack_builder` CMake target, then run from the repository:
+Build the pack builder, its own project in `contrib/bmx-lab/pack-builder` (see its README), then run
+from the repository:
 
 ```powershell
 .\contrib\bmx-lab\Build-BmxNativeAssets.ps1 -GameRoot 'D:\Games\ReSkate'

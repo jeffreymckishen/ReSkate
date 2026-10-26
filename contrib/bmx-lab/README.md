@@ -375,50 +375,31 @@ the controller ledgers, native receipts and continuous recording together. These
 a virtual controller; visible grip/pedal/deck alignment and physical-controller acceptance
 require separate review.
 
-The wrapper defaults to a dry-run without `--execute`. Its 12 fake-only tests are registered
-as `bmx_switch_leg_python` when CMake finds Python 3.11 or newer. An explicit
-`-DPython3_EXECUTABLE=<interpreter>` selects the test interpreter; no driver is loaded by them.
-
-## Standalone controls lab
-
-The lab does not attach to Skate, load native bike entities or read/write game saves. Its flat
-floor, diagram and trick rotations are synthetic. It shares the mapper/model and A/B/R3 pad
-bindings, but has no native Y dismount or bike/skateboard lifecycle. It samples XInput only;
-PlayStation pads need an XInput-compatible provider here. The in-game runtime also supports
-ReSkate's native PlayStation reader.
-
-| Lab control | Action |
-| --- | --- |
-| F2 | Switch XInput / keyboard emulation |
-| G | Hold an air pose for inspecting gestures / return to flat floor |
-| R | Reset the scene |
-| WASD / IJKL | Emulate front / rear sticks |
-| E / Q | Pedal / brake |
-| A / B / R3 on pad | Pedal / brake / grounded quick hop |
-
-Center both sticks and release buttons to rearm. Held input on takeoff does not become an air
-trick. Menu/focus/device/time suppression clears pending gestures. Manual and trick requests
-are diagnostics; the lab does not implement physical balance, catch or scoring.
+The wrapper defaults to a dry-run without `--execute`. Its 12 fake-only tests are in
+`Test-BmxSwitchLeg.py`. Run them by hand with Python 3.11 or newer from the repository root,
+`python -B contrib/bmx-lab/Test-BmxSwitchLeg.py`; no driver is loaded by them. No CMake project has
+registered them since separation step 9.
 
 ## Build and fixtures
 
-With CMake 3.24+, Ninja and a C++20 compiler on PATH:
+The lab's C++ is in projects of its own, each with a README:
 
-```powershell
-cmake -S contrib/bmx-lab -B build/bmx-lab -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build/bmx-lab --parallel 4
-ctest --test-dir build/bmx-lab --no-tests=error --output-on-failure
-```
+- [luau-runner](luau-runner/README.md) runs the plugin's Lua suites on the vendored Luau. It is the
+  mod's test runner.
+- [oracle-freeze](oracle-freeze/README.md) froze the native reference rows in `test-data/`. It
+  builds only from a checkout that still has the native BMX headers.
+- [pack-builder](pack-builder/README.md) builds the private bike model pack. It needs only ReSkate's
+  general archive and resource readers.
 
-Run `build/bmx-lab/dingosdk_bmx_lab.exe` on Windows. It uses system XInput, User32 and GDI.
-The harness registers the current BMX fixtures through `cmake/BmxTests.cmake`; list them with
-`ctest --test-dir build/bmx-lab -N`. The native build enables them with
-`-DDINGOSDK_BUILD_BMX_TESTS=ON`. See [msvc-setup-plan.md](msvc-setup-plan.md) for the approved
-local toolchain setup. Building the lab alone does not build or validate ReSkate.dll.
+Each takes the ReSkate checkout as `RESKATE_SOURCE_DIR`.
 
-Pure fixtures cover input ownership/rearm, native camera-relative steering, fixed physics time,
-contact readiness, hop handoff, model/pose transforms and lifecycle guards. Native rendering,
-clothing fit, surfaces, controller feel and switch transitions require the supported game.
+Separation step 9 retired the portable harness that `contrib/bmx-lab/CMakeLists.txt` was, together
+with ReSkate's BMX test group (`cmake/BmxTests.cmake`, `-DDINGOSDK_BUILD_BMX_TESTS=ON`). It built the
+synthetic XInput controls viewer `bmx_lab.cpp` and the native C++ prototype's fixtures: input
+ownership and rearm, camera-relative steering, fixed physics time, contact readiness, hop handoff,
+model and pose transforms, and lifecycle guards. All of these compile the native BMX headers, which
+leave ReSkate. To read or build them, check out the tag `bmx-native-final` (for example
+`git worktree add <folder> bmx-native-final`) and follow this section in that checkout.
 
 ## Serial native test suite
 

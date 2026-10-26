@@ -12,7 +12,7 @@ if (Get-Process -Name Skate -ErrorAction SilentlyContinue) { throw 'Close the is
 if ((Get-FileHash -LiteralPath (Join-Path $GameRoot 'Skate.exe') -Algorithm SHA256).Hash -ne 'FBCE74D5E28EF525DBBA2CB4ADBEBC13405BDBD88F31BC940BCA45E4AE88B8F9') {
     throw 'Use the separate supported game build as the read-only source.'
 }
-$bmxBuilder = Join-Path $bmxRepo 'build\vs2022-x64\Release\dingosdk_bmx_native_pack_builder.exe'
+$bmxBuilder = Join-Path $bmxRepo 'build\pack-builder\Release\bmx_native_pack_builder.exe'
 $bmxTemplate = Join-Path $bmxRepo 'build\bmx-native-assets\template'
 $bmxInput = [IO.Path]::GetFullPath((Join-Path $bmxRepo $Intermediate))
 if (-not $bmxInput.StartsWith($bmxRepo+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Intermediate must be inside this workspace.' }

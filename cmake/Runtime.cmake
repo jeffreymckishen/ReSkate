@@ -415,19 +415,6 @@ if(dingosdk_builtin_rc)
     target_sources(dingosdk_runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/builtin_packs.rc")
     set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/builtin_packs.rc" APPEND PROPERTY OBJECT_DEPENDS "${dingosdk_builtin_packs}")
 endif()
-# Optional local BMX Streets extraction. Binary geometry avoids optimizing a huge C++ initializer.
-set(dingosdk_bmx_geometry "${PROJECT_SOURCE_DIR}/assets/models/bmx/reference/bike_geometry.bin")
-file(GLOB dingosdk_bmx_geometry_candidates CONFIGURE_DEPENDS LIST_DIRECTORIES false
-    "${dingosdk_bmx_geometry}")
-if(EXISTS "${dingosdk_bmx_geometry}")
-    set_property(SOURCE Extension/BMX/bmx_visual.cpp APPEND PROPERTY COMPILE_DEFINITIONS DINGOSDK_BMX_REFERENCE_RESOURCE=1)
-    file(TO_NATIVE_PATH "${dingosdk_bmx_geometry}" dingosdk_bmx_geometry_native)
-    string(REPLACE "\\" "\\\\" dingosdk_bmx_geometry_native "${dingosdk_bmx_geometry_native}")
-    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/bmx_geometry.rc"
-        "BMX_REFERENCE_GEOMETRY RCDATA \"${dingosdk_bmx_geometry_native}\"\n")
-    target_sources(dingosdk_runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/bmx_geometry.rc")
-    set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/bmx_geometry.rc" APPEND PROPERTY OBJECT_DEPENDS "${dingosdk_bmx_geometry}")
-endif()
 # The music sources' setup page (Extension/Music/spotify_dashboard.h).
 file(TO_NATIVE_PATH "${PROJECT_SOURCE_DIR}/Extension/Music/setup_page.html" dingosdk_music_page_native)
 string(REPLACE "\\" "\\\\" dingosdk_music_page_native "${dingosdk_music_page_native}")
@@ -455,11 +442,5 @@ if(EXISTS "${dingosdk_startup_art}")
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/startup_art.rc"
         "STARTUP_SPLASH RCDATA \"${dingosdk_startup_art_native}\"\n")
     target_sources(dingosdk_runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/startup_art.rc")
-endif()
-
-# Development-only genuine two-body backend; no runtime selection by default.
-option(DINGOSDK_BMX_NATIVE_COUPLED "Build the isolated native coupled-body backend" OFF)
-if(DINGOSDK_BMX_NATIVE_COUPLED)
-    target_compile_definitions(dingosdk_runtime PRIVATE DINGOSDK_BMX_NATIVE_COUPLED=1)
 endif()
 target_link_libraries(dingosdk_runtime PRIVATE dingosdk_capture)

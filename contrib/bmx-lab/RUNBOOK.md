@@ -421,7 +421,7 @@ call "C:\BuildTools\VS2022\VC\Auxiliary\Build\vcvars64.bat"
 - `/W4 /WX`: any warning fails the build.
 
 To build in parallel with others, configure your own folder:
-`cmake.exe --preset vs2022-x64 -B "E:\RESKATE DEV\<case>\build" -DCMAKE_GENERATOR_INSTANCE=C:/BuildTools/VS2022 -DDINGOSDK_BUILD_PLUGIN_TESTS=ON -DDINGOSDK_BUILD_BMX_TESTS=ON`,
+`cmake.exe --preset vs2022-x64 -B "E:\RESKATE DEV\<case>\build" -DCMAKE_GENERATOR_INSTANCE=C:/BuildTools/VS2022 -DDINGOSDK_BUILD_PLUGIN_TESTS=ON`,
 then `--build` that folder. It still reads Lua and fixtures from the one source checkout; for a
 frozen source, configure from a staged copy or a git worktree. Give each test run its own temp folder
 (`set TEMP=E:\RESKATE DEV\<case>\tmp` and the same for `TMP`): `dingosdk_plugin_tests` deletes and
@@ -433,22 +433,24 @@ Durations from earlier receipts: `plugins` 8-16 s; a plugin-tests-only rebuild a
 
 ### Other test groups
 
-- In the shared tree these groups are ON: BMX, PLUGIN, CAPTURE, LAUNCHER, MULTIPLAYER, PARK_EDITOR
-  and TRAINER (`build\vs2022-x64\CMakeCache.txt`). `DINGOSDK_BMX_STANDALONE_MOVEMENT` and
-  `DINGOSDK_BMX_NATIVE_COUPLED` stay OFF.
-- The BMX group, 99 `bmx_*` tests in the shared tree's `ctest -N -R "^bmx_"` list at 11:27Z, covers
-  the older native C++ prototype. Select it with `-R "^bmx_"` rather than `-L BMX`; add
-  `-LE "Python|PowerShell"` to skip the script tests.
+- In the shared tree these groups are ON: PLUGIN, CAPTURE, LAUNCHER, MULTIPLAYER, PARK_EDITOR and
+  TRAINER (`build\vs2022-x64\CMakeCache.txt`).
+- Since separation step 9 ReSkate has no BMX test group and no BMX build options
+  (`DINGOSDK_BUILD_BMX_TESTS`, `DINGOSDK_BMX_STANDALONE_MOVEMENT`, `DINGOSDK_BMX_NATIVE_COUPLED`). The
+  group's tests of the older native C++ prototype, 99 `bmx_*` tests in the shared tree's list at
+  11:27Z, build only from the tag `bmx-native-final` ([README.md](README.md#build-and-fixtures)).
 - Codex's 46-test Lua-route selection (passed 46 of 46 in 10.8 s, receipt
   `E:\RESKATE DEV\lua-api-modal-normal-20261025T050117464Z\test-counts.json`):
   `^(launcher_mod_manager|mod_store_view|launcher_mod_profiles|native_menu_browser|native_menu_lifetime|trainer_session_extras|trainer_landing|trainer_presets|owned_body|actor_control|body_follow|owned_body_source|plugins|question_ownership_fresh_refusal|question_ownership_other_prompt|question_ownership_reentrant|input_lease_capture_native_.*)$`.
-- The Python tests (`cmake/BmxTests.cmake`) use fakes only and the `build\bmx-gamepad-runtime`
-  environment. The PowerShell tests run with the only PowerShell 7 on this machine, Codex's copy at
+- The lab's Python and PowerShell tests (`Test-*.py`, `Test-*.ps1`) are no longer CTests; run them by
+  hand. The Python tests use fakes only and the `build\bmx-gamepad-runtime` environment. The
+  PowerShell tests run with the only PowerShell 7 on this machine, Codex's copy at
   `C:\Users\Jeffr\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe`.
 - `standalone/bmx-movement` is a separate CMake project with five tests (see its README). It is not
   linked into `ReSkate.dll` and the Lua plugin does not use it. Its reference files hold values
   recovered from BMX Streets; do not import them.
-- `contrib/bmx-lab/CMakeLists.txt` builds the portable lab harness; see
+- The portable lab harness, `contrib/bmx-lab/CMakeLists.txt`, was retired in separation step 9. The
+  lab's own C++ projects (Luau runner, oracle freeze, bike pack builder) are listed in
   [README.md](README.md#build-and-fixtures).
 
 ### Lua time limits

@@ -456,6 +456,7 @@ Useful launcher flags:
 | `DINGOSDK_RELEASE_REPO` | `Dingo-Shenanigans/ReSkate` | public GitHub repository whose latest release carries `launcher.json` and the files it pins |
 | `DINGOSDK_CRASH_REPORT_URL` | the project's endpoint | Sentry minidump endpoint URL; empty turns crash uploads off |
 | `DINGOSDK_TEST_GAME_ROOT` | empty | a Skate folder, for the tests that read real game data |
+| `DINGOSDK_TEST_MODS_ROOT` | empty | a Mods folder; the plugin tests load every plugin it leaves on through the plugin host, tick it and unload it |
 | `DINGOSDK_BUILD_BMX_TESTS` | `OFF` | build BMX input, physics-policy, rider, equipment and lifecycle regression fixtures |
 | `DINGOSDK_BMX_STANDALONE_MOVEMENT` | `OFF` | compile/link the standalone BMX movement adapters |
 | `DINGOSDK_BMX_NATIVE_COUPLED` | `OFF` | compile the isolated experimental native bike/rider backend; runtime opt-in is also required |
@@ -472,6 +473,10 @@ cmake --preset vs2022-x64 -DDINGOSDK_BUILD_MULTIPLAYER_TESTS=ON -DDINGOSDK_BUILD
 cmake --build --preset release --parallel 4
 ctest --test-dir build/vs2022-x64 -C Release
 ```
+
+With `DINGOSDK_BUILD_PLUGIN_TESTS`, `-DDINGOSDK_TEST_MODS_ROOT=<a Mods folder>` also checks a mod kept outside
+this repository: every plugin that folder and its `mods.json` leave on must pass the package checks, load,
+open its page, tick for five seconds under the default limits without logging an error, and unload.
 
 The project builds with `/W4 /WX`: warnings are errors.
 

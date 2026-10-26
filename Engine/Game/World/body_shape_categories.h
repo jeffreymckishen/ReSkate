@@ -128,10 +128,12 @@ public:
             if (hit.status != body_query::Status::hit || !present_[i]) continue;
             const auto value = witnesses_[i].value;
             if (owners) {
-                hit.owner = value; hit.owner_available = true;
+                hit.owner = value;
+                hit.owner_available = true;
                 hit.owner_assigned = value != addr::rigid_bodies::unassigned_shape_owner;
             } else {
-                hit.in_categories = value; hit.in_categories_available = true;
+                hit.in_categories = value;
+                hit.in_categories_available = true;
             }
         }
     }

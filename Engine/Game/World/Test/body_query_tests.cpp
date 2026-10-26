@@ -17,8 +17,12 @@ static_assert(static_cast<unsigned>(Failure::none) == 0 && static_cast<unsigned>
 unsigned checks{};
 void check(bool value, const char* why) { ++checks; if (!value) throw std::runtime_error(why); }
 Request request(std::size_t count = 1) {
-    Request out; out.observation.epoch = {7, 11, 100, 3, static_cast<float>(dingosdk::owned_body::native_seconds)}; out.count = count;
-    out.observation.mass = 12; out.observation.inertia = {2, 3, 4}; out.observation.rotation = {0, 0, 0, 1};
+    Request out;
+    out.observation.epoch = {7, 11, 100, 3, static_cast<float>(dingosdk::owned_body::native_seconds)};
+    out.count = count;
+    out.observation.mass = 12;
+    out.observation.inertia = {2, 3, 4};
+    out.observation.rotation = {0, 0, 0, 1};
     for (auto& ray : out.rays) ray = {{1, 2, 3}, {1, -2, 3}};
     return out;
 }
@@ -27,23 +31,48 @@ void empty(const Result& out) {
     for (const auto& hit : out.rays) check(hit.status == Status::unavailable && hit.position == Vec{} && !hit.fraction, "partial geometry escaped");
 }
 void bounds_and_backend_geometry() {
-    auto r = request(); check(valid(r, 1000), "bounded request rejected");
-    auto bad = r; bad.count = 0; check(!valid(bad, 1000), "empty batch");
-    bad = r; bad.count = maximum_rays + 1; check(!valid(bad, 1000), "ray quota");
-    bad = r; bad.exclusions = maximum_exclusions + 1; check(!valid(bad, 1000), "exclusion quota");
-    bad = r; bad.observation.epoch.serial = 0; check(!valid(bad, 1000), "missing epoch");
-    bad = r; bad.observation.epoch.seconds = .02f; check(!valid(bad, 1000), "uncalibrated step");
-    bad = r; bad.observation.epoch.time = std::numeric_limits<double>::quiet_NaN(); check(!valid(bad, 1000), "nonfinite epoch");
-    bad = r; bad.rays[0].to = bad.rays[0].from; check(!valid(bad, 1000), "zero direction");
-    bad = r; bad.rays[0].to[0] = 100001; check(!valid(bad, 1000), "map bounds");
-    bad = r; bad.rays[0].to[0] = 1002; check(!valid(bad, 1000), "distance limit");
-    bad = r; bad.rays[0].to[0] = std::numeric_limits<float>::infinity(); check(!valid(bad, 1000), "infinite coordinate");
-    Hit hit{Status::hit, {1, 0, 3}, .5f}; check(consistent(r.rays[0], hit), "actual segment hit rejected");
-    hit.position[0] = 2; check(!consistent(r.rays[0], hit), "off-segment hit");
-    hit = {Status::hit, {1, 0, 3}, -.5f}; check(!consistent(r.rays[0], hit), "negative fraction");
+    auto r = request();
+    check(valid(r, 1000), "bounded request rejected");
+    auto bad = r;
+    bad.count = 0;
+    check(!valid(bad, 1000), "empty batch");
+    bad = r;
+    bad.count = maximum_rays + 1;
+    check(!valid(bad, 1000), "ray quota");
+    bad = r;
+    bad.exclusions = maximum_exclusions + 1;
+    check(!valid(bad, 1000), "exclusion quota");
+    bad = r;
+    bad.observation.epoch.serial = 0;
+    check(!valid(bad, 1000), "missing epoch");
+    bad = r;
+    bad.observation.epoch.seconds = .02f;
+    check(!valid(bad, 1000), "uncalibrated step");
+    bad = r;
+    bad.observation.epoch.time = std::numeric_limits<double>::quiet_NaN();
+    check(!valid(bad, 1000), "nonfinite epoch");
+    bad = r;
+    bad.rays[0].to = bad.rays[0].from;
+    check(!valid(bad, 1000), "zero direction");
+    bad = r;
+    bad.rays[0].to[0] = 100001;
+    check(!valid(bad, 1000), "map bounds");
+    bad = r;
+    bad.rays[0].to[0] = 1002;
+    check(!valid(bad, 1000), "distance limit");
+    bad = r;
+    bad.rays[0].to[0] = std::numeric_limits<float>::infinity();
+    check(!valid(bad, 1000), "infinite coordinate");
+    Hit hit{Status::hit, {1, 0, 3}, .5f};
+    check(consistent(r.rays[0], hit), "actual segment hit rejected");
+    hit.position[0] = 2;
+    check(!consistent(r.rays[0], hit), "off-segment hit");
+    hit = {Status::hit, {1, 0, 3}, -.5f};
+    check(!consistent(r.rays[0], hit), "negative fraction");
 }
 void counts_and_discard_are_bounded() {
-    auto r = request(32); unsigned calls{}, fences{};
+    auto r = request(32);
+    unsigned calls{}, fences{};
     const auto fence = [&] { ++fences; return true; };
     const auto clear = [&](const Ray&, unsigned allowance) { ++calls; check(allowance == 2, "per-ray cast allowance"); return Probe{{Status::clear}, 2}; };
     auto out = execute(r, 64, 1000, clear, fence);
@@ -51,33 +80,43 @@ void counts_and_discard_are_bounded() {
     for (const auto& hit : out.rays) check(hit.status == Status::clear && hit.position == Vec{}, "clear ray invented geometry");
     calls = fences = 0;
     out = execute(r, 63, 1000, [&](const Ray&, unsigned allowance) {
-        ++calls; return allowance == 2 ? Probe{{Status::hit, {1, 0, 3}, .5f}, 2} : Probe{{}, allowance, true};
+        ++calls;
+        return allowance == 2 ? Probe{{Status::hit, {1, 0, 3}, .5f}, 2} : Probe{{}, allowance, true};
     }, fence);
-    check(out.native_casts == 63 && calls == 32 && fences == 2 && out.failure == Failure::budget && out.budget_exhausted, "last retry escaped shared allowance"); empty(out);
+    check(out.native_casts == 63 && calls == 32 && fences == 2 && out.failure == Failure::budget && out.budget_exhausted, "last retry escaped shared allowance");
+    empty(out);
     calls = fences = 0;
     out = execute(request(), 64, 1000, [&](const Ray&, unsigned allowance) { ++calls; return Probe{{}, allowance, true}; }, fence);
-    check(out.native_casts == 2 && calls == 1 && fences == 2 && out.failure == Failure::ray_limit, "unresolved exclusion silently retried or called clear"); empty(out);
+    check(out.native_casts == 2 && calls == 1 && fences == 2 && out.failure == Failure::ray_limit, "unresolved exclusion silently retried or called clear");
+    empty(out);
     out = execute(request(), 1, 1000, [](const Ray&, unsigned allowance) { return Probe{{}, allowance, true}; }, fence);
-    check(out.native_casts == 1 && out.failure == Failure::budget, "shared exhaustion mislabeled"); empty(out);
+    check(out.native_casts == 1 && out.failure == Failure::budget, "shared exhaustion mislabeled");
+    empty(out);
     calls = fences = 0;
     out = execute(r, 64, 1000, [&](const Ray&, unsigned) { ++calls; return Probe{}; }, fence);
-    check(!out.native_casts && calls == 1 && fences == 2 && out.failure == Failure::query_preconditions_unavailable, "zero-cast preconditions were not distinguished"); empty(out);
+    check(!out.native_casts && calls == 1 && fences == 2 && out.failure == Failure::query_preconditions_unavailable, "zero-cast preconditions were not distinguished");
+    empty(out);
     out = execute(request(), 64, 1000, [](const Ray&, unsigned) { return Probe{{}, 1}; }, fence);
-    check(out.native_casts == 1 && out.failure == Failure::unavailable, "after-cast unavailable was called a precondition refusal"); empty(out);
+    check(out.native_casts == 1 && out.failure == Failure::unavailable, "after-cast unavailable was called a precondition refusal");
+    empty(out);
     calls = 0;
     out = execute(request(2), 64, 1000, [&](const Ray&, unsigned) {
         return ++calls == 1 ? Probe{{Status::clear}, 1} : Probe{};
     }, fence);
-    check(out.native_casts == 1 && calls == 2 && out.failure == Failure::unavailable, "later zero-cast refusal hid earlier native calls"); empty(out);
+    check(out.native_casts == 1 && calls == 2 && out.failure == Failure::unavailable, "later zero-cast refusal hid earlier native calls");
+    empty(out);
     calls = 0;
     out = execute(r, 0, 1000, clear, fence);
     check(!calls && !out.native_casts && out.failure == Failure::budget, "zero budget called backend");
     out = execute(request(), 64, 1000, [](const Ray&, unsigned) { return Probe{{Status::clear}, 3}; }, fence);
-    check(!out.accounting_valid && out.failure == Failure::backend && !out.native_casts, "malformed count invented a valid actual count"); empty(out);
+    check(!out.accounting_valid && out.failure == Failure::backend && !out.native_casts, "malformed count invented a valid actual count");
+    empty(out);
     out = execute(request(), 64, 1000, [](const Ray&, unsigned) { return Probe{{Status::clear}, 0}; }, fence);
-    check(out.failure == Failure::backend, "zero-cast clear admitted"); empty(out);
+    check(out.failure == Failure::backend, "zero-cast clear admitted");
+    empty(out);
     out = execute(request(), 64, 1000, [](const Ray&, unsigned) { return Probe{{}, 0, true}; }, fence);
-    check(out.failure == Failure::ray_limit && out.budget_exhausted, "precondition detail overrode exhausted retry allowance"); empty(out);
+    check(out.failure == Failure::ray_limit && out.budget_exhausted, "precondition detail overrode exhausted retry allowance");
+    empty(out);
 }
 // A preset names a fixed native filter and nothing else. The shared core
 // refuses an unknown value before its first fence or query and otherwise keeps
@@ -89,22 +128,27 @@ void query_presets_are_fixed_and_default_to_camera() {
         std::string_view(name(QueryPreset::all)) == "all", "preset names changed");
     for (const auto unknown : {static_cast<QueryPreset>(3), static_cast<QueryPreset>(255)}) {
         check(!name(unknown), "an unknown preset value was given a name");
-        auto bad = request(2); bad.preset = unknown;
+        auto bad = request(2);
+        bad.preset = unknown;
         check(!valid(bad, 1000), "an unknown preset value passed validation");
         unsigned calls{}, fences{};
         const auto out = execute(bad, 64, 1000, [&](const Ray&, unsigned) { ++calls; return Probe{{Status::clear}, 1}; },
             [&] { ++fences; return true; });
         check(!calls && !fences && !out.native_casts && out.failure == Failure::invalid && out.accounting_valid,
-            "an unknown preset reached a fence or the query"); empty(out);
+            "an unknown preset reached a fence or the query");
+        empty(out);
     }
     const auto run = [](QueryPreset preset, std::size_t count, auto query) {
-        auto r = request(count); r.preset = preset; r.require_contact = true;
+        auto r = request(count);
+        r.preset = preset;
+        r.require_contact = true;
         check(valid(r, 1000), "a fixed preset was rejected");
         return execute(r, 64, 1000, query, [] { return true; });
     };
     const auto measured = [](const Ray&, unsigned) {
         Probe out{{Status::hit, {1, 0, 3}, .5f}, 1};
-        out.hit.normal = {0, 1, 0}; out.hit.surface_velocity = {2, 0, -1};
+        out.hit.normal = {0, 1, 0};
+        out.hit.surface_velocity = {2, 0, -1};
         out.hit.normal_available = out.hit.surface_velocity_available = true;
         return out;
     };
@@ -114,12 +158,15 @@ void query_presets_are_fixed_and_default_to_camera() {
             "a preset changed accepted measured hits or their motion");
         out = run(preset, 2, [](const Ray&, unsigned) { return Probe{{Status::hit, {1, 0, 3}, .5f}, 1}; });
         check(out.failure == Failure::contact_measurement_unavailable && out.native_casts == 1,
-            "a preset admitted a hit without measurements"); empty(out);
+            "a preset admitted a hit without measurements");
+        empty(out);
         unsigned calls{};
         out = run(preset, 3, [&](const Ray& ray, unsigned allowance) { return ++calls == 2 ? Probe{{}, 1} : measured(ray, allowance); });
-        check(out.failure == Failure::unavailable && out.native_casts == 2 && calls == 2, "a preset let a partial batch escape"); empty(out);
+        check(out.failure == Failure::unavailable && out.native_casts == 2 && calls == 2, "a preset let a partial batch escape");
+        empty(out);
         out = run(preset, 1, [](const Ray&, unsigned) { return Probe{{Status::clear}, 3}; });
-        check(!out.accounting_valid && out.failure == Failure::backend, "a preset relaxed native call accounting"); empty(out);
+        check(!out.accounting_valid && out.failure == Failure::backend, "a preset relaxed native call accounting");
+        empty(out);
     }
 }
 void typed_refusal_names_are_stable() {
@@ -133,13 +180,15 @@ void every_observation_fence_invalidates_the_whole_batch() {
     // Each field represents a native adapter fence: context, world generation/state, actor,
     // listener clock, owned-body generation and exclusion lifetime. None is a world mutex.
     for (unsigned changed = 0; changed < 7; ++changed) {
-        std::array<unsigned, 7> observation{1, 2, 3, 4, 5, 6, 7}; const auto before = observation;
+        std::array<unsigned, 7> observation{1, 2, 3, 4, 5, 6, 7};
+        const auto before = observation;
         unsigned calls{};
         const auto out = execute(request(3), 64, 1000, [&](const Ray&, unsigned) {
             if (++calls == 2) ++observation[changed];
             return Probe{{Status::hit, {1, 0, 3}, .5f}, 1};
         }, [&] { return observation == before; });
-        check(out.failure == Failure::observation_changed && out.native_casts == 3, "changed observation escaped final fence"); empty(out);
+        check(out.failure == Failure::observation_changed && out.native_casts == 3, "changed observation escaped final fence");
+        empty(out);
     }
     unsigned calls{}, fences{};
     auto out = execute(request(), 64, 1000, [&](const Ray&, unsigned) { ++calls; return Probe{}; }, [&] { return ++fences == 1; });
@@ -148,19 +197,24 @@ void every_observation_fence_invalidates_the_whole_batch() {
     check(calls == 1 && !out.native_casts && out.failure == Failure::observation_changed, "stale epoch reached backend");
 }
 void one_budget_charges_actual_retries() {
-    Budget budget; check(budget.remaining() == 64, "fresh shared budget");
+    Budget budget;
+    check(budget.remaining() == 64, "fresh shared budget");
     for (unsigned i = 0; i < 31; ++i) check(budget.consume(2, 2), "two-call query charge");
     check(budget.remaining() == 2 && budget.consume(1, 2) && budget.remaining() == 1, "mixed one/two cast consumption");
     check(budget.consume(0, 1) && budget.remaining() == 1, "unavailable fabricated a cast");
     check(budget.consume(1, 1) && !budget.remaining(), "final actual call");
     check(budget.consume(0, 0) && !budget.consume(1, 0) && !budget.remaining(), "exhaustion escaped");
-    budget = {}; check(!budget.consume(3, 2) && !budget.remaining(), "bad backend failed to poison tick");
-    budget = {}; check(budget.remaining(4) == 4 && budget.remaining(1000) == 64, "configured budget raised hard cap");
+    budget = {};
+    check(!budget.consume(3, 2) && !budget.remaining(), "bad backend failed to poison tick");
+    budget = {};
+    check(budget.remaining(4) == 4 && budget.remaining(1000) == 64, "configured budget raised hard cap");
 }
 void a_listener_epoch_does_not_freeze_canonical_body_state() {
-    const auto r = request(2); const auto canonical = r.observation;
+    const auto r = request(2);
+    const auto canonical = r.observation;
     for (unsigned field = 0; field < 7; ++field) {
-        auto latest = canonical, native = canonical; unsigned calls{};
+        auto latest = canonical, native = canonical;
+        unsigned calls{};
         const auto mutate = [&](dingosdk::owned_body::Sample& sample) {
             switch (field) {
             case 0: sample.position[0] += .001f; break;
@@ -174,11 +228,16 @@ void a_listener_epoch_does_not_freeze_canonical_body_state() {
         };
         const auto fence = [&] { return same_sample(canonical, latest) && same_sample(canonical, native); };
         auto out = execute(r, 64, 1000, [&](const Ray&, unsigned) {
-            ++calls; mutate(native); return Probe{{Status::hit, {1, 0, 3}, .5f}, 1};
+            ++calls;
+            mutate(native);
+            return Probe{{Status::hit, {1, 0, 3}, .5f}, 1};
         }, fence);
         check(native.epoch == canonical.epoch && out.failure == Failure::observation_changed && out.native_casts == 2,
-            "same-listener-epoch native state drift escaped post fence"); empty(out);
-        native = canonical; mutate(native); calls = 0;
+            "same-listener-epoch native state drift escaped post fence");
+        empty(out);
+        native = canonical;
+        mutate(native);
+        calls = 0;
         out = execute(r, 64, 1000, [&](const Ray&, unsigned) { ++calls; return Probe{{Status::clear}, 1}; }, fence);
         check(!calls && !out.native_casts && out.failure == Failure::observation_changed, "same-epoch native drift reached query");
         // A later read/receipt can publish new latest in the same epoch. Its immutable older
@@ -269,7 +328,8 @@ struct HitFixture {
             [&] { ++world_calls; return allow_world; },
             [&](const NativeHitHandle&) { ++shape_calls; return allow_shape; },
             [&](std::uint32_t index) {
-                ++allocation_calls; gate_index = index;
+                ++allocation_calls;
+                gate_index = index;
                 gate_passed = index < body_capacity && index < allocated_bodies.size() && allocated_bodies[index];
                 return gate_passed;
             },
@@ -286,7 +346,8 @@ struct HitFixture {
 };
 
 void hit_association_uses_shape_and_body_domains() {
-    HitFixture fixture; NativeHitHandle body;
+    HitFixture fixture;
+    NativeHitHandle body;
     const NativeHitHandle shape{HitFixture::world, 9, 4}, excluded{HitFixture::world, 9, 4};
     check(fixture.resolve(shape, body) && body == NativeHitHandle{HitFixture::world, 57, 4},
         "shape identity was mistaken for its mapped rigid body");
@@ -306,7 +367,8 @@ void hit_association_uses_shape_and_body_domains() {
 
 void unknown_hit_identity_stops_before_unsafe_body_reads() {
     for (unsigned missing = 0; missing < 11; ++missing) {
-        HitFixture fixture; NativeHitHandle body{11, 12, 13};
+        HitFixture fixture;
+        NativeHitHandle body{11, 12, 13};
         NativeHitHandle shape{HitFixture::world, 9, 4};
         switch (missing) {
         case 0: fixture.allow_world = false; break;
@@ -327,25 +389,30 @@ void unknown_hit_identity_stops_before_unsafe_body_reads() {
     }
     for (const NativeHitHandle shape : {NativeHitHandle{HitFixture::world + 1, 9, 4},
              NativeHitHandle{HitFixture::world, 0xffffffffU, 4}, NativeHitHandle{HitFixture::world, 9, 256}}) {
-        HitFixture fixture; NativeHitHandle body{11, 12, 13};
+        HitFixture fixture;
+        NativeHitHandle body{11, 12, 13};
         check(!fixture.resolve(shape, body) && body == NativeHitHandle{} && fixture.memory.reads.empty() && !fixture.body_calls,
             "invalid hit handle reached pool reads");
     }
     for (const bool missing_element : {false, true}) {
-        HitFixture fixture; NativeHitHandle body{11, 12, 13};
+        HitFixture fixture;
+        NativeHitHandle body{11, 12, 13};
         if (missing_element) fixture.memory.bytes.erase(HitFixture::body_generations + 57 * sizeof(std::uint32_t));
         else fixture.memory.put(HitFixture::world + 0x680, std::uintptr_t{0});
         check(!fixture.resolve({HitFixture::world, 9, 4}, body) && body == NativeHitHandle{} && !fixture.body_calls,
             "unreadable body generation published a partial body or reached its validator");
     }
-    HitFixture rejected; rejected.allow_body = false; NativeHitHandle body{11, 12, 13};
+    HitFixture rejected;
+    rejected.allow_body = false;
+    NativeHitHandle body{11, 12, 13};
     check(!rejected.resolve({HitFixture::world, 9, 4}, body) && body == NativeHitHandle{} && rejected.generation_reads == 1,
         "native body validator refusal escaped");
 }
 
 void hit_association_rechecks_mapping_generations_and_array_heads() {
     for (unsigned change = 0; change < 12; ++change) {
-        HitFixture fixture; NativeHitHandle body{11, 12, 13};
+        HitFixture fixture;
+        NativeHitHandle body{11, 12, 13};
         fixture.after_first_body = [&] {
             switch (change) {
             case 0: fixture.seed_shape(9, 4, 9); break;
@@ -353,13 +420,16 @@ void hit_association_rechecks_mapping_generations_and_array_heads() {
             case 2: fixture.memory.put(HitFixture::shape_bits + 1, std::uint8_t{0}); break;
             case 3:
                 fixture.memory.put(std::uintptr_t{0x31001}, std::uint8_t{2});
-                fixture.memory.put(HitFixture::state + 0xf58, std::uintptr_t{0x31000}); break;
+                fixture.memory.put(HitFixture::state + 0xf58, std::uintptr_t{0x31000});
+                break;
             case 4:
                 fixture.memory.put(std::uintptr_t{0x41009}, std::uint8_t{4});
-                fixture.memory.put(HitFixture::state + 0xff8, std::uintptr_t{0x41000}); break;
+                fixture.memory.put(HitFixture::state + 0xff8, std::uintptr_t{0x41000});
+                break;
             case 5:
                 fixture.memory.put(std::uintptr_t{0x51000} + 9 * sizeof(std::uint32_t), std::uint32_t{57});
-                fixture.memory.put(HitFixture::state + 0xf98, std::uintptr_t{0x51000}); break;
+                fixture.memory.put(HitFixture::state + 0xf98, std::uintptr_t{0x51000});
+                break;
             case 6: fixture.memory.put(HitFixture::world + 0x680, HitFixture::other_body_generations); break;
             case 7: fixture.memory.put(HitFixture::body_generations + 57 * sizeof(std::uint32_t), std::uint32_t{5}); break;
             case 8: fixture.allocated_bodies[57] = false; break;
@@ -371,7 +441,8 @@ void hit_association_rechecks_mapping_generations_and_array_heads() {
         check(!fixture.resolve({HitFixture::world, 9, 4}, body) && body == NativeHitHandle{},
             "association drift or pool relocation escaped repeated qualification");
     }
-    HitFixture changed_validator; NativeHitHandle body;
+    HitFixture changed_validator;
+    NativeHitHandle body;
     changed_validator.after_first_body = [&] { changed_validator.allow_body = false; };
     check(!changed_validator.resolve({HitFixture::world, 9, 4}, body) && body == NativeHitHandle{},
         "final native body validation was omitted");
@@ -379,18 +450,22 @@ void hit_association_rechecks_mapping_generations_and_array_heads() {
 
 void every_returned_shape_body_pair_reaches_the_final_batch_fence() {
     for (const bool mutate_second : {false, true}) {
-        HitFixture fixture; fixture.seed_shape(10, 4, 57);
+        HitFixture fixture;
+        fixture.seed_shape(10, 4, 57);
         identity::Witnesses<2> witnesses;
-        unsigned calls{}; std::vector<std::uint32_t> final_shapes;
+        unsigned calls{};
+        std::vector<std::uint32_t> final_shapes;
         const auto out = execute(request(2), 64, 1000, [&](const Ray&, unsigned) {
-            const NativeHitHandle shape{HitFixture::world, 9 + calls++, 4}; NativeHitHandle body;
+            const NativeHitHandle shape{HitFixture::world, 9 + calls++, 4};
+            NativeHitHandle body;
             check(fixture.resolve(shape, body), "initial association fixture was unavailable");
             check(witnesses.add({shape, body}), "bounded witness storage rejected a returned hit");
             if (calls == 2 && mutate_second) fixture.seed_shape(10, 4, 9);
             return Probe{{Status::hit, {1, 0, 3}, .5f}, 1};
         }, [&] {
             return witnesses.current([&](const identity::Witness& witness) {
-                final_shapes.push_back(witness.shape.index); NativeHitHandle current;
+                final_shapes.push_back(witness.shape.index);
+                NativeHitHandle current;
                 return fixture.resolve(witness.shape, current) && current == witness.body;
             });
         });
@@ -399,7 +474,8 @@ void every_returned_shape_body_pair_reaches_the_final_batch_fence() {
         check(final_shapes == std::vector<std::uint32_t>{9, 10}, "final fence omitted a returned shape/body pair");
         check(out.native_casts == 2, "association refusal lost actual cast accounting");
         if (mutate_second) {
-            check(out.failure == Failure::observation_changed, "changed second shape escaped the batch fence"); empty(out);
+            check(out.failure == Failure::observation_changed, "changed second shape escaped the batch fence");
+            empty(out);
         } else {
             check(out.available && out.rays[0].status == Status::hit && out.rays[1].status == Status::hit,
                 "current pairs failed");
@@ -418,35 +494,48 @@ void shape_categories_attach_only_to_hits_after_the_closing_fence() {
     check(!Request{}.include_shape_categories && !request().include_shape_categories && !Hit{}.in_categories_available,
         "categories are not opt-in or a default row claims one");
     const auto base = request();
-    Hit row{Status::clear}; row.in_categories_available = true;
+    Hit row{Status::clear};
+    row.in_categories_available = true;
     check(!consistent(base.rays[0], row), "a clear row carried a category");
-    row = {}; row.in_categories_available = true;
+    row = {};
+    row.in_categories_available = true;
     check(!consistent(base.rays[0], row), "an unavailable row carried a category");
-    row = {Status::hit, {1, 0, 3}, .5f}; row.in_categories = 0xffffffffU; row.in_categories_available = true;
+    row = {Status::hit, {1, 0, 3}, .5f};
+    row.in_categories = 0xffffffffU;
+    row.in_categories_available = true;
     check(consistent(base.rays[0], row), "a hit row cannot hold its category");
     for (const auto status : {Status::hit, Status::clear}) {
-        auto selected = request(2); selected.include_shape_categories = true;
+        auto selected = request(2);
+        selected.include_shape_categories = true;
         auto out = execute(selected, 64, 1000, [&](const Ray&, unsigned) {
-            Probe probe{{status, {1, 0, 3}, .5f}, 1}; probe.hit.in_categories_available = true; return probe;
+            Probe probe{{status, {1, 0, 3}, .5f}, 1};
+            probe.hit.in_categories_available = true;
+            return probe;
         }, [] { return true; });
-        check(out.failure == Failure::backend && out.native_casts == 1, "a probe that carried a category was accepted"); empty(out);
+        check(out.failure == Failure::backend && out.native_casts == 1, "a probe that carried a category was accepted");
+        empty(out);
     }
     for (unsigned variant = 0; variant < 6; ++variant) {
         // Shapes 9 and 10 share body 57; element 57 is a decoy for a body-index read.
-        HitFixture fixture; fixture.seed_shape(10, 4, 57);
+        HitFixture fixture;
+        fixture.seed_shape(10, 4, 57);
         constexpr std::uintptr_t categories = 0x80000;
         fixture.memory.put(HitFixture::state + 0xfe8, categories);
         fixture.memory.put(categories + 9 * sizeof(std::uint32_t), std::uint32_t{0x80000000U});
         fixture.memory.put(categories + 10 * sizeof(std::uint32_t), std::uint32_t{1});
         fixture.memory.put(categories + 57 * sizeof(std::uint32_t), std::uint32_t{0xdeadbeefU});
-        auto selected = request(2); selected.include_shape_categories = variant != 5;
-        Sidecars sidecars; unsigned calls{};
+        auto selected = request(2);
+        selected.include_shape_categories = variant != 5;
+        Sidecars sidecars;
+        unsigned calls{};
         const auto qualified = [&](const NativeHitHandle& shape, const NativeHitHandle& body) {
-            NativeHitHandle current; return fixture.resolve(shape, current) && current == body;
+            NativeHitHandle current;
+            return fixture.resolve(shape, current) && current == body;
         };
         auto out = execute(selected, 64, 1000, [&](const Ray&, unsigned) {
             const auto ordinal = calls++;
-            const NativeHitHandle shape{HitFixture::world, 9 + ordinal, 4}; NativeHitHandle body;
+            const NativeHitHandle shape{HitFixture::world, 9 + ordinal, 4};
+            NativeHitHandle body;
             if (variant == 4 && ordinal == 1) return Probe{{}, 1};
             check(fixture.resolve(shape, body), "fixture hit was unavailable");
             if (selected.include_shape_categories &&
@@ -469,7 +558,8 @@ void shape_categories_attach_only_to_hits_after_the_closing_fence() {
             break;
         case 2: case 3: case 4:
             check(!out.available && out.native_casts == 2 && (variant == 4 ? out.failure == Failure::unavailable : out.failure == Failure::observation_changed),
-                "a failed closing fence or partial batch kept its reason or casts wrong"); empty(out);
+                "a failed closing fence or partial batch kept its reason or casts wrong");
+        empty(out);
             for (const auto& hit : out.rays) check(!hit.in_categories_available, "a refused batch published a category");
             break;
         case 5:
@@ -480,15 +570,19 @@ void shape_categories_attach_only_to_hits_after_the_closing_fence() {
     }
     // Asking for categories leaves accounting, contact and nearest-hit rules alone.
     for (const bool categories : {false, true}) {
-        auto selected = request(3); selected.include_shape_categories = categories; selected.require_contact = true;
+        auto selected = request(3);
+        selected.include_shape_categories = categories;
+        selected.require_contact = true;
         unsigned calls{};
         auto out = execute(selected, 64, 1000, [&](const Ray&, unsigned) { ++calls; return Probe{{Status::hit, {1, 0, 3}, .5f}, 1}; },
             [] { return true; });
         check(out.failure == Failure::contact_measurement_unavailable && out.native_casts == 1 && calls == 1,
-            "the option changed the contact requirement"); empty(out);
+            "the option changed the contact requirement");
+        empty(out);
         selected.require_contact = false;
         out = execute(selected, 4, 1000, [](const Ray&, unsigned allowance) { return Probe{{Status::clear}, allowance}; }, [] { return true; });
-        check(out.failure == Failure::budget && out.native_casts == 4 && out.budget_exhausted, "the option changed shared cast accounting"); empty(out);
+        check(out.failure == Failure::budget && out.native_casts == 4 && out.budget_exhausted, "the option changed shared cast accounting");
+        empty(out);
         out = execute(selected, 64, 1000, [](const Ray&, unsigned) { return Probe{{Status::hit, {1, 0, 3}, .5f}, 2}; }, [] { return true; });
         check(out.available && out.native_casts == 6 && out.rays[2].position == Vec{1, 0, 3} && out.rays[2].fraction == .5f &&
             !out.rays[2].in_categories_available, "the option changed the nearest hit or invented a category");
@@ -515,23 +609,29 @@ void per_ray_reasons_name_the_refused_hit() {
             return Probe{{Status::hit, {1, 0, 3}, .5f}, 1};
         }, fence);
         check(out.failure == reason && out.native_casts == 2 && calls == 2 && !out.budget_exhausted,
-            "a per-ray reason was lost or relabelled"); empty(out);
+            "a per-ray reason was lost or relabelled");
+        empty(out);
         // Exhaustion keeps its own mapping, whatever the probe names.
         out = execute(request(), 64, 1000, [&](const Ray&, unsigned allowance) { return Probe{{}, allowance, true, reason}; }, fence);
-        check(out.failure == Failure::ray_limit && out.budget_exhausted && out.native_casts == 2, "a reason outranked the ray limit"); empty(out);
+        check(out.failure == Failure::ray_limit && out.budget_exhausted && out.native_casts == 2, "a reason outranked the ray limit");
+        empty(out);
         out = execute(request(), 1, 1000, [&](const Ray&, unsigned allowance) { return Probe{{}, allowance, true, reason}; }, fence);
-        check(out.failure == Failure::budget && out.budget_exhausted && out.native_casts == 1, "a reason outranked the shared budget"); empty(out);
+        check(out.failure == Failure::budget && out.budget_exhausted && out.native_casts == 1, "a reason outranked the shared budget");
+        empty(out);
         // A refused hit needs the actual cast that found it.
         out = execute(request(), 64, 1000, [&](const Ray&, unsigned) { return Probe{{}, 0, false, reason}; }, fence);
-        check(out.failure == Failure::backend && !out.native_casts, "a castless per-ray reason was accepted"); empty(out);
+        check(out.failure == Failure::backend && !out.native_casts, "a castless per-ray reason was accepted");
+        empty(out);
         // A reason belongs only on a refused ray.
         for (const auto status : {Status::hit, Status::clear}) {
             out = execute(request(), 64, 1000, [&](const Ray&, unsigned) { return Probe{{status, {1, 0, 3}, .5f}, 1, false, reason}; }, fence);
-            check(out.failure == Failure::backend && out.native_casts == 1, "a reason rode an accepted row"); empty(out);
+            check(out.failure == Failure::backend && out.native_casts == 1, "a reason rode an accepted row");
+            empty(out);
         }
         unsigned fences{};
         out = execute(request(), 64, 1000, [&](const Ray&, unsigned) { return Probe{{}, 1, false, reason}; }, [&] { return ++fences == 1; });
-        check(out.failure == Failure::observation_changed && fences == 2, "a per-ray reason hid a changed observation"); empty(out);
+        check(out.failure == Failure::observation_changed && fences == 2, "a per-ray reason hid a changed observation");
+        empty(out);
     }
     // No other reason can ride a probe.
     for (const auto reason : {Failure::invalid, Failure::unavailable, Failure::observation_changed, Failure::budget, Failure::ray_limit,
@@ -540,35 +640,45 @@ void per_ray_reasons_name_the_refused_hit() {
              Failure::hit_categories_inconsistent, Failure::hit_named_actor_category}) {
         check(!per_ray(reason), "a batch reason was treated as per ray");
         const auto out = execute(request(), 64, 1000, [&](const Ray&, unsigned) { return Probe{{}, 1, false, reason}; }, fence);
-        check(out.failure == Failure::backend && out.native_casts == 1, "a probe forged a batch reason"); empty(out);
+        check(out.failure == Failure::backend && out.native_casts == 1, "a probe forged a batch reason");
+        empty(out);
     }
     // Without a reason the generic mapping is unchanged.
     auto out = execute(request(), 64, 1000, [](const Ray&, unsigned) { return Probe{{}, 1}; }, fence);
-    check(out.failure == Failure::unavailable && out.native_casts == 1, "the generic after-cast reason changed"); empty(out);
+    check(out.failure == Failure::unavailable && out.native_casts == 1, "the generic after-cast reason changed");
+    empty(out);
     out = execute(request(), 64, 1000, [](const Ray&, unsigned) { return Probe{}; }, fence);
-    check(out.failure == Failure::query_preconditions_unavailable && !out.native_casts, "the generic zero-cast reason changed"); empty(out);
+    check(out.failure == Failure::query_preconditions_unavailable && !out.native_casts, "the generic zero-cast reason changed");
+    empty(out);
 }
 // Exclusion facts are the backend's. The core never sets one, a request flag
 // alone produces none, and every refusal, a failed closing fence included,
 // clears them with the rows while keeping the actual cast count.
 void exclusion_facts_are_backend_results() {
     check(!Result{}.local_actor_excluded && !Result{}.named_actor_categories_absent, "a default result claims a fact");
-    auto r = request(2); r.exclude_local_actor = r.require_named_actor_categories_absent = true;
+    auto r = request(2);
+    r.exclude_local_actor = r.require_named_actor_categories_absent = true;
     const auto hit = [](const Ray&, unsigned) { return Probe{{Status::hit, {1, 0, 3}, .5f}, 1}; };
     auto out = execute(r, 64, 1000, hit, [] { return true; });
     check(out.available && !out.local_actor_excluded && !out.named_actor_categories_absent, "a request flag became a fact");
     unsigned fences{};
     out = execute(r, 64, 1000, hit, [&] { return ++fences < 2; });
     check(out.failure == Failure::observation_changed && out.native_casts == 2 && fences == 2 &&
-        !out.local_actor_excluded && !out.named_actor_categories_absent, "a failed closing fence kept a fact or lost its casts"); empty(out);
-    Result claimed; claimed.available = true; claimed.count = 2; claimed.native_casts = 3; claimed.failure = Failure::none;
+        !out.local_actor_excluded && !out.named_actor_categories_absent, "a failed closing fence kept a fact or lost its casts");
+    empty(out);
+    Result claimed;
+    claimed.available = true;
+    claimed.count = 2;
+    claimed.native_casts = 3;
+    claimed.failure = Failure::none;
     claimed.local_actor_excluded = claimed.named_actor_categories_absent = true;
     claimed.rays[0] = {Status::hit, {1, 0, 3}, .5f};
     claimed.rays[0].in_categories_available = claimed.rays[0].owner_available = claimed.rays[0].owner_assigned = true;
     refuse(claimed, Failure::hit_named_actor_category);
     check(claimed.failure == Failure::hit_named_actor_category && claimed.native_casts == 3 && claimed.count == 2 &&
         !claimed.budget_exhausted && !claimed.local_actor_excluded && !claimed.named_actor_categories_absent,
-        "a refusal kept a fact or lost its casts"); empty(claimed);
+        "a refusal kept a fact or lost its casts");
+    empty(claimed);
     for (const auto& row : claimed.rays) check(!row.in_categories_available && !row.owner_available && !row.owner_assigned, "a refusal kept a value");
     refuse(claimed, Failure::ray_limit);
     check(claimed.budget_exhausted && claimed.failure == Failure::ray_limit, "a refusal lost its exhaustion flag");
@@ -579,28 +689,38 @@ void owner_slots_attach_only_to_hits() {
     check(!Request{}.include_hit_owner && !Request{}.require_named_actor_categories_absent && !Hit{}.owner_available &&
         !Hit{}.owner_assigned, "owner slots or the category requirement are not opt-in");
     const auto base = request();
-    Hit row{Status::clear}; row.owner_available = true;
+    Hit row{Status::clear};
+    row.owner_available = true;
     check(!consistent(base.rays[0], row), "a clear row carried an owner slot");
-    row = {Status::clear}; row.owner_assigned = true;
+    row = {Status::clear};
+    row.owner_assigned = true;
     check(!consistent(base.rays[0], row), "a clear row claimed an assigned owner");
-    row = {Status::hit, {1, 0, 3}, .5f}; row.owner_assigned = true;
+    row = {Status::hit, {1, 0, 3}, .5f};
+    row.owner_assigned = true;
     check(!consistent(base.rays[0], row), "an assigned owner without its slot was accepted");
-    row.owner_available = true; row.owner = 0x2a;
+    row.owner_available = true;
+    row.owner = 0x2a;
     check(consistent(base.rays[0], row), "a hit row cannot hold its owner slot");
-    row.owner_assigned = false; row.owner = 0xffffffffU;
+    row.owner_assigned = false;
+    row.owner = 0xffffffffU;
     check(consistent(base.rays[0], row), "a hit row cannot hold an unassigned slot");
     for (const auto status : {Status::hit, Status::clear}) {
-        auto selected = request(2); selected.include_hit_owner = true;
+        auto selected = request(2);
+        selected.include_hit_owner = true;
         auto out = execute(selected, 64, 1000, [&](const Ray&, unsigned) {
-            Probe probe{{status, {1, 0, 3}, .5f}, 1}; probe.hit.owner_available = true; return probe;
+            Probe probe{{status, {1, 0, 3}, .5f}, 1};
+            probe.hit.owner_available = true;
+            return probe;
         }, [] { return true; });
-        check(out.failure == Failure::backend && out.native_casts == 1, "a probe that carried an owner slot was accepted"); empty(out);
+        check(out.failure == Failure::backend && out.native_casts == 1, "a probe that carried an owner slot was accepted");
+        empty(out);
     }
 }
 
 void identity_address_ranges_refuse_overflow_before_callbacks() {
     const auto maximum = std::numeric_limits<std::uintptr_t>::max();
-    unsigned reads{}, callbacks{}; std::uint32_t value{};
+    unsigned reads{}, callbacks{};
+    std::uint32_t value{};
     const auto permissive = [&](std::uintptr_t, auto& out) { ++reads; out = 7; return true; };
     check(!identity::element(permissive, 0, 0, value) && !reads, "null array reached the reader");
     check(!identity::element(permissive, maximum - 7, 2, value) && !reads, "element stride overflow reached the reader");
@@ -611,7 +731,8 @@ void identity_address_ranges_refuse_overflow_before_callbacks() {
              std::array<std::uintptr_t, 2>{maximum - 0x680, HitFixture::state},
              std::array<std::uintptr_t, 2>{HitFixture::world, maximum - 0xff8 + 1},
              std::array<std::uintptr_t, 2>{HitFixture::world, maximum - 0xff8}}) {
-        reads = callbacks = 0; NativeHitHandle body{11, 12, 13};
+        reads = callbacks = 0;
+        NativeHitHandle body{11, 12, 13};
         const auto read = [&](std::uintptr_t, auto&) { ++reads; return true; };
         check(!identity::resolve(bases[0], bases[1], NativeHitHandle{bases[0], 9, 4}, body, read,
             [&] { ++callbacks; return true; }, [&](const auto&) { ++callbacks; return true; },
@@ -621,12 +742,24 @@ void identity_address_ranges_refuse_overflow_before_callbacks() {
 }
 }
 int main() {
-    try { bounds_and_backend_geometry(); counts_and_discard_are_bounded(); every_observation_fence_invalidates_the_whole_batch(); one_budget_charges_actual_retries();
-        a_listener_epoch_does_not_freeze_canonical_body_state(); typed_refusal_names_are_stable(); query_presets_are_fixed_and_default_to_camera();
-        hit_association_uses_shape_and_body_domains(); unknown_hit_identity_stops_before_unsafe_body_reads();
-        hit_association_rechecks_mapping_generations_and_array_heads(); every_returned_shape_body_pair_reaches_the_final_batch_fence();
-        identity_address_ranges_refuse_overflow_before_callbacks(); shape_categories_attach_only_to_hits_after_the_closing_fence();
-        per_ray_reasons_name_the_refused_hit(); exclusion_facts_are_backend_results(); owner_slots_attach_only_to_hits();
-        std::cout << "body query tests passed: " << checks << " checks\n"; return 0;
+    try {
+        bounds_and_backend_geometry();
+        counts_and_discard_are_bounded();
+        every_observation_fence_invalidates_the_whole_batch();
+        one_budget_charges_actual_retries();
+        a_listener_epoch_does_not_freeze_canonical_body_state();
+        typed_refusal_names_are_stable();
+        query_presets_are_fixed_and_default_to_camera();
+        hit_association_uses_shape_and_body_domains();
+        unknown_hit_identity_stops_before_unsafe_body_reads();
+        hit_association_rechecks_mapping_generations_and_array_heads();
+        every_returned_shape_body_pair_reaches_the_final_batch_fence();
+        identity_address_ranges_refuse_overflow_before_callbacks();
+        shape_categories_attach_only_to_hits_after_the_closing_fence();
+        per_ray_reasons_name_the_refused_hit();
+        exclusion_facts_are_backend_results();
+        owner_slots_attach_only_to_hits();
+        std::cout << "body query tests passed: " << checks << " checks\n";
+        return 0;
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

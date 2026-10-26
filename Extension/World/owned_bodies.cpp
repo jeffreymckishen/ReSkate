@@ -736,7 +736,8 @@ body_query::Result probe_batch(std::uint64_t owner, const Handle& handle, const 
             return world_current() && clock(anchor, after) && after == requested_epoch &&
                 body_query::same_sample(canonical, selected->latest);
         };
-        const auto query = [&](const body_query::Ray& ray, unsigned permitted) {
+        // execute allows each ray at least one cast, and the native query makes exactly one.
+        const auto query = [&](const body_query::Ray& ray, unsigned) {
             body_query::Probe out;
             // execute calls this once per requested ray, in order, so the count is
             // that ray's ordinal. A category sidecar binds to it, never to a body.
@@ -746,13 +747,13 @@ body_query::Result probe_batch(std::uint64_t owner, const Handle& handle, const 
             ray_entered = true;
             // The preset selects the native filter only. The nearest hit it returns
             // still passes the same owned-body, identity, contact and fence checks.
-            const auto counted = probe_local_surface_geometry_bounded(ray.from, ray.to, permitted, request.require_contact, request.preset);
-            performed += counted.native_casts; out.native_casts = counted.native_casts; out.budget_exhausted = counted.budget_exhausted;
-            const auto& hit = counted.surface;
+            const auto hit = probe_local_surface_counted(ray.from, ray.to, {true, request.require_contact, request.preset});
+            performed += hit.native_casts;
+            out.native_casts = hit.native_casts;
             if (!hit.available || hit.context != anchor.context || hit.world != anchor.world) return out;
             if (!hit.hit) { out.hit.status = body_query::Status::clear; return out; }
             NativeHandle shape, body;
-            std::memcpy(&shape, hit.hit_body.data(), sizeof(shape));
+            std::memcpy(&shape, hit.hit_shape.data(), sizeof(shape));
             // Each refusal of the actual hit names why, so a caller can tell an
             // owned-body hit from a hit whose identity could not be qualified.
             if (!qualify(shape, body)) { out.failure = body_query::Failure::hit_identity_unqualified; return out; }

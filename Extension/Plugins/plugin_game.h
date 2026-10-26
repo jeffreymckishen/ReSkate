@@ -326,8 +326,8 @@ public:
         float fraction{};
     };
     // At most `allowed` native casts (the VM's shared budget, never more than two), all of them
-    // counted, failed ones included. There is no uncounted fallback: an unavailable backend
-    // reports zero casts.
+    // counted, failed ones included; the game's ray makes one. There is no uncounted fallback: an
+    // unavailable backend reports zero casts.
     struct CountedProbe { WorldProbe probe{}; unsigned native_casts{}; };
     virtual CountedProbe world_probe_bounded(const Vec3&, const Vec3&, unsigned) { return {}; }
     // The world raycast and the object it meets (Extension/Objects/ParkEditor/park_editor_runtime.h,

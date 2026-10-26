@@ -63,8 +63,8 @@ if(DINGOSDK_BUILD_PARK_EDITOR_TESTS AND WIN32)
     target_link_libraries(dingosdk_object_categories_tests PRIVATE dingosdk_local_profile)
     add_test(NAME object_categories COMMAND dingosdk_object_categories_tests)
     # The park editor's native ray (Extension/Objects/ParkEditor/park_editor_surface.h) over a
-    # constructed result: clear, hit and malformed results, exclusions, the counted variants
-    # behind the plugins' bounded queries, presets and measured contact normals.
+    # constructed result: clear, hit and malformed results, the editor's exclusions, the counted
+    # cast behind the plugins' world queries, presets and measured contact normals.
     add_executable(dingosdk_surface_probe_tests Extension/Objects/ParkEditor/Test/surface_probe_tests.cpp)
     add_test(NAME surface_probe COMMAND dingosdk_surface_probe_tests)
 endif()

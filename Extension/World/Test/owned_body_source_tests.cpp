@@ -33,7 +33,8 @@ namespace test_facts {
 std::atomic<unsigned> model_calls{}, world_calls{}, body_calls{}, shape_calls{}, mutations{}, forbidden_links{};
 std::atomic<bool> multiplayer_active{}, inspect_initializer_lock{}, initializer_unlocked{};
 std::atomic<ULONGLONG> initializer_elapsed{};
-std::function<dingosdk::BoundedLocalSurfaceProbe(const std::array<float,3>&,const std::array<float,3>&,unsigned,bool)> probe_callback;
+std::function<dingosdk::LocalSurfaceProbe(const std::array<float, 3>&, const std::array<float, 3>&, const dingosdk::LocalSurfaceQuery&)>
+    probe_callback;
 std::vector<dingosdk::body_query::QueryPreset> probe_presets; // What the Service forwarded, per counted query.
 }
 namespace dingosdk::multiplayer {
@@ -55,11 +56,12 @@ HookBatch::HookBatch() noexcept { ++test_facts::forbidden_links; }
 HookBatch::~HookBatch() { ++test_facts::forbidden_links; }
 bool start_no_bail(std::uintptr_t) noexcept { ++test_facts::forbidden_links; return false; }
 bool add_no_bail_step_listener(NoBailStepObserver) noexcept { ++test_facts::forbidden_links; return false; }
-BoundedLocalSurfaceProbe probe_local_surface_geometry_bounded(const std::array<float, 3>& from,
-    const std::array<float, 3>& to, unsigned allowed, bool contact, body_query::QueryPreset preset) {
-    test_facts::probe_presets.push_back(preset);
-    if(test_facts::probe_callback) return test_facts::probe_callback(from,to,allowed,contact);
-    ++test_facts::forbidden_links;return {};
+LocalSurfaceProbe probe_local_surface_counted(const std::array<float, 3>& from, const std::array<float, 3>& to,
+                                              const LocalSurfaceQuery& query) {
+    test_facts::probe_presets.push_back(query.preset);
+    if (test_facts::probe_callback) return test_facts::probe_callback(from, to, query);
+    ++test_facts::forbidden_links;
+    return {};
 }
 namespace supported_build {
 bool running_image_matches(std::uintptr_t) noexcept {
@@ -326,23 +328,29 @@ public:
             put(generations+hit_shapes[i],hit_generations[i]);
             put(shape_bodies+hit_shapes[i]*4,foreign_index);
         }
-        test_facts::probe_callback=[&](const auto& from,const auto& to,unsigned allowed,bool contact) {
-            ++calls;contact_options.push_back(contact);
-            check(allowed>=1 && allowed<=2,"Service lost actual cast budget");
-            if(during_query) during_query(calls);
-            BoundedLocalSurfaceProbe result;
-            result.native_casts=1;auto& hit=result.surface;
-            hit.available=true;hit.hit=true;hit.context=context;hit.world=world;
+        test_facts::probe_callback = [&](const auto& from, const auto& to, const LocalSurfaceQuery& query) {
+            ++calls;
+            const bool contact = query.measure_contact;
+            contact_options.push_back(contact);
+            check(query.read_shape, "the Service did not ask for the hit's shape");
+            if (during_query) during_query(calls);
+            LocalSurfaceProbe hit;
+            hit.native_casts = 1;
+            hit.available = true;
+            hit.hit = true;
+            hit.context = context;
+            hit.world = world;
             hit.fraction=.5f;
             for(std::size_t i=0;i<from.size();++i) hit.position[i]=(from[i]+to[i])*.5f;
             const auto ordinal=(calls-1)%hit_shapes.size();
             NativeHandle shape{world,hit_owned?shape_index:hit_shapes[ordinal],
                 hit_owned?shape_generation:hit_generations[ordinal]};
             if(hit_unknown) shape.generation++;
-            std::memcpy(hit.hit_body.data(),&shape,sizeof(shape));
-            hit.normal={0,1,0};hit.normal_available=contact && normals;
-            if(hit.normal_available) hit.position[2]+=.01f;
-            return result;
+            std::memcpy(hit.hit_shape.data(), &shape, sizeof(shape));
+            hit.normal = {0, 1, 0};
+            hit.normal_available = contact && normals;
+            if (hit.normal_available) hit.position[2] += .01f;
+            return hit;
         };
     }
     ~ContactFixture(){test_facts::probe_callback={};}

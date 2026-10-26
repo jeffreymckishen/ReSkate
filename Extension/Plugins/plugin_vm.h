@@ -146,8 +146,8 @@ public:
     virtual Teleport teleport(std::string_view plugin, const Vec3& position, float heading) = 0;
     // Where the line first meets the world's collision, or empty when it is clear (or not loaded).
     virtual std::optional<Vec3> raycast(const Vec3& from, const Vec3& to) = 0;
-    // The same ray within `allowed` native casts. The count includes failed native calls and
-    // exclusion retries; the allowance is a hard bound.
+    // The same ray within `allowed` native casts. The count includes failed native calls; the
+    // allowance is a hard bound.
     virtual Game::CountedProbe raycast_bounded(const Vec3&, const Vec3&, unsigned) { return {}; }
     // The score HUD now, or empty without one.
     virtual std::optional<ScoreState> score() = 0;
@@ -333,7 +333,7 @@ private:
     double log_second_{};
     int log_lines_{};
     int raycasts_{};                    // since the last tick
-    body_query::Budget native_casts_{}; // shared by every Lua world query, including retries
+    body_query::Budget native_casts_{}; // shared by every Lua world query, failed casts included
     std::uint64_t body_query_sequence_{}; // ray batches this VM made, for their hit body tokens
     unsigned body_prepares_{};          // explicit native body preparation calls since the last tick
     std::optional<float> touch_reach_;

@@ -291,9 +291,8 @@ public:
         if (!allowed) return {};
         // The client-thread query locks native_mutex and resolves the current TLS context and
         // world. Its native identities stay here; this is not an ownership or epoch receipt.
-        const auto counted = probe_local_surface_bounded(from, to, std::min(allowed, body_query::casts_per_ray));
-        const auto& p = counted.surface;
-        return {{p.available, p.hit, p.position, p.fraction}, counted.native_casts};
+        const auto p = probe_local_surface_counted(from, to);
+        return {{p.available, p.hit, p.position, p.fraction}, p.native_casts};
     }
     std::optional<WorldPick> world_pick(const Vec3& from, const Vec3& to) override {
         return convert_pick(local_world_pick(from, to));
@@ -302,7 +301,7 @@ public:
         CountedPick out;
         // Metadata may allocate after the cast. Even a failed conversion must return its calls.
         try {
-            if (allowed) out.pick = convert_pick(local_world_pick(from, to, std::min(allowed, body_query::casts_per_ray), &out.native_casts));
+            if (allowed) out.pick = convert_pick(local_world_pick(from, to, &out.native_casts));
         } catch (...) { out.pick.reset(); }
         return out;
     }

@@ -182,8 +182,10 @@ nothing. A later command from the same epoch still has to pass `submit`'s own ch
 Each ray spends one of the VM's 64 logical requests per tick, even when the backend is unavailable
 and casts nothing. Separately, every Lua world ray, probe, pick, session occlusion check and batch
 shares a hard limit of 64 **actual native casts** per tick, and each batch ray may use at most two.
-`native_cast_budget_exhausted` means the shared casts ran out; `ray_cast_limit_exhausted` means a
-ray's two casts could not settle a result. Both refuse the whole batch and set `budget_exhausted`.
+The game's ray uses one: it ignores nothing, so it never casts again. `native_cast_budget_exhausted`
+means the shared casts ran out; `ray_cast_limit_exhausted` means a ray's two casts could not settle
+a result, which the game's one-cast ray cannot cause today. Both refuse the whole batch and set
+`budget_exhausted`.
 
 Before any cast: `client_phase_unavailable`, `local_actor_exclusion_unavailable`,
 `named_actor_categories_unavailable`, `body_exclusions_unavailable` (association data

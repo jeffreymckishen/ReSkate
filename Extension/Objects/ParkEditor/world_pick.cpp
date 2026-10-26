@@ -211,9 +211,8 @@ void log_plugin_object_ids(std::uint64_t raw, std::uint64_t root) {
                  root, entities.size());
 }
 std::optional<WorldPick> local_world_pick(const std::array<float, 3> &from, const std::array<float, 3> &to,
-                                         unsigned maximum_casts, unsigned* native_casts) {
+                                         unsigned *native_casts) {
     if (native_casts) *native_casts = 0;
-    if (!maximum_casts || maximum_casts > 2) return std::nullopt;
     std::lock_guard lock(local_runtime().native_mutex);
     auto &r = placements_runtime();
     auto &e = editor_state();
@@ -225,7 +224,7 @@ std::optional<WorldPick> local_world_pick(const std::array<float, 3> &from, cons
     if (!context[0]) return std::nullopt;
     const auto world = e.surface_api.world(context[0]);
     if (!world) return std::nullopt;
-    const auto counted = editor::cast_surface_probe_bounded(e.surface_api, world, from, to, maximum_casts, {}, &any_root);
+    const auto counted = editor::cast_surface_counted(e.surface_api, world, from, to, &any_root);
     if (native_casts) *native_casts = counted.native_casts;
     if (!counted.surface.available || !counted.surface.hit) return std::nullopt;
     const auto root = counted.surface.entity;

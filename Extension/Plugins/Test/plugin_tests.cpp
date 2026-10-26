@@ -369,6 +369,14 @@ struct FakeGame final : Game {
         WorldPick pick{{1, 0, 2}, true, std::array<float, 16>{0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 3, 1}, "World/Props/TrashCan_01"};
         return pick;
     }
+    // The bounded queries' native cost per ray, and the native casts they spent.
+    unsigned query_cast_cost{1}, native_casts{};
+    CountedPick world_pick_bounded(const Vec3& from, const Vec3& to, unsigned allowed) override {
+        if (!allowed) return {};
+        const auto cast_count = std::min(allowed, query_cast_cost); native_casts += cast_count;
+        const auto pick = world_pick(from, to);
+        return {cast_count && cast_count == query_cast_cost ? pick : std::nullopt, cast_count};
+    }
     void entity_clear(std::string_view plugin) override {
         std::erase_if(entities, [&](const auto& e) { return e.first.first == plugin; });
         calls.push_back("entities clear " + std::string(plugin));
@@ -790,6 +798,7 @@ struct TestEnvironment final : Environment {
     bool teleport_forbidden{}, teleport_unavailable{};
     std::vector<std::pair<Vec3, float>> teleports;
     int rays{};
+    unsigned ray_cast_cost{1}, native_ray_casts{}; // the bounded raycast's cost, and what it spent
     std::optional<SkaterState> skater() override { return local_skater; }
     std::optional<ScoreState> score_now;
     std::optional<ScoreState> score() override { return score_now; }
@@ -849,6 +858,14 @@ struct TestEnvironment final : Environment {
         if ((from[1] > 0) == (to[1] > 0)) return std::nullopt;
         const float f = from[1] / (from[1] - to[1]);
         return Vec3{from[0] + (to[0] - from[0]) * f, 0, from[2] + (to[2] - from[2]) * f};
+    }
+    Game::CountedProbe raycast_bounded(const Vec3& from, const Vec3& to, unsigned allowed) override {
+        if (!allowed) return {};
+        const auto calls = std::min(allowed, ray_cast_cost); native_ray_casts += calls;
+        const auto hit = raycast(from, to);
+        if (!calls || calls != ray_cast_cost) return {{}, calls};
+        const float f = hit ? from[1] / (from[1] - to[1]) : 0;
+        return {{true, hit.has_value(), hit.value_or(Vec3{}), f}, calls};
     }
     bool logged(std::string_view part) const {
         return std::any_of(logs.begin(), logs.end(), [&](const auto& line) { return line.find(part) != std::string::npos; });

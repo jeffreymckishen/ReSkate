@@ -1,6 +1,7 @@
 #pragma once
 #include "plugin_wave.h"
 #include "Engine/Core/Json/json.h"
+#include "Engine/Game/World/body_query.h"
 #include "Extension/AnimationStudio/anim_core.h"
 #include "Extension/Skater/pose_place.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
@@ -301,6 +302,19 @@ public:
     virtual std::vector<std::string> entity_blueprints(std::string_view /*prefix*/, bool /*meshes_only*/) { return {}; }
     // A world object blueprint's mesh box in its own frame (min, max), when it has a loaded mesh.
     virtual std::optional<std::array<Vec3, 2>> entity_bounds(std::string_view /*blueprint*/) { return std::nullopt; }
+    // One current client-world ray, distinguishing an unavailable query from a successful clear
+    // ray. A hit supplies its actual position and segment fraction only. No surface normal,
+    // velocity, native handles or world/owner epoch is qualified by this observation.
+    struct WorldProbe {
+        bool available{}, hit{};
+        Vec3 position{};
+        float fraction{};
+    };
+    // At most `allowed` native casts (the VM's shared budget, never more than two), all of them
+    // counted, failed ones included. There is no uncounted fallback: an unavailable backend
+    // reports zero casts.
+    struct CountedProbe { WorldProbe probe{}; unsigned native_casts{}; };
+    virtual CountedProbe world_probe_bounded(const Vec3&, const Vec3&, unsigned) { return {}; }
     // The world raycast and the object it meets (Extension/Objects/ParkEditor/park_editor_runtime.h,
     // local_world_pick): where; and the object's transform (rows right, up, forward with their
     // scale, then position) and blueprint, when known.
@@ -311,6 +325,9 @@ public:
         std::string blueprint;
     };
     virtual std::optional<WorldPick> world_pick(const Vec3& /*from*/, const Vec3& /*to*/) { return std::nullopt; }
+    // The same pick within the VM's native cast budget, as world_probe_bounded counts its casts.
+    struct CountedPick { std::optional<WorldPick> pick; unsigned native_casts{}; };
+    virtual CountedPick world_pick_bounded(const Vec3&, const Vec3&, unsigned) { return {}; }
     // kind "tod" (key: morning, noon, afternoon, evening, night, weatherday, weathernight, default),
     // "control" (key: fog, fog_distance, sky_brightness, clouds, wind_strength, wind_direction,
     // traffic, pedestrians; value a number, -1 the default) or "park" (key: a lot, value a layout).

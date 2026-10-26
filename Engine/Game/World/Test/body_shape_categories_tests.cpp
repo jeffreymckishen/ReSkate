@@ -16,6 +16,7 @@ using namespace dingosdk::body_shape_categories;
 namespace {
 namespace q = dingosdk::body_query;
 namespace r = dingosdk::addr::rigid_bodies;
+namespace pb = dingosdk::addr::physics_bodies;
 unsigned checks{};
 void check(bool value, const char* why) { ++checks; if (!value) throw std::runtime_error(why); }
 constexpr std::uintptr_t maximum = std::numeric_limits<std::uintptr_t>::max();
@@ -177,7 +178,7 @@ void the_getter_bytes_gate_the_diagnostic() {
     // state, state+FE8 the array, handle+8 the index, and elements are DWORDs.
     const auto displacement = std::uint32_t{pinned.bytes[14]} | std::uint32_t{pinned.bytes[15]} << 8 |
         std::uint32_t{pinned.bytes[16]} << 16 | std::uint32_t{pinned.bytes[17]} << 24;
-    check(std::uintptr_t{pinned.bytes[10]} == r::world_state && std::uintptr_t{displacement} == r::shape_categories &&
+    check(std::uintptr_t{pinned.bytes[10]} == pb::store_offset && std::uintptr_t{displacement} == r::shape_categories &&
         std::size_t{pinned.bytes[6]} == offsetof(NativeHandle, index) && (pinned.bytes[21] >> 6) == 2,
         "the reused offsets are not the ones the pinned getter reads");
     constexpr std::uintptr_t base = 0x140000000;
@@ -486,7 +487,7 @@ void the_named_check_judges_every_hit_in_order() {
 // hit shape's own element, paired reads between identity checks and a closing
 // recheck. Only a request that asked for owner slots sees one.
 void owner_slots_use_their_own_array() {
-    check(r::shape_owners == 0x1008 && r::unassigned_shape_owner == 0xffffffffU, "the owner slot layout changed");
+    check(pb::body_owner_offset == 0x1008 && r::unassigned_shape_owner == 0xffffffffU, "the owner slot layout changed");
     Fixture f; constexpr std::uintptr_t owners = 0x7c000;
     f.memory.put(Fixture::state + 0x1008, owners);
     f.memory.put(Fixture::element(owners, 9), std::uint32_t{0xffffffffU});
@@ -494,15 +495,15 @@ void owner_slots_use_their_own_array() {
     // A decoy at the mapped body's own index.
     f.memory.put(Fixture::element(owners, 57), std::uint32_t{0x99});
     Witness out;
-    check(capture(Fixture::world, Fixture::state, Fixture::hit_shape(10), Fixture::mapped_body, out, f.memory, f.oracle(), r::shape_owners) ==
-        Capture::available && out.value == 0x2a && out.categories == owners && out.field == r::shape_owners,
+    check(capture(Fixture::world, Fixture::state, Fixture::hit_shape(10), Fixture::mapped_body, out, f.memory, f.oracle(), pb::body_owner_offset) ==
+        Capture::available && out.value == 0x2a && out.categories == owners && out.field == pb::body_owner_offset,
         "an owner slot was not read from its own array");
     check(f.memory.count(Fixture::state + 0x1008) == 2 && !f.memory.count(Fixture::state + 0xfe8) &&
         !f.memory.count(Fixture::element(owners, 57)), "an owner read touched categories or the mapped body's element");
     f.memory.reads.clear(); const auto calls = f.identity_calls;
     check(capture(Fixture::world, Fixture::state, Fixture::hit_shape(10), Fixture::mapped_body, out, f.memory, f.oracle(), 0xff0) ==
         Capture::unavailable && f.memory.reads.empty() && f.identity_calls == calls && !out.world, "an unknown field reached memory");
-    Sidecars<4> slots{r::shape_owners}, masks;
+    Sidecars<4> slots{pb::body_owner_offset}, masks;
     const auto add = [&](Sidecars<4>& sidecars, std::size_t ordinal, std::uint32_t index) {
         return sidecars.capture(ordinal, Fixture::world, Fixture::state, Fixture::hit_shape(index), Fixture::mapped_body, f.memory, f.oracle());
     };

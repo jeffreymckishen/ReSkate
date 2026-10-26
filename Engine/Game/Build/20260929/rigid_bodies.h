@@ -1,5 +1,6 @@
 #pragma once
 #include "Engine/Game/Build/fingerprint.h"
+#include "physics_bodies.h"
 #include <array>
 #include <cstdint>
 
@@ -36,27 +37,28 @@ inline constexpr Fingerprint overwrite_force{0x25da0b0, {
 inline constexpr Fingerprint overwrite_torque{0x25d7fe0, {
     0x48,0x89,0x5c,0x24,0x08,0x48,0x8b,0x01,0x4c,0x8b,0xd1,0x44,0x8b,0x49,0x08,0x4c,
     0x8b,0xda,0x45,0x8b,0xc1,0x41,0x0f,0xb6,0xc9,0x49,0xc1,0xe8,0x03,0x80,0xe1,0x07}};
-// The physics state layout the owned-body service reads. Every read reroots the current
-// world and repeats the allocation, generation and array checks.
-inline constexpr std::uintptr_t world_state = 0x28;
+// The physics state layout the owned-body service reads. The state is the world's store
+// (physics_bodies::store_offset). Every read reroots the current world and repeats the
+// allocation, generation and array checks.
 inline constexpr std::uintptr_t position_ring = 0x900, body_capacity = 0x908;
 inline constexpr std::uintptr_t local_com = 0x910, rotation_ring = 0x918, local_rotation = 0x928;
 inline constexpr std::uintptr_t velocity_ring = 0x930, spin_ring = 0x940;
 inline constexpr std::uintptr_t pending_force = 0x970, pending_torque = 0x978;
 inline constexpr std::uintptr_t inverse_mass_array = 0x980, inertia_ratio_array = 0x988;
 inline constexpr std::uintptr_t allocated_bits = 0x9c8, dynamic_bits = 0xa08;
-// The native hit reader returns a shape. 0x25d3cb0 maps that shape through F98;
-// 0x25d7e00 checks its allocation bit and byte generation in this state.
+// The native hit reader returns a shape (what physics_bodies.h calls a body). 0x25d3cb0 maps
+// that shape through F98; 0x25d7e00 checks its allocation bit and byte generation in this state.
 inline constexpr std::uintptr_t shape_allocated_bits = 0xf58, shape_body_indices = 0xf98, shape_generations = 0xff8;
 // 0x25d7b10 compares a body's u32 generation in the world, not its state.
 inline constexpr std::uintptr_t world_body_generations = 0x680;
-inline constexpr std::uintptr_t shape_categories = 0xfe8, shape_collides = 0xff0, shape_owners = 0x1008;
-// An owner slot of FFFFFFFF has no owner: set_shape_owner stores the owner's u32
-// index there, -1 for none, and the native ignore lists skip their test for it.
+inline constexpr std::uintptr_t shape_categories = 0xfe8, shape_collides = 0xff0;
+// A shape's owner slot is physics_bodies::body_owner_offset, indexed by the shape. A slot of
+// FFFFFFFF has no owner: set_shape_owner stores the owner's u32 index there, -1 for none, and
+// the native ignore lists skip their test for it.
 inline constexpr std::uint32_t unassigned_shape_owner = 0xffffffffU;
 // 0x25d55d0 takes a shape handle and stores DWORD (World+28)+FE8[index]
 // through its second argument, with no index, allocation or generation check.
-// The SDK never calls it. Its bytes qualify the world_state/shape_categories
+// The SDK never calls it. Its bytes qualify the store_offset/shape_categories
 // layout that guarded reads use for the optional in_categories hit field; a
 // mismatch disables that field only.
 inline constexpr std::uintptr_t shape_in_categories_rva = 0x25d55d0;
@@ -73,7 +75,7 @@ inline constexpr std::uintptr_t player_context = 0x78, player_local = 0x45, play
 inline constexpr std::uintptr_t player_entity = 0xb8, player_handle = 0xb0;
 inline constexpr std::uintptr_t entity_context = 0x20, entity_player = 0xf8, entity_teleport = 0x7e0;
 inline constexpr std::uintptr_t entity_collection = 0x70, entity_component = 0x628;
-// Existing local player handle points to this secondary entity subobject.
+// The local player's handle points this far into its skater entity, at a secondary subobject.
 inline constexpr std::uintptr_t entity_handle_target = 8;
 inline constexpr std::uintptr_t component_collection = 0x18, component_core = 0x70;
 inline constexpr std::uintptr_t core_context = 0x3c0, core_rig = 0x438, rig_core = 0x4630;

@@ -5,6 +5,7 @@
 #include "Engine/Game/Build/image_identity.h"
 #include "Engine/Game/Build/20260929/engine.h"
 #include "Engine/Game/Build/20260929/no_bail.h"
+#include "Engine/Game/Build/20260929/physics_bodies.h"
 #include "Engine/Game/Build/20260929/remote_collision.h"
 #include "Engine/Game/Build/20260929/rigid_bodies.h"
 #include "Engine/Game/Build/20260929/skater_state.h"
@@ -25,6 +26,7 @@ namespace dingosdk::owned_bodies {
 namespace {
 using namespace owned_body;
 namespace r = addr::rigid_bodies;
+namespace pb = addr::physics_bodies;
 namespace c = addr::remote_collision;
 namespace e = addr::engine;
 namespace k = addr::skater_state;
@@ -51,11 +53,14 @@ struct Api {
     Valid body_valid{}, shape_valid{};
 };
 struct Watch { std::uintptr_t address{}; std::size_t size{}; std::array<unsigned char, 16> bytes{}; };
+// capture() lists the board's bodies, then the skeleton's from this one, as noclip does.
+constexpr std::size_t first_rig_wrapper = 1, wrapper_count = 32;
+static_assert(wrapper_count > k::board_body_count && wrapper_count - k::board_body_count + first_rig_wrapper <= k::rig_body_count);
 struct Anchor {
     std::uintptr_t client{}, context{}, entity{}, core{}, skater_context{}, rig{}, world{}, state{};
     std::array<Watch, 128> watches{};
     std::size_t count{};
-    std::array<std::uintptr_t, 32> wrappers{};
+    std::array<std::uintptr_t, wrapper_count> wrappers{};
     bool same(const Anchor& b) const noexcept {
         return client == b.client && context == b.context && entity == b.entity && core == b.core &&
             skater_context == b.skater_context && rig == b.rig && world == b.world && state == b.state;
@@ -218,7 +223,7 @@ bool capture(Anchor& a) noexcept {
             u8(player + r::player_local) == 1 && u8(player + r::player_remote) == 0);
         a.entity = ptr(player + r::player_entity); const auto handle = ptr(player + r::player_handle);
         require(ptr(a.entity) == service.base + e::skater_entity_vtable && ptr(a.entity + r::entity_context) == a.context &&
-            ptr(a.entity + r::entity_player) == player && ptr(handle) == a.entity + sizeof(std::uintptr_t) && u8(a.entity + r::entity_teleport) == 0);
+            ptr(a.entity + r::entity_player) == player && ptr(handle) == a.entity + r::entity_handle_target && u8(a.entity + r::entity_teleport) == 0);
         const auto collection = ptr(a.entity + r::entity_collection), component = ptr(a.entity + r::entity_component);
         require(ptr(collection) == a.entity && ptr(component) == service.base + e::skater_component_vtable && ptr(component + r::component_collection) == collection);
         a.core = ptr(component + r::component_core); a.skater_context = ptr(a.core + r::core_context); a.rig = ptr(a.core + r::core_rig);
@@ -227,12 +232,20 @@ bool capture(Anchor& a) noexcept {
         require(ptr(board) == service.base + k::board_physics_vtable && ptr(rig) == service.base + k::rig_physics_vtable);
         const auto board_parts = ptr(board + k::physics_bodies_offset), rig_parts = ptr(rig + k::physics_bodies_offset);
         require(u32(board_parts) == k::board_body_count && u32(rig_parts) == k::rig_body_count);
+        // The wrappers a pending command may be produced on: the same 32 bodies noclip drives
+        // (client_source_spawn_internal.h's parts), the board's 9 and then the skeleton's velocity
+        // parts 1 to 23, and the list the in-game runs used. The skeleton's body 0 and bodies 24
+        // and 25 are not in it. A command is produced once, at the first listed wrapper the
+        // synchronizer meets in the step after the command's epoch, so the list needs wrappers
+        // that are synchronized every step, not every body.
         for (std::size_t i = 0; i < a.wrappers.size(); ++i) {
-            const auto part = i < 9 ? board_parts + i * k::physics_body_size : rig_parts + (i - 8) * k::physics_body_size;
-            require(ptr(part + k::body_owner_offset) == (i < 9 ? board : rig)); a.wrappers[i] = part + k::body_owner_offset;
+            const bool on_board = i < k::board_body_count;
+            const auto part = on_board ? board_parts + i * k::physics_body_size :
+                rig_parts + (i - k::board_body_count + first_rig_wrapper) * k::physics_body_size;
+            require(ptr(part + k::body_owner_offset) == (on_board ? board : rig)); a.wrappers[i] = part + k::body_owner_offset;
         }
         require(client_context(a) && native_world(service.api.world, a.context, a.world));
-        require(peek(a.world + r::world_state, a.state) && pointer(a.state));
+        require(peek(a.world + pb::store_offset, a.state) && pointer(a.state));
         return watched(a) && client_context(a);
     } catch (...) { return false; }
 }
@@ -241,7 +254,7 @@ void physics_step(const NoBailSkater& owner, float seconds, bool) noexcept {
     std::uintptr_t context{}, world{}, state{};
     const auto world_call = clock_world.load(std::memory_order_acquire);
     if (!world_call || !calibrated(seconds) || !peek(owner.entity + r::entity_context, context) || !pointer(context) ||
-        !native_world(world_call, context, world) || !peek(world + r::world_state, state) || !pointer(state) ||
+        !native_world(world_call, context, world) || !peek(world + pb::store_offset, state) || !pointer(state) ||
         !TryAcquireSRWLockExclusive(&clock_feed.lock)) return;
     auto& f = clock_feed;
     if (f.owner.entity != owner.entity || f.owner.core != owner.core || f.owner.context != owner.context || f.owner.rig != owner.rig ||
@@ -275,7 +288,7 @@ bool allocated(std::uintptr_t state, std::uint32_t index, bool dynamic = false) 
 bool anchor_current(const Anchor& a) noexcept {
     std::uintptr_t world{}, state{};
     return watched(a) && client_context(a) && native_world(service.api.world, a.context, world) && world == a.world &&
-        peek(world + r::world_state, state) && state == a.state && watched(a);
+        peek(world + pb::store_offset, state) && state == a.state && watched(a);
 }
 bool body_current(const Slot& s, bool dynamic = false) noexcept {
     return s.body_observed && anchor_current(s.anchor) && s.body.world == s.anchor.world && allocated(s.anchor.state, s.body.index, dynamic) &&
@@ -302,7 +315,8 @@ bool shape_current(const Slot& s, std::size_t i, bool masks = true) noexcept {
     if (!masks) return anchor_current(s.anchor);
     std::uintptr_t owners{}, categories{}, with{}; std::uint32_t owner{}, category{}, collides{};
     const auto offset = std::uintptr_t{s.shapes[i].index} * 4;
-    return peek(s.anchor.state + r::shape_owners, owners) && pointer(owners) && peek(owners + offset, owner) && owner == 0xffffffffU &&
+    return peek(s.anchor.state + pb::body_owner_offset, owners) && pointer(owners) && peek(owners + offset, owner) &&
+        owner == r::unassigned_shape_owner &&
         peek(s.anchor.state + r::shape_categories, categories) && pointer(categories) && peek(categories + offset, category) && category == r::safe_categories &&
         peek(s.anchor.state + r::shape_collides, with) && pointer(with) && peek(with + offset, collides) &&
         (collides == 0 || collides == r::safe_world_collisions) && body_current(s);
@@ -704,7 +718,7 @@ body_query::Result probe_batch(std::uint64_t owner, const Handle& handle, const 
         // Optional owner slots under the same rules, only when asked for. resolve()
         // already compared set_shape_owner's bytes, which reach state+1008 through
         // World+28 and index it by the shape's own index.
-        body_shape_categories::Sidecars<body_query::maximum_rays> hit_owners{r::shape_owners};
+        body_shape_categories::Sidecars<body_query::maximum_rays> hit_owners{pb::body_owner_offset};
         // Around each category or owner read: the same World/state and SDK world generation,
         // the requested listener epoch and sample, and the original shape/body pair.
         const auto hit_current = [&](const NativeHandle& shape, const NativeHandle& body) {

@@ -4,8 +4,8 @@
   "flat_file_count": 89,
   "quota_file_count": 90,
   "expected_processes": 47,
-  "expected_cases": 494,
-  "expected_assertions": 97604,
+  "expected_cases": 498,
+  "expected_assertions": 97683,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -282,8 +282,8 @@
     {
       "source": "plugin/forces.lua",
       "destination": "forces.lua",
-      "bytes": 105280,
-      "sha256": "4571E1724CCCABD851913AF82EF2B012BCE3A17306201716A56143E8F642E79E"
+      "bytes": 111087,
+      "sha256": "0BF2A936659168D907D79377C5EE377DE4A618C6F1DB92DB96983D673CC66050"
     },
     {
       "source": "plugin/ride_inflight.lua",
@@ -348,8 +348,8 @@
     {
       "source": "Test/playable_steering_tests.lua",
       "destination": "playable_steering_tests.lua",
-      "bytes": 26974,
-      "sha256": "A2C3C6A4C75E658F0C4354C8FF15D3A24089535161E8CE592D40D1D91C8A4515"
+      "bytes": 32923,
+      "sha256": "BF4A2E86A8CD98A9DC48D2AF523A4E1CD47919C484C4DC1E07C029BE805C847F"
     },
     {
       "source": "Test/sim_world.lua",
@@ -546,8 +546,8 @@
     {
       "source": "Test/ride_fall_tests.lua",
       "destination": "ride_fall_tests.lua",
-      "bytes": 151519,
-      "sha256": "9F4CF7A82C851482A2111D69E42400F5175D961DD52CB98BAD5244709EFC20B5"
+      "bytes": 156117,
+      "sha256": "E859118A04754A62777B0D7373FECA91F44944E0331ECEC55B0E6E72C148CAA5"
     }
   ],
   "runtime_files": [
@@ -638,8 +638,8 @@
     },
     {
       "source": "plugin/forces.lua",
-      "bytes": 105280,
-      "sha256": "4571E1724CCCABD851913AF82EF2B012BCE3A17306201716A56143E8F642E79E"
+      "bytes": 111087,
+      "sha256": "0BF2A936659168D907D79377C5EE377DE4A618C6F1DB92DB96983D673CC66050"
     },
     {
       "source": "plugin/frame_identity.lua",
@@ -703,8 +703,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 15771,
-      "sha256": "D06BF30C75853C65E83AADC28EEFB4D35A5BAD9697A715E9DB368DEAF484386B"
+      "bytes": 17926,
+      "sha256": "05421E8D757DEFCD915157B346E4AF898FCB44B391C2024C66B5AE3CC4E88205"
     },
     {
       "source": "reskate-plugin.json",
@@ -922,8 +922,8 @@
       "suite": "playable_steering_tests",
       "invoked": "playable_steering_tests",
       "context": "flat",
-      "expected_cases": 13,
-      "expected_assertions": 5720
+      "expected_cases": 16,
+      "expected_assertions": 5784
     },
     {
       "suite": "playable_spawn_survey_tests",
@@ -1090,8 +1090,8 @@
       "suite": "ride_fall_tests",
       "invoked": "ride_fall_tests",
       "context": "flat",
-      "expected_cases": 80,
-      "expected_assertions": 68153
+      "expected_cases": 81,
+      "expected_assertions": 68168
     }
   ]
 }

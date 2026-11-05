@@ -299,12 +299,40 @@ function T.run()
  -- Pitched 75 degrees nose up, as at the top of a quarter pipe, the turn goes about the bike's up, the wall's
  -- normal, and none of it about the bike's long axis, which is near world up there and would roll the bike over.
  local up_the_wall={-math.sin(math.rad(75)/2),0,0,math.cos(math.rad(75)/2)}
- -- That flight is the rider's without a hop: it left the face pitched up past air_turn_face.
- local walled=second_air_step(rising(up_the_wall),{air_yaw=1},true)
  local q=M.normalized(up_the_wall)
  local body_up,body_forward=M.turn(q,{0,1,0}),M.turn(q,{0,0,1})
+ -- The kernel a step on that wall, both tyres on it, and the bike going up it at a hop's 4.5 m/s: what a flight
+ -- off it began from (forces.lua steep_face).
+ local function off_a_face(normal,orientation,velocity)
+  local kernel=Forces.new()
+  local body=Forces.proposed_body() body.orientation=orientation body.linear_velocity=velocity
+  local forward=M.turn(M.normalized(orientation),{0,0,1})
+  local samples={}
+  for i,hub in ipairs(World.hubs(body)) do
+   local point=M.sub(hub,M.mul(normal,World.wheel_radius))
+   local basis=M.basis(normal,forward)
+   samples[i]={contact={status="hit",point=point,normal=basis.normal,forward=basis.forward,surface_velocity={0,0,0}},
+    separation=0,wheel_center=M.copy(hub),wheel_radius=World.wheel_radius,verified_plane=false,balance_normal_available=false}
+  end
+  local on,candidate=kernel:preview(Forces.native_seconds,body,Forces.proposed_wheels(),samples,Forces.controls())
+  check(on.valid and on.balance_support_mask==3,"the bike stands on the face: "..tostring(on.issue).." "..tostring(on.balance_support_mask))
+  kernel:_adopt(candidate)
+  return kernel:preview(Forces.native_seconds,body,Forces.proposed_wheels(),no_support,Forces.controls({air_yaw=1}))
+ end
+ -- That flight is the rider's without a hop: it left the face going up it past air_turn_face.
+ local walled=off_a_face(body_up,up_the_wall,M.mul(body_forward,4.5))
+ check(walled.valid and walled.air_turn_active,"off the face the stick turns the bike")
+ -- Pitched as far on flat ground, in a manual rolled off a ledge, the flight is not off a face and does not turn:
+ -- on the bike's own pitch it armed, and a manual off a 0.5 m ledge at 4 m/s landed 43 degrees off its line.
+ local manual={-math.sin(math.rad(35)/2),0,0,math.cos(math.rad(35)/2)}
+ local level_forward=M.turn(M.normalized(manual),{0,0,1})
+ local rolled=off_a_face({0,1,0},manual,{0,0,4})
+ check(level_forward[2]>.55 and rolled.valid and not rolled.air_turn_active and rolled.air_turn_couple==0,
+  string.format("a manual rolled off flat ground pitched %.0f degrees is not off a face: %.0f N*m",math.deg(math.asin(level_forward[2])),rolled.air_turn_couple))
+ -- The first step off it, the cap has built for one step of air_turn_ramp.
+ local first=tuning.air_turn_torque*math.clamp(Forces.native_seconds/tuning.air_turn_ramp,0,1)
  check(walled.valid and body_forward[2]>.96 and math.abs(M.dot(walled.air_control_torque,body_forward))<1e-6
-  and math.abs(M.dot(walled.air_control_torque,body_up)+most)<1e-6,
+  and math.abs(M.dot(walled.air_control_torque,body_up)+first)<1e-6,
   string.format("up a quarter pipe the air turn goes about the bike's own up: %.3f along it, %.3f along the bike",
    M.dot(walled.air_control_torque,body_up),M.dot(walled.air_control_torque,body_forward)))
  -- While an accepted trick has the rotation there is no air turn, and passive damping stays off as it was.
@@ -335,7 +363,7 @@ function T.run()
  local function flight()
   local kernel=popped()
   local wheels=Forces.proposed_wheels()
-  local f={}
+  local f={kernel=kernel}
   local function adopt(out,candidate) check(out.valid,"a flight step: "..tostring(out.issue)) kernel:_adopt(candidate) return out end
   function f.air(controls,body) return adopt(kernel:preview(Forces.native_seconds,body or rising(),wheels,no_support,Forces.controls(controls))) end
   function f.ground(count)
@@ -346,20 +374,30 @@ function T.run()
  end
  local turning=rising() turning.angular_velocity={0,-5,0}
  -- A wheel touching for a step or two, the top of a kerb or a ramp's lip, is the same flight (AIR_TURN_TOUCH): the
- -- turn carries on, and let go after it the rider still stops the turn on a line. A third step is a landing.
- for _,count in ipairs({2,3}) do
+ -- turn carries on on its whole cap, and let go after it the rider still stops the turn on a line. Each touch counts
+ -- on its own, so two in a flight are two touches. A third step is a landing, and a flight within AIR_TURN_POP of
+ -- it is a new one the turn still has, its cap building again (one step of air_turn_ramp); let go there too the
+ -- rider stops the turn. Longer on the ground, the next flight is a new one no hop began.
+ local full=tuning.air_turn_torque
+ local first=tuning.air_turn_torque*math.clamp(Forces.native_seconds/tuning.air_turn_ramp,0,1)
+ for _,row in ipairs({{2},{2,2},{3},{20}}) do
   local f=flight()
   for _=1,3 do f.air({air_yaw=1}) end
-  f.ground(count)
+  for k,count in ipairs(row) do if k>1 then f.air({air_yaw=1}) end f.ground(count) end
   local again=f.air({air_yaw=1})
   local let_go=f.air({},turning)
-  if count==2 then
-   check(again.air_turn_active and again.air_turn_couple<0 and let_go.air_turn_active and let_go.air_turn_couple>0,
-    string.format("after a touch of %d steps the turn goes on (%.0f N*m) and let go it is stopped (%.0f N*m)",
-     count,again.air_turn_couple,let_go.air_turn_couple))
+  local how=table.concat(row," and ")
+  if row[1]==2 then
+   check(again.air_turn_active and math.abs(again.air_turn_couple+full)<1e-6 and let_go.air_turn_active and let_go.air_turn_couple>0,
+    string.format("after touches of %s steps the turn goes on (%.0f N*m) and let go it is stopped (%.0f N*m)",
+     how,again.air_turn_couple,let_go.air_turn_couple))
+  elseif row[1]==3 then
+   check(again.air_turn_active and math.abs(again.air_turn_couple+first)<1e-6 and let_go.air_turn_active and let_go.air_turn_couple>0,
+    string.format("off again just after %s steps down, the turn has the bike (%.0f N*m) and let go it is stopped (%.0f N*m)",
+     how,again.air_turn_couple,let_go.air_turn_couple))
   else
    check(not again.air_turn_active and again.air_turn_couple==0 and not let_go.air_turn_active and let_go.air_turn_couple==0,
-    string.format("after %d steps on the ground the next flight is a new one, no hop began it: %.0f N*m",count,again.air_turn_couple))
+    string.format("after %s steps on the ground the next flight is a new one, no hop began it: %.0f N*m",how,again.air_turn_couple))
   end
  end
  -- A crash has the bike (Ride's force control crash): the rider lets go of the turn and does not stop it, and the
@@ -382,6 +420,52 @@ function T.run()
   local passed=guarded:preview(Forces.native_seconds,body,wheels,World.contacts(level,body,Forces.tuning().gravity),{pedal=0,steer=0,brake=0,crash=true})
   check(passed.valid,"and passes a crash on: "..tostring(passed.issue))
  end
- return{cases=13,assertions=n,native_qualified=false}
+ -- A hitch mid-turn, a missed command (invalidate_continuity), keeps what began the flight and that the turn has the
+ -- bike, so let go after it the rider still stops the turn. Dropped, the next step was a new flight no hop began.
+ do
+  local f=flight()
+  for _=1,3 do f.air({air_yaw=1}) end
+  f.kernel:invalidate_continuity()
+  local let_go=f.air({},turning)
+  check(let_go.air_turn_active and let_go.air_turn_couple>0,
+   string.format("after a hitch mid-turn, let go the turn is still stopped: %.0f N*m",let_go.air_turn_couple))
+ end
+ -- Short of touchdown the rider stops the turn on the cap that has built (air_turn_ramp), not on the whole of it.
+ -- The first step of a flight 0.2 s long, the bike turning for a line a radian ahead as fast as the whole cap could
+ -- still stop by touchdown, less half what the cap has yet to build: on the whole cap the turn would go on, and on
+ -- what has built it must already slow. Brake is the kernel's AIR_TURN_MARGIN of the cap.
+ do
+  local kernel=popped()
+  local body=Forces.proposed_body()
+  local up={0,1,0}
+  local brake=.9*tuning.air_turn_torque/M.dot(up,M.tensor(body,up,false))
+  local rise=1
+  local landing=2*rise/-tuning.gravity[2]
+  local left=tuning.air_turn_ramp-Forces.native_seconds
+  local spin=brake*(landing-left*left/(4*tuning.air_turn_ramp))
+  local away=math.pi-1
+  body.linear_velocity={2*math.sin(away),rise,2*math.cos(away)} body.angular_velocity={0,-spin,0}
+  local out=kernel:preview(Forces.native_seconds,body,Forces.proposed_wheels(),no_support,Forces.controls({air_yaw=1}))
+  check(spin<tuning.air_turn_rate and out.valid and out.air_turn_active and out.air_turn_couple>0,
+   string.format("turning %.2f rad/s %.2f s from touchdown on a cap still building, the turn slows: %.0f N*m",spin,landing,out.air_turn_couple))
+ end
+ -- On a line and all but stopped, let go, the rider brakes no more than stops the turn in a step. A ten thousandth
+ -- of a radian short of straight, turning 0.1 rad/s on to it: on the whole brake the couple went to the cap
+ -- against the turn, and the turn went back and forth across the line, the couple swinging from one cap to the
+ -- other on alternate steps.
+ do
+  local kernel=popped()
+  local function step(body,controls)
+   local out,candidate=kernel:preview(Forces.native_seconds,body,Forces.proposed_wheels(),no_support,Forces.controls(controls))
+   check(out.valid,"a flight step: "..tostring(out.issue)) kernel:_adopt(candidate) return out
+  end
+  step(rising(),{air_yaw=1})
+  local short=-1e-4
+  local body=rising({0,math.sin(short/2),0,math.cos(short/2)}) body.angular_velocity={0,.1,0}
+  local out=step(body,{})
+  check(out.air_turn_active and out.air_turn_couple<0 and out.air_turn_couple>-.4*tuning.air_turn_torque,
+   string.format("on the line turning 0.1 rad/s, let go, the turn is stopped on %.0f N*m",out.air_turn_couple))
+ end
+ return{cases=16,assertions=n,native_qualified=false}
 end
 return T

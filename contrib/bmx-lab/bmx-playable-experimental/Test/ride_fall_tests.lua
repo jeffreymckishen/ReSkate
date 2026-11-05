@@ -89,6 +89,14 @@ local function harness(ground)
         fresh=fresh or {serial=80}
         fresh.pad=moved
     end
+    -- The whole pad at once: buttons a, b and R3, and both sticks.
+    function w.set(p)
+        local moved=table.clone(pad)
+        moved.buttons={a=p.a==true,b=p.b==true,right_stick=p.r3==true,lb=false,rb=false}
+        moved.right_y=p.right_y or 0;moved.left_x=p.left_x or 0
+        fresh=fresh or {serial=80}
+        fresh.pad=moved
+    end
     function w.step(pose)
         if fresh then
             fresh.serial+=1
@@ -2086,6 +2094,259 @@ function T.run()
         check(worst.step<=.015,string.format("the hips move at most %.1f mm a tick on the bike (%s)",worst.step*1000,tostring(worst.step_at)))
         print(string.format("MEASURE nose manual sweep: knees %.3f off the bars at worst (%s), torso %.3f, lowest joint %.3f, hips %.1f mm a tick at most (%s)",
             worst.legs,tostring(worst.at),worst.torso,worst.ground,worst.step*1000,tostring(worst.step_at)))
+    end)
+    -- The left stick in the air (forces.lua air_turn_rate). ride(ground, b, count, pad, each) rides count steps from
+    -- b, the pad from pad(i, b, state) after the first six; it records the turn about the bike's up since take-off,
+    -- the rate at landing, the largest tilt and why the ride stopped, if it did.
+    local function along(b) return M.dot(b.linear_velocity,M.turn(M.normalized(b.orientation),{0,0,1})) end
+    local function tilt(b) return math.deg(math.acos(math.clamp(M.turn(M.normalized(b.orientation),{0,1,0})[2],-1,1))) end
+    local function ride(ground,b,count,pad,each)
+        local w=harness(ground) w.prompt=true
+        local st={turn=0,air=0,max_tilt=0}
+        for i=1,count do
+            w.set(i<=6 and {} or pad(i,b,st) or {})
+            local out
+            out,b=w.ride_step(b)
+            local up=M.turn(M.normalized(b.orientation),{0,1,0})
+            if st.took_off then st.turn+=math.deg(M.dot(b.angular_velocity,up))*h end
+            local airborne=w.model and w.model.valid and w.model.balance_support_mask==0
+            if airborne then
+                st.air+=1
+                if st.air==1 and not st.took_off then st.took_off=i end
+            else
+                if st.air>=8 and st.took_off and not st.landed then
+                    st.landed,st.turn_land,st.rate_land=i,st.turn,M.dot(b.angular_velocity,up)
+                end
+                st.air=0
+            end
+            st.max_tilt=math.max(st.max_tilt,tilt(b))
+            if each then each(i,b,out,w,st) end
+            if out.stop_requested then st.stop=tostring(out.issue) break end
+        end
+        st.b=b
+        return st
+    end
+    -- A full hop from a ride at speed: A up to speed, R3 at step 120, and the left stick as stick(i, state) gives it.
+    local function hop(speed,stick)
+        return ride(flat,World.place(World.terrain.flat(),{speed=speed}),360,function(i,b,st)
+            return {left_x=stick(i,st),r3=i>=120 and i<126,a=i<100 and along(b)<speed}
+        end)
+    end
+    case(function() -- Full lock pushed as the rider pops lands a 180 lined up; less than nearly all the stick lands straight.
+        for _,speed in ipairs({2,4,7.5}) do
+            -- Held to the landing, the rider spots the line behind and stops on it: 178.9 to 179.3 degrees at 2 to
+            -- 7.5 m/s, turning 0.26 rad/s at most. On 800 N*m the hop's 0.75 s turned 133 degrees, and braking on the
+            -- rate alone came 2 rad/s late and went on to 193.
+            local held=hop(speed,function(i,st) return i>=120 and not st.landed and 1 or 0 end)
+            check(not held.stop and held.landed and held.turn_land<=-170 and held.turn_land>=-190 and math.abs(held.rate_land)<.5,
+                string.format("full lock through a hop at %.1f m/s lands %.1f degrees round turning %.2f rad/s: %s",
+                    speed,held.turn_land or 0,held.rate_land or 0,tostring(held.stop)))
+            check(along(held.b)<-1,string.format("and rides away backward at %.2f m/s",along(held.b)))
+            -- Let go 0.4 s in, past half way round, the turn goes on to the line behind and stops on it.
+            local tapped=hop(speed,function(i) return i>=120 and i<144 and 1 or 0 end)
+            check(not tapped.stop and tapped.turn_land<=-170 and tapped.turn_land>=-190 and math.abs(tapped.rate_land)<.5,
+                string.format("let go 0.4 s in at %.1f m/s it lands %.1f degrees round turning %.2f rad/s",
+                    speed,tapped.turn_land or 0,tapped.rate_land or 0))
+            -- Let go a quarter second in, 42 degrees round at 7 rad/s, it is too late to come back to straight, and
+            -- the turn goes on to the line behind. Turning back for straight, it landed 49 degrees round and fell at
+            -- 7.5 m/s.
+            local early=hop(speed,function(i) return i>=120 and i<135 and 1 or 0 end)
+            local lined=early.turn_land and math.min(math.abs(early.turn_land),math.abs(early.turn_land+180))
+            check(not early.stop and lined and lined<10,
+                string.format("let go 0.25 s in at %.1f m/s it lands %.1f degrees round: %s",speed,early.turn_land or 0,tostring(early.stop)))
+            -- Held on a second past the landing the stick steers again and the bike stays up: 23.9 degrees of lean at
+            -- most, at 7.5 m/s.
+            local kept=hop(speed,function(i,st) return i>=120 and (not st.landed or i<st.landed+60) and 1 or 0 end)
+            check(not kept.stop and kept.max_tilt<35,
+                string.format("full lock held a second past the landing at %.1f m/s leans at most %.1f degrees: %s",
+                    speed,kept.max_tilt,tostring(kept.stop)))
+            -- The stick's push past air_turn_deadband counts squared, so 0.9 of it asks 5.3 rad/s, too slow for a 180
+            -- in a full hop, and the rider holds the line it left on.
+            local most=hop(speed,function(i,st) return i>=120 and not st.landed and .9 or 0 end)
+            check(not most.stop and math.abs(most.turn_land)<5,
+                string.format("0.9 of the stick through a hop at %.1f m/s lands %.1f degrees round",speed,most.turn_land or 0))
+            -- A light steer, 0.3 or 0.45 of the stick from 0.1 or 0.2 s before the pop to the landing, lands straight:
+            -- 5.7 degrees at most at 2 to 4 m/s.
+            for _,raw in ipairs({.3,.45}) do
+                for _,lead in ipairs({6,12}) do
+                    local light=hop(speed,function(i,st) return i>=120-lead and not st.landed and raw or 0 end)
+                    check(not light.stop and math.abs(light.turn_land)<15,
+                        string.format("%.2f of the stick from %d steps before a hop at %.1f m/s lands %.1f degrees round: %s",
+                            raw,lead,speed,light.turn_land or 0,tostring(light.stop)))
+                end
+            end
+            local neutral=hop(speed,function() return 0 end)
+            check(not neutral.stop and math.abs(neutral.turn_land)<.5,
+                string.format("a neutral hop at %.1f m/s turns %.2f degrees",speed,neutral.turn_land or 0))
+            -- Held from 90 steps before the hop, as through a corner, the stick is not armed: the bike turns in the
+            -- air by no more than the carve's own yaw, 12.6 to 18.7 degrees at 2 to 7.5 m/s.
+            local carved=hop(speed,function(i) return i>=30 and 1 or 0 end)
+            check(not carved.stop and carved.turn_land>-25 and carved.turn_land<0,
+                string.format("a carve held into a hop at %.1f m/s turns %.1f degrees in the air",speed,carved.turn_land or 0))
+        end
+    end)
+    case(function() -- Off a bump or a ledge, with no hop, the stick across only steers: the air turn is not armed.
+        local function bump_h(z) if z<6 or z>6.6 then return 0 end return .12*math.sin(math.pi*(z-6)/.6) end
+        local function bump_s(z) if z<6 or z>6.6 then return 0 end return .12*math.pi/.6*math.cos(math.pi*(z-6)/.6) end
+        local function ledge_h(z) return z<6 and .5 or 0 end
+        local function level() return 0 end
+        -- {what, ground, m/s, start height, seconds before the edge the stick goes across}
+        for _,row in ipairs({{"a 12 cm bump",profile(bump_h,bump_s),7,0,.05},{"a 0.5 m ledge",profile(ledge_h,level),5,.5,.15}}) do
+            local b=World.place(World.terrain.flat(),{speed=row[3]}) b.center_of_mass[2]+=row[4]
+            local pushed,armed=nil,0
+            local st=ride(row[2],b,240,function(i,b,st)
+                if not pushed and b.center_of_mass[3]+NOSE>=6-row[3]*row[5] then pushed=i end
+                return {left_x=pushed and not st.landed and 1 or 0,a=along(b)<row[3]}
+            end,function(i,b,out,w) if w.model and w.model.air_turn_active then armed+=1 end end)
+            check(not st.stop and st.landed and armed==0 and math.abs(st.turn_land)<20,
+                string.format("full lock off %s at %d m/s turns %.1f degrees in the air, the turn armed on %d steps: %s",
+                    row[1],row[3],st.turn_land or 0,armed,tostring(st.stop)))
+        end
+    end)
+    case(function() -- Down a hill the ground falls away under a hop, and full lock at the pop still lands the 180.
+        -- Timed on the height it left, the hop down 6 percent was seen landing in 0.62 s, too soon for a 180, and
+        -- did not turn at all; on the hill's slope it lands 179.1 degrees round.
+        local grade=-.06
+        local b=World.place(World.terrain.flat(),{speed=4})
+        local a=-math.atan(grade)
+        b.orientation={math.sin(a/2),0,0,math.cos(a/2)}
+        b.linear_velocity=M.mul(M.turn(b.orientation,{0,0,1}),4)
+        b.center_of_mass[2]=b.center_of_mass[2]/math.cos(a)
+        local st=ride(profile(function(z) return grade*z end,function() return grade end),b,330,function(i,b,st)
+            return {left_x=i>=120 and not st.landed and 1 or 0,r3=i>=120 and i<126,a=i<100 and along(b)<4}
+        end)
+        check(not st.stop and st.landed and st.turn_land<=-170 and st.turn_land>=-190 and math.abs(st.rate_land)<.5,
+            string.format("full lock through a hop down a 6 percent hill lands %.1f degrees round turning %.2f rad/s: %s",
+                st.turn_land or 0,st.rate_land or 0,tostring(st.stop)))
+    end)
+    case(function() -- Stopped with the nose against a wall, the stick across and a hop turn the bike round, and it rides away.
+        -- Pushed as the rider pops, or held across first: stopped there is no corner for it to be steering through.
+        for _,first in ipairs({false,true}) do
+            local phase,k,stopped="approach",nil,nil
+            local st=ride(face(NOSE+.6),World.place(World.terrain.flat(),{speed=1.2}),600,function(i,b,st)
+                if phase=="approach" then
+                    if i>20 and math.abs(along(b))<.02 then phase,stopped="wait",i end
+                    return {}
+                elseif phase=="wait" then
+                    if not first then phase,k="hop",i+10 return {} end
+                    if i>=stopped+60 then phase,k="hop",i end
+                    return {left_x=1}
+                elseif phase=="hop" then
+                    if st.landed and i>st.landed+30 then phase="ride" end
+                    return {left_x=(first or i>=k) and not st.landed and 1 or 0,r3=i>=k and i<k+6}
+                end
+                return {a=true}
+            end)
+            local how=first and "held across a second first" or "pushed as it pops"
+            check(phase=="ride" and not st.stop and st.turn_land and st.turn_land<=-170 and st.turn_land>=-190,
+                string.format("at the wall, the stick %s, one hop turns the bike %.1f degrees: %s %s",how,st.turn_land or 0,phase,tostring(st.stop)))
+            check(along(st.b)>5,string.format("and it rides away from the wall at %.2f m/s",along(st.b)))
+        end
+    end)
+    case(function() -- Off a quarter pipe, a 180 lines up on the wall wherever the stick is let go.
+        -- A radius 2 m transition to 80 degrees, R3 as the bike slows to 1.2 m/s pitched past 35 degrees. The wheel
+        -- rays look straight down, so in the air they do not see the wall; the rider expects it back at the height
+        -- they left it. Let go 120, 140 or 160 degrees round, or held to the landing, the rider turns on to the line
+        -- down the wall: 179.2 degrees at 5 m/s, which rides down it forward at 3.8 to 4.3 m/s, and 180.2 at 6 m/s.
+        -- At 6 m/s the front wheel comes down the 80 degree wall alone, the rear's ray straight down starting inside
+        -- it, and the bike pitches up through the transition and sinks through this test's floor, so only the line
+        -- is checked there. At 4 m/s the hop is in the air 0.5 s, the rider expects 0.67, and the turn reaches 155.
+        local radius,top,start,deck=2,math.rad(80),3,5
+        local zt,yt=start+radius*math.sin(top),radius*(1-math.cos(top))
+        local function height(z)
+            if z<=start then return 0 end
+            if z<=zt then local d=z-start return radius-math.sqrt(radius*radius-d*d) end
+            return math.min(yt+math.tan(top)*(z-zt),deck)
+        end
+        local function slope(z)
+            if z<=start then return 0 end
+            if z<=zt then local d=z-start return d/math.sqrt(radius*radius-d*d) end
+            if yt+math.tan(top)*(z-zt)>=deck then return 0 end
+            return math.tan(top)
+        end
+        for _,row in ipairs({{5,120},{5,140},{5,160},{5,1000},{6,140}}) do
+            local speed,let=row[1],row[2]
+            local fired,after=nil,nil
+            local st=ride(profile(height,slope),World.place(World.terrain.flat(),{speed=speed}),300,function(i,b,st)
+                local pitch=math.deg(math.asin(math.clamp(M.turn(M.normalized(b.orientation),{0,0,1})[2],-1,1)))
+                if not fired and pitch>35 and along(b)<1.2 then fired=i end
+                if fired and i-fired<80 then return {left_x=(not st.landed and math.abs(st.turn)<let) and 1 or 0,r3=i-fired<6} end
+                return {}
+            end,function(i,b,out,w,st) if st.landed and not after and i>=st.landed+30 then after=along(b) end end)
+            local how=let<1000 and string.format("let go %d degrees round",let) or "held to the landing"
+            check(fired and st.landed and st.turn_land<=-170 and st.turn_land>=-190,
+                string.format("at %d m/s, %s, the 180 lands %.1f degrees round",speed,how,st.turn_land or 0))
+            if speed==5 then
+                check(not st.stop and after and after>3,string.format("and rides down the wall forward at %.2f m/s: %s",after or 0,tostring(st.stop)))
+            else
+                check(math.abs(st.rate_land)<.5,string.format("and lands turning %.2f rad/s",st.rate_land))
+            end
+        end
+    end)
+    case(function() -- Rolling backward: the cranks go round with the rear wheel, A brakes the roll, B stops it, the bars hold.
+        local function back(speed,pad,count)
+            local moves,against,prev,least,turned=0,0,nil,0,0
+            local st=ride(flat,World.place(World.terrain.flat(),{speed=-speed}),count or 300,pad,function(i,b,out,w,st)
+                local pose=out.presentation_pose
+                if i>20 then least=math.min(least,along(b)) end
+                if pose and prev then
+                    local d=(math.deg(pose.crank_phase-prev)+180)%360-180
+                    local rear=w.model and w.model.wheels and w.model.wheels[2] and w.model.wheels[2].angular_speed or 0
+                    if math.abs(d)>1e-6 then moves+=1 if d*rear<0 then against+=1 end end
+                    turned+=math.abs(d)
+                end
+                if pose then prev=pose.crank_phase end
+            end)
+            st.moves,st.against,st.least,st.turned=moves,against,least,turned
+            return st
+        end
+        -- Standing still the cranks come level once, 52 degrees, and stay there. The wheel creeps a few hundredths
+        -- of a degree, backward and forward: when the cranks had to be exactly level on it they spun backward 972
+        -- degrees in 10 s, against the wheel on all but a few steps (CRANK_LEVEL_SLACK).
+        local still=back(0,function() return {} end,600)
+        check(not still.stop and still.turned<90,string.format("standing 10 s the cranks turn %.1f degrees",still.turned))
+        -- A freewheel: a rear wheel turning backward takes the cranks round backward. Before, they stood still.
+        local coast=back(4,function() return {} end)
+        check(not coast.stop and coast.moves>250 and coast.against==0,
+            string.format("coasting backward the drawn cranks turn with the wheel on %d steps, against it on %d",coast.moves,coast.against))
+        -- A pushes forward: it slows the backward roll and then rides forward, never driving the bike backward.
+        local pedal=back(4,function(i) return {a=i>20} end)
+        check(not pedal.stop and pedal.least>=-3.75 and along(pedal.b)>3 and pedal.against==0,
+            string.format("A rolling backward brakes from %.2f and rides forward at %.2f m/s",pedal.least,along(pedal.b)))
+        local brake=back(4,function(i) return {b=i>20} end)
+        check(not brake.stop and math.abs(along(brake.b))<.05,string.format("B rolling backward stops the bike: %.3f m/s",along(brake.b)))
+        -- The bars steer the wheel that trails: full lock rolling backward at 6 m/s turns the bike and it stays up.
+        local steered=back(6,function(i) return {left_x=i>20 and 1 or 0} end)
+        check(not steered.stop and steered.max_tilt<35 and along(steered.b)<-4,
+            string.format("full lock rolling backward at 6 m/s leans at most %.1f degrees and rolls on at %.2f m/s",
+                steered.max_tilt,along(steered.b)))
+        -- A 180 hop from rolling backward brings the rider round to riding forward.
+        for _,speed in ipairs({2,6}) do
+            local round=back(speed,function(i,b,st) return {left_x=i>=30 and not st.landed and 1 or 0,r3=i>=30 and i<36} end)
+            check(not round.stop and round.turn_land and round.turn_land<=-150 and along(round.b)>1,
+                string.format("a 180 hop rolling backward at %d m/s turns %.1f degrees and rides on forward at %.2f m/s",
+                    speed,round.turn_land or 0,along(round.b)))
+        end
+    end)
+    case(function() -- Hit a wall in the air mid-turn, the rider lets go of the turn: no turn and no stopping of one in the crash.
+        -- Ride tells the kernel (force control crash): sent only the stick in the middle, the kernel would brake the
+        -- turn as a let go does.
+        for _,speed in ipairs({5,7}) do
+            local turning,crashing,during=false,0,0
+            local st=ride(face(NOSE+2.5+speed*.1),World.place(World.terrain.flat(),{speed=speed}),200,function(i,b,st)
+                return {left_x=i>=10 and not st.landed and 1 or 0,r3=i>=10 and i<16}
+            end,function(i,b,out,w)
+                local m,c=w.model or {},w.controls or {}
+                if m.balance_support_mask~=0 then return end
+                if c.crash then
+                    crashing+=1
+                    if m.air_turn_active or m.air_turn_couple~=0 then during+=1 end
+                elseif m.air_turn_active then turning=true end
+            end)
+            check(turning and crashing>0 and during==0 and st.stop and st.stop:match("^hit something"),
+                string.format("at %d m/s the bike was turning (%s), and of %d crash steps in the air %d turned it: %s",
+                    speed,tostring(turning),crashing,during,tostring(st.stop)))
+        end
     end)
     case(function() -- loop2 in game: the VM stopped at 64 MB after four rides, every Ride of the launch kept.
         -- Luau's weak keys are not ephemerons, and a Ride's api leads back to the Core that holds the Ride.

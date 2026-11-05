@@ -27,6 +27,19 @@ If there is no room or the ground is too steep, move and mount again. If the rid
 while the bike gets ready, the HUD says to step off or stand still, and the next Mount tries again.
 
 - A pedals, B brakes, the left stick steers.
+- In the air, push the left stick all the way across to turn the bike round, for a 180 or to come back round from
+  rolling backward. Push it as you pop, up to about a third of a second before the wheels leave the ground. Held
+  longer, through a corner into a hop, it does not turn the bike in the air until it comes back to the middle, crosses
+  to the other side, or is pushed further over. The rider spots the landing and aims the turn to end lined up with the
+  way the bike is going, forward or backward. Full lock through a full hop lands the 180 within about a degree in the
+  tests, at 2 to 7.5 m/s, and the bike rides away backward; pushed a sixth of a second before the pop it lands 3 to 6
+  degrees past. Let the stick go part way and the turn goes on to the nearer line it can still stop on: let go in the
+  first sixth of a second the bike lands straight, later it lands the 180. It takes the whole stick: 0.9 of it is too
+  slow for a 180 in a full hop and lands straight, and a light steer into a hop, a third to half of the stick, lands
+  within 6 degrees of straight at 2 to 4 m/s and 8 at 5 to 7.5. Pushed too late in a hop for a 180, the rider holds
+  the line instead. Only the rider's hop, or leaving a steep face pitched well up (a quarter pipe or a bank), turns
+  the bike: off a bump, a kerb or a ledge without a hop the stick only steers. Held on through the landing the stick
+  steers again and the bike stays up. While a trick runs, or in a crash, the stick does not turn the bike.
 - Click the right stick to hop. A full hop rises about 0.6 m, a street bunny hop, with about three quarters of a
   second in the air. For a smaller hop, pull the right stick all the way back and flick it forward: the longer it
   was held back, the higher the hop, up to the full hop at a quarter of a second.
@@ -121,7 +134,23 @@ offline the game does not keep it, so set it again each launch.
   then hold LB and press A." On the first ride of a launch a few failures cannot be tried again, and the HUD then
   says "The bike is stuck: restart the game to ride again." The reason the mod stopped, in its own words, is in the
   ReSkate log and on the BMX page.
-- A slower bump into something just stops the bike, and it has no reverse. If it is stuck, go back to the skateboard.
+- A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
+  stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
+- Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll
+  and then rides forward, and B stops the bike. The cranks turn backward with the rear wheel, as on a freewheel. A
+  180 hop with the stick across brings the rider round to riding forward, at 2 to 7 m/s in the tests.
+- Up or down a hill the full lock 180 lands as on the flat. Hopping up onto a 15 cm kerb the ground comes back
+  sooner than the rider expects, and full lock lands 13 to 17 degrees short of the 180 at 4 to 6 m/s; the bike
+  stays up in the tests.
+- Off a quarter pipe the rider cannot see the wall coming back, and expects it at the height they left it. In the
+  tests (an 80 degree quarter pipe with a 2 m transition) a 180 at 5 m/s lines up on the wall wherever the stick is
+  let go, 120, 140 or 160 degrees round, or held on, and rides down it forward. At 6 and 7.5 m/s it lines up as
+  well, but the test world's wheel rays, which look straight down, lose the back wheel on the steep wall: the bike
+  comes down the transition on its front wheel and flips, so whether those ride away is not known until they are
+  tried in the game. At 7 m/s the bike is back on the wall too soon to turn. At 4 m/s there is too little air for a
+  180: the bike drifts in toward the wall, which comes back sooner than the rider expects, the turn reaches about
+  155 degrees and the bike falls; without the stick it lands fakie and rides down. None of this is checked in the
+  game yet.
 - A nose manual rides over small bumps and kerb ramps. With the stick past about half way, a steep kerb face or a
   bump of about 12 cm often throws it over the bars below about 3 m/s and can still do it at 5 m/s, and so can a
   pothole or dip of 6 to 10 cm met at 2.5 to 3 m/s. Held low, with the stick a little forward, it rides a 12 cm bump

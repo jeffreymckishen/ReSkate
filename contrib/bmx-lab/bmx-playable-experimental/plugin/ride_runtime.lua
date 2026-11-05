@@ -126,6 +126,10 @@ local TAU = 2 * math.pi
 -- From any phase they are within 5 degrees of level in at most .57 s, at any speed: the most is a standstill's, where
 -- they can only go back; ride_fall_tests measures .53 s letting go at 24 phases at 0 to 8 m/s.
 local CRANK_SETTLE_DELAY, CRANK_SETTLE_RATE, CRANK_SETTLE_ACCEL = .1, 7, 60
+-- Cranks this close behind a level are level to the eye, and with the wheel stopped they stay there rather than go
+-- back half a turn to the level behind: a rear wheel creeping back a hair at a standstill takes them that far, 0.02
+-- degrees in 10 s on the flat.
+local CRANK_LEVEL_SLACK = math.rad(2)
 -- The most the rider shifts the weight in a manual, forward and back (forces.lua manual_hold_forward and
 -- manual_hold_back).
 local RIDER_SHIFT_FORWARD, RIDER_SHIFT_BACK = .15, .20
@@ -302,6 +306,15 @@ end
 -- starts from wherever the cranks are drawn, so nothing jumps.
 local function cranks(phase,pedaling,wheel_rate,h,level,motion)
     if pedaling then return wrap(phase+wheel_rate*h/CRANK_RATIO),nil end
+    -- A freewheel lets the wheel run ahead of the cranks but not behind them, so a rear wheel turning backward, rolling
+    -- back after a 180 or off a ramp the bike stalled on, takes the cranks round backward with it, A held or not, and
+    -- the rider cannot hold them level. The level they were going to is kept: once the wheel stops they go on to it
+    -- or the one behind it, and one they crept back from by under CRANK_LEVEL_SLACK they stay at.
+    if wheel_rate<0 then
+        local back=wheel_rate/CRANK_RATIO
+        if not level then return wrap(phase+back*h),nil end
+        return wrap(phase+back*h),{coast=(motion and motion.coast or 0)+h,target=motion and motion.target,rate=back}
+    end
     if not level then return phase,nil end
     local free=math.max(0,wheel_rate)/CRANK_RATIO
     local forward_most=math.min(CRANK_SETTLE_RATE,free)
@@ -310,7 +323,7 @@ local function cranks(phase,pedaling,wheel_rate,h,level,motion)
         if target==nil then
             local ahead=(level-phase)%math.pi
             local behind=math.pi-ahead
-            local sooner=ahead<1e-9 or forward_most>1e-6 and ahead/forward_most<=behind/CRANK_SETTLE_RATE
+            local sooner=ahead<CRANK_LEVEL_SLACK or forward_most>1e-6 and ahead/forward_most<=behind/CRANK_SETTLE_RATE
             target=wrap(phase+(sooner and ahead or -behind))
         end
         local gap=wrap(target-phase)
@@ -318,7 +331,7 @@ local function cranks(phase,pedaling,wheel_rate,h,level,motion)
         -- tenth of a second more, they go back to it, once, so a wheel's wobble does not swing them about. Sent back
         -- only once the rear had all but stopped, a bike stopped under them with its rear creeping at .27 rad/s
         -- would have taken 8 s over the last 43 degrees forward.
-        if gap>0 and (forward_most<1e-6 or gap/forward_most>2*(math.pi-gap)/CRANK_SETTLE_RATE+.1) then
+        if gap>CRANK_LEVEL_SLACK and (forward_most<1e-6 or gap/forward_most>2*(math.pi-gap)/CRANK_SETTLE_RATE+.1) then
             target=wrap(target-math.pi);gap=wrap(target-phase)
         end
         local most=gap>0 and forward_most or CRANK_SETTLE_RATE
@@ -344,7 +357,9 @@ local NO_MOTION=table.freeze({})
 -- kernel commanded, each wheel turned by its accepted angular speed over the
 -- step, and the cranks turned by the rear wheel through CRANK_RATIO only while
 -- the kernel's pedal latch says the rider pedals (forces.lua pedal_cadence);
--- a coast or a held pedal at top speed sets them level (cranks). These are
+-- a coast or a held pedal at top speed sets them level (cranks), and a rear
+-- wheel turning backward takes them round backward with it, as a freewheel
+-- does (cranks). These are
 -- accepted Lua predictions drawn on the measured body, never native wheel
 -- state. ForceStage's zero stage commands nothing and reports no steer or
 -- cadence: the bars and cranks hold. One new table a step, which status
@@ -1954,12 +1969,18 @@ local function observe(s,source_frame,raw,context)
     local force_controls=copy(controls.force_controls)
     -- Going over the bars the rider lets go of everything: the front is left to the ordinary spring and the crash
     -- torque, never held up by a manual. The stick is let go too, or the nose manual's air hold could keep the
-    -- bike's angle while it goes over the bars.
+    -- bike's angle while it goes over the bars, and the kernel is told, so the air turn does not stop the bike's
+    -- turn as a rider letting go of the stick would (forces.lua air_turn_rate).
     if s.crash then
         force_controls.pedal,force_controls.manual,force_controls.nose_manual,force_controls.nose_manual_held=0,0,0,false
+        force_controls.air_yaw,force_controls.crash=0,true
     end
-    force_controls.rotation_reserved=force_controls.rotation_reserved or companions.rotation_reserved==true
+    -- An accepted trick has the bike's rotation: the kernel keeps the air turn out of it. This is the trick's own
+    -- reservation alone. The pad's raw rotation is true whenever the left stick is off the middle, so with it the
+    -- air turn could never act.
+    force_controls.trick_rotation=companions.rotation_reserved==true
         or (s.barspin_preview~=nil and s.barspin_preview.requests.rotation_reserved==true)
+    force_controls.rotation_reserved=force_controls.rotation_reserved or force_controls.trick_rotation
     -- Solve from the state this command will act on. Accepted commands
     -- younger than InFlight.VISIBLE_STEPS are not in the sample yet; fold them in first.
     local inflight={}
@@ -2035,6 +2056,7 @@ local function observe(s,source_frame,raw,context)
         -- The rider lets go from this first step too, as for a crash already running. Set after that was done
         -- above, the step still sent the manual that holds the front up.
         force_controls.pedal,force_controls.manual,force_controls.nose_manual,force_controls.nose_manual_held=0,0,0,false
+        force_controls.air_yaw,force_controls.crash=0,true
     end
     -- Going over the bars tips the rays off the face. The tyre jammed at it stops the bike there: its travel
     -- along the ground is taken out while it is near the face, and only that, so it still falls.

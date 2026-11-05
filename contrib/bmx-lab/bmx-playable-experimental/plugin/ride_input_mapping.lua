@@ -282,9 +282,11 @@ function Mapper:controls(context)
     for _, name in ipairs(action_source_names) do actions.source[name] = self._source[name] end
     actions.bar_neutral, actions.rear_neutral = rear_magnitude <= neutral, rear_magnitude <= neutral
     out.actions = actions
+    -- The air turn is the left stick in the air once Input has armed it (input.lua air_turn_wind_seconds), and
+    -- none on the ground or before it is armed. Ride takes it away while a trick has the bike's rotation.
     out.force_controls = { enabled = true, pedal = a.pedal, brake = a.brake, steer = a.steer,
         manual = manual, nose_manual = nose, manual_held = a.manual_held == true, nose_manual_held = a.nose_manual_held == true,
-        air_yaw = a.steer, ground_pump = a.front_weight,
+        air_yaw = a.air_yaw or 0, ground_pump = a.front_weight,
         pump_operator_available = true,
         pump_inhibited = hop ~= nil or a.hop_pressed or raw.quick_hop or a.preload > 0,
         rotation_reserved = raw_rotation or self._rotation_reserved or context.rotation_reserved,

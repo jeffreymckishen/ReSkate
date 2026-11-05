@@ -143,7 +143,7 @@ function Tests.run()
         buttons.right_stick=pad.r3==true;buttons.lb=pad.lb==true
         return {input_ok=true,lease_handle=lease,generation=1,sample={user=0,sequence="1",source_epoch="2",context_generation="3",
             observation_serial=tostring(serial),observed_ms=tostring(1000+math.floor((serial-1)*h*1000+.5)),packet=serial,
-            pad={left_x=0,left_y=pad.left_y or 0,right_x=0,right_y=pad.right_y or 0,left_trigger=0,right_trigger=0,
+            pad={left_x=pad.left_x or 0,left_y=pad.left_y or 0,right_x=0,right_y=pad.right_y or 0,left_trigger=0,right_trigger=0,
                 playstation=false,buttons=buttons}}}
     end
     -- A fresh Mapping primed on a neutral pad. step(pad, grounded) observes one frame and returns its force
@@ -450,11 +450,63 @@ function Tests.run()
                 local copy=World.controls(d.mapping._settings,actions,raw,nil,grounded,false)
                 local where=(y>0 and "forward " or "back ")..(grounded and "on the ground" or "in the air")
                 check(copy.manual==c.manual and copy.nose_manual==c.nose_manual and copy.manual_held==c.manual_held
-                    and copy.nose_manual_held==c.nose_manual_held,
+                    and copy.nose_manual_held==c.nose_manual_held and copy.air_yaw==c.air_yaw,
                     "World.controls matches Mapping "..where..": "..copy.manual.." "..c.manual.." "..tostring(copy.nose_manual_held))
                 if y>0 then check(c.nose_manual_held==true,"the forward row holds the nose manual "..where..": "..tostring(c.nose_manual_held)) end
             end
         end
+    end
+    do -- The left stick turns the bike in the air only once it is armed (input.lua air_turn_wind_seconds).
+        -- ground: {steps, left_x} rows on the ground after a second in the middle; air: the left_x of each step in
+        -- the air. Returns the air_yaw Mapping sends on each air step.
+        local function air_turn(ground,air)
+            local d=driver()
+            for _=1,60 do d.step({},true) end
+            for _,row in ipairs(ground) do for _=1,row[1] do d.step({left_x=row[2]},true) end end
+            local out={}
+            for i,x in ipairs(air) do
+                local c=d.step({left_x=x},false)
+                out[i]=c.air_yaw
+                if x~=0 and c.air_yaw~=0 then check(c.air_yaw==c.steer,"an armed turn asks what the stick steers: "..c.air_yaw.." "..c.steer) end
+            end
+            return out
+        end
+        local function all(values,first,last,test) for i=first,last do if not test(values[i]) then return false end end return true end
+        local function list(values) local out={} for i,v in ipairs(values) do out[i]=string.format("%.2f",v) end return table.concat(out," ") end
+        local function zero(v) return v==0 end
+        local function full(v) return v>.99 end
+        local d=driver()
+        local c
+        for _=1,30 do c=d.step({left_x=1},true) end
+        check(c.air_yaw==0 and c.steer>.99,"on the ground the stick steers and asks no air turn: "..c.air_yaw)
+        local popped=air_turn({{15,1}},{1,1,1,1,1})
+        check(all(popped,1,5,full),"pushed a quarter second before take-off, the stick turns the bike from the first step: "..list(popped))
+        local middle=air_turn({},{0,0,1,1,1})
+        check(all(middle,1,2,zero) and all(middle,3,5,full),"in the middle at take-off, pushed in the air, it turns the bike: "..list(middle))
+        local carved=air_turn({{60,1}},{1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1})
+        check(all(carved,1,20,zero),"held a second through a corner into the hop, it asks no turn, as before: "..list(carved))
+        local wound=air_turn({{24,1}},{1,1,1,1,1})
+        check(all(wound,1,5,zero),"held 0.4 s, past the wind-up, it asks none either: "..list(wound))
+        local recentred=air_turn({{60,1}},{1,1,0,0,1,1,1})
+        check(all(recentred,1,4,zero) and all(recentred,5,7,full),"back to the middle in the air and out again, it turns: "..list(recentred))
+        local crossed=air_turn({{60,1}},{1,1,-1,-1,-1})
+        check(all(crossed,1,2,zero) and all(crossed,3,5,function(v) return v<-.99 end),
+            "crossed straight to the other side in the air, it turns that way at once: "..list(crossed))
+        local pushed=air_turn({{60,.5}},{.5,.5,.8,.8,1,1,.5})
+        check(all(pushed,1,4,zero) and all(pushed,5,6,full) and math.abs(pushed[7]-.4318)<.001,
+            "a carve held part way and pushed on to full lock in the air turns; pushed a little further it does not: "..list(pushed))
+        local released=air_turn({{15,1}},{1,1,0,0,1})
+        check(all(released,1,2,full) and all(released,3,4,zero) and full(released[5]),
+            "armed, let go asks none and pushed again turns again: "..list(released))
+        -- sim_world sends the same air turn.
+        local w=driver()
+        local actions
+        for _=1,10 do w.step({},true) end
+        for _=1,5 do c,actions=w.step({left_x=1},false) end
+        local copy=World.controls(w.mapping._settings,actions,Input.raw({available=true,left_x=1}),nil,false,false)
+        check(c.air_yaw>.99 and copy.air_yaw==c.air_yaw,"World.controls sends Mapping's air turn: "..copy.air_yaw.." "..c.air_yaw)
+        copy=World.controls(d.mapping._settings,select(2,d.step({left_x=1},true)),Input.raw({available=true,left_x=1}),nil,true,false)
+        check(copy.air_yaw==0,"and none on the ground: "..copy.air_yaw)
     end
     do -- sim_world enters a manual, and carries one into a hop's charge, on the same step as Mapping.
         -- Mapping times the stick in whole milliseconds, sim_world in native steps of 1/60 s in float32, six of which
@@ -484,7 +536,7 @@ function Tests.run()
             end
         end
     end
-    return {cases=3,assertions=n,steps=finished_step,hop_commands=commands,hop_applications=applications,
+    return {cases=4,assertions=n,steps=finished_step,hop_commands=commands,hop_applications=applications,
         first_landing_release_step=release_step,second_press_step=second_press_step,native_actions=0,game_evidence=false}
 end
 return table.freeze(Tests)

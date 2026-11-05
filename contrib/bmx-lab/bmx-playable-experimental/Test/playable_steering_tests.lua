@@ -253,23 +253,59 @@ function T.run()
  for _=1,7 do joint_step(.8,true,false)end
  -- Only the local wheel-joint scalar is slewed. The independent explicit air
  -- yaw/manual torque channels retain their original requested magnitudes.
- local joint_kernel=Forces.new()
- local joint_body,joint_wheels=Forces.proposed_body(),Forces.proposed_wheels()
+ -- The bike is rising at a hop's 4.5 m/s, so the ground the rider looks for is the take-off height 0.92 s away
+ -- and the air turn is not yet being stopped for the landing.
+ local function rising(orientation)
+  local b=Forces.proposed_body() b.linear_velocity={0,4.5,0} if orientation then b.orientation=orientation end return b
+ end
  local no_support={{contact={status="clear"}},{contact={status="clear"}}}
- local seed_joint,seed_joint_candidate=joint_kernel:preview(Forces.native_seconds,joint_body,joint_wheels,no_support,Forces.controls())
- check(seed_joint.valid,"constructed air-joint history seed")
- joint_kernel:_adopt(seed_joint_candidate)
- local air_joint=joint_kernel:preview(Forces.native_seconds,joint_body,joint_wheels,no_support,
-  Forces.controls({steer=1,air_yaw=.5,manual=.25,rotation_reserved=true,
-   contact_compliance_available=true,landing_contact_compliance_selected=true}))
+ local function second_air_step(body,controls)
+  local kernel=Forces.new()
+  local seed,seed_candidate=kernel:preview(Forces.native_seconds,body,Forces.proposed_wheels(),no_support,Forces.controls())
+  check(seed.valid,"constructed air-joint history seed")
+  kernel:_adopt(seed_candidate)
+  return kernel:preview(Forces.native_seconds,body,Forces.proposed_wheels(),no_support,Forces.controls(controls))
+ end
+ local air_joint=second_air_step(rising(),{steer=1,air_yaw=.5,manual=.25,rotation_reserved=true,
+   contact_compliance_available=true,landing_contact_compliance_selected=true})
  check(air_joint.valid and math.abs(air_joint.front_steer_angle)<=step_limit and
   math.abs(air_joint.front_steer_angle-air_joint.requested_front_steer_angle)>1e-4,
   "existing joint slew continues with explicit air intent")
- check(math.abs(air_joint.air_control_torque[1]+40)<1e-8 and math.abs(air_joint.air_control_torque[2]+100)<1e-8 and
-  math.abs(air_joint.air_control_torque[3])<1e-8 and not air_joint.neutral_air_damping_active,
-  "joint continuity neither filters explicit air yaw/manual torque nor adds upright assistance")
+ -- Half stick asks -2.75 rad/s about the bike's up. Two steps into the flight the turn's authority has built to a
+ -- third of air_turn_torque, and all of it is asked for. The pad's raw rotation (rotation_reserved) does not stop
+ -- the turn; it still keeps the passive damping off. Before, half stick was a constant -100 N*m about world up.
+ local tuning=Forces.tuning()
+ local most=tuning.air_turn_torque*math.clamp((Forces.native_seconds+Forces.native_seconds)/tuning.air_turn_ramp,0,1)
+ check(math.abs(air_joint.air_control_torque[1]+40)<1e-8 and math.abs(air_joint.air_control_torque[2]+most)<1e-6 and
+  math.abs(air_joint.air_control_torque[3])<1e-8 and air_joint.air_turn_active and not air_joint.neutral_air_damping_active,
+  string.format("joint continuity neither filters the air turn or manual torque nor adds upright assistance: %.3f %.3f %.3f",
+   air_joint.air_control_torque[1],air_joint.air_control_torque[2],air_joint.air_control_torque[3]))
  check(not air_joint.grounded and air_joint.balance_support_mask==0 and M.length(air_joint.torque)<=2000,
   "explicit airborne channels preserve support and torque contracts")
+ -- Pitched 75 degrees nose up, as at the top of a quarter pipe, the turn goes about the bike's up, the wall's
+ -- normal, and none of it about the bike's long axis, which is near world up there and would roll the bike over.
+ local up_the_wall={-math.sin(math.rad(75)/2),0,0,math.cos(math.rad(75)/2)}
+ local walled=second_air_step(rising(up_the_wall),{air_yaw=1})
+ local q=M.normalized(up_the_wall)
+ local body_up,body_forward=M.turn(q,{0,1,0}),M.turn(q,{0,0,1})
+ check(walled.valid and body_forward[2]>.96 and math.abs(M.dot(walled.air_control_torque,body_forward))<1e-6
+  and math.abs(M.dot(walled.air_control_torque,body_up)+most)<1e-6,
+  string.format("up a quarter pipe the air turn goes about the bike's own up: %.3f along it, %.3f along the bike",
+   M.dot(walled.air_control_torque,body_up),M.dot(walled.air_control_torque,body_forward)))
+ -- While an accepted trick has the rotation there is no air turn, and passive damping stays off as it was.
+ local trick=second_air_step(rising(),{air_yaw=1,rotation_reserved=true,trick_rotation=true})
+ check(trick.valid and not trick.air_turn_active and trick.air_turn_couple==0 and M.length(trick.air_control_torque)<1e-9
+  and not trick.neutral_air_damping_active,"a trick's rotation keeps the air turn out")
+ -- With no stick and no turn yet this flight there is no turn either.
+ local still=second_air_step(rising(),{})
+ check(still.valid and not still.air_turn_active and still.air_turn_couple==0,"a stick in the middle asks no air turn")
+ -- Turning with the bike pitching too, the passive damping still takes the pitch out, and leaves the yaw to the turn.
+ local spinning=rising() spinning.angular_velocity={.5,-3,0}
+ local damped=second_air_step(spinning,{air_yaw=1,contact_compliance_available=true,landing_contact_compliance_selected=true})
+ check(damped.valid and damped.air_turn_active and damped.neutral_air_damping_active and damped.air_damping_torque[1]<0
+  and math.abs(damped.air_damping_torque[2])<1e-9,
+  string.format("while turning, the damping keeps to pitch and roll: %.3f %.3f %.3f",
+   damped.air_damping_torque[1],damped.air_damping_torque[2],damped.air_damping_torque[3]))
  return{cases=9,assertions=n,native_qualified=false}
 end
 return T

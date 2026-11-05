@@ -240,7 +240,10 @@ end
 -- kernel commanded, each wheel turned by its accepted angular speed over the
 -- step, and the cranks turned by the rear wheel through CRANK_RATIO only while
 -- the kernel's pedal latch says the rider pedals (forces.lua pedal_cadence),
--- so a coast or a held pedal at top speed leaves them still. These are
+-- so a coast or a held pedal at top speed leaves them still. A freewheel lets
+-- the wheel run ahead of the cranks but not behind them, so a rear wheel
+-- turning backward, rolling back after a 180 or off a ramp the bike stalled
+-- on, takes the cranks round backward with it, A held or not. These are
 -- accepted Lua predictions drawn on the measured body, never native wheel
 -- state. ForceStage's zero stage commands nothing and reports no steer or
 -- cadence: the bars and cranks hold. One new table a step, which status
@@ -256,7 +259,7 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
     local rear=wheels[2].angular_speed*h
     local pose={steer=steer,front_wheel_phase=wrap(previous.front_wheel_phase+wheels[1].angular_speed*h),
         rear_wheel_phase=wrap(previous.rear_wheel_phase+rear),
-        crank_phase=pedaling and wrap(previous.crank_phase+rear/CRANK_RATIO) or previous.crank_phase,
+        crank_phase=(pedaling or rear<0) and wrap(previous.crank_phase+rear/CRANK_RATIO) or previous.crank_phase,
         barspin=previous.barspin,tailwhip=previous.tailwhip,movement_bike_pitch=0,movement_bike_roll=0}
     -- A refused candidate holds the same accepted hand releases as its angle.
     -- Omitted zero releases keep ordinary riding's eight-field pose unchanged.
@@ -1836,9 +1839,14 @@ local function observe(s,source_frame,raw,context)
     -- bike's angle while it goes over the bars.
     if s.crash then
         force_controls.pedal,force_controls.manual,force_controls.nose_manual,force_controls.nose_manual_held=0,0,0,false
+        force_controls.air_yaw=0
     end
-    force_controls.rotation_reserved=force_controls.rotation_reserved or companions.rotation_reserved==true
+    -- An accepted trick has the bike's rotation: the kernel keeps the air turn out of it. This is the trick's own
+    -- reservation alone. The pad's raw rotation is true whenever the left stick is off the middle, so with it the
+    -- air turn could never act.
+    force_controls.trick_rotation=companions.rotation_reserved==true
         or (s.barspin_preview~=nil and s.barspin_preview.requests.rotation_reserved==true)
+    force_controls.rotation_reserved=force_controls.rotation_reserved or force_controls.trick_rotation
     -- Solve from the state this command will act on. Accepted commands
     -- younger than InFlight.VISIBLE_STEPS are not in the sample yet; fold them in first.
     local inflight={}
@@ -1914,6 +1922,7 @@ local function observe(s,source_frame,raw,context)
         -- The rider lets go from this first step too, as for a crash already running. Set after that was done
         -- above, the step still sent the manual that holds the front up.
         force_controls.pedal,force_controls.manual,force_controls.nose_manual,force_controls.nose_manual_held=0,0,0,false
+        force_controls.air_yaw=0
     end
     -- Going over the bars tips the rays off the face. The tyre jammed at it stops the bike there: its travel
     -- along the ground is taken out while it is near the face, and only that, so it still falls.

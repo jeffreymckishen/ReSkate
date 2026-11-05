@@ -20,6 +20,13 @@ local defaults = {
     -- band on the way. The band ended at hop_back_threshold, so the highest manual sat on the hop's threshold:
     -- raw -.80 for three frames, early in a manual held at -.70, charged a hop and dropped the front.
     manual_hop_back_threshold = 0.85,
+    -- The left stick turns the bike in the air only when the rider means it. A stick pushed out of the middle no
+    -- more than air_turn_wind_seconds before the wheels leave the ground counts, so pushing it as you pop does;
+    -- one held longer, steering through a corner into a hop, does not, as before, until in the air it comes back
+    -- to the middle, crosses to the other side, or is pushed air_turn_push further out than the least it has been
+    -- held since take-off (a carve held part way, then pushed on to full lock). chop-phys's turn hops hold full
+    -- lock for 6 s before each hop, and in the game they turned 16 degrees in the air from the carve's own yaw.
+    air_turn_wind_seconds = 0.3, air_turn_push = 0.4,
 }
 
 -- Held time is a sum of steps: whole milliseconds from Mapping, or the native step of 1/60 s in float32
@@ -64,6 +71,8 @@ local function sanitize(source)
     result.manual_carry_seconds = bounded("manual_carry_seconds", 0, 1)
     result.manual_preload = bounded("manual_preload", 0, 1)
     result.manual_hop_back_threshold = bounded("manual_hop_back_threshold", result.hop_back_threshold, 0.95)
+    result.air_turn_wind_seconds = bounded("air_turn_wind_seconds", 0, 1)
+    result.air_turn_push = bounded("air_turn_push", 0.1, 1)
     return result
 end
 
@@ -72,7 +81,7 @@ function Input.actions()
         active = false, hop_pressed = false, steer = 0, front_weight = 0, rear_weight = 0,
         pedal = 0, brake = 0, preload = 0, hop_strength = 0, manual = 0, nose_manual = 0, manual_held = false,
         nose_manual_held = false,
-        handlebar = "none", tailwhip = "none", air_pitch = 0, movement = catalog.none,
+        handlebar = "none", tailwhip = "none", air_pitch = 0, air_yaw = 0, movement = catalog.none,
     }
 end
 
@@ -110,6 +119,7 @@ function Mapper:_clear_gestures()
     self._rear_armed, self._air_pitch_armed, self._trick_armed = false, false, false
     self._hop_pending, self._charge_seconds, self._release_seconds = false, 0, 0
     self._manual_seconds, self._manual_side, self._manual_carry, self._manual_live = 0, nil, false, false
+    self._air_turn_armed, self._air_turn_side, self._air_turn_least = false, 0, 0
 end
 
 function Mapper:reset()
@@ -117,6 +127,8 @@ function Mapper:reset()
     self._quick_hop_held = false
     self._manual_held, self._manual_established, self._land_armed = false, false, false
     self._nose_held = false
+    -- Which side of the middle the left stick is on (0 in it), and for how long it has been out there.
+    self._steer_side, self._steer_out_seconds = 0, 0
     self:_clear_gestures()
 end
 
@@ -255,6 +267,30 @@ function Mapper:_air_pitch(front, out)
     end
 end
 
+-- Which side of the middle the left stick is across: -1, 0 in the neutral band, or 1.
+local function steer_side(settings, front)
+    if front.x > settings.neutral_threshold then return 1 end
+    if front.x < -settings.neutral_threshold then return -1 end
+    return 0
+end
+
+-- The left stick across in the air is a turn of the bike about its own up, once armed (air_turn_wind_seconds):
+-- armed at take-off by a fresh push, or in the air by the middle, the other side, or a further push. Unarmed it
+-- sends none, so a stick held from a corner through a hop leaves the bike as before. Once armed it stays armed
+-- for the flight.
+function Mapper:_air_turn(front, out)
+    local settings = self._settings
+    local side, amount = steer_side(settings, front), math.abs(front.x)
+    if not self._air_turn_armed then
+        if side == 0 or side ~= self._air_turn_side or amount >= self._air_turn_least + settings.air_turn_push - HELD_SLACK then
+            self._air_turn_armed = true
+        else
+            self._air_turn_least = math.min(self._air_turn_least, amount)
+        end
+    end
+    if self._air_turn_armed and side ~= 0 then out.air_yaw = front.x end
+end
+
 function Mapper:_modifiers_neutral(raw)
     return not raw.left_shoulder and not raw.right_shoulder
         and raw.left_trigger <= self._settings.trigger_neutral and raw.right_trigger <= self._settings.trigger_neutral
@@ -320,11 +356,23 @@ local function update(self, source, context, seconds, allow_zero)
             or raw.quick_hop or not self:_modifiers_neutral(raw) then return Input.actions() end
         self._gated = false
     end
+    -- How long the left stick has been out of the middle on this side; crossing straight over starts it again.
+    local side = steer_side(self._settings, front)
+    if side == 0 or side ~= self._steer_side then self._steer_out_seconds = 0 end
+    if side ~= 0 then self._steer_out_seconds = self._steer_out_seconds + seconds end
+    self._steer_side = side
     if not self._context_known or self._grounded ~= grounded then
         local known = self._context_known
         -- Leaving the ground, a landing may go back into the manual or nose manual held now.
         if known and not grounded then self._land_armed = self._manual_held or self._nose_held end
         self:_clear_gestures()
+        if not grounded then
+            -- Taking off, the air turn is armed by a stick in the middle or one pushed out of it just now. Its
+            -- history is unknown on a first context in the air, so only the middle arms it there.
+            self._air_turn_armed = side == 0
+                or known and self._steer_out_seconds <= self._settings.air_turn_wind_seconds + HELD_SLACK
+            self._air_turn_side, self._air_turn_least = side, math.abs(front.x)
+        end
         if known and grounded then
             -- Landing: the stick is armed if the air allowed a manual, and a
             -- manual still held comes back at once, on the wheel it was held
@@ -359,6 +407,7 @@ local function update(self, source, context, seconds, allow_zero)
         self:_air_manual(rear, raw)
         self:_air_trick(rear, raw, out)
         self:_air_pitch(front, out)
+        self:_air_turn(front, out)
     end
     -- Whether the stick still holds a manual, on the ground or off it, for the kernel's walk latch: the manual itself
     -- is zero on a step's lost support, and the stick has not been let go. The nose manual's goes the same way, for

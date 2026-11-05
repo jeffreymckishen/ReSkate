@@ -25,6 +25,14 @@ local function fixture()
     function f.mapping:controls(...)
         local out=controls(self,...);f.mapped_actions=out.actions;return out
     end
+    -- The controls Ride hands the kernel, and what the kernel made of them.
+    local preview=f.force.preview
+    function f.force:preview(...)
+        f.sent_controls=select(5,...)
+        local model,candidate=preview(self,...)
+        f.sent_model=model
+        return model,candidate
+    end
     local decode=f.contact.decode
     function f.contact.decode(...)
         local out=decode(...)
@@ -278,6 +286,7 @@ function Tests.run()
     local f=fixture()
     local neutral=f.tick(true)
     check(not neutral.stop_requested and fields(neutral.presentation_pose)==8,"normal riding keeps eight fields")
+    check(f.sent_controls.trick_rotation==false,"normal riding holds no trick rotation")
     f.tick(false)
     local prior=f.ride:status()
     f.refusal="force_pipeline_full"
@@ -296,7 +305,15 @@ function Tests.run()
     local selected=f.tick(false,"tail_right")
     check(not selected.stop_requested and selected.model.accepted_barspin.rotation_reserved
         and selected.presentation_pose.tailwhip==0,"fresh neutral then selection starts tail at sample end")
+    -- The left stick across while the tailwhip has the bike: Ride marks the trick's rotation, and the kernel sends
+    -- no air turn into it, though the stick, in the middle when the bike left the ground, asks for one.
+    check(f.sent_controls.trick_rotation==true,"the accepted tailwhip holds the rotation from its first step")
+    f.pad.left_x=1
     local turning=f.tick(false)
+    f.pad.left_x=0
+    check(f.sent_controls.trick_rotation==true and f.sent_controls.air_yaw>.99 and f.sent_model.valid and f.sent_model.balance_support_mask==0
+        and not f.sent_model.air_turn_active and f.sent_model.air_turn_couple==0,
+        "no air turn while the tailwhip has the rotation: "..tostring(f.sent_controls.air_yaw).." "..tostring(f.sent_model.air_turn_active))
     check(not turning.stop_requested and turning.presentation_pose.tailwhip>0,"next accepted step publishes authored right tail motion")
     check(turning.presentation_pose.barspin==0 and turning.presentation_pose.barspin_release==nil
         and turning.presentation_pose.release_left_hand==nil and turning.presentation_pose.release_right_hand==nil,

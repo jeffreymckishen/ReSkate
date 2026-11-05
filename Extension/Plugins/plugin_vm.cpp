@@ -329,6 +329,7 @@ void Plugin::close_if_stopped() {
 }
 
 void Plugin::close() {
+    services_.game().vehicle_release_all(instance_);
     services_.game().input_lease_release_all(instance_);
     services_.game().input_pulse_release_all(instance_);
     services_.game().input_trace_release_all(instance_);

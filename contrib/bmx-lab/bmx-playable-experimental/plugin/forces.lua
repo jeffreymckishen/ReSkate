@@ -20,13 +20,18 @@ local steering_axis={0,.9601196050643921,-.2795896530151367} -- the source float
 -- flight, so the turn and what it is turning to carry on. Down for longer while the turn still had the bike, a
 -- flight that begins again within AIR_TURN_POP of it is still the rider's turn: let go of it, it stops on a line.
 -- Unarmed there, a bike back on the ground three steps at 7.5 m/s and off again still turning 7 rad/s went on to
--- 440 degrees and fell. The rider plans the turn on AIR_TURN_MARGIN of the brake the cap gives, so the rate the
--- stick asks can still be met. Off a quarter pipe's wall the rider plans on AIR_TURN_FACE of the time the wall's
--- face gives (see the flight's plane below).
+-- 440 degrees and fell. A turn already on its line as it came down is not carried: the rider has landed it. The
+-- rider plans the turn on AIR_TURN_MARGIN of the brake the cap gives, so the rate the stick asks can still be met.
+-- Off a quarter pipe's wall the rider plans on AIR_TURN_FACE of the time the wall's face gives (see the flight's
+-- plane below).
 local AIR_TURN_POP,AIR_TURN_TOUCH,AIR_TURN_MARGIN,AIR_TURN_FACE=.25,2,.9,.8
+-- A turn is on its line within AIR_TURN_LINED (rad) of it turning slower than AIR_TURN_LINED_RATE (rad/s); from
+-- then the rider holds the bike there (the hold below) on AIR_TURN_HOLD times air_turn_time. A line past the first
+-- half turn is taken only with AIR_TURN_SPARE (rad) of turn to spare (see the held stick below).
+local AIR_TURN_LINED,AIR_TURN_LINED_RATE,AIR_TURN_HOLD,AIR_TURN_SPARE,AIR_TURN_EDGE=.03,.5,4,1,.25
 local function no_flight()
     return {seconds=0,active=false,flying=false,armed=false,slow=false,pop=-1,speed=0,touch=0,height=0,below=nil,face=nil,plane=nil,wall=false,
-        heading=nil,off=nil,target=nil,way=0,spun=-1}
+        heading=nil,off=nil,from=nil,target=nil,way=0,lined=nil,spun=-1}
 end
 -- How far a turn at rate (rad/s, positive its own way) can go in seconds and stop there, gaining or losing at most
 -- brake rad/s a second and never faster than most. A turn that cannot stop in time goes as far as braking all the way.
@@ -68,8 +73,8 @@ local function valid_flight(f)
     return type(f)=="table" and M.finite(f.seconds) and f.seconds>=0 and type(f.active)=="boolean" and type(f.flying)=="boolean" and
         type(f.armed)=="boolean" and type(f.slow)=="boolean" and M.finite(f.pop) and M.finite(f.speed) and M.finite(f.touch) and
         (f.face==nil or M.vec(f.face,2)) and (f.plane==nil or M.vec(f.plane,2)) and type(f.wall)=="boolean" and M.finite(f.spun) and
-        M.finite(f.height) and (f.below==nil or M.vec(f.below,2)) and (f.heading==nil or M.vec(f.heading,2)) and (f.off==nil or M.finite(f.off)) and
-        (f.target==nil or M.finite(f.target)) and M.finite(f.way)
+        M.finite(f.height) and (f.below==nil or M.vec(f.below,2)) and (f.heading==nil or M.vec(f.heading,2)) and (f.off==nil or M.finite(f.off)) and (f.from==nil or M.finite(f.from)) and
+        (f.target==nil or M.finite(f.target)) and M.finite(f.way) and (f.lined==nil or M.finite(f.lined))
 end
 -- Hop-only authored landing policy. The compliance arithmetic comes from our
 -- native contact_compliance.h; earlier braking from a fresh measured ray is a
@@ -433,6 +438,21 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     local gravity_up=M.unit(M.mul(t.gravity,-1)) if not gravity_up then return out end
     local body_up,body_forward,body_left=M.turn(q,{0,1,0}),M.turn(q,{0,0,1}),M.turn(q,{1,0,0})
     local steer=c.enabled and math.clamp(c.steer,-1,1) or 0
+    -- While the air turn has the bike, a wheel it has swung round behind it over the ground the bike is leaving gets
+    -- no approach brake (below): on a level bike, the wheel behind its middle the way it is going, over ground a step
+    -- (AIR_TURN_EDGE) above the other wheel's or with the other wheel's ray clear. The rays look straight down and do
+    -- not see the edge between the wheels, and the brake, there for a landing, held the trailing front wheel of a 180
+    -- off a 1.5 m ledge at 2 m/s up over its top for six steps as it came round: the bike pitched over to 66 degrees
+    -- and fell, where with no stick the back wheel crosses the edge in a step.
+    local function leaving_edge(i,s)
+        if not (prior_turn.flying and prior_turn.active) or math.abs(M.dot(body_forward,gravity_up))>=.2 or not M.vec(s.wheel_center)
+            or not M.vec(s.contact.point) then return false end
+        local going=M.sub(measured.linear_velocity,M.mul(gravity_up,M.dot(measured.linear_velocity,gravity_up)))
+        if M.dot(M.sub(s.wheel_center,measured.center_of_mass),going)>=0 then return false end
+        local o=samples[3-i]
+        return type(o)~="table" or type(o.contact)~="table" or o.contact.status~="hit" or not M.vec(o.contact.point)
+            or M.dot(M.sub(s.contact.point,o.contact.point),gravity_up)>AIR_TURN_EDGE
+    end
     local contacts,next_normals={},{{},{}} local support_sum,surface_sum={0,0,0},{0,0,0} local surface_count=0
     for i=1,2 do
         local s=samples[i] if type(s)~="table" or type(s.contact)~="table" then return out end
@@ -507,7 +527,7 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
                 local ah=landing.approach_acceleration*h
                 floor_descent=math.sqrt(ah*ah+2*landing.approach_acceleration*s.separation)-ah
             end
-            local approach=floor_plane and s.separation>landing.contact_gap and s.separation<=landing.approach_gap
+            local approach=floor_plane and s.separation>landing.contact_gap and s.separation<=landing.approach_gap and not leaving_edge(i,s)
             if approach then
                 -- Retain the legacy hit-only approach path. A folded sample
                 -- without its forecast hub still cannot establish this geometry.
@@ -594,7 +614,14 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     local lock=t.steer_limit/(1+math.abs(speed)/t.steer_speed_scale)
     local stroll=math.clamp((t.walk_lock_end_speed-math.abs(speed))/(t.walk_lock_end_speed-t.walk_lock_full_speed),0,1)
     lock+=math.max(0,t.walk_lock-lock)*stroll*stroll*(3-2*stroll)
-    out.requested_front_steer_angle=-steer*lock out.front_steer_angle=out.requested_front_steer_angle
+    -- In the rider's own flight (the air turn's, armed below) the stick is the turn's, and the bars come back straight
+    -- for the landing. Left steered as the stick asked, a bike landing on its back wheel nose up off a kicker had the
+    -- ground law lean it into the corner its lifted bars pointed at, and it went over. A wheel touching down
+    -- mid-flight steers again: held straight through those steps, full lock held up a 3 m quarter pipe at 5.5 m/s
+    -- without a hop came back down onto the wall in short touches with nothing to steer it by, and it went over off
+    -- 70, 80 and 90 degree tops, where now it rides down.
+    out.requested_front_steer_angle=(prior_turn.flying and prior_turn.armed and prior_turn.touch==0) and 0 or -steer*lock
+    out.front_steer_angle=out.requested_front_steer_angle
     local axis=M.unit(M.turn(q,steering_axis)) if not axis then return out end
     local up=support_mask~=0 and M.unit(support_sum) or nil
     local forward=up and M.unit(M.sub(body_forward,M.mul(up,M.dot(body_forward,up)))) or nil
@@ -958,7 +985,7 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
         end
         flight.touch=0
         -- A crash has the bike: the rider lets go of the turn and it does not come back in this flight.
-        if c.crash then flight.armed,flight.active,flight.target=false,false,nil end
+        if c.crash then flight.armed,flight.active,flight.target,flight.lined=false,false,nil,nil end
         turn_seconds=flight.seconds+h flight.seconds=turn_seconds
         -- Input sends the stick once it is armed (input.lua air_turn_wind_seconds). At a walk the stick turns the bike
         -- however long it was held, and Input does not know the speed, so the kernel takes it from the steer.
@@ -983,6 +1010,30 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
             -- and is left out: a back wheel's ray still on a 20 degree kicker's face as the bike went over its lip at
             -- 7.5 m/s took 0.13 s off the landing for a few steps, the turn gave up the 180 and went back for it, and
             -- it landed 165 degrees round; left out, 175.5.
+            -- On floor the landing brake has (the approach above) a wheel falls freely only until it meets the brake's
+            -- curve, sqrt(ah^2+2*a*gap)-ah, inside its reach, and rides that curve down to the contact band, so it is
+            -- down later than the fall alone says. That is counted step by step as the kernel steps it, which on the
+            -- flat gives the hop's 44 steps in the air exactly. Timed on the fall alone, the turn was stopped for a
+            -- touchdown that came up to 0.13 s later: 180s off a 35 degree, 0.3 m kicker at 4 m/s and a 15 degree one
+            -- at 7.5 m/s crawled their last 15 to 25 degrees and landed 159 to 174 degrees round.
+            local cushion,cushion_band,cushion_gap=landing.approach_acceleration,landing.approach_gap,landing.contact_gap
+            local function floored(s)
+                return landing_selected and c.enabled and M.length(s.contact.surface_velocity)<=landing.stationary_speed
+                    and M.dot(M.unit(s.contact.normal),gravity_up)>=.5
+            end
+            local function down_in(gap,closing,fall,braked)
+                local free=(math.sqrt(closing*closing+2*fall*gap)-closing)/fall
+                if not braked or gap<=cushion_gap then return free end
+                local ah=cushion*h
+                local s,v=gap,closing
+                for n=1,240 do
+                    v+=fall*h
+                    if s<=cushion_band then v=math.min(v,math.sqrt(ah*ah+2*cushion*s)-ah) end
+                    if v>0 and s-v*h<=cushion_gap then return (n-1+(s-cushion_gap)/(v*h))*h end
+                    s-=v*h
+                end
+                return free
+            end
             local landing=math.huge
             for i=1,2 do
                 local s=samples[i] local n=s.contact.status=="hit" and M.unit(s.contact.normal)
@@ -995,49 +1046,73 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
                     end
                     local closing=-M.dot(M.sub(measured.linear_velocity,s.contact.surface_velocity),n)
                     local fall=-M.dot(t.gravity,n)
-                    if fall>0 and gap>0 and not passed then landing=math.min(landing,(math.sqrt(closing*closing+2*fall*gap)-closing)/fall) end
+                    if fall>0 and gap>0 and not passed then
+                        landing=math.min(landing,down_in(gap,closing,fall,floored(s)))
+                    end
                 end
             end
             local plane=flight.plane or below
             local rise,fall=M.dot(measured.linear_velocity,plane),-M.dot(t.gravity,plane)
             local spread=rise*rise+2*fall*(M.dot(measured.center_of_mass,plane)-flight.height)
             if fall>0 and spread>=0 and rise+math.sqrt(spread)>0 then
-                landing=math.min(landing,(rise+math.sqrt(spread))/fall*(flight.wall and AIR_TURN_FACE or 1))
+                local above=M.dot(measured.center_of_mass,plane)-flight.height
+                if flight.wall then landing=math.min(landing,(rise+math.sqrt(spread))/fall*AIR_TURN_FACE)
+                elseif above>0 then landing=math.min(landing,down_in(above,-rise,fall,landing_selected and c.enabled and M.dot(plane,gravity_up)>=.5))
+                else landing=math.min(landing,(rise+math.sqrt(spread))/fall) end
             end
             -- The seconds of the full cap before then: the cap still building takes off what it has yet to give.
             local left=math.max(0,t.air_turn_ramp-turn_seconds)
             local time=landing<math.huge and landing-(landing>=left and left*left or 2*left*landing-landing*landing)/(2*t.air_turn_ramp) or math.huge
-            -- The line to land on: the way the bike is going across that ground, which nothing in the air turns, seen
-            -- across the bike's up. At a walk that is nowhere, and the line is the way the bike faced as the flight
-            -- began. Taken as the whole of the way it would arrive, across a bike pitched up off a kicker the fall
-            -- outweighed the little it was going forward and the line swung 66 to 170 degrees in a step.
-            local across=M.sub(travel,M.mul(body_up,M.dot(travel,body_up)))
+            -- The line to land on: the way the bike is going across that ground, which nothing in the air turns, and
+            -- the bike's nose seen across that ground too (the flight's plane), as the rider sees where it will land
+            -- pointing; across the bike's own up only when it is on its side or further over. At a walk the way it
+            -- goes is nowhere, and the line is the way the bike faced as the flight began. Taken as the whole of the
+            -- way it would arrive, across a bike pitched up off a kicker the fall outweighed the little it was going
+            -- forward and the line swung 66 to 170 degrees in a step. Seen across the bike's up, a manual hop pitched
+            -- 29 to 34 degrees came round the 180 leaning, and on its line by that measure the nose was still 6 to 8
+            -- degrees off across the ground; the turn went on and the bike landed up to 7.5 degrees off at 3 to 7 m/s
+            -- (9.3 with the stick pushed 10 steps before the pop); seen across the ground, 2.4 at most.
+            local ground_up=flight.plane or below
+            local seen_up,seen_nose=body_up,body_forward
+            if M.dot(body_up,ground_up)>=.5 then seen_up,seen_nose=ground_up,M.sub(body_forward,M.mul(ground_up,M.dot(body_forward,ground_up))) end
+            local across=M.sub(travel,M.mul(seen_up,M.dot(travel,seen_up)))
             if M.length(travel)<math.max(t.air_turn_walk,.1) or M.length(across)<.1 then
-                across=M.sub(flight.heading,M.mul(body_up,M.dot(flight.heading,body_up)))
+                across=M.sub(flight.heading,M.mul(seen_up,M.dot(flight.heading,seen_up)))
             end
             local line=M.unit(across)
-            local seen=line and math.atan2(M.dot(M.cross(line,body_forward),body_up),M.dot(line,body_forward)) or 0
-            -- How far the bike's forward is turned from that line about its up, counted on through each half turn.
+            local seen=line and math.atan2(M.dot(M.cross(line,seen_nose),seen_up),M.dot(line,seen_nose)) or 0
+            -- How far the nose is turned from that line, counted on through each half turn.
             local off=flight.off and flight.off+wrap_angle(seen-flight.off) or seen
             flight.off=off
+            -- The line the flight began on, forward or (rolling backward) the half turn: a turn is counted from it.
+            if flight.from==nil then flight.from=math.floor(off/math.pi+.5)*math.pi end
+            -- The rate that stops on the line in whole steps of the brake: from v a step goes v*h and the brake then
+            -- needs v^2/(2*brake), so v=sqrt((brake*h)^2+2*brake*gap)-brake*h. On sqrt(2*brake*gap), whose slope has no
+            -- end at the line, a 180 the landing gave time for went 0.8 to 1.3 degrees past it.
+            local function stopping(gap) local bh=brake*h return math.sqrt(bh*bh+2*brake*math.abs(gap))-bh end
             if turn_active then
-                local want,fastest
+                local want,fastest,way,at,target
                 if push>0 then
                     -- Held: the stick says how far the rider means to go, the farthest line the rate it asks could
                     -- stop on by touchdown or fall short of by air_turn_short, and once the rider has that line the
                     -- turn goes as fast as it takes to make it, coming back to one behind no faster than asked. Once
                     -- chosen it is kept while the bike can still reach it, so the turn does not swap ends. Turned no
-                    -- faster than the stick asked, 0.93 of it chose the 180 and landed 25 degrees short.
-                    local way=stick>0 and -1 or 1
+                    -- faster than the stick asked, 0.93 of it chose the 180 and landed 25 degrees short. A line more
+                    -- than a half turn on is taken only with AIR_TURN_SPARE to spare, and none short: on a short
+                    -- allowance off kickers full lock landed 336 to 345 degrees round where 0.05 s of pop timing gave
+                    -- the next ride a 180.
+                    way=stick>0 and -1 or 1
                     local asked=push*t.air_turn_rate
-                    local at,spin=way*off,way*rate
-                    local target
+                    local spin=way*rate at=way*off
+                    local from=way*flight.from
                     if time<math.huge then
+                        local reach=turn_reach(spin,time,brake,asked)
                         local ahead=at+turn_reach(spin,time,brake,t.air_turn_rate)
                         local behind=at-turn_reach(-spin,time,brake,t.air_turn_rate)
-                        local far=math.floor((at+turn_reach(spin,time,brake,asked)+t.air_turn_short)/math.pi)*math.pi
+                        local far=math.floor((at+reach+t.air_turn_short)/math.pi)*math.pi
+                        while far-from>1.5*math.pi and at+reach<far+AIR_TURN_SPARE do far-=math.pi end
                         local kept=flight.way==way and flight.target and way*flight.target
-                        if kept and kept>=behind-t.air_turn_short and kept<=ahead+t.air_turn_short then target=math.max(kept,far)
+                        if kept and kept>=behind-t.air_turn_short and kept<=ahead+(kept-from>1.5*math.pi and 0 or t.air_turn_short) then target=math.max(kept,far)
                         elseif far>=behind-t.air_turn_short or behind-far<=far+math.pi-ahead then target=far
                         else target=far+math.pi end
                     else
@@ -1046,38 +1121,71 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
                     flight.target,flight.way=way*target,way
                     local gap=target-at
                     fastest=gap>=0 and t.air_turn_rate or asked
-                    want=way*(gap>=0 and 1 or -1)*math.min(fastest,math.sqrt(2*brake*math.abs(gap)))
+                    want=way*(gap>=0 and 1 or -1)*math.min(fastest,stopping(gap))
                 else
                     -- Let go: on to the line nearer where the turn would stop, and stopped there, or, when the turn can
                     -- no longer stop on that line by touchdown, the nearest one it can. On the nearer line alone, let go
                     -- 42 degrees round at 7 rad/s a quarter second into a full hop, it turned back for straight, could
                     -- not get there and landed 49 degrees round, which fell at 7.5 m/s.
-                    local way=rate>=0 and 1 or -1
-                    local at,spin=way*off,way*rate
-                    local target=math.floor((at+spin*spin/(2*brake))/math.pi+.5)*math.pi
-                    if time<math.huge then
-                        local ahead=at+turn_reach(spin,time,brake,t.air_turn_rate)
-                        local behind=at-turn_reach(-spin,time,brake,t.air_turn_rate)
-                        if target>ahead or target<behind then
-                            local before,after=math.floor(ahead/math.pi)*math.pi,math.ceil(behind/math.pi)*math.pi
-                            if after<=before then target=target>ahead and before or after
-                            else target=behind-before<=after-ahead and before or after end
-                        end
+                    way=rate>=0 and 1 or -1
+                    local spin=way*rate at=way*off
+                    local ahead,behind
+                    if time<math.huge then ahead,behind=at+turn_reach(spin,time,brake,t.air_turn_rate),at-turn_reach(-spin,time,brake,t.air_turn_rate) end
+                    target=math.floor((at+spin*spin/(2*brake))/math.pi+.5)*math.pi
+                    if ahead and (target>ahead or target<behind) then
+                        local before,after=math.floor(ahead/math.pi)*math.pi,math.ceil(behind/math.pi)*math.pi
+                        if after<=before then target=target>ahead and before or after
+                        else target=behind-before<=after-ahead and before or after end
                     end
                     local gap=target-at
-                    flight.target,flight.way=nil,0
-                    want,fastest=way*(gap>=0 and 1 or -1)*math.min(t.air_turn_rate,math.sqrt(2*brake*math.abs(gap))),t.air_turn_rate
+                    flight.target,flight.way=way*target,0
+                    want,fastest=way*(gap>=0 and 1 or -1)*math.min(t.air_turn_rate,stopping(gap)),t.air_turn_rate
                 end
-                -- Stopped by touchdown whatever the line, on the cap the rest of the flight gives.
-                if time<math.huge then local can=brake*math.max(time,0) want=math.clamp(want,-can,can) end
-                -- Braking along that curve the rider brakes as hard as it asks, not only as far as the rate is off it:
-                -- on the rate alone the brake came 2 rad/s late and a full hop's 180 went on to 193 degrees. No more
-                -- than stops the turn in a step, though: on the whole brake a turn all but stopped went back and
-                -- forth, the couple swinging from one cap to the other on alternate steps.
-                local slowing=want*rate>0 and math.abs(rate)>=math.abs(want) and math.abs(want)<fastest and
-                    (want>0 and -1 or 1)*math.min(brake,math.abs(rate)/h) or 0
-                out.air_turn_couple=math.clamp(inertia*((want-rate)/t.air_turn_time+slowing),-most,most)
-                assist=M.add(assist,M.mul(body_up,out.air_turn_couple))
+                -- On its line the rider holds it there, and holds the line a light stick keeps from the start. Once
+                -- lined it stays so until the line changes.
+                if flight.lined and flight.lined~=flight.target then flight.lined=nil end
+                if math.abs(target-at)<AIR_TURN_LINED and math.abs(rate)<AIR_TURN_LINED_RATE or push>0 and target==way*flight.from and math.abs(target-at)<.5 then
+                    flight.lined=flight.target
+                end
+                -- The hold: about the up of the ground the bike comes down on (the flight's plane), the bike's forward
+                -- kept on the line across that ground and its sides level to it, each closed on AIR_TURN_HOLD times
+                -- air_turn_time, which does not overshoot. About the bike's own up, as the turn goes, holding a light
+                -- stick's line on a bike pitched 30 to 47 degrees up off a kicker rolled it, and it landed on its back
+                -- wheel leaning and fell, in 9 of 1664 light-stick rides where the same ride with no stick did not (now
+                -- none); and on the turn's law, whose gain has no end at the line, the couple swung back and forth
+                -- across it once there.
+                local n=ground_up
+                local nose=M.sub(body_forward,M.mul(n,M.dot(body_forward,n)))
+                if flight.lined and M.length(nose)>=.3 then
+                    local path=M.sub(travel,M.mul(n,M.dot(travel,n)))
+                    if M.length(travel)<math.max(t.air_turn_walk,.1) or M.length(path)<.1 then path=M.sub(flight.heading,M.mul(n,M.dot(flight.heading,n))) end
+                    local aim=M.unit(path) nose=M.unit(nose)
+                    if aim and math.floor(flight.lined/math.pi+.5)%2~=0 then aim=M.mul(aim,-1) end
+                    local hold=AIR_TURN_HOLD*t.air_turn_time
+                    local err=aim and math.atan2(M.dot(M.cross(aim,nose),n),M.dot(aim,nose)) or 0
+                    local yaw=M.dot(n,M.tensor(measured,n,false))*(math.clamp(-err/hold,-t.air_turn_rate,t.air_turn_rate)-M.dot(measured.angular_velocity,n))/t.air_turn_time
+                    yaw=math.clamp(yaw,-most,most)
+                    -- The bike's left rises off that ground at (up.n) of its roll rate about its forward.
+                    local upness=M.dot(body_up,n)
+                    local roll=0
+                    if upness>.2 then
+                        roll=M.dot(body_forward,M.tensor(measured,body_forward,false))*(-M.dot(body_left,n)/(hold*upness)-M.dot(measured.angular_velocity,body_forward))/t.air_turn_time
+                        local room=math.sqrt(math.max(0,most*most-yaw*yaw)) roll=math.clamp(roll,-room,room)
+                    end
+                    out.air_turn_couple=yaw
+                    assist=M.add(assist,M.add(M.mul(n,yaw),M.mul(body_forward,roll)))
+                else
+                    -- Stopped by touchdown whatever the line, on the cap the rest of the flight gives.
+                    if time<math.huge then local can=brake*math.max(time,0) want=math.clamp(want,-can,can) end
+                    -- Braking along that curve the rider brakes as hard as it asks, not only as far as the rate is off
+                    -- it: on the rate alone the brake came 2 rad/s late and a full hop's 180 went on to 193 degrees. No
+                    -- more than stops the turn in a step, though: on the whole brake a turn all but stopped went back
+                    -- and forth, the couple swinging from one cap to the other on alternate steps.
+                    local slowing=want*rate>0 and math.abs(rate)>=math.abs(want) and math.abs(want)<fastest and
+                        (want>0 and -1 or 1)*math.min(brake,math.abs(rate)/h) or 0
+                    out.air_turn_couple=math.clamp(inertia*((want-rate)/t.air_turn_time+slowing),-most,most)
+                    assist=M.add(assist,M.mul(body_up,out.air_turn_couple))
+                end
             end
         end
         flight.active=turn_active
@@ -1221,7 +1329,7 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     elseif prior_turn.flying and prior_turn.touch<AIR_TURN_TOUCH then prior_turn.touch+=1 self.air_turn=prior_turn
     elseif prior_turn.pop>=0 and prior_turn.pop+h<=AIR_TURN_POP then
         local f=no_flight() f.pop,f.speed,f.below,f.face=prior_turn.pop+h,prior_turn.speed,prior_turn.below,prior_turn.face self.air_turn=f
-    elseif prior_turn.flying and prior_turn.active then local f=no_flight() f.spun=0 self.air_turn=f
+    elseif prior_turn.flying and prior_turn.active and prior_turn.lined==nil then local f=no_flight() f.spun=0 self.air_turn=f
     elseif prior_turn.spun>=0 and prior_turn.spun+h<=AIR_TURN_POP then local f=no_flight() f.spun=prior_turn.spun+h self.air_turn=f
     else self.air_turn=no_flight() end
     self.pump=pump self.pedal_latch=next_latch out.valid=true out.issue="none" return out

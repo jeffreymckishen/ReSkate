@@ -282,9 +282,17 @@ function T.run()
  end
  local air_joint=second_air_step(rising(),{steer=1,air_yaw=1,manual=.25,rotation_reserved=true,
    contact_compliance_available=true,landing_contact_compliance_selected=true})
- check(air_joint.valid and math.abs(air_joint.front_steer_angle)<=step_limit and
-  math.abs(air_joint.front_steer_angle-air_joint.requested_front_steer_angle)>1e-4,
+ -- In a flight that is not the rider's (no hop popped it) the bars still slew to the stick.
+ local unpopped_joint=second_air_step(rising(),{steer=1,air_yaw=1,manual=.25,rotation_reserved=true,
+   contact_compliance_available=true,landing_contact_compliance_selected=true},true)
+ check(unpopped_joint.valid and math.abs(unpopped_joint.front_steer_angle)<=step_limit and
+  math.abs(unpopped_joint.front_steer_angle-unpopped_joint.requested_front_steer_angle)>1e-4,
   "existing joint slew continues with explicit air intent")
+ -- In the rider's own flight the stick is the air turn's and the bars come back straight for the landing
+ -- (forces.lua requested_front_steer_angle).
+ check(air_joint.valid and air_joint.requested_front_steer_angle==0 and math.abs(air_joint.front_steer_angle)<1e-12,
+  string.format("in a hop's flight the stick turns the bike, not the bars: %.4f asked, %.4f",
+   air_joint.requested_front_steer_angle,air_joint.front_steer_angle))
  -- Full stick asks air_turn_rate about the bike's up, for the line behind the 0.92 s of air ahead. Two steps into
  -- the flight the turn's authority has built to 98 percent of air_turn_torque, and all of it is asked for. The pad's
  -- raw rotation (rotation_reserved) does not stop the turn; it still keeps the passive damping off.

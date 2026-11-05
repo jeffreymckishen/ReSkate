@@ -652,7 +652,9 @@ function T.run()
         -- lock and brake_lateral_cut .25 went in, which this ride meets: it starts at 2 m/s and brakes while it steers,
         -- and again when the full hop came down from 1 m to .61 m (hop_delta_speed 4.5 to 3.55), which changes both
         -- hops and all that follows them, and again when the balance couple's work on the lean came to be paid
-        -- from the speed, which this ride's weave does on two wheels.
+        -- from the speed, which this ride's weave does on two wheels, and again when the bars came to come back
+        -- straight in the rider's own flight (forces.lua requested_front_steer_angle), which this ride's two hops
+        -- do while it steers; with the bars steered there as before, the digest is the one before.
         local hash=2166136261
         local function mix(x)
             local text=string.format("%.17g",x)
@@ -669,7 +671,7 @@ function T.run()
         end})
         for i=1,3 do mix(ride.body.center_of_mass[i]) end
         check(sent==900 and ride.refused==0,"every step of the ordinary ride is sent: "..sent)
-        check(hash==0xe0e292b9,string.format("ordinary riding is unchanged: digest %08x",hash))
+        check(hash==0xcbcce7ca,string.format("ordinary riding is unchanged: digest %08x",hash))
     end)
     -- Manuals. The pitch is the body's own, nose up positive, from the surface under the bike when one is given.
     local function pitch_of(body,ground)

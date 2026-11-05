@@ -4,8 +4,8 @@
   "flat_file_count": 89,
   "quota_file_count": 90,
   "expected_processes": 47,
-  "expected_cases": 498,
-  "expected_assertions": 97683,
+  "expected_cases": 503,
+  "expected_assertions": 97748,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -282,8 +282,8 @@
     {
       "source": "plugin/forces.lua",
       "destination": "forces.lua",
-      "bytes": 111087,
-      "sha256": "0BF2A936659168D907D79377C5EE377DE4A618C6F1DB92DB96983D673CC66050"
+      "bytes": 120682,
+      "sha256": "CCA9C70F447A02A9B5EE534D8B7284D0D7FBF534C95D6CD0B8B29539238CFA3C"
     },
     {
       "source": "plugin/ride_inflight.lua",
@@ -348,8 +348,8 @@
     {
       "source": "Test/playable_steering_tests.lua",
       "destination": "playable_steering_tests.lua",
-      "bytes": 32923,
-      "sha256": "BF4A2E86A8CD98A9DC48D2AF523A4E1CD47919C484C4DC1E07C029BE805C847F"
+      "bytes": 33656,
+      "sha256": "F7930B9789B89273AEEACF09B775C998823D023A6B6ACF85B44308D037ADE3D2"
     },
     {
       "source": "Test/sim_world.lua",
@@ -540,14 +540,14 @@
     {
       "source": "Test/bike_physics_tests.lua",
       "destination": "bike_physics_tests.lua",
-      "bytes": 125608,
-      "sha256": "388872B0B16F317C12ABE1A9BD962999AD22A0971788985C2BDDE58975BE6485"
+      "bytes": 125865,
+      "sha256": "295731F780C6BF6B7E867259E95DA9515E4756AC5B1F81C3F04834E872C2F527"
     },
     {
       "source": "Test/ride_fall_tests.lua",
       "destination": "ride_fall_tests.lua",
-      "bytes": 156117,
-      "sha256": "E859118A04754A62777B0D7373FECA91F44944E0331ECEC55B0E6E72C148CAA5"
+      "bytes": 168492,
+      "sha256": "258DBAB25B5DC95C150848EE5AEB45B434BA00FF3BFDD8FA233E2CA10943A36A"
     }
   ],
   "runtime_files": [
@@ -638,8 +638,8 @@
     },
     {
       "source": "plugin/forces.lua",
-      "bytes": 111087,
-      "sha256": "0BF2A936659168D907D79377C5EE377DE4A618C6F1DB92DB96983D673CC66050"
+      "bytes": 120682,
+      "sha256": "CCA9C70F447A02A9B5EE534D8B7284D0D7FBF534C95D6CD0B8B29539238CFA3C"
     },
     {
       "source": "plugin/frame_identity.lua",
@@ -703,8 +703,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 17926,
-      "sha256": "05421E8D757DEFCD915157B346E4AF898FCB44B391C2024C66B5AE3CC4E88205"
+      "bytes": 19686,
+      "sha256": "FAEC7B0C03ABEF1E3BDF8C3BA3008BDFDF49F1395663B0BF89C18C6C59120C80"
     },
     {
       "source": "reskate-plugin.json",
@@ -923,7 +923,7 @@
       "invoked": "playable_steering_tests",
       "context": "flat",
       "expected_cases": 16,
-      "expected_assertions": 5784
+      "expected_assertions": 5786
     },
     {
       "suite": "playable_spawn_survey_tests",
@@ -1090,8 +1090,8 @@
       "suite": "ride_fall_tests",
       "invoked": "ride_fall_tests",
       "context": "flat",
-      "expected_cases": 81,
-      "expected_assertions": 68168
+      "expected_cases": 86,
+      "expected_assertions": 68231
     }
   ]
 }

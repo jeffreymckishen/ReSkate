@@ -20,7 +20,7 @@ Assert-PlainPath $Package
 Assert-PlainPath $TestRoot
 $manifestPath=Join-Path $PSScriptRoot 'two_cycle_tests.json'
 Assert-PlainPath $manifestPath
-if((Get-FileHash -LiteralPath $manifestPath).Hash -cne '2E62DAEA6D81B3255B5E3C98B61F2C421D28EEED4979BD0581E5815CBD28CF52'){throw 'Exact matrix manifest changed'}
+if((Get-FileHash -LiteralPath $manifestPath).Hash -cne '3396361EA6DD6890503E51D7B1169EE3E97C3F03CEAAFBA87972885422CD9A0B'){throw 'Exact matrix manifest changed'}
 $plan=Get-Content -LiteralPath $manifestPath -Raw|ConvertFrom-Json
 if($plan.schema -ne 1 -or $plan.flat_file_count -ne 90 -or $plan.quota_file_count -ne 91 -or
     @($plan.files).Count -ne 90 -or @($plan.runtime_files).Count -ne 36 -or @($plan.suites).Count -ne 48){throw 'Unexpected matrix shape'}

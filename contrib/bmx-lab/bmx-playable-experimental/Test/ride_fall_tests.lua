@@ -2763,6 +2763,55 @@ function T.run()
                 string.format("a carve held into a hop at %.1f m/s turns %.1f degrees in the air",speed,carved.turn_land or 0))
         end
     end)
+    case(function() -- After a 180 the bars stay straight only while the stick stays where it was, and a carve through a hop carves on.
+        -- The heading about world up, counted on through each turn, and where it was each step after the landing.
+        local function heading(b) local f=M.turn(M.normalized(b.orientation),{0,0,1}) return math.deg(math.atan2(f[1],f[3])) end
+        local function steered(speed,stick)
+            local last,head,at,bars=nil,0,{},{}
+            local st=ride(flat,World.place(World.terrain.flat(),{speed=speed}),360,function(i,b,st)
+                return {left_x=stick(i,st),r3=i>=120 and i<126,a=i<100 and along(b)<speed}
+            end,function(i,b,out,w,st)
+                local now=heading(b) if last then head+=(now-last+180)%360-180 end last=now
+                if st.landed then at[i-st.landed]=head bars[i-st.landed]=w.model and w.model.front_steer_angle or 0 end
+            end)
+            st.turned=function(from,to) return at[to] and at[from] and at[to]-at[from] end
+            st.bars=bars
+            return st
+        end
+        for _,speed in ipairs({2,4,7.5}) do
+            -- A carve, 0.45 or 0.75 of the stick from the pop or a fifth of a second before it and held on, lands
+            -- straight and carves on: the line a light stick holds in the air is the one it left on, and no turn
+            -- that turned the bike round (forces.lua TURN_LANDED_ROUND). Taken as one, the bars stayed straight
+            -- after the landing and the bike turned 0.3 to 1.1 degrees in the 2 s after it, where on 9bc70eb1 it
+            -- turns 38.5 to 108.7, and now 35.4 to 90.4.
+            for _,amount in ipairs({.45,.75}) do
+                for _,lead in ipairs({0,12}) do
+                    local st=steered(speed,function(i) return i>=120-lead and amount or 0 end)
+                    local turned=st.turned(0,120)
+                    check(not st.stop and st.landed and turned and turned<-25,
+                        string.format("%.2f of the stick from %d steps before a hop at %.1f m/s, held on, turns %.1f degrees in the 2 s after the landing: %s",
+                            amount,lead,speed,turned or 0,tostring(st.stop)))
+                end
+            end
+            -- A full-lock 180 with the stick held on keeps the bars straight (forces.lua turn_landed); the stick
+            -- pushed across to the other side 40 steps after the landing steers the other way, and eased to half
+            -- of its travel it steers again. Before, both left the bars straight as long as the stick was past
+            -- air_turn_deadband: pushed to the other side the stick turned the bike 0.0 degrees in the 1.3 s after
+            -- it, where now 56.8 to 66.4.
+            local held=steered(speed,function(i,st) return i>=120 and 1 or 0 end)
+            local straight=0
+            for k=20,120 do straight=math.max(straight,math.abs(held.bars[k] or 1)) end
+            check(not held.stop and held.landed and straight<.01,
+                string.format("a 180 at %.1f m/s with the stick held on keeps the bars straight, %.4f rad at most: %s",speed,straight,tostring(held.stop)))
+            local other=steered(speed,function(i,st) return i>=120 and ((not st.landed or i<st.landed+40) and 1 or -1) or 0 end)
+            local back=other.turned(40,120)
+            check(not other.stop and other.landed and back and back<-20,
+                string.format("a 180 at %.1f m/s, the stick then pushed to the other side, turns %.1f degrees the other way: %s",speed,-(back or 0),tostring(other.stop)))
+            local eased=steered(speed,function(i,st) return i>=120 and ((not st.landed or i<st.landed+40) and 1 or .5) or 0 end)
+            check(not eased.stop and eased.landed and math.abs(eased.bars[60] or 0)>.05,
+                string.format("a 180 at %.1f m/s, the stick then eased to half way, steers the bars %.3f rad: %s",speed,eased.bars[60] or 0,tostring(eased.stop)))
+        end
+    end)
     case(function() -- Off a bump or a ledge, with no hop, the stick across only steers: the air turn is not armed.
         local function bump_h(z) if z<6 or z>6.6 then return 0 end return .12*math.sin(math.pi*(z-6)/.6) end
         local function bump_s(z) if z<6 or z>6.6 then return 0 end return .12*math.pi/.6*math.cos(math.pi*(z-6)/.6) end
@@ -3019,6 +3068,39 @@ function T.run()
                     check(bars and math.abs(bars)>.1,string.format("and on its second step down the bars are at %.2f, as the stick asks",bars or 0))
                 end
             end
+        end
+    end)
+    case(function() -- Held on through a three-step touch and the landing, a full lock 180 still ends round.
+        -- Down three steps the ground has the bike for longer than a touch, and the turn is carried into a new flight
+        -- that takes the nearest line as its start. Counted from there the 180 had not turned the bike round, the bars
+        -- came back to the stick still held at full lock after the landing, and the bike ended 154 to 161 degrees
+        -- round; counted from the line the first flight began on (forces.lua TURN_LANDED_ROUND), 174 to 180.
+        local touch_y=nil
+        local function ground(from,to) if touch_y then return hit(from,to,touch_y,{0,1,0}) end return flat(from,to) end
+        local function bottom(b)
+            local low=math.huge
+            for _,hub in ipairs({World.front_hub,World.rear_hub}) do
+                low=math.min(low,M.add(b.center_of_mass,M.turn(M.normalized(b.orientation),hub))[2]-World.wheel_radius)
+            end
+            return low
+        end
+        local function heading(b) local f=M.turn(M.normalized(b.orientation),{0,0,1}) return math.deg(math.atan2(f[1],f[3])) end
+        for _,row in ipairs({{2,22},{2,26},{4,22},{4,26},{7.5,22}}) do
+            local speed,at=row[1],row[2]
+            local touched,last,head,final=nil,nil,0,nil
+            local st=ride(ground,World.place(World.terrain.flat(),{speed=speed}),330,function(i,b,st)
+                local k=st.took_off and i-st.took_off
+                if k==at then touched=bottom(b)+.01 end
+                touch_y=k and k>=at and k<at+3 and touched or nil
+                return {left_x=i>=120 and (not k or k<75) and 1 or 0,r3=i>=120 and i<126,a=i<100 and along(b)<speed}
+            end,function(i,b,out,w,st)
+                local now=heading(b) if st.took_off and last then head+=(now-last+180)%360-180 end last=now
+                if st.took_off and i-st.took_off==95 then final=head end
+            end)
+            touch_y=nil
+            check(not st.stop and final and math.abs(final)>=170 and math.abs(final)<=190,
+                string.format("touched down 3 steps %d steps into a 180 at %.1f m/s, the stick held on past the landing, the bike ends %.1f degrees round: %s",
+                    at,speed,final and math.abs(final) or -1,tostring(st.stop)))
         end
     end)
     case(function() -- Down a hill the ground falls away under a hop, and full lock at the pop still lands the 180.

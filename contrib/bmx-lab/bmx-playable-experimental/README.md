@@ -1,7 +1,7 @@
 # BMX beta
 
-Ride a BMX in skate. It is a plugin mod: the bike's physics, the rider's pose, hops, tricks and the score panel
-are all Luau on ReSkate's general plugin APIs.
+Ride a BMX in skate. It is a plugin mod: the bike's physics, the rider's pose, hops and tricks are all Luau on
+ReSkate's general plugin APIs.
 
 The bike comes with it. The mod folder holds the plugin and the bike's own native pack (`layout.toc`,
 `.reskate-studio-patch`, `BMX-NATIVE.txt` and `Win32`), so there is nothing else to install. It needs a ReSkate build
@@ -25,6 +25,14 @@ Stand on foot on fairly level ground with a little room around you, hold LB, the
 controls while the bike gets ready. The BMX page in the Insert menu says the same and shows what the mod is doing.
 If there is no room or the ground is too steep, move and mount again. If the rider is on the skateboard, or moves
 while the bike gets ready, the HUD says to step off or stand still, and the next Mount tries again.
+
+What the HUD says is one line at the top left of the screen, shown only while the mod needs something from you:
+standing still while the bike gets ready, letting go of the controls, pressing A to get up, or what to do before the
+next Mount. When a Mount is undone while the bike gets ready, because there is no room, the ground is too steep, or
+you moved or got on the skateboard, its line stays until a Mount starts again, even while you skate away. So does
+the line after a ride that did not finish. A Mount refused straight away, such as one pressed on the skateboard,
+says why for about four seconds. In bike mode a Y press says what it is waiting for in the same line (see Bike mode
+below). Nothing is drawn there during a normal ride, or on the skateboard when there is nothing to say.
 
 - A pedals, B brakes, the left stick steers.
 - In the air, push the left stick all the way across to turn the bike round, for a 180 or to come back round from
@@ -143,6 +151,43 @@ while the bike gets ready, the HUD says to step off or stand still, and the next
 
 Mounting and going back to the skateboard can be changed in Binds. Pedal, brake, steering, hop and the manuals cannot.
 
+### Bike mode
+
+Bike mode puts getting on and off the bike on Y alone. Switch on **Switch to bike: Y gets on and off** on the BMX
+page in the Insert menu; it stays on for later launches until it is switched off. Then, standing still on foot or on
+the skateboard, press Y once and let go of the controls while the bike gets ready. Riding, Y goes back to the
+skateboard.
+
+- The first ride of a launch starts on foot, so from the skateboard Y steps the rider off first, and the bike comes
+  once they stand still with the controls let go. Later rides start on the skateboard, so on foot Y brings the
+  skateboard out first. If the rider has not stood still there, with the controls let go, by 6 seconds after that Y,
+  the Y is dropped and the HUD says "The bike didn't come. Stand still, then press Y again." for 4 seconds. That word,
+  and the two below that also ask for Y again, go sooner when another BMX control is pressed, a Mount starts or the
+  rider goes down. A rider who goes down before the 6 seconds are up has the Y dropped at once, with no word. Either
+  way, after a ride that did not finish, the HUD then says "Press A to get up." until they are up.
+- Where the next ride starts, the game does not see Y, so it does not step off or bring out the skateboard as well.
+  That lasts while the rider skates there: after the first ride Y does not step off the skateboard, and a Y in the
+  air or on a grind does nothing. Y goes back to the game where the game's Y is needed, off the board after the first
+  ride and on it before, and while the rider is down after a bail. When no ride can start, Y does what it does in the
+  game. Opening a menu or Insert, or leaving the game, gives Y back to the game at once.
+- Don't press Y again until you ride. From the press on, the HUD says what is under way. While the rider steps off
+  the board for the bike, whether the game's Y does it before the first ride or the mod's own Y before a later one,
+  it says "Stepping off the board for the bike: stand still and don't press Y." While the game's Y brings the
+  skateboard out for a later ride it says "Getting your board out for the bike: stand still and don't press Y.", and
+  while the rider gets on the bike, "Getting on the bike: let go of the controls and don't press Y." The game can see
+  Y in those, and a second one puts the rider back on the board, puts the board away or ends that try: a step-off the
+  game made, or a skateboard it brought out, is not the mod's. When a second Y undoes the game's own step-off or
+  takes the board it brought out away again, before the bike is asked for, the Y is dropped at once and the HUD says
+  "The game took a second Y. Stand still, then press Y again." While the bike gets ready on foot the HUD says
+  "Getting the bike ready: stand still." and "Checking for room: stand still."; the game does not see Y then, and a
+  second Y does nothing.
+- LB + A, F8 and LB + RB + R3 still work, and the HUD's lines say to press Y.
+- A PlayStation controller without Steam Input can still pass Y to the game. The HUD then says "The game got the Y,
+  as it can on some controllers. Press Y again." That Y waits for the game's own Y to finish, and then the bike comes.
+- While Y is kept from the game, other mods cannot press controller buttons for you or take the controller over.
+- Bike mode's Y is a bind of its own, `bmx_y`. Leave it on Y: it is Y that the mod keeps from the game, whichever
+  button the bind is on.
+
 ## Smooth riding
 
 Set Settings, Graphics, Target frame rate to **60 FPS** and VSync to **Off**. On a high refresh screen VSync On
@@ -158,7 +203,7 @@ offline the game does not keep it, so set it again each launch.
   restart the game to ride again.
 - Pausing, opening Insert or leaving the game ends the ride, and the HUD says "The ride stopped. Going back to the
   skateboard." The rider goes back to the skateboard on their own once the menu is closed and the controls are
-  released. Then hold LB and press A to ride again.
+  released. Then hold LB and press A, or in bike mode press Y, to ride again.
 - Top speed is about 7.7 m/s on the flat. The rider stops pedalling there and coasts down to about 7.2 m/s before
   pedalling again, and coasts for two seconds at least unless the bike slows under about 6.7 m/s first, so weaving at
   top speed does not start and stop the cranks every half turn. B, a manual or a climb steeper than about 2% ends that
@@ -225,9 +270,9 @@ offline the game does not keep it, so set it again each launch.
   foot as they are put back on the bike, the HUD says "Press Y for your skateboard, then let go of the controls."
   Banks and quarter pipes do not count as going over. If there is no room to get back on, move and mount again.
 - If something does not finish, the HUD says what to do next, usually "That didn't finish. Get on your skateboard,
-  then hold LB and press A." On the first ride of a launch a few failures cannot be tried again, and the HUD then
-  says "The bike is stuck: restart the game to ride again." The reason the mod stopped, in its own words, is in the
-  ReSkate log and on the BMX page.
+  then hold LB and press A." In bike mode it says "That didn't finish. Press Y to ride again." On the first ride
+  of a launch a few failures cannot be tried again, and the HUD then says "The bike is stuck: restart the game to
+  ride again." The reason the mod stopped, in its own words, is in the ReSkate log and on the BMX page.
 - A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
   stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
 - Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll
@@ -322,7 +367,7 @@ offline the game does not keep it, so set it again each launch.
 - Riding into a parked car stops the bike at the bumper, in a nose manual too: the back wheel comes down with the
   front tyre at the bumper. Faster than about 4 m/s it is a crash, over the bars.
 - Mounting refuses ground steeper than 12 degrees and anywhere without room for the bike.
-- The score panel is the mod's own, and its numbers are not yet tuned against the game's scoring.
+- The mod shows no score of its own, and BMX tricks do not count toward the game's points yet.
 
 ## Tests
 

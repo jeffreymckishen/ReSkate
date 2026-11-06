@@ -20,7 +20,7 @@ Assert-PlainPath $Package
 Assert-PlainPath $TestRoot
 $manifestPath=Join-Path $PSScriptRoot 'two_cycle_tests.json'
 Assert-PlainPath $manifestPath
-if((Get-FileHash -LiteralPath $manifestPath).Hash -cne '3396361EA6DD6890503E51D7B1169EE3E97C3F03CEAAFBA87972885422CD9A0B'){throw 'Exact matrix manifest changed'}
+if((Get-FileHash -LiteralPath $manifestPath).Hash -cne 'DC3CE361FE5BEF89B8F952B69216155DD80EF9C171F878674152052A9486BA2C'){throw 'Exact matrix manifest changed'}
 $plan=Get-Content -LiteralPath $manifestPath -Raw|ConvertFrom-Json
 if($plan.schema -ne 1 -or $plan.flat_file_count -ne 90 -or $plan.quota_file_count -ne 91 -or
     @($plan.files).Count -ne 90 -or @($plan.runtime_files).Count -ne 36 -or @($plan.suites).Count -ne 48){throw 'Unexpected matrix shape'}
@@ -51,7 +51,7 @@ foreach($wrapper in $plan.wrappers){
     $expected=$utf.GetBytes($wrapper.prefix+[IO.File]::ReadAllText($source)+$wrapper.suffix)
     if([Convert]::ToBase64String($expected) -cne [Convert]::ToBase64String([IO.File]::ReadAllBytes($fixture))){throw 'Wrapper raw inverse differs'}
 }
-$entryNames=@('bmx_playable_entry.lua','ride_r1_record.lua','bmx_playable_entry_tests.lua','playable_main_fixture.lua','bmx_playable_main_tests.lua','force_math.lua','bike_geometry.lua','score_hud.lua')
+$entryNames=@('bmx_playable_entry.lua','ride_r1_record.lua','bmx_playable_entry_tests.lua','playable_main_fixture.lua','bmx_playable_main_tests.lua','force_math.lua','bike_geometry.lua','y_button.lua')
 $files=if($Matrix -ceq 'entry'){@($plan.files|Where-Object {$_.destination -in $entryNames})}else{@($plan.files)}
 if($Matrix -ceq 'entry' -and $files.Count -ne 8){throw 'Eight-file entry unit differs'}
 $null=New-Item -ItemType Directory -Path $TestRoot -ErrorAction Stop

@@ -115,6 +115,9 @@ local function floor_root(api,root,actor_y)
 end
 local GRADE_POLICY="measured_plane_grade_v1"
 local GRADE_EDGE_M=.003
+local SURFACE_POLICY="wheel_support_v2"
+local SURFACE_EDGE_M=.30
+local SURFACE_SLOPE_DEG=35
 local function plain(v) return type(v)=="table" and getmetatable(v)==nil end
 local function grade_clock(self)
     local time=type(self.api.time)=="table" and self.api.time or nil
@@ -130,22 +133,25 @@ function Runtime:set_playable_grade(raw)
         return false,"Unused closed playable floor owner required"
     end
     if not plain(raw) then return false,"Measured grade packet required" end
-    local allowed={policy=true,origin=true,actor_position=true,b=true,c=true,residual=true,heading=true,at_ms=true,expires_ms=true}
+    local allowed={policy=true,surface=true,origin=true,actor_position=true,b=true,c=true,residual=true,heading=true,at_ms=true,expires_ms=true}
     for name in pairs(raw) do if not allowed[name] then return false,"Unknown grade field" end end
+    local surface=raw.surface==SURFACE_POLICY
+    if raw.surface~=nil and not surface then return false,"Unknown wheel support policy" end
     if raw.policy~=GRADE_POLICY or not M.vec(raw.origin,99900) or not M.vec(raw.actor_position,99900)
-        or not M.finite(raw.b) or not M.finite(raw.c) or not M.finite(raw.residual) or raw.residual<0 or raw.residual>GRADE_EDGE_M
+        or not M.finite(raw.b) or not M.finite(raw.c) or not M.finite(raw.residual) or raw.residual<0
+        or raw.residual>(surface and SURFACE_EDGE_M or GRADE_EDGE_M)
         or not M.finite(raw.heading) or not M.finite(raw.at_ms) or not M.finite(raw.expires_ms)
         or raw.at_ms<0 or math.abs(raw.expires_ms-raw.at_ms-45000)>1e-6 then
         return false,"Malformed or unqualified measured grade"
     end
     local slope=math.deg(math.atan(math.sqrt(raw.b*raw.b+raw.c*raw.c)))
     local now=grade_clock(self)
-    if not now or now<raw.at_ms or now>raw.expires_ms or slope>GRADE_SLOPE_DEG or self.phase~="idle" then
+    if not now or now<raw.at_ms or now>raw.expires_ms or slope>(surface and SURFACE_SLOPE_DEG or GRADE_SLOPE_DEG) or self.phase~="idle" then
         return false,"Grade slope, clock or owner unavailable"
     end
     self.grade=table.freeze({policy=GRADE_POLICY,origin=table.freeze(M.copy(raw.origin)),
         actor_position=table.freeze(M.copy(raw.actor_position)),b=raw.b,c=raw.c,residual=raw.residual,
-        heading=raw.heading,at_ms=raw.at_ms,expires_ms=raw.expires_ms,slope_deg=slope})
+        heading=raw.heading,at_ms=raw.at_ms,expires_ms=raw.expires_ms,slope_deg=slope,surface=raw.surface})
     return true
 end
 local function grade_actor(self,actor)
@@ -159,6 +165,68 @@ local function on_grade(g,hit)
     local expected=g.origin[2]+g.b*(hit.x-g.origin[1])+g.c*(hit.z-g.origin[3])
     return math.abs(hit.y-expected)<=GRADE_EDGE_M
 end
+local function surface_rotation(b,c,heading)
+    local normal=M.unit({-b,1,-c})
+    local tilt=M.normalized({normal[3],0,-normal[1],1+normal[2]})
+    local sy,cy=math.sin(heading*.5),math.cos(heading*.5)
+    return M.normalized({tilt[1]*cy-tilt[3]*sy,tilt[4]*sy,tilt[1]*sy+tilt[3]*cy,tilt[4]*cy}),normal
+end
+local function surface_place(self,floor_y)
+    local g=self.grade
+    local fx,fz=math.sin(self.floor_heading),math.cos(self.floor_heading)
+    local rx,rz=fz,-fx
+    local bank=g.b*rx+g.c*rz
+    local rotation,normal=surface_rotation(g.b,g.c,self.floor_heading)
+    local root={self.root[1],floor_y,self.root[3]}
+    local gaps,turn_error
+    -- Tilting moves the hubs horizontally. Three bounded passes measure the
+    -- resulting positions instead of treating a distant ring as wheel contact.
+    for pass=1,3 do
+        local hits={}
+        for i,axle in ipairs({G.front_axle,G.rear_axle}) do
+            if self.phase~="loading_assets" or not grade_clock(self) then return nil,"Wheel placement cancelled or expired" end
+            local at=M.add(root,M.turn(rotation,axle))
+            local from=vector.create(at[1],self.floor_actor_y+.5,at[3])
+            local to=vector.create(at[1],self.floor_actor_y-FLOOR_RAY_DOWN_M,at[3])
+            local row=table.pack(pcall(self.api.world.raycast,from,to))
+            local hit=row[2]
+            if self.phase~="loading_assets" then return nil,"Wheel placement cancelled during measurement" end
+            if not row[1] or row.n~=2 or not vec(hit) or math.abs(hit.x-from.x)>.025 or math.abs(hit.z-from.z)>.025
+                or hit.y>from.y or hit.y<to.y or self.floor_actor_y-hit.y>FLOOR_MAX_DROP_M then
+                return nil,"No ground under both wheels. Move a little and try mounting again."
+            end
+            local expected=g.origin[2]+g.b*(hit.x-g.origin[1])+g.c*(hit.z-g.origin[3])
+            if math.abs(hit.y-expected)>.5 then return nil,"The ground changed while mounting. Try again." end
+            hits[i]=xyz(hit)
+        end
+        local delta=M.sub(hits[1],hits[2])
+        local span=delta[1]*fx+delta[3]*fz
+        if span<.5 then return nil,"Not enough room for both wheels here." end
+        local along=(delta[2]-bank*(delta[1]*rx+delta[3]*rz))/span
+        local b,c=along*fx+bank*rx,along*fz+bank*rz
+        if math.deg(math.atan(math.sqrt(b*b+c*c)))>SURFACE_SLOPE_DEG then
+            return nil,"The wheel supports are too steep. Move a little and try again."
+        end
+        local next_rotation,next_normal=surface_rotation(b,c,self.floor_heading)
+        turn_error=M.length(M.sub(normal,next_normal))
+        rotation,normal=next_rotation,next_normal
+        local heights={}
+        for i,axle in ipairs({G.front_axle,G.rear_axle}) do
+            local local_hub=M.turn(rotation,axle)
+            local offset={root[1]+local_hub[1]-hits[i][1],local_hub[2]-hits[i][2],root[3]+local_hub[3]-hits[i][3]}
+            heights[i]=(G.wheel_radius+.01-M.dot(offset,normal))/normal[2]
+        end
+        root[2]=math.max(heights[1],heights[2])
+        gaps={.01+(root[2]-heights[1])*normal[2],.01+(root[2]-heights[2])*normal[2]}
+    end
+    if turn_error>.005 or gaps[1]>.04 or gaps[2]>.04 then
+        return nil,"The wheels cannot settle here. Move a little and try again."
+    end
+    self.grade_receipt=table.freeze({policy=SURFACE_POLICY,normal=table.freeze(normal),clearances=table.freeze(gaps),
+        center_hit_y=floor_y,queries=7,residual_m=g.residual,
+        slope_deg=math.deg(math.acos(normal[2])),native_collision_contact=false})
+    return root,nil,floor_y,rotation
+end
 local function grade_place(self)
     local got,actor=pcall(self.api.skater.get)
     if not got or self.phase~="loading_assets" or not grade_actor(self,actor) then return nil,"Grade actor/heading/freshness changed" end
@@ -168,6 +236,7 @@ local function grade_place(self)
     if self.phase~="loading_assets" then return nil,"Grade cancelled during center query" end
     if not center then return nil,why end
     local g=self.grade
+    if g.surface==SURFACE_POLICY then return surface_place(self,floor_y) end
     if not on_grade(g,vector.create(self.root[1],floor_y,self.root[3])) then return nil,"Center hit disagrees with measured plane by over 3 mm" end
     local normal=M.unit({-g.b,1,-g.c})
     local tilt=M.normalized({normal[3],0,-normal[1],1+normal[2]})
@@ -216,6 +285,7 @@ end
 function S.new(api,options)
     local session_renewable=type(options)=="table" and options.session_renewable==true
     return setmetatable({api=api or reskate,phase="idle",detail="No Lua bike spawned.",used=false,session_renewable=session_renewable,
+        parked_bike=type(options)=="table" and options.parked_bike or nil,
         wall=0,phase_wall=0,read_wall=0,updates=0,body_release_attempted=false,
         visual_remove_requested=false,body_release_accepted=false,cleanup_unknown=false,posed_updates=0,
         creation_attempts=0,creation_unknown=false,clock_retried=false,asset_part=1},Runtime)
@@ -276,6 +346,7 @@ function Runtime:stop(reason)
         self.body_release_accepted=called and released==true
         if self.body_release_accepted then self.body=nil else self.cleanup_unknown=true self.detail..="; release="..tostring(why or released) end
     end
+    if self.parked_bike and not self.follow_handed_off and not self.cleanup_unknown then self.parked_bike:resume() end
     self.phase=self.cleanup_unknown and "cleanup_unknown" or "closed"
 end
 function Runtime:owned_measurement() return self.body,self.sample end
@@ -379,6 +450,7 @@ function Runtime:_assets()
                 .." Remove or turn off an old BMX_Prototype pack, then apply mods or restart the game"
         end
     end
+    if self.parked_bike then self.parked_bike:set_bounds(part,low,high) end
     self.asset_part+=1
     if self.asset_part<=#G.blueprints then return false,"checked loaded mesh bounds: "..name end
     return true
@@ -474,6 +546,9 @@ function Runtime:_update(dt)
             end
         end
         local definition=assert(Visual.definition(self.root,self.rotation))
+        -- Entity removals precede native allocation so they cannot invalidate
+        -- the new body's first lifetime sample. A refused mount restores the prop.
+        if self.parked_bike then self.parked_bike:suspend() end
         self.creation_attempts+=1 self.creation_unknown=true
         -- Ask the SDK to re-activate this VM's own parked bike rather than spend another of its eight body slots.
         -- One that can returns body, nil, origin ("reused" or "allocated") and, when it allocated after all, why
@@ -530,6 +605,7 @@ function Runtime:_update(dt)
         local placed,why=self:_place(assert(measured))
         if not placed then self:stop(why) return end
         self.sample=sample self.read_wall=self.wall self.updates+=1
+        if self.parked_bike and self.phase~="spawned" then self.parked_bike:clear() end
         self.phase="spawned" self.detail="Lua bike parts follow the measured chassis. Rider and controls remain untouched."
     end
 end

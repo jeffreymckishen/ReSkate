@@ -3,13 +3,15 @@ local EXPERIMENTAL_ADMITTED=false
 local SESSION_RENEWABLE=false
 local SLOT=0
 local Runtime=require("./bike_runtime")
-local Survey=require("./ride_r1_record")
+local Survey=require("./mount_surface")
 local Entry=require("./bmx_playable_entry")
 local YButton=require("./y_button")
 local ScoreLine=require("./score_line")
+local ParkedBike=require("./parked_bike")
+local parked=ParkedBike.new(reskate)
 -- The one storage key that outlives a launch: whether bike mode is on. Entry keeps it at load and clears the rest.
 local SETTINGS_KEY="bmx_settings_v1"
-local bike=Entry.new(reskate,Runtime,Survey,{admitted=EXPERIMENTAL_ADMITTED,slot=SLOT,experimental_two_cycle=true,session_renewable=SESSION_RENEWABLE,auto_return=true,settings_key=SETTINGS_KEY})
+local bike=Entry.new(reskate,Runtime,Survey,{admitted=EXPERIMENTAL_ADMITTED,slot=SLOT,experimental_two_cycle=true,session_renewable=SESSION_RENEWABLE,auto_return=true,auto_recover=false,parked_bike=parked,settings_key=SETTINGS_KEY})
 -- Bike mode: Y gets on the bike and off it. Made after Entry, whose load has already cleared a malformed setting.
 local ybutton=YButton.new(reskate,bike,SETTINGS_KEY)
 -- While the bike rides, its tricks go to skate.'s own score HUD at the bottom left, display only (score_line.lua).
@@ -85,6 +87,8 @@ reskate.on("action",function(name)
 end)
 reskate.on("tick",function(dt_ms)
     bike:step(dt_ms)
+    -- Ride and mount queries get the budget first; parking can wait a frame.
+    pcall(parked.step,parked)
     ybutton:step()
     -- In its own pcall too: the score line reads Entry's score view and status, and a fault in it ends nothing else.
     pcall(scoreline.step,scoreline,dt_ms)
@@ -105,9 +109,9 @@ reskate.menu.page("BMX",function(ui)
         ui:note("Y is then for the bike. Before the first ride of a launch, on the skateboard, Y steps off first. After it, on foot, Y brings the skateboard out first, and on the skateboard Y no longer steps off. When no ride can start, Y does what it does in the game. LB + A, F8 and LB + RB + R3 still work.")
         ui:note("A PlayStation controller without Steam Input can still pass Y to the game. The HUD then says so: press Y again.")
     end
-    ui:note("First ride of a launch: on foot on flat ground with a little room around you, hold LB, then press A, and let go of the controls while the bike gets ready.")
+    ui:note("Mount where you want to ride, including slopes and uneven ground: hold LB, press A, then let go of the controls. Leave a little room for the bike.")
     ui:note("A pedals, B brakes, the left stick steers, clicking the right stick hops.")
-    ui:note("F8 or LB + RB + R3 goes back to the skateboard. A ride that ends any other way goes back on its own, and a fall gets you back on the bike.")
+    ui:note("F8 or LB + RB + R3 goes back to the skateboard. After a fall, press A to get up. The bike stays where you left it; mount again when you are ready.")
     ui:note("Back on the skateboard, hold LB, then press A to ride again, standing still with the controls released. Pausing or opening Insert ends the ride.")
     -- Only a ReSkate that cannot reuse the parked bike limits the mounts of a launch.
     if s.body_reuse==false then ui:note("This ReSkate allows "..tostring(s.attempt_limit).." mounts a game launch; restart the game for more.") end
@@ -121,4 +125,4 @@ reskate.menu.page("BMX",function(ui)
     ui:note(s.detail)
     ui:info("Mounts used",tostring(s.attempts_used)..(s.body_reuse==false and " of "..tostring(s.attempt_limit) or ""))
 end)
-reskate.on("unload",function() unloaded=true;help_text=nil;pcall(scoreline.unload,scoreline);ybutton:unload();bike:unload() end)
+reskate.on("unload",function() unloaded=true;help_text=nil;pcall(parked.unload,parked);pcall(scoreline.unload,scoreline);ybutton:unload();bike:unload() end)

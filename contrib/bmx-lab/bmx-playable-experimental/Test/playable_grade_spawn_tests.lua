@@ -4,6 +4,9 @@ local Entry=require("./bmx_playable_entry")
 local Spawn=require("./bike_spawn")
 local M=require("./force_math")
 local G=require("./bike_geometry")
+local Surface=require("./mount_surface")
+local Parked=require("./parked_bike")
+local ActualRuntime=require("./bike_runtime")
 local Tests={}
 local function copy(v)
     if type(v)~="table" then return v end
@@ -19,6 +22,7 @@ local function entry_fixture(check,options)
             position=vector.create(0,.5,0),heading=0,slope=0,new_calls=0,steps=0,mounts=0,stops=0,toggles=0,
             unloads=0,prepares=0,probes=0,probe_tick=0,probe_peak=0,events={},keys=options.keys or {},latest=cleaned()}
         f.latest.phase="idle";f.latest.stop_latched=false
+        if options.surface then f.latest=ActualRuntime.new({},{qualification_only=true}):status() end
         local R={time={},input={},menu={},skater={},storage={},world={physics={}}}
         function R.time.now() return f.now end
         function R.input.focus()
@@ -53,6 +57,7 @@ local function entry_fixture(check,options)
             return {status="clear"}
         end
         local owner={}
+        function owner:status() return copy(f.latest) end
         function owner:step(dt)
             f.steps+=1;f.events[#f.events+1]="step"
             if f.step_raise then error("constructed step failure") end
@@ -91,7 +96,7 @@ local function entry_fixture(check,options)
         end
         if options.gentle then function owner:playable_grade_policy() return Survey.PLAYABLE_GRADE_POLICY end end
         f.R=R;f.owner=owner
-        f.entry=Entry.new(R,Runtime,Survey,{admitted=options.admitted~=false,slot=0,session_renewable=options.gentle==true})
+        f.entry=Entry.new(R,Runtime,options.surface and Surface or Survey,{admitted=options.admitted~=false,slot=0,session_renewable=options.gentle==true})
         function f.tick(count)
             for _=1,count or 1 do f.now+=16;f.probe_tick=0;f.entry:step(16) end
         end
@@ -120,6 +125,7 @@ local function spawn_fixture(grade,options)
         if options.missing_at==f.rays then return nil end
         local g=grade
         local y=g and g.origin[2]+g.b*(from.x-g.origin[1])+g.c*(from.z-g.origin[3]) or 0
+        if options.ground then y=options.ground(from.x,from.z,f.rays) end
         if options.cross_at==f.rays then y+=.0031 end
         return vector.create(from.x,y,from.z)
     end
@@ -328,6 +334,112 @@ function Tests.run()
             check(s.phase=="cleanup_unknown" and s.creation_unknown==true and s.creation_refusal==nil,"an unknown refusal stays unknown")
         end
     end
-    return {cases=1,assertions=assertions,constructed=true,native_qualified=false}
+    -- The playable survey no longer demands a millimetre-flat surrounding
+    -- clearing. The actual wheel positions still need fresh measured support.
+    local surface_entry=entry_fixture(check,{gentle=true,surface=true})
+    surface_entry.overlay=false;surface_entry.slope=20;surface_entry.outer_variation=.12
+    check(surface_entry.entry:mount(),"current-position surface mount accepted")
+    surface_entry.await_mount()
+    check(surface_entry.mounts==1 and surface_entry.grade.surface==Surface.PLAYABLE_SURFACE_POLICY,
+        "steep ordinary terrain reaches explicit wheel support placement")
+    check(surface_entry.probes==Surface.survey_counts().probes and surface_entry.probe_peak<=32,
+        "short surface check retains the per-tick ray budget")
+    check(Surface.survey_counts().probes<Survey.survey_counts().probes/5,"mounting checks need less than one fifth as many rays")
+    local retry=entry_fixture(check,{gentle=true,surface=true})
+    retry.overlay=false;retry.obstacle="hit"
+    for _=1,12 do
+        check(retry.entry:mount(),"blocked surface can be retried without spending a native mount")
+        retry.tick(200)
+        check(retry.entry:status().phase=="preflight_refused" and retry.mounts==0,
+            "terrain refusal retains an unused lifecycle: "..retry.entry:status().phase.." "..retry.entry:status().detail)
+    end
+    check(#retry.entry:status().terrain_refusals==8,"repeated terrain retries retain only a bounded history")
+    check(retry.entry:help_line()=="Something is too close to the bike. Step away from it and try again.",
+        "the HUD identifies the actual obstruction and next action")
+    retry.obstacle=nil;check(retry.entry:mount(),"moving away can retry after twelve refusals")
+    retry.await_mount();check(retry.mounts==1,"a clear spot finally requests exactly one native mount")
+    local rays=Surface.survey_floor_rays({0,.5,0},0)
+    local uneven={}
+    for _,ray in ipairs(rays) do uneven[#uneven+1]={dx=ray.dx,dz=ray.dz,y=ray.dz>0 and .15 or 0} end
+    local uneven_plane=Surface.playable_survey_plane(uneven)
+    check(Surface.playable_survey_judge(0,uneven,0,uneven_plane,0).pass,"curb across the footprint is measured without a flatness refusal")
+    check(not Surface.playable_survey_judge(0,uneven,1,uneven_plane,0).pass,"missing ground remains explicit")
+    check(not Surface.playable_survey_judge(0,uneven,0,uneven_plane,1).pass,"obstructed or unavailable space remains refused")
+    for _,terrain in ipairs({{b=0,c=0},{b=math.tan(math.rad(30)),c=0},
+        {b=0,c=math.tan(math.rad(25))},{b=.15,c=.2},{b=0,c=0,curb=true}}) do
+        local packet=copy(grade)
+        packet.surface=Surface.PLAYABLE_SURFACE_POLICY;packet.b=terrain.b;packet.c=terrain.c;packet.residual=.15
+        local landed=spawn_fixture(packet,{ground=function(x,z)
+            return terrain.curb and (z>0 and .12 or 0) or terrain.b*x+terrain.c*z
+        end})
+        check(landed.owner:set_playable_grade(packet),"measured surface packet binds")
+        local placed=landed.drive()
+        check(placed.phase=="spawned" and landed.rays==7 and landed.creates==1,
+            "flat, side slope, uphill, compound slope and curb each use seven bounded measurements before one create: "..placed.detail)
+        check(placed.grade.policy==Surface.PLAYABLE_SURFACE_POLICY and placed.grade.queries==7,
+            "receipt distinguishes wheel support from a rigid measured plane")
+        for _,gap in ipairs(placed.grade.clearances) do check(gap>=0 and gap<=.04,"both wheels have measured near-ground support") end
+        local before=landed.rays;landed.owner:update(16)
+        check(landed.rays==before,"finished placement does not repeat support queries")
+        landed.owner:stop("surface regression cleanup")
+        check(landed.releases==1 and landed.removes==8,"surface support leaves normal body and visual cleanup intact")
+    end
+    for _,options in ipairs({{missing_at=2},{missing_at=7},{cancel_at=4},
+        {ground=function(x,z) return z>0 and 1 or 0 end}}) do
+        local packet=copy(grade);packet.surface=Surface.PLAYABLE_SURFACE_POLICY
+        local denied=spawn_fixture(packet,options)
+        check(denied.owner:set_playable_grade(packet),"negative surface packet binds before observations")
+        check(denied.drive().phase=="closed" and denied.creates==0 and denied.rays<=7,
+            "missing wheel, cancelled callback and excessive wheel step never allocate")
+    end
+    local world,sets,removes,queries="test world",{},{},0
+    local unavailable,refuse=false,false
+    local R={level={},entities={},world={}}
+    function R.level.current() return {name=world} end
+    function R.entities.set(id,asset,transform,_,_,options)
+        check(id>=9 and id<=16 and options.solid==false,"parked visuals never take riding IDs or solid collision")
+        sets[id]=copy(transform.matrix)
+        return not (refuse and id==12)
+    end
+    function R.entities.remove(id) removes[#removes+1]=id;sets[id]=nil end
+    function R.world.raycast(from,to)
+        queries+=1
+        if unavailable then return nil end
+        return vector.create(from.x,0,from.z)
+    end
+    local parked=Parked.new(R)
+    local sample={position=vector.create(4,1,6),rotation={0,0,0,1}}
+    check(not parked:leave(sample,nil,world),"no parked publication before a known world")
+    parked:step()
+    check(queries==0 and next(sets)==nil,"inert parked owner does no ground or entity work")
+    for part=1,8 do parked:set_bounds(part,vector.create(-.1,-.2,-.3),vector.create(.1,.2,.3)) end
+    check(parked:leave(sample,nil,world) and parked:status().visible,"a measured stopped bike remains visible")
+    unavailable=true;parked:step()
+    check(parked:status().visible and not parked:status().settled,"unavailable floor preserves the measured bike instead of deleting it")
+    unavailable=false;parked:step()
+    check(parked:status().visible and parked:status().settled,"available ground settles the parked model")
+    local lowest=math.huge
+    for _,matrix in pairs(sets) do
+        for _,x in ipairs({-.1,.1}) do for _,y in ipairs({-.2,.2}) do for _,z in ipairs({-.3,.3}) do
+            lowest=math.min(lowest,matrix[2]*x+matrix[6]*y+matrix[10]*z+matrix[14])
+        end end end
+    end
+    check(math.abs(lowest-.015)<1e-6,"parked mesh bounds rest just above the measured floor")
+    local before=queries
+    for _=1,300 do parked:step() end
+    check(queries==before and parked:status().visible,"parked bike persists without repeated queries or a timeout")
+    parked:suspend();parked:step()
+    check(#removes==8 and not parked:status().visible,"new allocation can remove the prop before its body lifetime starts")
+    parked:resume()
+    check(parked:status().visible and parked:status().settled,"a refused mount restores the same settled bike")
+    world="another world";parked:step()
+    check(not parked:status().visible and #removes==16,"level change clears only the eight parked IDs")
+    check(not parked:leave(sample,nil,"test world"),"a stopped old-world body cannot publish in the new world")
+    refuse=true
+    check(not parked:leave(sample,nil,world) and not parked:status().visible,"partial visual publication cleans up its own prefix")
+    refuse=false;check(parked:leave(sample,nil,world),"next measured parked bike can be shown")
+    parked:unload();parked:step()
+    check(not parked:status().visible and not parked:leave(sample,nil,world),"unload clears parked parts and blocks late callbacks")
+    return {cases=4,assertions=assertions,constructed=true,native_qualified=false}
 end
 return table.freeze(Tests)

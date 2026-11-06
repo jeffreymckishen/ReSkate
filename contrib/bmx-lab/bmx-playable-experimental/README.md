@@ -22,7 +22,7 @@ Put this folder in `Mods`, start the game and turn the plugin on when it asks. T
 game's data, so a mod turned on while the game runs needs APPLY TO LOAD in the modding menu, or a restart, before
 the bike can spawn; until then the mod says the bike's model is not loaded.
 
-Stand on foot on fairly level ground with a little room around you, hold LB, then press A, and let go of the
+Stand where you want to ride with a little room around you, hold LB, then press A, and let go of the
 controls while the bike gets ready. The BMX page in the Insert menu says the same and shows what the mod is doing.
 If there is no room or the ground is too steep, move and mount again. If the rider is on the skateboard, or moves
 while the bike gets ready, the HUD says to step off or stand still, and the next Mount tries again.
@@ -230,13 +230,12 @@ offline the game does not keep it, so set it again each launch.
 - Riding into a kerb costs some speed as each tyre strikes it, more for a taller one. Hop clear of its top to keep
   your speed: a hop that falls short still strikes it.
 - A stopped bike holds on a street grade, so hold A for a moment to start down a gentle hill. Ramps steeper than about 15% roll back.
-- A crash (the bike going over, a hit at speed, or the rider being knocked off, as by a car) gets back on the bike
-  after a few seconds: the HUD says "The rider came off. Getting back on the bike." While the game keeps the rider
-  down the HUD says "Press A to get up.": the game leaves a crashed rider lying until a button is pressed, and the
-  mod waits for that, up to three minutes. Once the rider is up, let go of the controls: the switch to the skateboard
-  waits for that. If the rider is left standing on
-  foot as they are put back on the bike, the HUD says "Press Y for your skateboard, then let go of the controls."
-  Banks and quarter pipes do not count as going over. If there is no room to get back on, move and mount again.
+- After a crash (the bike going over, a hit at speed, or the rider being knocked off), press A to get up and
+  release the controls for the return to the skateboard. The bike stays at the last measured position, then rests
+  on its side on the measured ground. It is a parked visual model; it does not roll or collide with the player.
+  Mount again when ready, either there or wherever you have moved. There is only one bike: a successful mount
+  replaces the parked model, and a refused mount restores it. Changing levels or unloading the mod removes it.
+  Banks and quarter pipes do not count as going over.
 - If something does not finish, the HUD says what to do next, usually "That didn't finish. Get on your skateboard,
   then hold LB and press A." In bike mode it says "That didn't finish. Press Y to ride again." On the first ride
   of a launch a few failures cannot be tried again, and the HUD then says "The bike is stuck: restart the game to
@@ -253,7 +252,13 @@ offline the game does not keep it, so set it again each launch.
   them.
 - Riding into a parked car stops the bike at the bumper, in a nose manual too: the back wheel comes down with the
   front tyre at the bumper. Faster than about 4 m/s it is a crash, over the bars.
-- Mounting refuses ground steeper than 12 degrees and anywhere without room for the bike.
+- Mounting checks the current spot, including slopes up to 35 degrees and uneven ground such as curb edges.
+  A short surrounding survey estimates the bank and checks room; seven fresh measurements fit the two wheels
+  before a body is created. The old requirement for a clearing flat within 3 mm no longer applies to play.
+  Missing wheel support, a large drop, a solid obstruction or supports that cannot settle still refuse the mount
+  with a retry prompt. Walls, empty air and every possible stair or ledge are not valid mounting surfaces.
+  The survey uses 161 probes rather than 1,295, within the same per-frame budget. Terrain checks and parked
+  placement have constructed regression coverage; the expanded terrain range still needs in-game trials.
 - The mod draws no score of its own. The bike's tricks show in the game's score HUD, display only: they never count
   toward the game's points (see The score HUD).
 

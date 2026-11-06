@@ -125,7 +125,8 @@ local function fixture(session,options)
     function spawn:update() self.phase="spawned" end
     function spawn:status() return {phase=self.phase,cleanup_unknown=false,creation_unknown=false,body=false,visual_remove_requested=false} end
     function spawn:handoff_follow() self.phase="follow_owned";return f.body,{serial="1"},nil end
-    function spawn:follow_visual() return true end
+    function spawn:follow_visual(sample) self.sample=sample;return true end
+    function spawn:owned_measurement() return f.body,self.sample end
     function spawn:floor_height() return 0 end
     function spawn:actor_floor_clearance() return f.return_height end
     function spawn:stop() self.phase="closed";return true end
@@ -175,7 +176,7 @@ local function fixture(session,options)
         active=true,source_armed=true,input_current=true,spawn_requested=true,ledger_owned=true,
         slot=0,level="constructed",wipeouts=0,arm_at=f.now,effect_at=f.now}
     f.T=state;f.P=P
-    f.core=f.Core.new(R,{qualification_only=true,session_renewable=session},state)
+    f.core=f.Core.new(R,{qualification_only=true,session_renewable=session,parked_bike=options.parked_bike},state)
     assert(f.core:prepare_backend(),"construct inert test dependencies")
     function f.tick(ms)
         ms=ms or 200;f.now+=ms;f.tick_renews=0
@@ -377,6 +378,25 @@ function Tests.run()
         check(g.T.cleanup_expired and out.phase=="retained_unknown" and not out.bike_cleanup_complete,"20s retains unresolved native duty")
         check(g.acks==0 and g.T.stop_at==stop,"no fabricated terminal ACK or cleanup reset")
     end)
+    case("parked presentation waits for the matched native park and Follow ACK",function()
+        local writes=0
+        local f
+        local parked={leave=function(_,sample,pose,world)
+            check(f.T.completed_ack==true and f.T.follow==nil and f.acks==1,"no entity lifetime changes before Follow ACK")
+            check(sample.position==vector.create(0,1,0) and world=="constructed","parked model uses the last measured world position")
+            writes+=1
+            return true
+        end}
+        f=fixture(true,{park=false,parked_bike=parked});f.start();f.tick()
+        check(writes==0,"following never publishes a parked duplicate")
+        f.core:request_stop("rider was knocked down");f.tick()
+        check(writes==0 and f.acks==0,"an unresolved native park leaves presentation untouched")
+        f.park=true
+        local out=f.tick()
+        check(writes==1 and out.bike_cleanup_complete and out.phase=="done","confirmed cleanup parks one visual bike")
+        f.tick();f.core:request_stop("same stopped ride");f.tick()
+        check(writes==1,"later cleanup polls and repeated Stop never duplicate the parked bike")
+    end)
     case("Main remains closed, finite and inert by default",function()
         local options_seen,menu,notes
         notes={}
@@ -385,7 +405,7 @@ function Tests.run()
             status=function()return{phase="idle",admitted=false,detail="closed",attempts_used=0,attempt_limit=2,
                 terrain_refusal_count=0,terrain_refusal_limit=8,cleanup_pending=false,cleanup_unknown=false}end}
         local Runtime,Survey={},{}
-        local modules={["./bike_runtime"]=Runtime,["./ride_r1_record"]=Survey,
+        local modules={["./bike_runtime"]=Runtime,["./mount_surface"]=Survey,["./parked_bike"]=require("./parked_bike"),
             ["./y_button"]=require("./y_button"),["./score_line"]=require("./score_line"),
             ["./bmx_playable_entry"]={new=function(_,r,s,opts)
                 check(r==Runtime and s==Survey,"same Main dependencies")

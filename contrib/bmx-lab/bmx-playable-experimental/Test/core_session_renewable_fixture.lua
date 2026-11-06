@@ -505,6 +505,7 @@ local supplied=services or reskate
 local R=type(supplied)=="table" and supplied or {}
 local qualification_only=type(options)=="table" and options.qualification_only==true
 local session_renewable=type(options)=="table" and options.session_renewable==true
+local parked_bike=type(options)=="table" and options.parked_bike or nil
 local T=shared_state or {phase="idle",detail="Stock switching and inspection only; native bike qualification unavailable.",
     generation=0,cancel_version=0,calls={},counts={},receipts={},omitted_calls=0,omitted_receipts=0,
     remove_attempted={},remove_accepted={}}
@@ -701,6 +702,11 @@ local function stop_spawn_when_allowed(why)
     if T.visual_cleanup_deferred then return end
     -- Removal can advance the native entity lifetime stamp. Keep visuals frozen
     -- while Follow still needs that same lifetime to observe park and complete.
+    if parked_bike and T.published_seen and not T.unloaded and not T.parked_visual_attempted then
+        T.parked_visual_attempted=true
+        local _,sample=spawn:owned_measurement()
+        if sample then pcall(parked_bike.leave,parked_bike,sample,spawn.pose,T.level) end
+    end
     call("spawn.stop",spawn.stop,spawn,why)
     if flush_removals then flush_removals() end
 end
@@ -1806,7 +1812,7 @@ function object:prepare_backend()
         -- Core's call ledger and cancellation boundary, with one attempt only.
         local floor_query_count=0
         spawn_api.world.raycast=function(...)
-            local limit=T.spawn_grade and 3 or 1 -- Center plus two wheels only in the closed grade path.
+            local limit=T.spawn_grade and (T.spawn_grade.surface=="wheel_support_v2" and 7 or 3) or 1
             if T.stop_latched or T.unloaded or floor_query_count>=limit then
                 error("spawn floor ray cancelled or already consumed",0)
             end
@@ -1820,7 +1826,7 @@ function object:prepare_backend()
     end
     spawn_api.time={now=function() return T.now end} -- Existing guarded clock cache; no new SDK call.
     create_refusal=BikeSpawn.create_refusal
-    spawn=BikeSpawn.new(spawn_api,{session_renewable=session_renewable})
+    spawn=BikeSpawn.new(spawn_api,{session_renewable=session_renewable,parked_bike=parked_bike})
     T.spawn_instances=(T.spawn_instances or 0)+1
     return true
 end

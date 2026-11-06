@@ -64,12 +64,14 @@ function Entry.new(R,Runtime,Survey,options)
     assert(finite(slot) and slot%1==0 and slot>=0 and slot<=3,"controller slot required")
     local two_cycle=type(options)=="table" and options.experimental_two_cycle==true
     local auto_return=type(options)=="table" and options.auto_return==true
+    local auto_recover=type(options)~="table" or options.auto_recover~=false
+    local parked_bike=type(options)=="table" and options.parked_bike or nil
     local session_renewable=type(options)=="table" and options.session_renewable==true
     -- The one storage key a load keeps, main.lua's bike mode switch: fresh_namespace clears every other key, and the
     -- first ride's proof (preflight_clear) accepts it as the only one. Core and the equipment owner never write it.
     local settings_key=type(options)=="table" and type(options.settings_key)=="string" and #options.settings_key<=64
         and string.match(options.settings_key,"^[%w_]+$") and options.settings_key or nil
-    local made=call(two_cycle and Runtime.new_experimental_two_cycle or Runtime.new,R,{qualification_only=true,session_renewable=session_renewable})
+    local made=call(two_cycle and Runtime.new_experimental_two_cycle or Runtime.new,R,{qualification_only=true,session_renewable=session_renewable,parked_bike=parked_bike})
     assert(made[1] and made.n==2 and type(made[2])=="table","one inert lifecycle owner required")
     local owner=made[2] -- Constructed exactly once; never replaced or rearmed here.
     local admitted=type(options)=="table" and options.admitted==true
@@ -81,7 +83,7 @@ function Entry.new(R,Runtime,Survey,options)
         if gentle_grade then return Survey.playable_survey_judge(...) end
         return Survey.survey_judge(...)
     end
-    local phase,detail="idle",admitted and "On foot, choose Mount in a flat clear area." or "This experimental source build is closed."
+    local phase,detail="idle",admitted and "Choose Mount where you want to ride." or "This experimental source build is closed."
     local used,mount_issued,return_pending,stock_attempted=false,false,false,false
     local attempts_used=0
     local STOCK_RETRIES,STOCK_RETRY_MS,NOTICE_MS,RETURN_LIMIT_MS=4,500,4000,45000
@@ -182,6 +184,7 @@ function Entry.new(R,Runtime,Survey,options)
     local blocked_help=nil
     -- What the HUD says while a first ride's Mount waits on where the rider is, in place of the terrain line.
     local refused_help=nil
+    local surface_help=nil
     -- A hold on the game's input from elsewhere in the mod (set_input_hold): y_button.lua's, true while it keeps Y from
     -- the game. While any button is hidden the SDK refuses every input lease, capture and pulse as interference
     -- (input_capture.cpp input_pulse_available), so the two calls that hand the game's input on, the step-off's
@@ -419,13 +422,19 @@ function Entry.new(R,Runtime,Survey,options)
         local clear=preflight_clear()
         if generation~=version or cancelled or unloaded then return true end
         if not clear then return false end
-        local count=#terrain_refusals+1
-        terrain_refusals[count]=table.freeze({index=count,at=now,reason=why,
+        local count=#terrain_refusals>0 and terrain_refusals[#terrain_refusals].index+1 or 1
+        terrain_refusals[#terrain_refusals+1]=table.freeze({index=count,at=now,reason=why,
             residual_mm=verdict.residual_mm,slope_deg=verdict.slope_deg,downhill_deg=verdict.downhill_deg})
-        if count>=MAX_TERRAIN_REFUSALS then return false end
+        if Survey.PLAYABLE_SURFACE_POLICY then
+            -- A blocked spot consumed no native mount. Keep a bounded history
+            -- without locking the player out for trying other places.
+            if #terrain_refusals>MAX_TERRAIN_REFUSALS then table.remove(terrain_refusals,1) end
+            surface_help=why
+        elseif count>=MAX_TERRAIN_REFUSALS then return false end
         generation+=1;refused_help=nil
         phase,detail="preflight_refused","Terrain preflight "..tostring(count)..": "..why
-            ..". No mount requested. Move to a flat clear area, then choose Mount again."
+            ..(Survey.PLAYABLE_SURFACE_POLICY and ". Move a little, then choose Mount again."
+                or ". No mount requested. Move to a flat clear area, then choose Mount again.")
         return true
     end
     -- On the first ride nothing is asked of the game before request_mount, and preflight_clear proves the owner still
@@ -439,7 +448,7 @@ function Entry.new(R,Runtime,Survey,options)
         local clear=preflight_clear()
         if generation~=version or cancelled or unloaded then return true end
         if not clear then return false end
-        generation+=1;refused_help=message
+        generation+=1;refused_help=message;surface_help=nil
         phase,detail="preflight_refused",why
         tell(words[message])
         return true
@@ -559,6 +568,7 @@ function Entry.new(R,Runtime,Survey,options)
                 origin=table.freeze({survey.p[1],survey.plane.a,survey.p[3]}),
                 actor_position=table.freeze({survey.p[1],survey.p[2],survey.p[3]}),
                 b=survey.plane.b,c=survey.plane.c,residual=survey.plane.residual,heading=survey.heading,
+                surface=Survey.PLAYABLE_SURFACE_POLICY,
                 at_ms=survey.at,expires_ms=survey.at+Survey.SURVEY_MAX_AGE_MS})
         end
         local out
@@ -1038,6 +1048,7 @@ function Entry.new(R,Runtime,Survey,options)
     local function retry_open() return not (unloaded or ticking or cancelled or not namespace_clear) end
     function object:mount()
         if not admitted then return false,"Experimental source admission is closed." end
+        surface_help=nil
         -- Riding the board to a better spot ends that step-off: this Mount starts again from the board.
         if phase=="preflight_refused" and attempts_used>=2 and state()==100 then fail("Moved on the board after the step-off.") end
         if phase=="preflight_refused" then
@@ -1329,7 +1340,8 @@ function Entry.new(R,Runtime,Survey,options)
                         -- A fall or knock-down says the rider came off and what comes next; a refusal already says
                         -- what to do. Core's reason goes to the log, the menu page and the dedupe above.
                         local told=refused or fallen and "The rider came off. "..(not auto_return and words.ride_again
-                            or mount_left() and "Getting back on the bike." or "Going back to the skateboard.")
+                            or auto_recover and mount_left() and "Getting back on the bike."
+                            or parked_bike and "The bike stays here. Going back to the skateboard." or "Going back to the skateboard.")
                             or auto_return and RIDE_RETURNING or words.ride_stopped
                         announce(told,not refused and "Ride ended: "..why or nil)
                     end
@@ -1365,8 +1377,8 @@ function Entry.new(R,Runtime,Survey,options)
         -- A ride that ended on its own hands the player back straight away: a fall gets back on the bike, anything
         -- else returns to the skateboard, ready to mount again. A fall with no mount left to spend, which happens only
         -- with an SDK that cannot reuse a parked body, is anything else.
-        elseif auto_return and phase=="fallen" and recoverable() then call(self.recover,self)
-        elseif auto_return and (phase=="stopped" or phase=="fallen" and not mount_left())
+        elseif auto_return and auto_recover and phase=="fallen" and recoverable() then call(self.recover,self)
+        elseif auto_return and (phase=="stopped" or phase=="fallen" and (not auto_recover or not mount_left()))
             and not return_pending and not recover_pending and not cancelled and not unloaded then
             call(self.return_to_skateboard,self)
         elseif recover_pending and not cancelled and not unloaded and phase=="skateboard" then
@@ -1420,6 +1432,7 @@ function Entry.new(R,Runtime,Survey,options)
         end
         if phase=="blocked" and blocked_help then return words[blocked_help] end
         if phase=="preflight_refused" and refused_help then return words[refused_help] end
+        if phase=="preflight_refused" and surface_help then return surface_help end
         return words.help[phase] or HELP[phase]
     end
     function object:score_view()

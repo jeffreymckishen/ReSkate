@@ -22,6 +22,7 @@
 #include <cstring>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -86,11 +87,18 @@ constexpr menu_data::Schema score_schema{corner::score_view_schema, corner::scor
 constexpr menu_data::Schema row_schema{corner::trick_row_schema, corner::trick_row_size};
 constexpr menu_data::Schema anchor_schema{corner::anchor_schema, corner::anchor_size};
 
-// ---- The timeline, in ms after go (the flag + arm_lead).
-constexpr std::int64_t arm_lead = 1000, arm_patience = 4000;
+// ---- The timeline, in ms after go (the flag + arm_lead). Arming waits up to arm_patience after the flag
+// for a refusal to clear, and up to line_patience for a line of the game's to end (a slam's line runs
+// about 10 s, and its item stays 2.3 s after). A pass begins only on foot with the game idle, waiting
+// up to begin_patience after its time; its rows, moments, take-out and destroy are timed from when it
+// began, its watch window from its time (the pad's jump comes at a fixed time).
+constexpr std::int64_t arm_lead = 1000, arm_patience = 4000, line_patience = 20000, begin_patience = 10000;
 constexpr std::int64_t rows_at = 4000, jump_from = 14000, jump_to = 18500, remove_at = 19000, destroy_at = 21500;
 constexpr std::array<std::int64_t, 4> moment_at{1000, 8000, 16000, 21000};
-constexpr std::int64_t after_a = 35000, after_a2 = 70000;
+// The comparisons, each with its own moment once the game's line (the jump's) and its item are gone,
+// at most after_patience after its time (the pad ends at about go+73 s).
+constexpr std::int64_t after_a = 35000, after_a2 = 70000, after_patience = 2000;
+static_assert(begin_patience + remove_at < after_a && after_a < 40000 && 40000 + begin_patience + remove_at < after_a2);
 constexpr unsigned most_diff_lines = 500, most_window_lines = 900, most_runs = 24;
 
 // ---- The values P2 writes (score_p2_probe.h).
@@ -178,7 +186,8 @@ std::string name_of(std::uint32_t hash) {
         std::uint32_t hash;
         std::string_view name;
     };
-    static constexpr std::array<Known, 26> known{{
+    static constexpr std::array<Known, 27> known{{
+        {corner::second_stack, "SecondStack"},
         {corner::line_score, "LineScore"},
         {corner::is_slam, "IsSlam"},
         {corner::multiplier, "Multiplier"},
@@ -345,8 +354,9 @@ struct Pass {
     std::int64_t at{};
     unsigned slot{};
     Stage stage{};
-    bool failed{}, rows_tried{}, item_in{}, cover_in{};
-    std::int64_t removed_ms{};
+    bool failed{}, rows_tried{}, item_in{}, cover_in{}, found{};
+    std::int64_t began{}, removed_ms{}; // began: ms after the pass's time
+    std::string wait_said;
     Value model, item, anchor, cover;
     std::vector<Value> row_models, row_items;
     int reveal{};
@@ -372,8 +382,14 @@ struct Probe {
     std::vector<Leaf> root_leaves, item_leaves, stack_leaves;
     std::vector<bool> live_leaf, live_byte;
     Bytes before;
-    std::uint64_t before_hash{};
-    bool after_a_done{}, after_a2_done{};
+    std::uint64_t before_hash{}, armed_root{};
+    struct After {
+        std::string_view tag;
+        std::int64_t at{};
+        std::size_t pass{};
+        bool done{};
+    };
+    std::array<After, 2> afters{{{"after_a", after_a, 0}, {"after_a2", after_a2, 1}}};
     std::array<Pass, 2> passes{{{Route::dpad, "a", 0, 0}, {Route::full, "a2", 40000, 1}}};
     std::uint64_t next_id{};
     unsigned errors{};
@@ -397,8 +413,11 @@ template <class Use> bool with_ui_models(Address base, Use&& use) {
     return true;
 }
 
-// Why P2 must not run now ("" when it may): on foot, offline, no menu, replay editor or throwdown.
-std::string refusal(Address base) {
+// Why P2 must not run now ("" when it may): on foot, offline, in an active world (not inside a
+// native level transition, which no ReSkate load request announces), no menu, replay editor or
+// throwdown.
+std::string refusal(Address base, bool transition) {
+    if (transition) return "a native level transition is under way";
     if (multiplayer_session_active()) return "a multiplayer session is active";
     if (multiplayer::native_pause_menu_open()) return "the pause menu is open";
     if (multiplayer::replay_editor_open(base)) return "the replay editor is open";
@@ -522,6 +541,38 @@ bool game_found(const Probe& p, const Context& c) {
     return p.game_root.handle && c.type_of(p.game_root.handle) == p.game_root.type && p.dpad_stack.handle &&
            c.type_of(p.dpad_stack.handle) == p.dpad_stack.type && p.full_stack.handle && c.type_of(p.full_stack.handle) == p.full_stack.type;
 }
+// An array's count, read from its header (0 for a null array).
+unsigned count_of(const Context& c, Value array) {
+    require(menu_data::kind(array.type) == 4, "a model's list differs");
+    const auto at = read<Address>(c.address(array));
+    return at ? read<std::uint32_t>(at - 4) & 0x7fffffffU : 0U;
+}
+// Whether the game's score item (ScoringHUD_Widget, not ours) is in the d-pad's stack; its index, or count.
+unsigned game_score_item(const Probe& p, const StackItems& s) {
+    for (unsigned i = 0; i < s.count; ++i) {
+        const auto widget = at_of<Widget>(s.bytes, std::size_t{i} * s.stride + p.layout.content);
+        if (!widget.blueprint || owns_model(widget.data.handle)) continue;
+        if (widget.blueprint == p.score_blueprint || asset_name(widget.blueprint) == corner::score_widget) return i;
+    }
+    return s.count;
+}
+// What of a line of the game's is on ("" when the game is idle): HudWidgetActive, LineTimer above 0,
+// rows in its trick list or second stack (P1: cleared 150 ms after a line ends), or its score item in
+// DpadScoringStack (P1: taken out 2.3 s after a line ends). A copy of the root while any is on would
+// carry the game's rows, each bound to a row model of the game's, into ours. No values that move
+// every tick, so the same state reads the same.
+std::string game_line(const Probe& p, const Context& c) {
+    std::string on;
+    const auto& g = p.game_root;
+    if (read<std::uint8_t>(c.address(c.field(g, corner::hud_widget_active)))) on += " HudWidgetActive";
+    if (read<float>(c.address(c.field(g, corner::line_timer))) > 0.f) on += " LineTimer>0";
+    if (const auto n = count_of(c, c.path(g, {corner::trick_list, corner::stack_items}))) on += std::format(" TrickList={}", n);
+    if (const auto n = count_of(c, c.path(g, {corner::second_stack, corner::stack_items}))) on += std::format(" SecondStack={}", n);
+    const auto d = items_of(c, p.dpad_stack, dpad_most_items);
+    if (const auto i = game_score_item(p, d); i < d.count)
+        on += std::format(" its score item at [{}] key=0x{:08x}", i, at_of<std::uint32_t>(d.bytes, std::size_t{i} * d.stride + p.layout.key));
+    return on;
+}
 
 // ---- A stack's items, in one line: key, priority, active, in and out progress, widget, data.
 std::string items_line(const Probe& p, const Context& c, Value stack, unsigned most) {
@@ -624,6 +675,16 @@ void make_model(Probe& p, const Context& c, Pass& pass) {
     unsigned differing{};
     const auto created_vs_source = diff(p.root_leaves, created, source_bytes, &differing);
     c.copy(pass.model, source);
+    // The game's rows never stay in ours: a pass begins only while the game's lists are empty, and
+    // whatever the copy brought anyway (stack items bound to the game's row models) is emptied before
+    // any widget is bound to ours.
+    for (const auto stack : {corner::trick_list, corner::second_stack}) {
+        const auto items = c.path(pass.model, {stack, corner::stack_items});
+        if (const auto n = count_of(c, items)) {
+            c.array(items, std::span<const std::byte>{}, 0);
+            say_essential(std::format("pass {} {} came with {} items in the copy: emptied, now {}", pass.name, name_of(stack), n, count_of(c, items)));
+        }
+    }
     const auto data = c.field(pass.model, corner::scoring_data);
     const auto copied_ref = read<Ref>(c.address(data));
     if (copied_ref.record != created_ref.record || copied_ref.handle != created_ref.handle) c.set(data, created_ref);
@@ -725,8 +786,10 @@ void reveal_full(Probe& p, const Context& c, Pass& pass, std::int64_t now) {
         pass.model.handle, now, items_line(p, c, p.full_stack, full_most_items)));
 }
 // Rows "PROBE ONE" and "PROBE TWO" in our model's trick list. Row one is a row model as create makes
-// it; row two has the row schema's authored alias copied in too (when there is one), with its
-// handle back into a score model put back to create's, so a screenshot shows which draws.
+// it; row two has the row schema's authored alias copied in too, with its handle back into a score
+// model put back to create's, so a screenshot shows which draws. The alias is not copied when the
+// row type has no such handle (it could not be put back) or when the alias is a row of the game's
+// own trick list.
 void write_rows(Probe& p, const Context& c, Pass& pass) {
     require(p.row_blueprint != 0, "TrickHistoryStackItem is not loaded");
     const auto row_type = c.type(row_schema);
@@ -735,20 +798,39 @@ void write_rows(Probe& p, const Context& c, Pass& pass) {
     std::optional<Member> back;
     for (const auto& m : members_of(row_type))
         if (m.hash == corner::trick_row_back && m.size == 8) back = m;
-    say_essential(std::format("pass {} rows begin: row type=0x{:x} alias=0x{:x} back@{} ms={}", pass.name, row_type, named,
-        back ? std::format("+0x{:x}", back->offset) : std::string("none"), score_probe::now_ms()));
+    std::string refused;
+    if (!named) refused = "there is no alias";
+    else if (!back) refused = "the row type has no handle back into a score model";
+    else {
+        try {
+            const auto list = c.path(p.game_root, {corner::trick_list, corner::stack_items});
+            unsigned count{}, stride{};
+            const auto game_rows = c.array(list, corner::trick_rows_kept * 4, count, stride);
+            const auto content = c.member(c.type(menu_data::stack_item), corner::item_content).offset;
+            require(!count || std::size_t{content} + sizeof(Widget) <= stride, "the game's rows differ");
+            for (unsigned i = 0; i < count && refused.empty(); ++i) {
+                Widget widget{};
+                std::memcpy(&widget, game_rows.data() + std::size_t{i} * stride + content, sizeof widget);
+                if (widget.data.handle && c.type_of(widget.data.handle) == row_type && c.address({widget.data.handle, row_type}) == named)
+                    refused = std::format("the alias is the game's row [{}]", i);
+            }
+        } catch (const std::exception& error) {
+            refused = std::format("the game's rows could not be read ({})", error.what());
+        }
+    }
+    say_essential(std::format("pass {} rows begin: row type=0x{:x} alias=0x{:x} back@{} alias copy {} ms={}", pass.name, row_type, named,
+        back ? std::format("+0x{:x}", back->offset) : std::string("none"), refused.empty() ? std::string("into row two") : "refused: " + refused,
+        score_probe::now_ms()));
     std::vector<std::byte> items;
     for (std::size_t i = 0; i < row_names.size(); ++i) {
         auto row = create(p, c, row_type);
         pass.row_models.push_back(row);
         const auto created = bytes_of(c, row);
-        const bool copied = i == 1 && named;
+        const bool copied = i == 1 && refused.empty();
         if (copied) {
             c.copy(row, named);
-            if (back) {
-                const auto field = c.field(row, back->hash);
-                if (read<std::uint64_t>(c.address(field)) != at_of<std::uint64_t>(created, back->offset)) c.publish(field, created.data() + back->offset);
-            }
+            const auto field = c.field(row, back->hash);
+            if (read<std::uint64_t>(c.address(field)) != at_of<std::uint64_t>(created, back->offset)) c.publish(field, created.data() + back->offset);
         }
         label(c, row, corner::trick_row_name, std::string(row_names[i]));
         const auto name_label = c.field(row, corner::trick_row_name);
@@ -827,9 +909,12 @@ bool destroy_all(Probe& p, const Context& c, Pass& pass) {
     return true;
 }
 
-// ---- Watching, while a pass is live.
+// ---- Watching, while a pass is live (`t`: ms after the pass's time). The window, every tick, is the
+// pad's jump (+14 to +18.5 s) and any other time a line of the game's is on while ours is in.
 void watch(Probe& p, const Context& c, Pass& pass, std::int64_t t, std::int64_t now) {
-    const bool window = t >= jump_from && t < jump_to;
+    const auto dpad = items_of(c, p.dpad_stack, dpad_most_items);
+    const bool line_on = read<std::uint8_t>(c.address(c.field(p.game_root, corner::hud_widget_active))) != 0 || game_score_item(p, dpad) < dpad.count;
+    const bool window = (t >= jump_from && t < jump_to) || line_on;
     auto& lines = window ? pass.window_lines : pass.diff_lines;
     auto& capped = window ? pass.window_capped : pass.diff_capped;
     const unsigned most = window ? most_window_lines : most_diff_lines;
@@ -875,31 +960,29 @@ void watch(Probe& p, const Context& c, Pass& pass, std::int64_t t, std::int64_t 
         said(std::format("pass {} game root changed t={} ms={} {} fields={}:{}", pass.name, t, now, physics(), n, d));
     }
     pass.game_bytes = game;
-    const auto d = items_of(c, p.dpad_stack, dpad_most_items);
     Bytes game_item;
     std::uint32_t game_key{};
-    for (unsigned i = 0; i < d.count; ++i) {
-        const auto widget = at_of<Widget>(d.bytes, std::size_t{i} * d.stride + p.layout.content);
-        if (widget.blueprint != p.score_blueprint || owns_model(widget.data.handle)) continue;
-        game_item = d.item(i);
-        game_key = at_of<std::uint32_t>(d.bytes, std::size_t{i} * d.stride + p.layout.key);
+    if (const auto i = game_score_item(p, dpad); i < dpad.count) {
+        const auto widget = at_of<Widget>(dpad.bytes, std::size_t{i} * dpad.stride + p.layout.content);
+        game_item = dpad.item(i);
+        game_key = at_of<std::uint32_t>(dpad.bytes, std::size_t{i} * dpad.stride + p.layout.key);
         if (pass.game_item_bytes.empty() || game_key != pass.game_item_key)
             said(std::format("pass {} the game's score item at [{}] key=0x{:08x} data=0x{:x} t={} ms={}; d-pad stack: {}", pass.name, i, game_key,
                 widget.data.handle, t, now, items_line(p, c, p.dpad_stack, dpad_most_items)));
         else if (game_item != pass.game_item_bytes)
             said(std::format("pass {} the game's score item changed at [{}] t={} ms={}:{}", pass.name, i, t, now, diff(p.item_leaves, pass.game_item_bytes, game_item)));
-        break;
     }
     if (game_item.empty() && !pass.game_item_bytes.empty()) said(std::format("pass {} the game's score item is out t={} ms={}", pass.name, t, now));
     pass.game_item_bytes = std::move(game_item);
     pass.game_item_key = game_key;
 }
 
-void moment(Probe& p, const Context& c, Pass& pass, std::int64_t t, std::int64_t now) {
-    while (pass.moments_done < moment_at.size() && t >= moment_at[pass.moments_done]) {
+// The pass's moments due by `since` (ms after it began).
+void moment(Probe& p, const Context& c, Pass& pass, std::int64_t since, std::int64_t local, std::int64_t now) {
+    while (pass.moments_done < moment_at.size() && since >= moment_at[pass.moments_done]) {
         const auto second = moment_at[pass.moments_done++] / 1000;
         const auto tag = std::format("{}_{}", pass.name, second);
-        say_essential(std::format("moment {} t={} ms={} {}", tag, t, now, physics()));
+        say_essential(std::format("moment {} t={} local={} ms={} {}", tag, since, local, now, physics()));
         try {
             say_essential(std::format("moment {} d-pad stack: {}", tag, items_line(p, c, p.dpad_stack, dpad_most_items)));
             if (pass.route == Route::full) say_essential(std::format("moment {} full stack: {}", tag, items_line(p, c, p.full_stack, full_most_items)));
@@ -916,18 +999,34 @@ void moment(Probe& p, const Context& c, Pass& pass, std::int64_t t, std::int64_t
     }
 }
 
-// One pass's step this tick (`t`: ms after go).
+// One pass's step this tick (`t`: ms after go; `local`: after the pass's time; `since`: after it began).
 void run_pass(Probe& p, const Context& c, Pass& pass, std::int64_t t, std::int64_t now, const std::string& why_not) {
     const auto local = t - pass.at;
     if (pass.stage == Stage::done || pass.stage == Stage::skipped || local < 0) return;
     if (pass.stage == Stage::waiting) {
-        if (!why_not.empty()) {
-            pass.stage = Stage::skipped;
-            say_essential(std::format("pass {} skipped: {} ms={}", pass.name, why_not, now));
+        // Found afresh for each pass; then only checked, while it waits.
+        auto why = why_not;
+        if (why.empty()) {
+            if (!pass.found || !game_found(p, c)) {
+                find_game(p, c);
+                pass.found = true;
+            }
+            if (const auto on = game_line(p, c); !on.empty()) why = "the game's line is on:" + on;
+        }
+        if (!why.empty()) {
+            if (local >= begin_patience) {
+                pass.stage = Stage::skipped;
+                say_essential(std::format("pass {} skipped: {} t={} ms={}", pass.name, why, local, now));
+            } else if (why != pass.wait_said) {
+                say_essential(std::format("pass {} waits: {} t={} ms={}", pass.name, why, local, now));
+                pass.wait_said = why;
+            }
             return;
         }
-        if (!game_found(p, c)) find_game(p, c);
-        say_essential(std::format("pass {} begins t={} ms={} {} route={}", pass.name, local, now, physics(), pass.route == Route::dpad ? "DpadScoringStack" : "FullAspectRatioStack"));
+        pass.began = local;
+        say_essential(std::format("pass {} begins t={} ms={} {} route={} game_root=0x{:x}{}", pass.name, local, now, physics(),
+            pass.route == Route::dpad ? "DpadScoringStack" : "FullAspectRatioStack", p.game_root.handle,
+            p.game_root.handle == p.armed_root ? "" : std::format(" (armed with 0x{:x})", p.armed_root)));
         pass.stage = Stage::live;
         make_model(p, c, pass);
         write_values(c, pass);
@@ -943,13 +1042,14 @@ void run_pass(Probe& p, const Context& c, Pass& pass, std::int64_t t, std::int64
         pass.game_item_bytes.clear();
         return;
     }
+    const auto since = local - pass.began;
     if (pass.stage == Stage::live) {
         if (!why_not.empty()) {
             take_out(p, c, pass, why_not);
             return;
         }
         if (pass.route == Route::full) reveal_full(p, c, pass, now);
-        if (!pass.rows_tried && local >= rows_at) {
+        if (!pass.rows_tried && since >= rows_at) {
             pass.rows_tried = true;
             try {
                 write_rows(p, c, pass);
@@ -959,31 +1059,48 @@ void run_pass(Probe& p, const Context& c, Pass& pass, std::int64_t t, std::int64
             pass.mine = bytes_of(c, pass.model); // (our own writes are not changes to watch)
         }
         watch(p, c, pass, local, now);
-        moment(p, c, pass, local, now);
-        if (local >= remove_at) take_out(p, c, pass, "its time");
+        moment(p, c, pass, since, local, now);
+        if (since >= remove_at) take_out(p, c, pass, "its time");
         return;
     }
-    // Removed: moments go on (+21 s, the d-pad back), then ours are destroyed.
-    moment(p, c, pass, local, now);
-    if (local >= destroy_at && now - pass.removed_ms >= 500) (void)destroy_all(p, c, pass);
+    // Removed: the +21 s moment (ours out; the game's item from the pad's jump may still be in, and
+    // the d-pad hidden with it: the after moments show it back), then ours are destroyed.
+    moment(p, c, pass, since, local, now);
+    if (since >= destroy_at && now - pass.removed_ms >= 500) (void)destroy_all(p, c, pass);
 }
 
-// The game root against its go-1 s copy, live fields left out.
-void compare(Probe& p, const Context& c, std::string_view tag) {
-    if (!game_found(p, c)) find_game(p, c);
+// The game root against its go-1 s copy, live fields left out, with its own moment: the runner's
+// screenshot "p2-<tag>" and the score probe's dumps "p2_<tag>", once the game's line and its item
+// are gone (or at most after_patience late), so the d-pad shows back.
+void compare(Probe& p, const Context& c, std::string_view tag, std::int64_t t, std::int64_t now, const std::string& line_on) {
+    say_essential(std::format("moment {} t={} ms={} {} game_line={}", tag, t, now, physics(), line_on.empty() ? std::string(" none") : line_on));
+    try {
+        say_essential(std::format("moment {} d-pad stack: {}", tag, items_line(p, c, p.dpad_stack, dpad_most_items)));
+        say_essential(std::format("moment {} full stack: {}", tag, items_line(p, c, p.full_stack, full_most_items)));
+    } catch (const std::exception& error) {
+        say_error(p, "an after moment's reading", error.what());
+    }
+    score_probe::queue_moment_dumps(std::format("p2_{}", tag));
     const auto now_bytes = bytes_of(c, p.game_root);
     const auto hash = fnv(now_bytes, p.live_byte);
     unsigned differing{}, skipped{};
     const auto d = diff(p.root_leaves, p.before, now_bytes, &differing, &p.live_leaf, &skipped);
-    say_essential(std::format("{} game root {}: hash before=0x{:016x} now=0x{:016x}, {} fields differ{}{}; {} live fields left out differ; handle=0x{:x} ms={}",
-        tag, hash == p.before_hash && !differing ? "EQUAL" : "DIFFERENT", p.before_hash, hash, differing, differing ? ":" : "", d, skipped,
-        p.game_root.handle, score_probe::now_ms()));
+    const bool same_root = p.game_root.handle == p.armed_root;
+    say_essential(std::format("{} game root {}: hash before=0x{:016x} now=0x{:016x}, {} fields differ{}{}; {} live fields left out differ; handle=0x{:x}{} ms={}",
+        tag, !same_root ? "NOT THE ONE ARMED" : hash == p.before_hash && !differing ? "EQUAL" : "DIFFERENT", p.before_hash, hash, differing,
+        differing ? ":" : "", d, skipped, p.game_root.handle, same_root ? std::string() : std::format(" (armed with 0x{:x})", p.armed_root), score_probe::now_ms()));
 }
 
 void arm(Probe& p, const Context& c, std::int64_t now, std::string why_not) {
+    // Armed only with the game idle, so the before copy holds no line of the game's.
+    bool line{};
     if (why_not.empty()) {
         try {
             find_game(p, c);
+            if (const auto on = game_line(p, c); !on.empty()) {
+                why_not = "the game's line is on:" + on;
+                line = true;
+            }
         } catch (const std::exception& error) {
             why_not = error.what();
         }
@@ -991,7 +1108,7 @@ void arm(Probe& p, const Context& c, std::int64_t now, std::string why_not) {
     if (!why_not.empty()) {
         if (why_not != p.refused_said) say_essential(std::format("not yet: {} ms={}", why_not, now));
         p.refused_said = why_not;
-        if (now - p.flag_ms > arm_patience) {
+        if (now - p.flag_ms > (line ? line_patience : arm_patience)) {
             p.gave_up = true;
             say_essential(std::format("gave up {} ms after the flag: {}", now - p.flag_ms, why_not));
         }
@@ -999,12 +1116,14 @@ void arm(Probe& p, const Context& c, std::int64_t now, std::string why_not) {
     }
     p.before = bytes_of(c, p.game_root);
     p.before_hash = fnv(p.before, p.live_byte);
+    p.armed_root = p.game_root.handle;
     p.go_ms = now + arm_lead;
     p.armed = true;
     unsigned live{};
     for (const bool b : p.live_leaf) live += b ? 1 : 0;
     say_essential(std::format("armed ms={} flag_ms={} go_ms={} {} game_root=0x{:x} type=0x{:x} size={} hud_root=0x{:x} dpad_stack=0x{:x} full_stack=0x{:x} "
-                              "score_widget=0x{:x} row_widget=0x{:x} anchored_widget=0x{:x} d-pad transition={} root leaves={} live={} before_hash=0x{:016x}",
+                              "score_widget=0x{:x} row_widget=0x{:x} anchored_widget=0x{:x} d-pad transition={} root leaves={} live={} before_hash=0x{:016x} "
+                              "game line: none",
         now, p.flag_ms, p.go_ms, physics(), p.game_root.handle, p.game_root.type, menu_data::size(p.game_root.type), p.hud_root.handle, p.dpad_stack.handle,
         p.full_stack.handle, p.score_blueprint, p.row_blueprint, p.anchored_blueprint, hex_of(p.dpad_transition.data(), p.dpad_transition.size()),
         p.root_leaves.size(), live, p.before_hash));
@@ -1020,24 +1139,35 @@ void arm(Probe& p, const Context& c, std::int64_t now, std::string why_not) {
 bool holds_anything(const Probe& p) {
     return std::any_of(p.passes.begin(), p.passes.end(), [](const Pass& pass) { return pass.stage == Stage::live || pass.stage == Stage::removed; });
 }
-// The registry or the level took everything of ours: nothing is destroyed through another registry.
+// P2 is over for this launch: the registry or the level took everything of ours (nothing is destroyed
+// through another registry), and what it found of the game's (roots, stacks, the widgets' blueprints,
+// the d-pad item's Transition, the before copy) is the old level's, whose handles the next may reuse.
 void forget(Probe& p, std::string_view why) {
     for (auto& pass : p.passes) {
         if (pass.stage == Stage::live || pass.stage == Stage::removed || pass.stage == Stage::waiting) pass.stage = Stage::done;
         pass.model = pass.item = pass.anchor = pass.cover = {};
         pass.row_items.clear();
         pass.row_models.clear();
-        pass.item_in = pass.cover_in = pass.budget_held = false;
+        pass.item_in = pass.cover_in = pass.budget_held = pass.found = false;
     }
     for (auto& own : own_roots) own.store(0, std::memory_order_release);
     p.game_root = p.hud_root = p.dpad_stack = p.full_stack = {};
+    p.dpad_blueprint = p.score_blueprint = p.row_blueprint = p.anchored_blueprint = 0;
+    p.dpad_transition.clear();
+    p.before.clear();
+    p.before_hash = p.armed_root = 0;
     p.stopped = true;
     say_essential(std::format("stopped: {} ms={}", why, score_probe::now_ms()));
 }
+bool over(const Probe& p) { return !p.flagged || p.stopped || p.finished || p.gave_up; }
 
 void step(Probe& p, const Context& c, std::int64_t now, const std::string& why_not) {
     if (p.manager != c.manager) {
-        if (p.manager && holds_anything(p)) forget(p, "the UI model registry changed; ours went with the old one");
+        // A new registry is a new level's UI: nothing found in the old one is used again.
+        if (p.manager) {
+            forget(p, holds_anything(p) ? "the UI model registry changed; ours went with the old one" : "the UI model registry changed");
+            return;
+        }
         p.manager = c.manager;
     }
     if (p.stopped || p.finished) return;
@@ -1062,19 +1192,21 @@ void step(Probe& p, const Context& c, std::int64_t now, const std::string& why_n
             }
         }
     }
-    try {
-        if (!p.after_a_done && t >= after_a) {
-            p.after_a_done = true;
-            compare(p, c, "after_a");
+    for (auto& after : p.afters) {
+        if (after.done || t < after.at) continue;
+        try {
+            if (!game_found(p, c)) find_game(p, c);
+            const auto line_on = game_line(p, c);
+            const bool ours_in = p.passes[after.pass].stage == Stage::live;
+            if ((!line_on.empty() || ours_in) && t < after.at + after_patience) continue;
+            after.done = true;
+            compare(p, c, after.tag, t, now, line_on);
+        } catch (const std::exception& error) {
+            after.done = true;
+            say_error(p, std::format("comparing the game root ({})", after.tag), error.what());
         }
-        if (!p.after_a2_done && t >= after_a2) {
-            p.after_a2_done = true;
-            compare(p, c, "after_a2");
-        }
-    } catch (const std::exception& error) {
-        say_error(p, "comparing the game root", error.what());
     }
-    if (p.after_a2_done && !holds_anything(p)) {
+    if (std::all_of(p.afters.begin(), p.afters.end(), [](const Probe::After& a) { return a.done; }) && !holds_anything(p)) {
         p.finished = true;
         say_essential(std::format("done ms={}", now));
     }
@@ -1097,21 +1229,27 @@ void go() noexcept {
     }
     p.flagged = true;
     p.flag_ms = now;
-    say_essential(std::format("flag p2_go ms={}: go is 1 s after it is armed; passes at go+0 (DpadScoringStack) and go+40 s (FullAspectRatioStack)", now));
+    say_essential(std::format("flag p2_go ms={}: go is 1 s after it is armed (on foot, the game idle); passes at go+0 (DpadScoringStack) and go+40 s "
+                              "(FullAspectRatioStack), each once the game is idle; after moments and comparisons from go+35 s and go+70 s",
+        now));
 }
 
-void tick(std::uintptr_t base, bool loading) noexcept {
+void tick(std::uintptr_t base, bool loading, bool transition) noexcept {
     auto& p = probe();
     try {
-        if (!p.flagged || !base || p.finished || p.gave_up || (p.stopped && !holds_anything(p))) return;
+        if (over(p) || !base) return;
         p.base = base;
         const auto now = score_probe::now_ms();
-        if (loading) {
-            if (holds_anything(p)) forget(p, "a load began with ours in (prepare_native_menu_level_load did not run first)");
+        // A load, or a native transition once armed, ends P2 (before_level_load has normally ended it
+        // already, with ours destroyed); before it is armed a transition only holds the arming back.
+        if (loading || (transition && p.armed)) {
+            const bool held = holds_anything(p);
+            forget(p, std::format("{}{}", loading ? "a load began" : "a native level transition began",
+                          held ? " with ours in (prepare_native_menu_level_load did not run first)" : ""));
             return;
         }
-        const auto why_not = refusal(base); // (outside the model lock)
-        const ui::OwnUiWrites own_writes;     // the trick feed ignores what we write
+        const auto why_not = refusal(base, transition); // (outside the model lock)
+        const ui::OwnUiWrites own_writes;               // the trick feed ignores what we write
         with_ui_models(base, [&](const Context& c) { step(p, c, now, why_not); });
     } catch (const std::exception& error) {
         say_error(p, "a tick", error.what());
@@ -1122,24 +1260,28 @@ void tick(std::uintptr_t base, bool loading) noexcept {
 
 void before_level_load(std::uintptr_t base) noexcept {
     auto& p = probe();
-    if (!holds_anything(p)) return;
-    try {
-        const ui::OwnUiWrites own_writes;
-        with_ui_models(base, [&](const Context& c) {
-            if (c.manager != p.manager) return;
-            for (auto& pass : p.passes) {
-                if (pass.stage != Stage::live && pass.stage != Stage::removed) continue;
-                try {
-                    if (pass.stage == Stage::live) take_out(p, c, pass, "a map load");
-                    (void)destroy_all(p, c, pass);
-                } catch (const std::exception& error) {
-                    say_error(p, std::format("pass {} before a map load", pass.name), error.what());
+    // Once flagged, a level change ends P2 whether or not anything of ours is in (forget).
+    if (over(p)) return;
+    const bool held = holds_anything(p);
+    if (held) {
+        try {
+            const ui::OwnUiWrites own_writes;
+            with_ui_models(base, [&](const Context& c) {
+                if (c.manager != p.manager) return;
+                for (auto& pass : p.passes) {
+                    if (pass.stage != Stage::live && pass.stage != Stage::removed) continue;
+                    try {
+                        if (pass.stage == Stage::live) take_out(p, c, pass, "a map load");
+                        (void)destroy_all(p, c, pass);
+                    } catch (const std::exception& error) {
+                        say_error(p, std::format("pass {} before a map load", pass.name), error.what());
+                    }
                 }
-            }
-        });
-    } catch (const std::exception& error) {
-        say_error(p, "before a map load", error.what());
-    } catch (...) {}
-    forget(p, "a map load");
+            });
+        } catch (const std::exception& error) {
+            say_error(p, "before a map load", error.what());
+        } catch (...) {}
+    }
+    forget(p, held ? "a map load" : "a map load (nothing of ours was in)");
 }
 } // namespace dingosdk::score_p2_probe

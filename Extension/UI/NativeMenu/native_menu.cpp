@@ -798,7 +798,7 @@ void tick_native_menu(std::uintptr_t base, bool loading) noexcept {
     const ui::OwnUiWrites own_writes; // Custom labels are not the native trick list.
 #if defined(DINGOSDK_DEV_TOOLS)
     score_probe::tick(base, loading); // the score probe (development builds), which may queue dumps for this tick
-    score_p2_probe::tick(base, loading); // probe P2 (development builds), after the probe has taken this tick's flags
+    score_p2_probe::tick(base, loading, lifetime.blocked()); // probe P2 (development builds), after the probe has taken this tick's flags
     run_pending_ui_dump(base); // `ui dump` (development builds)
 #endif
     // The menu sounds the overlay's pages asked for (ui_sound.h).

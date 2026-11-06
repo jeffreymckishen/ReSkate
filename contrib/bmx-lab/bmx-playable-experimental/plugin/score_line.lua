@@ -9,9 +9,9 @@
 -- are gone). In scoremap4 a hop was open only 0.15 to 0.30 s, from the catch to the landing, so shown as it is it
 -- would flash. This line chains hops the way skate.'s own line chains tricks:
 -- - A line opens at a hop's first catch. Its rows are the names caught in the line, newest last, at most 5.
--- - The big number is the current hop's points, and the ring the hop's multiplier. Both stay on the last hop banked
---   until the next catch, as the game keeps its big number until the next trick.
--- - LINE is what the line has banked: the sum of its hops' totals.
+-- - The big number is the current hop's scaled base points, kept after landing until the next catch.
+-- - LINE sums the scaled base points of banked hops, without their multipliers. The ring is the whole line's scaled
+--   bank divided by that sum, rounded to a tenth (1 before the first bank). Pending or lost hops change neither.
 -- - The timer is full at the line's start and at each banked hop, and drains a tenth a second, as skate.'s does, so
 --   hops chain into one line while it runs. It holds while a hop is in the air with its tricks caught, so a line
 --   never runs out under a hop whose bank or loss is still to come.
@@ -22,12 +22,18 @@
 -- The line belongs to the bike: it opens only while Entry rides, an ended ride's line finishes closing while the ride
 -- ends (fallen, stopped, returning), and in any other phase, on the board or on foot, the HUD is the game's and the
 -- line goes at once. While nothing is to be shown nothing is sent, and the mod draws no panel of its own in its place.
+--
+-- Each catch brings in a row of its own. The SDK is given the list, not the catches: it makes new only the rows that
+-- the list it last showed cannot account for (score_line.h fresh_rows), so in a chained line a name caught again once
+-- all 5 rows hold it is the same list and makes no row (a sixth Barspin in a row would not show). When a list would
+-- make fewer new rows than came in, it is sent for one tick without its new names, which only lets the oldest rows
+-- go (the widget draws the newest 3, and those are kept), and on the next tick in full, so each new name is a row.
 local Line={}
 -- Points on screen are the mod's points times this, so bike numbers read like skate.'s. The mod's authored bases
 -- (Barspin 200, Tailwhip 350, C0 uncalibrated) are about a hundred times skate.'s own: its board tricks scored Ollie 2,
 -- Heelflip 22 and Kickflip 15 in scoremap4, so one bike hop would read like a whole board line. A tenth makes a
--- Barspin hop (200 x1.5, banked as 300) read 30 and a Barspin and Tailwhip (550 x2 x1.2 = 1320) read 132. Only the
--- screen is scaled: the mod's own scoring and its totals are not.
+-- Barspin hop (200 x1.5, banked as 300) show LINE 20 x1.5 and a Barspin and Tailwhip (550 x2 x1.2 = 1320) show
+-- LINE 55 x2.4. Only the screen is scaled: the mod's own scoring and its totals are not.
 local DISPLAY_SCALE=0.1
 -- skate.'s line timer, measured in scoremap4: full at each bank, draining 0.1 a second, so a line lasts about 10 s
 -- after its last trick.
@@ -55,12 +61,11 @@ end
 -- What the screen shows for raw mod points. The small lift keeps a product like 20.000000000000004 or 131.99999 on
 -- its whole number; the API floors what it is given.
 local function on_screen(raw) return math.clamp(math.floor(raw*DISPLAY_SCALE+1e-6),0,MOST_POINTS) end
--- The ring's number. The mod's multiplier (1.5 a trick, 2 for two kinds) is joined by a combination factor (1.2 for
--- two kinds) the HUD has no place for, so the ring shows their product: the big number times the ring is then what
--- the hop adds to LINE (55 x2.4 = 132, where x2 would read 110). skate. writes the ring's number in tenths.
-local function ring(multiplier,combo)
-    local m=(finite(multiplier) and multiplier or 1)*(finite(combo) and combo or 1)
-    return math.clamp(m,LEAST_RING,MOST_RING)
+-- The ring belongs to the whole banked line. Weighting by its base sum includes each hop's combination bonus
+-- without multiplying an already multiplied total again. Its tenth matches skate.'s displayed precision.
+local function ring(banked,base)
+    local m=base>0 and banked*DISPLAY_SCALE/base or 1
+    return math.clamp(math.floor(m*10+0.5)/10,LEAST_RING,MOST_RING)
 end
 -- A row's name as the API takes it. The mod's own names are short printable ASCII; anything else is left out
 -- rather than allowed to make the call raise.
@@ -68,6 +73,22 @@ local function name_of(row)
     local name=type(row)=="table" and row.name or nil
     if type(name)~="string" or #name<1 or #name>MOST_NAME_BYTES or string.find(name,"[^ -~]") then return nil end
     return name
+end
+-- How many of `rows` the SDK makes as new rows when it shows `shown` (score_line.h fresh_rows; both oldest first
+-- here, newest first there): the fewest that leave the rest equal to the newest of `shown`, or all of them.
+local function made_new(shown,rows)
+    local s,w=#shown,#rows
+    for fresh=0,w-1 do
+        local kept=w-fresh
+        if kept<=s then
+            local same=true
+            for i=1,kept do
+                if rows[w-fresh-i+1]~=shown[s-i+1] then same=false;break end
+            end
+            if same then return fresh end
+        end
+    end
+    return w
 end
 -- The parts of a score view (score_runtime.lua view, as Ride's score_snapshot copies it) this module reads, or nil.
 local function readable(v)
@@ -85,9 +106,13 @@ function Line.new(R,bike)
     -- raised, and is never made again.
     local asked,broken,unloaded=false,false,false
     local said,reasons=0,{}
+    -- shown_rows: the rows the SDK shows, as far as this module can tell: the open line's rows it last sent. The SDK
+    -- starts a line's rows again from none after a closed line or none, so sending either empties it.
+    local shown_rows={}
     local object={}
+    -- unsent: names added to rows since they were last sent in full.
     local function new_line()
-        return {rows={},banked=0,points=0,multiplier=1,timer=1,hop=nil,closed=false,closed_ms=0}
+        return {rows={},unsent=0,banked=0,base=0,points=0,multiplier=1,timer=1,hop=nil,closed=false,closed_ms=0}
     end
     local function add_names(rows,n)
         if type(rows)~="table" or n<=0 then return end
@@ -96,9 +121,21 @@ function Line.new(R,bike)
             local name=name_of(rows[i])
             if name then
                 line.rows[#line.rows+1]=name
+                line.unsent+=1
                 if #line.rows>MOST_TRICKS then table.remove(line.rows,1) end
             end
         end
+    end
+    -- The rows to send this tick: in full, or without their unsent names when in full they would make fewer new rows
+    -- than came in. Sent without them, the SDK keeps the newest of what it shows and lets the oldest go, and the full
+    -- list on the next tick then makes exactly the unsent names new.
+    local function rows_now()
+        local rows=table.clone(line.rows)
+        local unsent=math.min(line.unsent,#rows)
+        if unsent>0 and made_new(shown_rows,rows)<unsent then
+            for _=1,unsent do table.remove(rows) end
+        else line.unsent=0 end
+        return rows
     end
     -- The line ends without its hop in the air: what was banked stays up, closed, for CLOSED_MS, or the line goes.
     local function close()
@@ -128,9 +165,10 @@ function Line.new(R,bike)
             -- A catch that came in the same step as the landing is named from the banked record.
             add_names(c.rows,(count(c.tricks) or 0)-(line.hop and line.hop.tricks or 0))
             line.points=count(c.points) or line.points
-            line.multiplier=ring(c.multiplier,c.combo_factor)
         end
+        line.base=math.min(MOST_POINTS,line.base+on_screen(line.points))
         line.banked=math.min(MOST_POINTS,line.banked+gained)
+        line.multiplier=ring(line.banked,line.base)
         line.hop,line.timer=nil,1
     end
     local function catch(v)
@@ -143,7 +181,6 @@ function Line.new(R,bike)
             line.hop.tricks=v.tricks
         elseif not hop then return end
         line.points=count(v.pending_points) or line.points
-        line.multiplier=ring(v.multiplier,v.combo_factor)
     end
     local function follow(v,riding)
         -- A new ride makes a new ledger: its counters start again, and its first view is a baseline, not a bank.
@@ -179,10 +216,14 @@ function Line.new(R,bike)
     local function publish()
         if line then
             asked=true
-            send({tricks=table.clone(line.rows),points=on_screen(line.points),line=on_screen(line.banked),
+            local rows
+            if line.closed then rows,shown_rows=table.clone(line.rows),{}
+            else rows=rows_now();shown_rows=table.clone(rows) end
+            send({tricks=rows,points=on_screen(line.points),line=line.base,
                 multiplier=line.multiplier,timer=math.clamp(line.timer,0,1),closed=line.closed})
         elseif asked then
             asked=false
+            shown_rows={}
             send(nil)
         end
     end
@@ -214,7 +255,7 @@ function Line.new(R,bike)
         local l=line
         return table.freeze({shown=l~=nil,asked=asked,broken=broken,closed=l and l.closed or false,
             hop_open=l~=nil and l.hop~=nil,timer=l and l.timer or 0,rows=l and table.freeze(table.clone(l.rows)) or table.freeze({}),
-            points=l and on_screen(l.points) or 0,line=l and on_screen(l.banked) or 0,multiplier=l and l.multiplier or 1})
+            points=l and on_screen(l.points) or 0,line=l and l.base or 0,multiplier=l and l.multiplier or 1})
     end
     function object:unload()
         if unloaded then return end

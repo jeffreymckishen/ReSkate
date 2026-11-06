@@ -4,8 +4,8 @@
   "flat_file_count": 91,
   "quota_file_count": 92,
   "expected_processes": 48,
-  "expected_cases": 555,
-  "expected_assertions": 185836,
+  "expected_cases": 561,
+  "expected_assertions": 185902,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -113,8 +113,8 @@
     {
       "source": "Test/bmx_playable_main_tests.lua",
       "destination": "bmx_playable_main_tests.lua",
-      "bytes": 36600,
-      "sha256": "E73DC1E9DF7A88EC23A03067C2F18D1521093C6AA19F8A4ABF0B45E36377FD27"
+      "bytes": 37008,
+      "sha256": "E28E73EC40B006FAB9F1C2CE4C7F4C6726C1EEBDAD632E50072811CCBBF690C6"
     },
     {
       "source": "Test/source_cleanup_reconcile_tests.lua",
@@ -492,14 +492,14 @@
     {
       "source": "plugin/score_line.lua",
       "destination": "score_line.lua",
-      "bytes": 13285,
-      "sha256": "72E9AFF8D2D6425CEA57EC80F075441A38F5248F4E3D7081F3D3A3364E615C91"
+      "bytes": 15522,
+      "sha256": "8957B2103AD4D7B32304137746D5C5454DC16BE18D7D68A47C314A1755DDE7CC"
     },
     {
       "source": "Test/score_line_tests.lua",
       "destination": "score_line_tests.lua",
-      "bytes": 20544,
-      "sha256": "6E1DBEBA7A0B62FD33375EFAA5499989DD490BB9D7C374507E215978D226CAAA"
+      "bytes": 29443,
+      "sha256": "2356D0E0B60D2F15AAEA663C0B896868044713ACF857DD10E5875EC95250D1E3"
     },
     {
       "source": "Test/measured_landing_tests.lua",
@@ -715,8 +715,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 23660,
-      "sha256": "EA709D4385B3E222780E5116B485895009A8B17EC343F334B5070D4465C3F019"
+      "bytes": 24292,
+      "sha256": "69A0F9FDE693B00B1FB54FFA9542A9A98792EE5A5F56F0D0E0B110ACE23476E0"
     },
     {
       "source": "reskate-plugin.json",
@@ -735,8 +735,8 @@
     },
     {
       "source": "plugin/score_line.lua",
-      "bytes": 13285,
-      "sha256": "72E9AFF8D2D6425CEA57EC80F075441A38F5248F4E3D7081F3D3A3364E615C91"
+      "bytes": 15522,
+      "sha256": "8957B2103AD4D7B32304137746D5C5454DC16BE18D7D68A47C314A1755DDE7CC"
     },
     {
       "source": "plugin/measured_landing.lua",
@@ -912,7 +912,7 @@
       "invoked": "bmx_playable_main_tests",
       "context": "flat",
       "expected_cases": 18,
-      "expected_assertions": 351
+      "expected_assertions": 352
     },
     {
       "suite": "source_cleanup_reconcile_tests",
@@ -1051,8 +1051,8 @@
       "suite": "score_line_tests",
       "context": "flat",
       "invoked": "score_line_tests",
-      "expected_cases": 16,
-      "expected_assertions": 817
+      "expected_cases": 22,
+      "expected_assertions": 882
     },
     {
       "suite": "measured_landing_tests",

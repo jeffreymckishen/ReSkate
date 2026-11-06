@@ -475,13 +475,19 @@ function Tests.run()
         check(#f.score_lines==3 and f.score_reads==4 and f.status_reads==4,"riding: one line a tick, read once a tick")
         local line=f.score_lines[3]
         check(type(line)=="table" and #line.tricks==2 and line.tricks[1]=="Barspin" and line.tricks[2]=="Tailwhip"
-            and line.points==55 and math.abs(line.multiplier-2.4)<1e-9 and line.line==0 and line.timer==1 and line.closed==false,
-            "the hop's tricks, its points at the display scale and its multiplier with the combination")
+            and line.points==55 and line.multiplier==1 and line.line==0 and line.timer==1 and line.closed==false,
+            "the pending hop's tricks and scaled base points, with no bank yet and the whole line's ring at x1")
         check(#draw.calls==0 and #draw.panels==0 and draw.sizes==0,"and the mod draws none of it itself")
-        f.callbacks.unload()
-        check(#f.score_lines==4 and f.score_lines[4]=="nil" and f.unloads==1,"unload clears the line once")
+        hop.active,hop.tricks,hop.banked_total,hop.landed_combos=false,0,1320,1
+        hop.last_closed={outcome="landed",points=550,tricks=2,rows=hop.rows,multiplier=2,combo_factor=1.2}
         f.callbacks.tick(16)
-        check(#f.score_lines==4,"and nothing is sent after it")
+        line=f.score_lines[4]
+        check(line.line==55 and line.points==55 and line.multiplier==2.4 and not line.closed,
+            "the landing banks base 55 in LINE with the whole line's x2.4")
+        f.callbacks.unload()
+        check(#f.score_lines==5 and f.score_lines[5]=="nil" and f.unloads==1,"unload clears the line once")
+        f.callbacks.tick(16)
+        check(#f.score_lines==5,"and nothing is sent after it")
     end)
     return {cases=cases,assertions=assertions,game_evidence=false,native_actions=0}
 end

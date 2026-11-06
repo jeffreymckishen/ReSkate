@@ -131,18 +131,22 @@ board line. It is display only: it never counts toward the game's score, challen
 game's own score readers never see it. What it shows is the mod's own scoring of what the bike did:
 
 - A line starts when the first trick of a hop is caught. Its rows are the tricks caught in the line (Barspin,
-  Tailwhip, One Hander, One Footer), newest last; the HUD draws the newest three.
-- The big number is the hop's points and the ring the hop's multiplier: x1.5 for one trick, more for different
-  tricks together. The ring includes the mod's bonus for different tricks, so a Barspin and Tailwhip hop shows x2.4.
-  The big number times the ring is what the hop adds when it lands.
-- A hop that lands cleanly is banked: LINE adds its points. A Barspin hop adds 30, a Barspin and Tailwhip 132.
-  The numbers are a tenth of the mod's own points, so they read like a board trick's (an Ollie scores 2, a Kickflip
-  15); the mod's own scoring is not changed.
+  Tailwhip, One Hander, One Footer), newest last; the HUD draws the newest three. Every catch brings in a new row,
+  including a sixth or seventh identical trick. To refresh an identical full list, one tick drops its oldest rows
+  before the next tick brings in the new catches; a single repeated catch keeps all three visible rows in place.
+- The big number is the current hop's base points, scaled to a tenth and rounded down. It stays after landing
+  until the next catch. Pending tricks can change this number and the names, but add nothing to LINE or its ring.
+- LINE is the sum of each banked hop's scaled base points, without multipliers. The ring is one effective multiplier
+  for the whole line: its scaled banked total divided by LINE, rounded to the nearest 0.1 (x1 before the first bank).
+  Thus LINE times the ring represents the bike's scaled bank, subject to that rounding. A Barspin banks 300 mod
+  points and shows LINE 20 x1.5; a Barspin and Tailwhip banks 1320 and shows LINE 55 x2.4. Chaining those hops shows
+  LINE 75 x2.2: the exact scaled bank is 162, and rounding the ring makes the displayed product 165.
+  Only the display is scaled; the mod's own scoring and totals are unchanged.
 - Hops chain into one line while the ring's timer runs. It fills at each banked hop and empties in about 10 s, as
   the game's does, and it waits while a hop with a trick caught is in the air. When it runs out, the line shows
-  "LINE: N" for 2 seconds and goes.
+  "LINE: N" with its banked base sum for 2 seconds and goes; the ring is hidden in that closed look.
 - A hop the mod does not bank, because it does not count the landing or the rider crashes with a trick in the air,
-  is lost: the line ends on what it had banked, shown as "LINE: N" for 2 seconds, or goes at once if it had banked
+  is lost: the line ends on the base sum it had banked, shown as "LINE: N" for 2 seconds, or goes at once if it had banked
   nothing. Going back to the skateboard ends the line the same way.
 - On the skateboard or on foot the score HUD is the game's. The bike's line also gives way while the game's own line
   is up, and it is not shown in multiplayer sessions, throwdowns, challenges and activities, the replay editor or a

@@ -4,8 +4,8 @@
   "flat_file_count": 89,
   "quota_file_count": 90,
   "expected_processes": 47,
-  "expected_cases": 510,
-  "expected_assertions": 180484,
+  "expected_cases": 512,
+  "expected_assertions": 181312,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -282,8 +282,8 @@
     {
       "source": "plugin/forces.lua",
       "destination": "forces.lua",
-      "bytes": 128388,
-      "sha256": "896295EE9920D528E64B4DC37A323157D592A9DE2D2E5CCF51C431540BF5D82B"
+      "bytes": 131742,
+      "sha256": "20B69E8B92B840644D4A44F04D99C8619D4F8B47BC137C5E77E270AA446F3564"
     },
     {
       "source": "plugin/ride_inflight.lua",
@@ -306,8 +306,8 @@
     {
       "source": "plugin/input.lua",
       "destination": "input.lua",
-      "bytes": 24116,
-      "sha256": "CF06CC9A945CDF30E5C429114041654F6B50537B5785F5B08508D423164794B6"
+      "bytes": 25337,
+      "sha256": "35AE1D576BF05AFFED271514531B2B837E2D2C95FF4C85C55DF5774AFED182F8"
     },
     {
       "source": "plugin/tire.lua",
@@ -462,8 +462,8 @@
     {
       "source": "Test/two_hop_landing_tests.lua",
       "destination": "two_hop_landing_tests.lua",
-      "bytes": 35567,
-      "sha256": "D79CF1D2DF85B47E92C9619306E078DECEBD8E2353A3175E2DEBCFAB1FDF3505"
+      "bytes": 36481,
+      "sha256": "539B126D813C0D3FE9CC9398115BF69E1DB607C6B74D95D1328787B734C24576"
     },
     {
       "source": "Test/trick_catch_blend_tests.lua",
@@ -546,8 +546,8 @@
     {
       "source": "Test/ride_fall_tests.lua",
       "destination": "ride_fall_tests.lua",
-      "bytes": 207213,
-      "sha256": "A69CE7F711548058AE35D32FBB4B1D1A2387EABC898BFC4524F1E4EA7C7A68A3"
+      "bytes": 211754,
+      "sha256": "6FA243F1B51DD611760FC9BF30B1740E157D428C7D21E116F01F2A925F62AB39"
     }
   ],
   "runtime_files": [
@@ -638,8 +638,8 @@
     },
     {
       "source": "plugin/forces.lua",
-      "bytes": 128388,
-      "sha256": "896295EE9920D528E64B4DC37A323157D592A9DE2D2E5CCF51C431540BF5D82B"
+      "bytes": 131742,
+      "sha256": "20B69E8B92B840644D4A44F04D99C8619D4F8B47BC137C5E77E270AA446F3564"
     },
     {
       "source": "plugin/frame_identity.lua",
@@ -648,8 +648,8 @@
     },
     {
       "source": "plugin/input.lua",
-      "bytes": 24116,
-      "sha256": "CF06CC9A945CDF30E5C429114041654F6B50537B5785F5B08508D423164794B6"
+      "bytes": 25337,
+      "sha256": "35AE1D576BF05AFFED271514531B2B837E2D2C95FF4C85C55DF5774AFED182F8"
     },
     {
       "source": "plugin/lease_identity.lua",
@@ -703,8 +703,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 24072,
-      "sha256": "1800A32657F6DA2BE69F783D9B8AD115FE0BB1B87A77632F7C9A75C232A364CC"
+      "bytes": 26749,
+      "sha256": "661C815FF3552B2353A2C4596CE2D49937373AFD1B0784E07FBE674FF0C7AD74"
     },
     {
       "source": "reskate-plugin.json",
@@ -1000,7 +1000,7 @@
       "context": "flat",
       "invoked": "two_hop_landing_tests",
       "expected_cases": 4,
-      "expected_assertions": 6486
+      "expected_assertions": 7307
     },
     {
       "suite": "trick_catch_blend_tests",
@@ -1090,8 +1090,8 @@
       "suite": "ride_fall_tests",
       "invoked": "ride_fall_tests",
       "context": "flat",
-      "expected_cases": 89,
-      "expected_assertions": 150243
+      "expected_cases": 91,
+      "expected_assertions": 150250
     }
   ]
 }

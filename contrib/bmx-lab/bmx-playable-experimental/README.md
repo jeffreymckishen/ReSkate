@@ -30,29 +30,39 @@ while the bike gets ready, the HUD says to step off or stand still, and the next
 - In the air, push the left stick all the way across to turn the bike round, for a 180 or to come back round from
   rolling backward. Push it as you pop, or up to about a fifth of a second before. Held longer, through a corner into
   a hop, it does not turn the bike in the air until it comes back to the middle, crosses to the other side, or is
-  pushed further over; the bike turns only the carve's own 13 to 19.5 degrees at full lock, 2 to 7.5 m/s in the
-  tests. The rider spots the landing and aims the
-  turn to end lined up with the way the bike is going, forward or backward. Full lock through a full hop on the flat
-  lands the 180 within a quarter of a degree in the tests, at 1 to 7.5 m/s, and the bike rides away backward; pushed a
-  tenth or a fifth of a second before the pop it lands from 1 degree short to 4 past. Let the stick go part way and
-  the turn goes on to the nearer line it can still stop on: let go in the first sixth of a second after the wheels
-  leave, the bike lands straight, and after that it lands the 180. It takes nearly the whole stick: 0.9 of it lands
-  the 180 as full lock does, and 0.89 or less lands straight. A light steer into a hop, 0.3 to 0.6 of the stick, lands
-  within 4.4 degrees of straight on the flat at 1 to 7.5 m/s. While the turn has the bike in the air the bars stay
-  straight, so it comes down on them straight: over 1664 light steers into hops in the tests (the flat, 0.5 and 1 m
-  ledges, a 15 cm box, manual hops and 15 to 35 degree kickers, 2 to 7.5 m/s, the stick pushed at the pop or a tenth
-  of a second before), none falls that does not fall with no stick. Pushed up to five steps after the pop (a twelfth
-  of a second) it lands within 3 degrees of the 180; six or seven steps late it lands 7 to 14 degrees short, and later
-  than that the rider holds the line. A small hop, the right stick flicked from part way back, is too short for a 180
-  and lands straight. Below a walk, about 1 m/s, the stick held across through the pop turns the bike round however
-  long it was held: 0.95 of it or more lands 180 to 195 degrees round, 0.8 or less none. Only the rider's hop, or
-  riding up off a steep face (a quarter pipe, a bank, a steep kicker), turns the bike: off a bump, a kerb or a ledge
-  without a hop, or in a manual rolled off a ledge, the stick only steers. A wheel touching down mid-turn for one to
-  three steps, the top of a kerb or a ramp's lip, keeps the turn going, and the rider lands it on the way the bike
-  goes after the touch; while the wheel is down the bars steer as the stick asks. Let go two steps after the touch,
-  the bike ends 174 to 182 degrees round and within 8 degrees of the way it is going, at 2 to 7.5 m/s in the tests,
-  and none of 72 such rides falls. Held on through the landing the stick steers again and the bike stays up. While a
-  trick runs, or in a crash, the stick does not turn the bike.
+  pushed further over; the bike turns only the carve's own 13 to 19.5 degrees at full lock, 2 to 7.5 m/s in the tests.
+  A carve held on part of the stick and thrown on to full lock as you pop, or up to about a fifth of a second before,
+  turns the bike as a fresh push does, if the push is 0.4 of the stick or more: from a carve on 0.6 of it or less. The
+  rider spots the landing and aims the turn to end lined up with the way the bike is going, forward or backward. Full
+  lock through a full hop on the flat lands the 180 within a quarter of a degree in the tests, at 1 to 7.5 m/s, and
+  the bike rides away backward; pushed a tenth or a fifth of a second before the pop it lands from 1 degree short to 4
+  past. Let the stick go part way and the turn goes on to the nearer line it can still stop on: let go in the first
+  sixth of a second after the wheels leave, the bike lands straight, and after that it lands the 180. It takes nearly
+  the whole stick: on the flat 0.9 of it lands the 180 as full lock does, and 0.89 or less lands straight. Off a
+  kicker the air is longer and less does: hopped a tenth of a second before the lip, 0.8 of it lands the 180 off 26 of
+  100 kickers in the tests (15 to 35 degrees, 0.3 and 0.5 m, 2 to 7.5 m/s) and straight off 70, and 0.7 or less lands
+  straight off all 96 that the bike flies off (on the other 4 the hop is spent on the face, below). A light steer into
+  a hop, 0.3 to 0.6 of the stick, lands within 4.4 degrees of straight on the flat at 1 to 7.5 m/s. While the turn has
+  the bike in the air the bars stay straight, so it comes down on them straight, and down on its back wheel with the
+  front up the bike leans for the way it is turning, not for the bars. Over 7448 light and part steers into hops in
+  the tests (0.3 to 0.75 of the stick; 15 to 35 degree kickers, 15 and 25 cm boxes, 0.3 to 1 m ledges, the flat and
+  manual hops; 2 to 7.5 m/s), the stick pushed at the pop or a tenth or a fifth of a second before and let go at the
+  landing, half a second after it or not at all, 6 fall where the same hop with no stick does not. All 6 are off a 25
+  degree, 0.5 m kicker at 7.5 m/s with 0.6 or 0.75 of the stick pushed a fifth of a second before the pop: carving up
+  the face, the stick has been held past the wind-up when the wheels leave, so the turn is not armed, and the bike
+  flies on with the carve's yaw and lands 50 to 52 degrees off its line. They fell the same way before there was an
+  air turn; before the lean followed the turning, 147 of these rides fell. Pushed up to five steps after the pop (a
+  twelfth of a second) it lands within 3 degrees of the 180; six or seven steps late it lands 7 to 14 degrees short,
+  and later than that the rider holds the line. A small hop, the right stick flicked from part way back, is too short
+  for a 180 and lands straight. Below a walk, about 1 m/s, the stick held across through the pop turns the bike round
+  however long it was held: 0.95 of it or more lands 180 to 195 degrees round, 0.8 or less none. Only the rider's hop,
+  or riding up off a steep face (a quarter pipe, a bank, a steep kicker), turns the bike: off a bump, a kerb or a
+  ledge without a hop, or in a manual rolled off a ledge, the stick only steers. A wheel touching down mid-turn for
+  one to three steps, the top of a kerb or a ramp's lip, keeps the turn going, and the rider lands it on the way the
+  bike goes after the touch; while the wheel is down the bars steer as the stick asks. Let go two steps after the
+  touch, the bike ends 174 to 182 degrees round and within 8 degrees of the way it is going, at 2 to 7.5 m/s in the
+  tests, and none of 72 such rides falls. Held on through the landing the stick steers again and the bike stays up.
+  While a trick runs, or in a crash, the stick does not turn the bike.
 - Click the right stick to hop. A full hop rises about 0.6 m, a street bunny hop, with about three quarters of a
   second in the air. For a smaller hop, pull the right stick all the way back and flick it forward: the longer it
   was held back, the higher the hop, up to the full hop at a quarter of a second.
@@ -195,17 +205,29 @@ offline the game does not keep it, so set it again each launch.
   180 hop with the stick across brings the rider round to riding forward, lined up within a quarter of a degree at
   1.5 to 7.5 m/s in the tests.
 - Up or down a hill of up to 15 percent the full lock 180 lands as on the flat, within 0.3 degrees, and hopped off a
-  0.3 to 1.5 m ledge at 2 to 7 m/s it lands the 180 within half a degree. Hopping up onto a box the ground comes back
-  sooner than the rider expects: at 3 to 7 m/s full lock lands 178 to 178.5 degrees round onto a 15 cm box, 164.5 to
-  171 onto a 25 cm one and 151 to 169 onto a 35 cm one; the bike stays up in the tests. Off a kicker, hopped a tenth
-  of a second before the nose reaches the lip, full lock lands the 180, 174 to 184 degrees round, off 63 of 72 kickers
-  in the tests (15 to 40 degrees, 0.3 and 0.5 m, 3 to 7.5 m/s). Off 6 of the 20 and 25 degree ones the flight is too
-  short for a 180 and the rider holds the line, landing within 8 degrees of straight, and on 3 the slow hop never
-  leaves the face. None falls. Hopped a twentieth of a second before the lip, 55 land the 180 (174 to 184 round), 3
-  with the air for it land a lined up 360 (358 to 360 round), 9 land within 11 degrees of straight and 5 never leave
-  the face; none falls. Ridden off a 30 or 35 degree kicker at 7 m/s, or a 35 degree, 0.3 m one at 6 m/s, without a
-  hop the stick turns the bike as well, and it lands the 180, 178.6 to 187.2 degrees round; at the other speeds tested
-  it only steers.
+  0.3 to 1.5 m ledge at 2 to 7 m/s it lands the 180 within half a degree. Slower, there is a band of pops where the
+  front wheel, swung back by the turn, comes down on the top just short of the edge as the hop comes back to the
+  ledge's height: popped a twentieth to a fifth of a second before the edge at 1.7 to 2.4 m/s, the later the pop the
+  faster. The wheel rays see the drop only about 120 degrees round, too late for the rider to change the turn. Over
+  595 pops and speeds in the tests (0.3 to 2 m ledges, 1.5 to 5 m/s, a twentieth to a fifth of a second early), off
+  0.3 to 1 m the bike stays up but lands leaning more than with no stick on 38 (at most 14.5, 27 and 46.5 degrees more
+  off 0.3, 0.5 and 1 m); off 1.5 m it falls on 4 where no stick rides and leans more on 8, and off 2 m it falls on 6
+  and leans more on 2. Off 1.5 m 14 of the 119 fall with no stick, and the 180 rides all 14; before the bike stopped
+  braking a wheel it is already tipping over, 36 fell there with no stick and the 180 fell on 10 more. Popped every
+  hundredth of a second from 0.04 to 0.22 s early off 1.5 m at 1.7 to 2.4 m/s, 285 pops, the 180 falls on 19 where no
+  stick rides (47 before) and leans more on 33, and with no stick 64 fall (124 before); the 180 rides all 64. Hopping
+  up onto a box the ground comes back sooner than the rider expects: at 3 to 7 m/s full lock lands 178 to 178.5
+  degrees round onto a 15 cm box, 164.5 to 171 onto a 25 cm one and 151 to 169 onto a 35 cm one; the bike stays up in
+  the tests. Off a kicker, hopped a tenth of a second before the nose reaches the lip, full lock lands the 180, 174 to
+  184 degrees round, off 63 of 72 kickers in the tests (15 to 40 degrees, 0.3 and 0.5 m, 3 to 7.5 m/s). Off 6 of the
+  20 and 25 degree ones the flight is too short for a 180 and the rider holds the line, landing within 8 degrees of
+  straight, and on 3 the slow hop is popped at the kicker's foot and spent on its face: the bike comes back down on
+  the face within 8 steps (about 0.13 s), a wheel down longer than a touch ends the turn, and it rolls off the lip
+  with the stick only steering. None falls. Hopped a twentieth of a second before the lip, 55 land the 180 (174 to 184
+  round), 3 with the air for it land a lined up 360 (358 to 360 round), 9 land within 11 degrees of straight and on 5
+  the hop is spent on the face; none falls. Ridden off a 30 or 35 degree kicker at 7 m/s, or a 35 degree, 0.3 m one at
+  6 m/s, without a hop the stick turns the bike as well, and it lands the 180, 178.6 to 187.2 degrees round; at the
+  other speeds tested it only steers.
 - Off a quarter pipe the rider cannot see the wall coming back: the wheel rays look straight down, and how soon the
   wall comes back depends on how it curves above the bike. So the rider only starts a 180 off a wall that promises the
   air for one. In the tests (an 80 degree quarter pipe with a 2 m transition) at 4 to 5.5 m/s the bike is in the air

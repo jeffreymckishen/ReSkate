@@ -313,6 +313,7 @@ if(DINGOSDK_DEV_TOOLS)
     target_sources(dingosdk_runtime PRIVATE
         Extension/UI/NativeMenu/native_menu_dump.cpp
         Extension/UI/score_probe.cpp
+        Extension/UI/score_p2_probe.cpp
         Extension/Rendering/Capture/capture_commands.cpp)
 endif()
 

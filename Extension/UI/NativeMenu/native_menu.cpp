@@ -4,6 +4,7 @@
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "native_menu_dump.h"
 #include "Extension/UI/score_probe.h"
+#include "Extension/UI/score_p2_probe.h"
 #endif
 #include "throwdown_menu.h"
 #include "Extension/UI/own_ui_writes.h"
@@ -695,6 +696,9 @@ void tick_page(std::uintptr_t base, bool loading) noexcept {
     s.next_render = 0;
 }
 bool prepare_native_menu_level_load(std::uintptr_t base) noexcept {
+#if defined(DINGOSDK_DEV_TOOLS)
+    score_p2_probe::before_level_load(base); // probe P2's items out and its models destroyed while the HUD's still exist
+#endif
     if (!release_native_throwdown_menu(base, true)) return false;
     if (std::all_of(page_slots.begin(), page_slots.end(), [](unsigned slot) { return page_state(slot).owned_models.empty(); }))
         return true;
@@ -794,6 +798,7 @@ void tick_native_menu(std::uintptr_t base, bool loading) noexcept {
     const ui::OwnUiWrites own_writes; // Custom labels are not the native trick list.
 #if defined(DINGOSDK_DEV_TOOLS)
     score_probe::tick(base, loading); // the score probe (development builds), which may queue dumps for this tick
+    score_p2_probe::tick(base, loading); // probe P2 (development builds), after the probe has taken this tick's flags
     run_pending_ui_dump(base); // `ui dump` (development builds)
 #endif
     // The menu sounds the overlay's pages asked for (ui_sound.h).

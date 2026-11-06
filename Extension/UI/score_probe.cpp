@@ -1,5 +1,6 @@
 #include "score_probe.h"
 #include "hud_corner.h"
+#include "score_p2_probe.h"
 #include "Extension/Skater/trick_feed.h"
 #include "Extension/Trainer/trainer.h"
 #include "Extension/UI/NativeMenu/native_menu_data.h"
@@ -488,6 +489,7 @@ void poll_flags(Probe& p, std::int64_t now) {
             continue;
         }
         queue_dumps(p, tag);
+        if (tag == "p2_go") score_p2_probe::go(); // probe P2 (score_p2_probe.h)
     }
 }
 
@@ -599,9 +601,9 @@ void unbind_score(Probe& p) {
 void bind_score(Probe& p, const menu_data::Context& context, const std::vector<menu_data::Root>& roots, std::int64_t now) {
     std::vector<menu_data::Value> models;
     for (const auto& root : roots)
-        if (schema_of(root.model.type) == corner::score_view_schema) models.push_back(root.model);
+        if (schema_of(root.model.type) == corner::score_view_schema && !score_p2_probe::owns_model(root.model.handle)) models.push_back(root.model);
     if (models.empty()) return;
-    const auto model = models.front(); // the game's: nothing else makes one
+    const auto model = models.front(); // the game's: nothing else makes one (P2's own are left out above)
     p.score_size = menu_data::size(model.type);
     std::uint64_t line_handle{};
     try {
@@ -878,6 +880,13 @@ void watch_tap(Probe& p, std::int64_t now) {
     say(std::format("tapstate hooked={} feed={} ms={}", hooked, feeding, now));
 }
 } // namespace
+
+void queue_moment_dumps(std::string_view tag) noexcept {
+    try {
+        queue_dumps(probe(), std::string(tag));
+    } catch (...) {
+    }
+}
 
 void tick(std::uintptr_t base, bool loading) noexcept {
     try {

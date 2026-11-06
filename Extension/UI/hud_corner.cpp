@@ -9,6 +9,9 @@
 #include "Engine/Game/Build/20260929/hud_corner.h"
 #include "Engine/Game/Build/20260929/ui_model.h"
 #include "Extension/UI/NativeMenu/native_menu_data.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "score_p2_probe.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -242,7 +245,10 @@ bool find_score(Corner& c, const menu_data::Context& context) {
     c.score_model = {};
     for (std::size_t index = 0; index < score_switches.size(); ++index) bind(index, 0);
     if (!time_to_look(c.next_score_scan)) return false;
-    const auto roots = context.roots({corner::score_view_schema});
+    auto roots = context.roots({corner::score_view_schema});
+#if defined(DINGOSDK_DEV_TOOLS)
+    std::erase_if(roots, [](const menu_data::Root& root) { return score_p2_probe::owns_model(root.model.handle); }); // probe P2's are not the game's
+#endif
     if (roots.empty()) return false;
     const auto model = roots.front().model;
     for (std::size_t index = 0; index < score_switches.size(); ++index) {

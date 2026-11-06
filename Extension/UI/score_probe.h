@@ -20,7 +20,8 @@
 //   1 s after it is back at 0.5 or less, m6 6 s after m5, at most 6 of each; each queues UI dumps of
 //   HudViewModel and ScoringHUDViewModel (and once the score widget's asset) tagged "<m>_<n>";
 // - the same dumps for each "<tag>.flag" put in E:\RESKATE DEV\scripts\score-probe\flags, which it
-//   deletes (looked at about once a second).
+//   deletes (looked at about once a second); "p2_go.flag" also starts probe P2 (score_p2_probe.h).
+// It never takes a ScoringHUDViewModel of P2's for the game's.
 namespace dingosdk::score_probe {
 // Client thread, every tick (tick_native_menu), before the queued UI dumps run.
 void tick(std::uintptr_t base, bool loading) noexcept;
@@ -34,5 +35,8 @@ void say_essential(std::string_view line) noexcept;
 void say_tap(std::string_view line) noexcept;
 // The game's ScoringHUDViewModel root's LineScore field handle, for its model record (0: none bound).
 std::uint64_t game_line_score_handle() noexcept;
+// Probe P2 (score_p2_probe.h): queues the moment dumps (HudViewModel, ScoringHUDViewModel) under `tag`
+// and says "dump <tag> queued", as a moment of the score probe's own does. Client thread.
+void queue_moment_dumps(std::string_view tag) noexcept;
 } // namespace dingosdk::score_probe
 #endif

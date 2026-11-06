@@ -61,32 +61,37 @@ below). Nothing is drawn there during a normal ride, or on the skateboard when t
   flat at 1 to 7.5 m/s. While the turn has the bike in the air the bars stay straight, so it comes down on them
   straight, and down on its back wheel with the front up the bike leans for the way it is turning, not for the bars,
   while it rolls forward and until the front wheel is about to touch. A turn that turns the bike round, a 180 or more,
-  and lands on its line keeps the bars straight while the stick stays where it was at the landing; brought back inside
-  a quarter of its travel, moved more than a quarter of its travel from there or pushed across to the other side, the
-  stick steers again. Pushed to the other side two thirds of a second after a full-lock 180 lands, it turns the bike
-  56.8 to 66.4 degrees the other way in the next 1.3 s at 2 to 7.5 m/s in the tests. Landed short of its line, in a
-  hop the turn does not have, or on the line the bike took off on (a light steer's, or a 180 the air was too short
-  for), the bars are where the stick puts them: 0.45 to 0.85 of the stick held on through a flat hop lands straight
-  and carves on, turning the bike 35.4 to 112 degrees in the 2 s after the landing at 2 to 7.5 m/s. Held on like that
-  off a kicker, the carve can lean the bike more than it leans on the shipped bike (see the limits below). While it
-  turns the rider keeps the bike's sides level to the ground: a carve's lean carried into the air otherwise turns into
-  pitch as the bike comes round. And coming down nose high, past its back wheel, while the turn has it, the bike is
-  not braked on that wheel before it touches (see the ledges below). Over 7448 light and part steers into hops in the
-  tests (0.3 to 0.75 of the stick; 15 to 35 degree kickers, 15 and 25 cm boxes, 0.3 to 1 m ledges, the flat and manual
-  hops; 2 to 7.5 m/s), the stick pushed at the pop or a tenth or a fifth of a second before and let go at the landing,
-  half a second after it or not at all, 6 fall where the same hop with no stick does not. All 6 are off a 25 degree,
-  0.5 m kicker at 7.5 m/s with 0.6 or 0.75 of the stick pushed a fifth of a second before the pop: carving up the
-  face, the stick has been held past the wind-up when the wheels leave, so the turn is not armed, and the bike flies
-  on with the carve's yaw and lands 49.6 to 52.4 degrees round, 51.6 to 55.1 off its line. They fall the same way on
-  the shipped bike (9bc70eb1), which has no air turn; before the lean followed the turning, 147 of these rides fell. A
-  wider set of 16,933 rides with 0.3 to 1 of the stick (those kickers, popped a twentieth to three twentieths of a
-  second before the lip; 10 to 35 cm boxes; 0.3 to 1.5 m ledges; the flat and manual hops; 2 to 7.5 m/s), pushed from
-  0.4 s before the pop to a quarter of a second after it or at the landing, and let go 8 steps after the pop, at the
-  landing, half a second after it or not at all, has 20 falls where the same hop with no stick rides. All 20 are off
-  kickers, in none is the turn armed, and all 20 fall the same way on the shipped bike: 19 carve up a 15 to 25 degree,
-  0.5 m kicker at 7 to 7.5 m/s from a fifth or two fifths of a second before the pop and land 49 to 60 degrees round,
-  and one takes 0.6 of the stick from two fifths of a second before the pop up a 30 degree, 0.5 m kicker at 3 m/s and
-  lands 13 degrees round, 23 off its line. None of the boxes, ledges, flat or manual hops falls.
+  and lands on its line with the stick held all through the air keeps the bars straight for up to half a second after
+  the landing while the stick stays where it was, so the rider can let go once down without the bike steering off the
+  180; brought back inside a quarter of its travel, moved more than a quarter of its travel from there, pushed across
+  to the other side or held on past that half second, the stick steers again. Held on at full lock, the bike carves
+  87.1 to 100.7 degrees in the 2 s from half a second after the landing at 2 to 7.5 m/s in the tests, where kept
+  straight for as long as it was held it rode on straight. Let go in the air and pushed again as the wheels touch, the
+  stick steers at once: half to all of it turns the bike 38.3 to 102.1 degrees in the 2 s after the landing, where
+  taken for the turn's it turned it at most half a degree. Pushed to the other side two thirds of a second after a
+  full-lock 180 lands, it turns the bike 51.7 to 60.6 degrees the other way in the next 1.3 s. Landed short of its
+  line, in a hop the turn does not have, or on the line the bike took off on (a light steer's, or a 180 the air was
+  too short for), the bars are where the stick puts them: 0.45 to 0.85 of the stick held on through a flat hop lands
+  straight and carves on, turning the bike 35.4 to 112 degrees in the 2 s after the landing at 2 to 7.5 m/s. Held on
+  like that off a kicker, the carve can lean the bike more than it leans on the shipped bike (see the limits below).
+  While it turns the rider keeps the bike's sides level to the ground: a carve's lean carried into the air otherwise
+  turns into pitch as the bike comes round. And coming down nose high, past its back wheel, while the turn has it, the
+  bike is not braked on that wheel before it touches (see the ledges below). Over 7448 light and part steers into hops
+  in the tests (0.3 to 0.75 of the stick; 15 to 35 degree kickers, 15 and 25 cm boxes, 0.3 to 1 m ledges, the flat and
+  manual hops; 2 to 7.5 m/s), the stick pushed at the pop or a tenth or a fifth of a second before and let go at the
+  landing, half a second after it or not at all, 6 fall where the same hop with no stick does not. All 6 are off a 25
+  degree, 0.5 m kicker at 7.5 m/s with 0.6 or 0.75 of the stick pushed a fifth of a second before the pop: carving up
+  the face, the stick has been held past the wind-up when the wheels leave, so the turn is not armed, and the bike
+  flies on with the carve's yaw and lands 49.6 to 52.4 degrees round, 51.6 to 55.1 off its line. They fall the same
+  way on the shipped bike (9bc70eb1), which has no air turn; before the lean followed the turning, 147 of these rides
+  fell. A wider set of 16,933 rides with 0.3 to 1 of the stick (those kickers, popped a twentieth to three twentieths
+  of a second before the lip; 10 to 35 cm boxes; 0.3 to 1.5 m ledges; the flat and manual hops; 2 to 7.5 m/s), pushed
+  from 0.4 s before the pop to a quarter of a second after it or at the landing, and let go 8 steps after the pop, at
+  the landing, half a second after it or not at all, has 20 falls where the same hop with no stick rides. All 20 are
+  off kickers, in none is the turn armed, and all 20 fall the same way on the shipped bike: 19 carve up a 15 to 25
+  degree, 0.5 m kicker at 7 to 7.5 m/s from a fifth or two fifths of a second before the pop and land 49 to 60 degrees
+  round, and one takes 0.6 of the stick from two fifths of a second before the pop up a 30 degree, 0.5 m kicker at
+  3 m/s and lands 13 degrees round, 23 off its line. None of the boxes, ledges, flat or manual hops falls.
   Pushed up to five steps after the pop (a twelfth of a second) it lands within 3 degrees of the 180; six or seven
   steps late it lands 7 to 14 degrees short, and later than that the rider holds the line. A small hop, the right
   stick flicked from part way back, is too short for a 180 and lands straight. Below a walk, about 1 m/s, the stick
@@ -98,9 +103,9 @@ below). Nothing is drawn there during a normal ride, or on the skateboard when t
   steer as the stick asks. Let go two steps after the touch, the bike ends 174 to 182 degrees round and within 2
   degrees of the way it is going, at 2 to 7.5 m/s in the tests. Held on through the landing it ends within 2 degrees
   of the way it is going as well, 174 to 181 degrees round on 35 of 36 rides and 157 on one, as a 180 that lands on
-  its line keeps the bars straight while the stick is held, counted from the line the bike took off on even when a
-  touch of three steps carried the turn on into a new flight. None of the 72 rides falls. While a trick runs, or in a
-  crash, the stick does not turn the bike.
+  its line keeps the bars straight for half a second while the stick is held, counted from the line the bike took off
+  on even when a touch of three steps carried the turn on into a new flight. None of the 72 rides falls. While a trick
+  runs, or in a crash, the stick does not turn the bike.
 - Click the right stick to hop. A full hop rises about 0.6 m, a street bunny hop, with about three quarters of a
   second in the air. For a smaller hop, pull the right stick all the way back and flick it forward: the longer it
   was held back, the higher the hop, up to the full hop at a quarter of a second.
@@ -342,19 +347,38 @@ offline the game does not keep it, so set it again each launch.
   on its back wheel high on the wall, the rider leans the bike for the yaw it has rather than for the bars, it starts
   back down leaning 12 degrees where before it leaned 6, and goes over. None of this is checked in the game yet.
 - What the tests still show going worse in the air, none of it checked in the game. A carve held through the landing
-  off a kicker can lean the bike more than on the shipped bike: the bars come back to the stick as the wheels touch.
-  Of the 32,970 rides of the stick-steer sets in the tests, 29 lean more in the first second after the landing, by
-  more than 5 degrees, than the same ride on the shipped bike and than the same stick carves at on the flat at that
-  speed: off 20 to 35 degree kickers at 2 to 7.5 m/s with 0.6 to 1 of the stick, 23 of them held on past the landing,
-  up to 40.3 degrees. None of them falls. Off 1.5 and 2 m ledges at a walk, 1.9 to 2.4 m/s, a full lock 180 popped
-  0.07 to 0.22 s before the edge can go over where the same hop with no stick rides: on 4 of 119 pops off 1.5 m, 6 of
-  119 off 2 m and 19 of 285 in a finer grid off 1.5 m. Off 0.3 to 1 m it stays up but can land leaning up to
-  46.5 degrees more than with no stick (the ledges above). Hopped low on a quarter pipe the stick makes some hops fall
-  that ride with no stick, as it does on the shipped bike (above). The stick-steer falls left off kickers, 6 of the
-  7448 rides and 20 of the 16,933 above and 15 of 7000 more with 0.45 to 1 of the stick let go 4 to 32 steps after the
-  pop, all fall the same way on the shipped bike. And full lock popped three fortieths of a second before a 20 degree,
-  0.5 m kicker at 3 m/s lands the 180, 179.6 degrees round, but its front wheel comes down on the lip and the bike
-  rides on straddling it, tilted 30.7 degrees.
+  off a kicker can lean the bike more than on the shipped bike. Of the 31,969 stick-steer rides in the tests (the 7448
+  and 16,933 above, 7000 let go soon after the pop and 588 onto 35 cm boxes), 29 lean more in the first second after
+  the landing, by more than 5 degrees, than the same ride on the shipped bike, than the same stick carves at on the
+  flat at that speed and than on 777a1a1d: off 20 to 35 degree kickers at 2 to 7.5 m/s with 0.6 to 1 of the stick, 23
+  of them held on past the landing, up to 40.3 degrees. Over the rest of the ride, with the stick held on and the bike
+  carving round, 65 do, up to 58.1 degrees, 22 of them carving off 10 to 35 cm boxes. None of them falls. Counted
+  against 777a1a1d and the shipped bike alone, 75 lean more in the first second and 87 over the rest of the ride. It
+  is mostly not the bars. Held on, the bike leans for the turn it carves, where the shipped bike lags behind it: off a
+  25 degree, 0.3 m kicker at 7 m/s with 0.8 of the stick it rolls 34 degrees in the first second, where that turn at
+  6.4 m/s needs 30.9, and the shipped bike rolls 24.3 then and 31.3 later. Let go, the lean the landing left comes off
+  as the shipped bike's ground law takes it off, as it does after a carve let go on the flat. The most in the first
+  second, off a 35 degree kicker at 4 m/s, is the bike's pitch more than its lean: its back wheel comes down on the
+  lip, which kicks the nose down on 777a1a1d and on the shipped bike and not here. 24 of the 29 and 57 of the 65 lean
+  as they did on 458246a7, within 5 degrees, before the bars were kept straight after every landing on the line; the
+  other 5 in the first second, off 25 degree, 0.3 m kickers at 6 to 7.5 m/s with 0.75 or 0.8 of the stick, lean 5.5 to
+  8.4 degrees more than then. Six of the 65 are 180s with 0.9 or all of the stick held on for the rest of the ride,
+  which steers again half a second after the landing: four onto 10 and 15 cm boxes at 6 and 7 m/s carve away backward
+  leaning 32.1 to 33.2 degrees, where full lock carving forward off the 10 cm box at 7 m/s leans 27.7 to 30, and two,
+  at full lock, stall at 3 m/s on the face of a 20 and a 30 degree, 0.5 m kicker and roll back down it on the back
+  wheel, nose up, where the bars back on full lock pivot the bike round on that wheel: tilted 53.8 and 52.2 degrees at
+  most, 48.8 and 50 of it pitch. Off 1.5 and 2 m ledges at a walk, 1.9 to 2.4 m/s, a full lock 180 popped 0.07 to
+  0.22 s before the edge can go over where the same hop with no stick rides: on 4 of 119 pops off 1.5 m, 6 of 119 off
+  2 m and 19 of 285 in a finer grid off 1.5 m. Off 0.3 to 1 m it stays up but can land leaning up to 46.5 degrees more
+  than with no stick (the ledges above). Hopped low on a quarter pipe the stick makes some hops fall that ride with no
+  stick, as it does on the shipped bike (above). The stick-steer falls left off kickers, 6 of the 7448 rides and 20 of
+  the 16,933 above and 15 of 7000 more with 0.45 to 1 of the stick let go 4 to 32 steps after the pop, all fall the
+  same way on the shipped bike. And full lock popped three fortieths of a second before a 20 degree, 0.5 m kicker at
+  3 m/s lands the 180, 179.6 degrees round, but its front wheel comes down on the lip with the back wheel beyond it,
+  and the bike sits across the lip nose up, tilted 30.7 degrees. The test world has no collision with the kicker, only
+  the wheel rays: as the bike rolls on back over the lip the back wheel goes through it and on under the ground, and
+  the bike rides on its front wheel. 458246a7 landed that hop 180.6 degrees round, tilted 2. What the game's collision
+  does there is for a game trial.
 - A nose manual rides over small bumps and kerb ramps. With the stick past about half way, a steep kerb face or a
   bump of about 12 cm often throws it over the bars below about 3 m/s and can still do it at 5 m/s, and so can a
   pothole or dip of 6 to 10 cm met at 2.5 to 3 m/s. Held low, with the stick a little forward, it rides a 12 cm bump

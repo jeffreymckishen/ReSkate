@@ -2723,13 +2723,17 @@ function T.run()
             local lined=early.turn_land and math.min(math.abs(early.turn_land),math.abs(early.turn_land+180))
             check(not early.stop and lined and lined<10,
                 string.format("let go 0.25 s in at %.1f m/s it lands %.1f degrees round: %s",speed,early.turn_land or 0,tostring(early.stop)))
-            -- Held on a second past the landing, the 180 landed on its line keeps the bars straight (forces.lua
-            -- turn_landed): at 7.5 m/s the bike leans 3 degrees at most in the air and 1.7 after the landing. With the
-            -- stick steering again from the landing it stayed up but leaned 25.4.
-            local kept=hop(speed,function(i,st) return i>=120 and (not st.landed or i<st.landed+60) and 1 or 0 end)
-            check(not kept.stop and kept.max_tilt<8,
-                string.format("full lock held a second past the landing at %.1f m/s leans at most %.1f degrees: %s",
-                    speed,kept.max_tilt,tostring(kept.stop)))
+            -- Held on a second past the landing, the 180 landed on its line keeps the bars straight for the half second
+            -- the stick is still the turn's (forces.lua turn_landed, TURN_LANDED_SECONDS): at 7.5 m/s the bike leans
+            -- 1.7 degrees at most in that time. With the stick steering again from the landing it stayed up but leaned
+            -- 25.4. After it the stick steers, and the bike carves away on it and rides on.
+            local settled=0
+            local kept=ride(flat,World.place(World.terrain.flat(),{speed=speed}),360,function(i,b,st)
+                return {left_x=i>=120 and (not st.landed or i<st.landed+60) and 1 or 0,r3=i>=120 and i<126,a=i<100 and along(b)<speed}
+            end,function(i,b,out,w,st) if st.landed and i<=st.landed+30 then settled=math.max(settled,tilt(b)) end end)
+            check(not kept.stop and kept.landed and settled<8,
+                string.format("full lock held a second past the landing at %.1f m/s leans at most %.1f degrees in the half second after it: %s",
+                    speed,settled,tostring(kept.stop)))
             -- The stick's push past air_turn_deadband counts squared, so 0.85 of it asks 4.5 rad/s, too slow for a 180
             -- in a full hop, and the rider holds the line it left on. 0.9 asks 5.3, enough, and once the rider has
             -- chosen the 180 the turn goes as fast as it takes: turned no faster than the stick asked, 0.93 chose the
@@ -2793,16 +2797,38 @@ function T.run()
                             amount,lead,speed,turned or 0,tostring(st.stop)))
                 end
             end
-            -- A full-lock 180 with the stick held on keeps the bars straight (forces.lua turn_landed); the stick
-            -- pushed across to the other side 40 steps after the landing steers the other way, and eased to half
-            -- of its travel it steers again. Before, both left the bars straight as long as the stick was past
-            -- air_turn_deadband: pushed to the other side the stick turned the bike 0.0 degrees in the 1.3 s after
-            -- it, where now 56.8 to 66.4.
+            -- A full-lock 180 with the stick held on keeps the bars straight for half a second (forces.lua turn_landed,
+            -- TURN_LANDED_SECONDS), and then the stick still held steers and the bike carves away on it. Kept straight
+            -- for as long as the stick was held, the bike rode on straight, 0.0 to 0.1 degrees in the 2 s from half a
+            -- second after the landing, where now it carves 87.1 to 100.7. The stick pushed across to the other side 40
+            -- steps after the landing steers the other way, and eased to half of its travel it steers again. Before,
+            -- both left the bars straight as long as the stick was past air_turn_deadband: pushed to the other side the
+            -- stick turned the bike 0.0 degrees in the 1.3 s after it, where now 51.7 to 60.6.
             local held=steered(speed,function(i,st) return i>=120 and 1 or 0 end)
             local straight=0
-            for k=20,120 do straight=math.max(straight,math.abs(held.bars[k] or 1)) end
+            for k=20,30 do straight=math.max(straight,math.abs(held.bars[k] or 1)) end
             check(not held.stop and held.landed and straight<.01,
-                string.format("a 180 at %.1f m/s with the stick held on keeps the bars straight, %.4f rad at most: %s",speed,straight,tostring(held.stop)))
+                string.format("a 180 at %.1f m/s with the stick held on keeps the bars straight for half a second, %.4f rad at most: %s",speed,straight,tostring(held.stop)))
+            local carved=held.turned(30,150)
+            check(carved and math.abs(carved)>20 and math.abs(held.bars[90] or 0)>.05,
+                string.format("a 180 at %.1f m/s with the stick held on then carves %.1f degrees in 2 s, the bars %.3f rad",speed,carved or 0,held.bars[90] or 0))
+            -- Let go in the air after the 180 and pushed again as the wheels touch or four steps before, the stick is
+            -- a steer, not the turn's (forces.lua dropped). Taken for the turn's, it kept the bars straight as long as
+            -- it was held, and half to all of the stick pushed again turned the bike 0.0 to 0.5 degrees in the 2 s
+            -- after the landing, where now 38.3 to 102.1.
+            local first=steered(speed,function(i,st) return i>=120 and not (st.took_off and i>=st.took_off+15) and 1 or 0 end)
+            for _,row in ipairs({{.5,0},{1,0},{.5,4}}) do
+                local amount,early=row[1],row[2]
+                local again=steered(speed,function(i,st)
+                    if early>0 and first.landed and i>=first.landed-early then return amount end
+                    if early==0 and st.landed then return amount end
+                    return i>=120 and not (st.took_off and i>=st.took_off+15) and 1 or 0
+                end)
+                local turned=again.turned(0,120)
+                check(not again.stop and again.landed and turned and math.abs(turned)>15,
+                    string.format("a 180 at %.1f m/s, let go in the air and %.2f of the stick pushed again %s, turns %.1f degrees in the 2 s after the landing: %s",
+                        speed,amount,early>0 and early.." steps before the wheels touch" or "as they touch",turned or 0,tostring(again.stop)))
+            end
             local other=steered(speed,function(i,st) return i>=120 and ((not st.landed or i<st.landed+40) and 1 or -1) or 0 end)
             local back=other.turned(40,120)
             check(not other.stop and other.landed and back and back<-20,
@@ -3211,18 +3237,21 @@ function T.run()
         -- waits while the front wheel is within LEAN_FRONT_SECONDS of the ground. Off a 35 degree one at 3 m/s, full
         -- lock from 0.2 s before the pop and held, the 180 lands rolling back down the face; the bars came back to the
         -- full lock still held from the turn and it went over 154 steps later. After a turn that lands on its line
-        -- the bars now stay straight until the stick comes back (forces.lua turn_landed); onto a 25 cm box at 7 m/s,
-        -- full lock pushed 6 steps after the pop lands 139 degrees round, off its line, and went over with them
-        -- straight. A 180 onto a 35 cm box at 7 m/s, the stick held, lands 160 degrees round, short of its line, and
-        -- went over 89 steps later; levelled in the air it rides on. A manual hop's 180 at 7 m/s, the stick held,
-        -- went over 66 steps after landing; levelled and with the bars straight it lands leaning 6.5 degrees at most,
-        -- against 26 with the bars back on the stick and 33 not levelled. Off a 25 degree, 0.5 m kicker at 6 m/s, 0.8
-        -- of the stick from 0.2 s before a pop 0.05 s before the lip and let go 8 steps after it, the levelled bike
-        -- came down 42 degrees nose up, the approach brake on its back wheel pitched it to 57 by the touch, and it
-        -- went over backwards; that wheel is not braked now (forces.lua past_wheel). {ground,
-        -- the mark the rider pops for (m along), lead (s), m/s, stick, steps before the pop it goes across (less than
-        -- 0: after it), steps after the pop it is let go (nil: held for the rest of the ride), the right stick for a
-        -- manual hop popped at step 120, where}
+        -- the bars now stay straight for half a second while the stick stays where it was (forces.lua turn_landed,
+        -- TURN_LANDED_SECONDS), and by then the bike has settled on its wheels and rides on as the full lock carves
+        -- it away; onto a 25 cm box at 7 m/s, full lock pushed 6 steps after the pop lands 139 degrees round, off its
+        -- line, and went over with them straight. A 180 onto a 35 cm box at 7 m/s, the stick held, lands 160 degrees
+        -- round, short of its line, and went over 89 steps later; levelled in the air it rides on. A manual hop's 180
+        -- at 7 m/s, the stick held, went over 66 steps after landing; levelled and with the bars straight it leans
+        -- 6.5 degrees at most in the half second after the landing, against 26 with the bars back on the stick from
+        -- the landing and 33 not levelled, and then leans 25.7 into the carve the full lock makes, as the shipped bike
+        -- leans 25.5 carving at full lock on the flat at 7 m/s. Off a 25 degree, 0.5 m kicker at 6 m/s, 0.8 of the
+        -- stick from 0.2 s before a pop 0.05 s before the lip and let go 8 steps after it, the levelled bike came down
+        -- 42 degrees nose up, the approach brake on its back wheel pitched it to 57 by the touch, and it went over
+        -- backwards; that wheel is not braked now (forces.lua past_wheel). {ground, the mark the rider pops for (m
+        -- along), lead (s), m/s, stick, steps before the pop it goes across (less than 0: after it), steps after the
+        -- pop it is let go (nil: held for the rest of the ride), the right stick for a manual hop popped at step 120,
+        -- where}
         local k15,lip15=kicker(15,.5) local k25,lip25=kicker(25,.5) local k35,lip35=kicker(35,.5)
         local function box(top) return profile(function(z) return (z>=8 and z<=14) and top or 0 end,function() return 0 end) end
         local rows={{k15,lip15,.15,7,1,12,8,nil,"off a 15 degree kicker"},{k25,lip25,.1,7.5,.9,24,nil,nil,"off a 25 degree kicker"},
@@ -3240,11 +3269,11 @@ function T.run()
                     local on=from and i>=from and not (letgo and pop and i>=pop+letgo)
                     return {left_x=on and stick or 0,r3=pop and i>=pop and i<pop+6,right_y=manual and i>=60 and i<119 and manual or 0,
                         a=(manual and i<50 or not manual and not pop) and along(b)<speed}
-                end,function(i,b,out,w,st) if st.landed then lean=math.max(lean,tilt(b)) end end)
+                end,function(i,b,out,w,st) if st.landed and i<=st.landed+30 then lean=math.max(lean,tilt(b)) end end)
                 local what=string.format("%.2f of the stick %s at %.1f m/s from %d steps %s the pop%s",stick,where,speed,math.abs(early),
                     early<0 and "after" or "before",letgo and ", let go "..letgo.." steps after it," or ", held,")
                 check(not st.stop and st.landed~=nil,string.format("%s rides on: %s",what,tostring(st.stop)))
-                if manual and stick>0 then check(lean<15,string.format("%s lands leaning %.1f degrees at most",what,lean)) end
+                if manual and stick>0 then check(lean<15,string.format("%s leans %.1f degrees at most in the half second after the landing",what,lean)) end
             end
         end
     end)

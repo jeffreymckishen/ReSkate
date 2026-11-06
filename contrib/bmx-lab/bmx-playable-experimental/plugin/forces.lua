@@ -47,11 +47,17 @@ local AIR_TURN_LEVEL=math.sin(math.rad(5))
 -- the line its first flight began on (back and began, below): the flight it is carried into takes the nearest line
 -- as its own start, and counted from there five 180s held through a three-step touch at 2 to 7.5 m/s had not turned
 -- the bike round, steered on at full lock after the landing and ended 154 to 161 degrees round, where they end 174
--- to 180.
+-- to 180. That stick is the turn's for TURN_LANDED_SECONDS (s) after the landing at most, and only if it was held all
+-- through the flight (dropped, below). Held on longer the rider means it, and the bars come back to it: kept straight
+-- for as long as the stick stayed put, a full-lock 180 held on past the landing rode on straight, 0 to 0.7 degrees in
+-- the 2 s from two thirds of a second after it, where the shipped bike carves 74 to 123 on that stick. Let go within
+-- it, as a rider lets go once down, the 180 ends where it landed; on a quarter of a second, let go 25 steps after
+-- the landing, it ended 5 to 9 degrees short of it.
 local TURN_LANDED_ROUND=math.pi/2
+local TURN_LANDED_SECONDS=.5
 local function no_flight()
     return {seconds=0,active=false,flying=false,armed=false,slow=false,pop=-1,speed=0,touch=0,height=0,below=nil,face=nil,plane=nil,wall=false,
-        heading=nil,off=nil,from=nil,target=nil,way=0,lined=nil,spun=-1,back=nil,began=nil}
+        heading=nil,off=nil,from=nil,target=nil,way=0,lined=nil,spun=-1,back=nil,began=nil,dropped=false}
 end
 -- How far a turn at rate (rad/s, positive its own way) can go in seconds and stop there, gaining or losing at most
 -- brake rad/s a second and never faster than most. A turn that cannot stop in time goes as far as braking all the way.
@@ -95,7 +101,7 @@ local function valid_flight(f)
         (f.face==nil or M.vec(f.face,2)) and (f.plane==nil or M.vec(f.plane,2)) and type(f.wall)=="boolean" and M.finite(f.spun) and
         M.finite(f.height) and (f.below==nil or M.vec(f.below,2)) and (f.heading==nil or M.vec(f.heading,2)) and (f.off==nil or M.finite(f.off)) and (f.from==nil or M.finite(f.from)) and
         (f.target==nil or M.finite(f.target)) and M.finite(f.way) and (f.lined==nil or M.finite(f.lined)) and
-        (f.back==nil or M.finite(f.back)) and (f.began==nil or M.finite(f.began))
+        (f.back==nil or M.finite(f.back)) and (f.began==nil or M.finite(f.began)) and (f.dropped==nil or type(f.dropped)=="boolean")
 end
 -- Hop-only authored landing policy. The compliance arithmetic comes from our
 -- native contact_compliance.h; earlier braking from a fresh measured ray is a
@@ -430,7 +436,7 @@ end
 function Controller:reset() self.last_hop_event=0 self.normals={{},{}} self.landing_impact={false,false} self.travel_direction=0 self.air={} self.steering={} self.pump=Pump.new() self.pump:reset() self.pedal_latch=F.pedal_state() self.brake_share=0 self.brake_squeeze=0 self.lean_credit=0 self.manual_engaged=false self.manual_throw_seconds=0 self.manual_risen=false self.manual_slowed=false self.manual_ground=nil
     self.nose_engaged=false self.nose_throw_seconds=0 self.nose_risen=false self.nose_slowed=false self.nose_ground=nil
     self.nose_catch_spent=0 self.nose_air_clock=-1 self.nose_air_target=0 self.nose_bars_on_path=false
-    self.air_turn=no_flight() self.turn_landed=false self.turn_landed_steer=0 end
+    self.air_turn=no_flight() self.turn_landed=false self.turn_landed_steer=0 self.turn_landed_seconds=0 end
 function Controller:invalidate_continuity()
     -- A missed command breaks one-step derivative and state-machine history.
     -- Accepted hop consumption and authored tuning remain authoritative. The
@@ -707,17 +713,21 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     -- stick has them: straightened in every hop, 0.9 of the stick carved into a 25 degree, 0.5 m kicker at 7.5 m/s
     -- from 0.4 s before the pop, too early for the turn to arm, landed 47 degrees round with the bars coming back to
     -- the stick and went over 57 steps later, where with the carve held through the air it rides on. After a turn
-    -- that turned the bike round and lands on its line the bars stay straight until the stick comes back inside
-    -- air_turn_deadband or moves more than that from where it was at the landing (turn_landed, set below): the
-    -- stick still held is the turn's, not a steer, and moved on it is a new steer. A light stick's held line is no
-    -- such turn: counted as one, 0.45 to 0.85 of the stick carved through a flat hop at 2 to 7.5 m/s turned the
-    -- bike only 0.3 to 1.2 degrees in the 2 s after the landing, where on 9bc70eb1 it carves on 38.5 to 119.6, and
-    -- after a full-lock 180 the stick pushed the other way did not steer at all. Back on the full lock still held,
-    -- the 180 off a 35 degree, 0.5 m kicker at 3 m/s landed rolling back down the face and went over 154 steps later,
-    -- and a manual hop's 180 at 7 m/s landed leaning 26 degrees, where now 6.5. Only on its line: 139 degrees round
-    -- onto a 25 cm box at 7 m/s, 41 degrees off its line and rolling backward at 5.2 m/s, the bike went over with the
-    -- bars straight and rides on with them on the stick. The step the stick first takes the bike in the air (the turn
-    -- below, armed and pushed past air_turn_deadband) the bars come back as well, not a step later.
+    -- that turned the bike round and lands on its line, with the stick held all through the flight, the bars stay
+    -- straight for TURN_LANDED_SECONDS at most, and only until the stick comes back inside air_turn_deadband or
+    -- moves more than that from where it was at the landing (turn_landed, set below): the stick still held as the
+    -- wheels come down is the turn's, not a steer, and moved on, held on longer or let go in the air and pushed
+    -- again (dropped) it steers. A light stick's held line is no such turn: counted as one, 0.45 to 0.85 of the
+    -- stick carved through a flat hop at 2 to 7.5 m/s turned the bike only 0.3 to 1.2 degrees in the 2 s after the
+    -- landing, where on 9bc70eb1 it carves on 38.5 to 119.6, and after a full-lock 180 the stick pushed the other way
+    -- did not steer at all. Back on the full lock still held as the wheels touched, the 180 off a 35 degree, 0.5 m
+    -- kicker at 3 m/s landed rolling back down the face and went over 154 steps later, and a manual hop's 180 at
+    -- 7 m/s landed leaning 26 degrees, where now 6.5 in the half second after the landing; both ride on when the bars
+    -- come back to the stick half a second after it, carving as the stick asks (the manual hop leaning 25.7, as the
+    -- shipped bike leans 25.5 carving at full lock on the flat at that speed). Only on its line: 139 degrees round onto
+    -- a 25 cm box at 7 m/s, 41 degrees off its line and rolling backward at 5.2 m/s, the bike went over with the bars
+    -- straight and rides on with them on the stick. The step the stick first takes the bike in the air (the turn below,
+    -- armed and pushed past air_turn_deadband) the bars come back as well, not a step later.
     local prior_landed=self.turn_landed==true
     local taking=false
     if prior_turn.flying and prior_turn.armed and not c.crash and not c.trick_rotation then
@@ -1138,7 +1148,7 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
             flight={flying=true,seconds=0,active=carried,armed=flight.pop>=0 or face~=nil or carried,
                 slow=(flight.pop>=0 and flight.speed or math.abs(speed))<t.air_turn_walk,pop=-1,speed=0,touch=0,
                 height=M.dot(measured.center_of_mass,plane),below=below,face=face,plane=plane,wall=wall,heading=body_forward,off=nil,target=nil,way=0,spun=-1,
-                back=carried and flight.back or nil,began=nil}
+                back=carried and flight.back or nil,began=nil,dropped=carried and flight.dropped==true}
         end
         flight.touch=0
         -- A crash has the bike: the rider lets go of the turn and it does not come back in this flight.
@@ -1150,6 +1160,14 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
         if stick==0 and flight.slow then stick=steer end
         local push=math.clamp((math.abs(stick)-t.air_turn_deadband)/(1-t.air_turn_deadband),0,1) push*=push
         turn_active=flight.armed and not c.trick_rotation and (push>0 or flight.active)
+        -- Let go while the turn has the bike, the stick is no longer the turn's: pushed again it steers once down
+        -- (dropped, and turn_landed below). Taken for the turn's, half to all of the stick pushed again as the
+        -- wheels touched kept the bars straight as long as it was held, and the bike turned 0.0 to 0.5 degrees in the
+        -- 2 s after the landing, where now 38 to 124. The stick and not the air yaw: carried into a new flight by a
+        -- touch, Input arms the turn afresh and sends no air yaw for a stick held from before (input.lua), and taken
+        -- as let go, a 180 held through a three-step touch steered on after the landing and ended 154 to 160 degrees
+        -- round.
+        if turn_active and math.abs(steer)<t.air_turn_deadband then flight.dropped=true end
         if flight.armed then
             local rate=M.dot(measured.angular_velocity,body_up)
             local inertia=M.dot(body_up,M.tensor(measured,body_up,false))
@@ -1533,21 +1551,25 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     elseif prior_turn.flying and prior_turn.active and prior_turn.lined==nil then local f=no_flight() f.spun=0
         local began=prior_turn.began or prior_turn.from
         if prior_turn.off~=nil and began~=nil then f.back=prior_turn.off-began end
+        f.dropped=prior_turn.dropped==true
         self.air_turn=f
-    elseif prior_turn.spun>=0 and prior_turn.spun+h<=AIR_TURN_POP then local f=no_flight() f.spun=prior_turn.spun+h f.back=prior_turn.back self.air_turn=f
+    elseif prior_turn.spun>=0 and prior_turn.spun+h<=AIR_TURN_POP then local f=no_flight() f.spun=prior_turn.spun+h f.back=prior_turn.back f.dropped=prior_turn.dropped==true self.air_turn=f
     else self.air_turn=no_flight() end
     -- A turn that turned the bike round and that the rider had on its line when the flight ended keeps the bars
     -- straight while the stick stays held (the bars above). It turned the bike round when its line is at least
     -- TURN_LANDED_ROUND from the line the flight began on: a light stick's line, held from the start (flight.lined
-    -- above), is the line it left on. The stick is the turn's only while it stays within air_turn_deadband of where
-    -- it was as the flight ended; moved further, or across to the other side, it steers again.
+    -- above), is the line it left on. The stick is the turn's only if it was held all through the flight (dropped),
+    -- for TURN_LANDED_SECONDS at most, and only while it stays within air_turn_deadband of where it was as the flight
+    -- ended; moved further, across to the other side or held on longer, it steers again.
     local began=prior_turn.began or prior_turn.from
     local turned_round=support_mask~=0 and prior_turn.flying and prior_turn.active and prior_turn.lined~=nil and prior_turn.touch>=AIR_TURN_TOUCH
-        and began~=nil and math.abs(prior_turn.lined-began)>=TURN_LANDED_ROUND
+        and not prior_turn.dropped and began~=nil and math.abs(prior_turn.lined-began)>=TURN_LANDED_ROUND
     local held=c.enabled and math.abs(steer)>=t.air_turn_deadband
-    if held and turned_round then self.turn_landed,self.turn_landed_steer=true,steer
-    elseif held and prior_landed and M.finite(self.turn_landed_steer) and math.abs(steer-self.turn_landed_steer)<=t.air_turn_deadband then self.turn_landed=true
-    else self.turn_landed,self.turn_landed_steer=false,0 end
+    local since=M.finite(self.turn_landed_seconds) and self.turn_landed_seconds+h or math.huge
+    if held and turned_round then self.turn_landed,self.turn_landed_steer,self.turn_landed_seconds=true,steer,0
+    elseif held and prior_landed and since<=TURN_LANDED_SECONDS and M.finite(self.turn_landed_steer)
+        and math.abs(steer-self.turn_landed_steer)<=t.air_turn_deadband then self.turn_landed,self.turn_landed_seconds=true,since
+    else self.turn_landed,self.turn_landed_steer,self.turn_landed_seconds=false,0,0 end
     self.pump=pump self.pedal_latch=next_latch out.valid=true out.issue="none" return out
 end
 function Controller:_recovery_mask(h,body,samples,c,baseline)
@@ -1588,7 +1610,7 @@ function Controller:_adopt(other)
     self.nose_engaged=other.nose_engaged self.nose_throw_seconds=other.nose_throw_seconds self.nose_risen=other.nose_risen
     self.nose_slowed=other.nose_slowed self.nose_ground=other.nose_ground self.nose_catch_spent=other.nose_catch_spent
     self.nose_air_clock=other.nose_air_clock self.nose_air_target=other.nose_air_target self.nose_bars_on_path=other.nose_bars_on_path
-    self.air_turn=other.air_turn self.turn_landed=other.turn_landed self.turn_landed_steer=other.turn_landed_steer
+    self.air_turn=other.air_turn self.turn_landed=other.turn_landed self.turn_landed_steer=other.turn_landed_steer self.turn_landed_seconds=other.turn_landed_seconds
 end
 function Controller:step(h,body,wheels,samples,controls,speculative)
     local c=F.controls(controls) local baseline_controller=self:clone()

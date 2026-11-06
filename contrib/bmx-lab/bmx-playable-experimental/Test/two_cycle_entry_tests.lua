@@ -134,7 +134,7 @@ function Tests.run()
             return self:next_mount_ready()
         end
         f.R=R;f.owner=owner
-        f.entry=Entry.new(R,Runtime,Survey,{admitted=options.admitted~=false,slot=0,experimental_two_cycle=options.two==true,session_renewable=options.playable==true,auto_return=options.auto_return==true,auto_recover=options.auto_recover})
+        f.entry=Entry.new(R,Runtime,Survey,{admitted=options.admitted~=false,slot=0,experimental_two_cycle=options.two==true,session_renewable=options.playable==true,auto_return=options.auto_return==true,auto_recover=options.auto_recover,parked_bike=options.parked_bike})
         function f.tick(count)
             for _=1,count or 1 do f.now+=16;f.probe_tick=0;f.entry:step(16) end
         end
@@ -1326,10 +1326,12 @@ function Tests.run()
         same_lines(controls_lines({}),LB_A_LINES,"never switched")
     end)
     case("a persistent bike waits for the player to choose the next mount after a fall",function()
-        local f=fixture({two=true,auto_return=true,auto_recover=false});f.riding()
+        local f=fixture({two=true,auto_return=true,auto_recover=false,parked_bike={}});f.riding()
         fall(f,"rider was knocked down")
         local s=f.entry:status()
         check(s.return_requested and not s.recovery_pending and f.mounts==1,"fall returns controls without automatic remount intent")
+        check(f.entry:help_line()=="The rider came off. Going back to the skateboard.",
+            "a fall does not promise a parked visual before its publication is known")
         f.latest=cleaned();f.stock=100;f.tick()
         check(f.entry:status().phase=="skateboard","ordinary cleanup and board return still finish")
         f.tick(120)

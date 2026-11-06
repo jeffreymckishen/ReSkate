@@ -40,8 +40,11 @@ function S.survey_obstacle_rays(p,heading,plane)
         for deg=-180,170,10 do
             local x,z=Rec.survey_dir(heading,deg)
             local dx,dz=.75*x,.75*z
-            local y=plane.a+plane.b*dx+plane.c*dz+h
-            out[#out+1]={from={p[1]+dx,y,p[3]+dz},to={p[1]+1.25*x,y,p[3]+1.25*z}}
+            local tx,tz=1.25*x,1.25*z
+            -- Both ends follow the measured bank. A horizontal ray on a steep
+            -- uphill slope can hit the ground and mistake it for an obstacle.
+            out[#out+1]={from={p[1]+dx,plane.a+plane.b*dx+plane.c*dz+h,p[3]+dz},
+                to={p[1]+tx,plane.a+plane.b*tx+plane.c*tz+h,p[3]+tz}}
         end
     end
     return out

@@ -16,7 +16,7 @@ function Tests.run()
     end
     local function setup(score_view,world)
         local f={new_calls=0,callbacks={},buttons={},mounts=0,returns=0,recovers=0,cancels=0,steps=0,unloads=0,status_reads=0,score_reads=0,help_reads=0,requires={},binds={},notes={},
-            toggles={},controls={},events={},score_lines={}}
+            toggles={},controls={},events={},score_lines={},warnings={},info={}}
         local Runtime,Survey={},{}
         local controller={}
         function controller:mount() f.mounts+=1;f.events[#f.events+1]="mount";return false,"closed" end
@@ -88,7 +88,9 @@ function Tests.run()
         local function require_one(name) check(modules[name]~=nil,"no undeclared main dependency");f.requires[#f.requires+1]=name;return modules[name] end
         Main(R,require_one)
         local ui={}
-        function ui:warn(_) end;function ui:note(text) f.notes[#f.notes+1]=text end;function ui:info(_,_) end
+        function ui:warn(text) f.warnings[#f.warnings+1]=text end
+        function ui:note(text) f.notes[#f.notes+1]=text end
+        function ui:info(label,value) f.info[label]=value end
         function ui:button(id,_) return f.buttons[id]==true end
         function ui:toggle(id,text,on,help)
             f.toggles[#f.toggles+1]={id=id,text=text,on=on,help=help}
@@ -102,6 +104,17 @@ function Tests.run()
             "main creates one owner coordinator once")
         check(f.options.auto_recover==false and type(f.options.parked_bike)=="table","fall leaves a parked bike and waits for explicit remount")
         check(type(f.callbacks.tick)=="function" and type(f.callbacks.draw)=="function" and type(f.callbacks.unload)=="function" and type(f.callbacks.action)=="function" and type(f.menu)=="function","entry binds normal events/menu")
+    end)
+    case("recovered riders see fall history without a current fall warning",function()
+        local f=setup()
+        f.report={phase="skateboard",detail="Back on the skateboard",fall_reason="rider was knocked down"}
+        f.menu(f.ui)
+        check(f.info["Last fall"]=="rider was knocked down" and f.info.State=="skateboard",
+            "the menu keeps the last fall alongside the current recovered state")
+        for _,warning in ipairs(f.warnings) do
+            check(not warning:find("Fallen:",1,true),"history never claims the recovered rider is still fallen")
+        end
+        check(f.mounts==0 and f.returns==0 and f.recovers==0,"displaying history does not change recovery or equipment")
     end)
     case("explicit Mount Return Cancel reach the same controller",function()
         local f=setup();f.menu(f.ui);check(f.mounts==0 and f.returns==0 and f.cancels==0,"draw alone dispatches no command")

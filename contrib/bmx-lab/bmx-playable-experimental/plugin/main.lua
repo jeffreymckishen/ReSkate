@@ -118,7 +118,7 @@ reskate.menu.page("BMX",function(ui)
     ui:note("Mounting and going back to the skateboard can be changed in Binds.")
     if ui:button("bmx_play_mount","Mount bike") then ybutton:drop_press();bike:mount() end
     if ui:button("bmx_play_return","Return to skateboard") then ybutton:drop_press();bike:return_to_skateboard() end
-    if s.fall_reason then ui:warn("Fallen: "..s.fall_reason) end
+    if s.fall_reason then ui:info("Last fall",s.fall_reason) end
     if s.last_stop then ui:info("Last ride ended",s.last_stop) end
     if s.phase=="blocked" or s.phase=="stopped" then ui:note(s.lifecycle_detail) end
     ui:info("State",s.phase)

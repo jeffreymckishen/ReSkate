@@ -232,7 +232,8 @@ offline the game does not keep it, so set it again each launch.
 - A stopped bike holds on a street grade, so hold A for a moment to start down a gentle hill. Ramps steeper than about 15% roll back.
 - After a crash (the bike going over, a hit at speed, or the rider being knocked off), press A to get up and
   release the controls for the return to the skateboard. The bike stays at the last measured position, then rests
-  on its side on the measured ground. It is a parked visual model; it does not roll or collide with the player.
+  on its side on the measured ground. If the ground is still loading, the bike stays visible and settles when
+  ground measurements are available. It is a parked visual model; it does not roll or collide with the player.
   Mount again when ready, either there or wherever you have moved. There is only one bike: a successful mount
   replaces the parked model, and a refused mount restores it. Changing levels or unloading the mod removes it.
   Banks and quarter pipes do not count as going over.
@@ -253,7 +254,7 @@ offline the game does not keep it, so set it again each launch.
 - Riding into a parked car stops the bike at the bumper, in a nose manual too: the back wheel comes down with the
   front tyre at the bumper. Faster than about 4 m/s it is a crash, over the bars.
 - Mounting checks the current spot, including slopes up to 35 degrees and uneven ground such as curb edges.
-  A short surrounding survey estimates the bank and checks room; seven fresh measurements fit the two wheels
+  A short surrounding survey follows the measured slope while checking room; seven fresh measurements fit the two wheels
   before a body is created. The old requirement for a clearing flat within 3 mm no longer applies to play.
   Missing wheel support, a large drop, a solid obstruction or supports that cannot settle still refuse the mount
   with a retry prompt. Walls, empty air and every possible stair or ledge are not valid mounting surfaces.

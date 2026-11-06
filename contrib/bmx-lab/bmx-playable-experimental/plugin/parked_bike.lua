@@ -4,6 +4,7 @@ local M=require("./force_math")
 local G=require("./bike_geometry")
 local Visual=require("./bike_visual")
 local P={}
+local RETRY_MS=500
 function P.new(R)
     local bounds,requested={},{}
     local current,closed,level=nil,false,nil
@@ -32,7 +33,7 @@ function P.new(R)
     end
     function object:resume()
         if current and current.suspended and not closed then
-            current.suspended=false;publish(current.matrices)
+            current.suspended=false;current.retry_at=nil;publish(current.matrices)
         end
     end
     function object:leave(sample,pose,world)
@@ -48,7 +49,7 @@ function P.new(R)
         local rotation={sy*sr,sy*cr,cy*sr,cy*cr}
         -- Ground placement uses the actual mesh bounds. Keeping the measured
         -- model meanwhile avoids a missing frame if streaming delays a query.
-        current={root=root,rotation=rotation,world=world,attempts=0}
+        current={root=root,rotation=rotation,world=world}
         if not publish(matrices) then return false end
         return true
     end
@@ -58,8 +59,16 @@ function P.new(R)
         local now_level=ok and type(where)=="table" and where.name or nil
         if now_level~=level then object:clear();level=now_level end
         if not current or current.settled or current.suspended then return end
-        current.attempts+=1
-        if current.attempts>120 then return end
+        local clock=type(R.time)=="table" and R.time.now
+        local called,now=false,nil
+        if type(clock)=="function" then called,now=pcall(clock) end
+        if not called or not M.finite(now) or now<0 or now>9007199254740991-RETRY_MS
+            or current.clock_at and now<current.clock_at then return end
+        current.clock_at=now
+        if current.retry_at and now<current.retry_at then return end
+        -- Streaming can take longer than a few frames. Keep the measured bike
+        -- visible and try again gently instead of abandoning ground placement.
+        current.retry_at=now+RETRY_MS
         local root=current.root
         local floor=-math.huge
         for _,offset in ipairs({{0,0},{.6,0},{-.6,0},{0,.6},{0,-.6}}) do

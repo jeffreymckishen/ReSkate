@@ -393,8 +393,11 @@ function Tests.run()
             "missing wheel, cancelled callback and excessive wheel step never allocate")
     end
     local world,sets,removes,queries="test world",{},{},0
+    local now,clock_error=0,false
     local unavailable,refuse=false,false
-    local R={level={},entities={},world={}}
+    local missing_fifth=false
+    local R={level={},entities={},world={},time={}}
+    function R.time.now() if clock_error then error("clock unavailable") end;return now end
     function R.level.current() return {name=world} end
     function R.entities.set(id,asset,transform,_,_,options)
         check(id>=9 and id<=16 and options.solid==false,"parked visuals never take riding IDs or solid collision")
@@ -404,7 +407,7 @@ function Tests.run()
     function R.entities.remove(id) removes[#removes+1]=id;sets[id]=nil end
     function R.world.raycast(from,to)
         queries+=1
-        if unavailable then return nil end
+        if unavailable or missing_fifth and queries%5==0 then return nil end
         return vector.create(from.x,0,from.z)
     end
     local parked=Parked.new(R)
@@ -416,7 +419,7 @@ function Tests.run()
     check(parked:leave(sample,nil,world) and parked:status().visible,"a measured stopped bike remains visible")
     unavailable=true;parked:step()
     check(parked:status().visible and not parked:status().settled,"unavailable floor preserves the measured bike instead of deleting it")
-    unavailable=false;parked:step()
+    unavailable=false;now+=500;parked:step()
     check(parked:status().visible and parked:status().settled,"available ground settles the parked model")
     local lowest=math.huge
     for _,matrix in pairs(sets) do
@@ -440,6 +443,61 @@ function Tests.run()
     refuse=false;check(parked:leave(sample,nil,world),"next measured parked bike can be shown")
     parked:unload();parked:step()
     check(not parked:status().visible and not parked:leave(sample,nil,world),"unload clears parked parts and blocks late callbacks")
-    return {cases=4,assertions=assertions,constructed=true,native_qualified=false}
+    local function waiting_bike()
+        local owner=Parked.new(R)
+        owner:step()
+        for part=1,8 do owner:set_bounds(part,vector.create(-.1,-.2,-.3),vector.create(.1,.2,.3)) end
+        check(owner:leave(sample,nil,world),"another measured bike starts waiting for ground")
+        return owner
+    end
+    queries=0;missing_fifth=true
+    local delayed=waiting_bike()
+    local began=now
+    for _=1,600 do now+=16;delayed:step() end
+    check(delayed:status().visible and not delayed:status().settled,
+        "more than 120 unavailable frames retain the measured bike")
+    check(queries>5 and queries<=5*(1+math.floor((now-began)/500)),
+        "even failures at the fifth ray use at most one bounded five-ray attempt per half second")
+    missing_fifth=false;now+=500;delayed:step()
+    check(delayed:status().settled and delayed:status().visible,"ground can settle the bike after a long streaming delay")
+    local finished_queries=queries
+    now+=10000;delayed:step()
+    check(queries==finished_queries,"settled bike needs no continued ground polling")
+    delayed:unload()
+
+    unavailable=true
+    local waiting=waiting_bike()
+    waiting:step()
+    local waiting_queries=queries
+    for _=1,200 do waiting:step() end
+    check(queries==waiting_queries,"a stalled clock cannot turn a failed attempt into per-frame queries")
+    local valid_now=now
+    for _,bad_now in ipairs({-1,0/0,math.huge,-math.huge,valid_now-1}) do
+        now=bad_now
+        for _=1,20 do waiting:step() end
+        check(queries==waiting_queries,"invalid or reversed clock retains the bike without ground queries")
+    end
+    now=valid_now;clock_error=true
+    for _=1,20 do waiting:step() end
+    check(queries==waiting_queries and waiting:status().visible,"unavailable clock preserves the bike and retry bound")
+    clock_error=false
+    waiting:suspend()
+    for _=1,200 do now+=16;waiting:step() end
+    check(queries==waiting_queries and not waiting:status().visible,"a waiting suspended bike does not query or republish")
+    unavailable=false;waiting:resume();waiting:step()
+    check(waiting:status().settled and waiting:status().visible,"resume can immediately settle a delayed bike from fresh ground")
+    waiting:unload()
+
+    unavailable=true
+    local travelling=waiting_bike();travelling:step()
+    local travel_queries=queries
+    world="next world";travelling:step()
+    check(not travelling:status().visible and queries==travel_queries,"known travel clears the waiting model without waiting for its retry")
+    travelling:unload()
+    local ending=waiting_bike();ending:step()
+    local end_queries=queries
+    ending:unload();unavailable=false;now+=10000;ending:step()
+    check(not ending:status().visible and queries==end_queries,"unload during a ground delay cannot revive a later model")
+    return {cases=7,assertions=assertions,constructed=true,native_qualified=false}
 end
 return table.freeze(Tests)

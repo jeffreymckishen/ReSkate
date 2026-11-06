@@ -3,6 +3,7 @@ local Rec=require("./ride_r1_record")
 local G=require("./bike_geometry")
 local Visual=require("./bike_visual")
 local M=require("./force_math")
+local Surface=require("./mount_surface")
 local T={}
 function T.run()
  local cases,assertions=0,0
@@ -138,6 +139,59 @@ function T.run()
   check(not Rec.survey_fresh(sv,{position={0,.5,0},heading=0},45001),"old survey still rejected")
   check(not Rec.survey_fresh(sv,{position={.251,.5,0},heading=0},1),"moved rider still rejected")
   check(not Rec.survey_fresh(sv,{position={0,.5,0},heading=math.rad(6)},1),"turned rider still rejected")
+ end)
+ case("steep playable banks do not become their own obstacles",function()
+  local p={17,4,-23}
+  local old_horizontal_hits=0
+  for _,slope in ipairs({0,20,32,34.5,35})do
+   for _,downhill in ipairs({0,math.pi/4,math.pi/2,math.pi,5*math.pi/4})do
+    local grade=math.tan(math.rad(slope))
+    local plane={a=3,b=grade*math.sin(downhill),c=grade*math.cos(downhill)}
+    local function ground(x,z)return plane.a+plane.b*(x-p[1])+plane.c*(z-p[3])end
+    for _,heading in ipairs({0,math.pi/3,math.pi,-math.pi/2})do
+     local rays=Surface.survey_obstacle_rays(p,heading,plane)
+     check(#rays==Surface.survey_counts().obstacle,"every orientation keeps the full space check")
+     local blocked,lowest_gap,gap_drift=0,math.huge,0
+     for _,ray in ipairs(rays)do
+      -- A segment through a planar solid is blocked if either endpoint is
+      -- underground. Heights between the endpoints are linear on this terrain.
+      local from_gap=ray.from[2]-ground(ray.from[1],ray.from[3])
+      local to_gap=ray.to[2]-ground(ray.to[1],ray.to[3])
+      if from_gap<=0 or to_gap<=0 then blocked+=1 end
+      gap_drift=math.max(gap_drift,math.abs(from_gap-to_gap))
+      lowest_gap=math.min(lowest_gap,from_gap,to_gap)
+      if ray.from[2]-ground(ray.to[1],ray.to[3])<=0 then old_horizontal_hits+=1 end
+     end
+     check(blocked==0,"clear banks stay clear at every slope and heading")
+     check(gap_drift<1e-10,"clearance does not fall toward the uphill end")
+     check(lowest_gap>=.30-1e-10,"the lowest lane keeps its ground clearance")
+    end
+   end
+  end
+  check(old_horizontal_hits>0,"the fixture reaches the horizontal-ray ground collision regression")
+ end)
+ case("following a bank still detects a real wall",function()
+  local p={0,.5,0}
+  for _,slope in ipairs({-34.5,0,34.5})do
+   local plane={a=0,b=0,c=math.tan(math.rad(slope))}
+   local blocked=0
+   for _,ray in ipairs(Surface.survey_obstacle_rays(p,0,plane))do
+    local dz=ray.to[3]-ray.from[3]
+    if math.abs(dz)>1e-10 then
+     local t=(.95-ray.from[3])/dz
+     if t>=0 and t<=1 then
+      local x=ray.from[1]+t*(ray.to[1]-ray.from[1])
+      local y=ray.from[2]+t*(ray.to[2]-ray.from[2])
+      if math.abs(x)<=.2 and y>=plane.c*.95 and y<=plane.c*.95+2 then blocked+=1 end
+     end
+    end
+   end
+   local floor={}
+   for _,ray in ipairs(Surface.survey_floor_rays(p,0))do floor[#floor+1]={dx=ray.dx,dz=ray.dz,y=plane.c*ray.dz}end
+   local verdict=Surface.playable_survey_judge(0,floor,0,Surface.playable_survey_plane(floor),blocked)
+   check(blocked>0 and not verdict.pass,"a wall remains blocked on both uphill and downhill terrain")
+   check(verdict.why=="Something is too close to the bike. Step away from it and try again.","the retry prompt still names the obstruction")
+  end
  end)
  return {cases=cases,assertions=assertions,native_qualified=false}
 end

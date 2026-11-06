@@ -1341,7 +1341,7 @@ function Entry.new(R,Runtime,Survey,options)
                         -- what to do. Core's reason goes to the log, the menu page and the dedupe above.
                         local told=refused or fallen and "The rider came off. "..(not auto_return and words.ride_again
                             or auto_recover and mount_left() and "Getting back on the bike."
-                            or parked_bike and "The bike stays here. Going back to the skateboard." or "Going back to the skateboard.")
+                            or "Going back to the skateboard.")
                             or auto_return and RIDE_RETURNING or words.ride_stopped
                         announce(told,not refused and "Ride ended: "..why or nil)
                     end

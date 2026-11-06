@@ -14,7 +14,8 @@ namespace dingosdk::multiplayer {
 // Requests wait in a queue of up to 16 and run one per tick, oldest due first.
 std::string request_ui_dump(std::string_view what, unsigned delay_seconds = 0);
 // The score probe's (score_probe.h): due at once, and the probe logs where it went under `tag`
-// ("SCORE_PROBE dump <tag> wrote <path>"). False while the queue is full.
+// ("SCORE_PROBE dump <tag> wrote <path>"), then how long the dump held the client thread
+// ("SCORE_PROBE dump <tag> took <n> ms for <what> from ms=<qpc> to ms=<qpc>"). False while the queue is full.
 bool queue_tagged_ui_dump(std::string_view what, std::string_view tag) noexcept;
 void run_pending_ui_dump(std::uintptr_t base) noexcept;
 } // namespace dingosdk::multiplayer

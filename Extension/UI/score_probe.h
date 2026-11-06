@@ -11,7 +11,8 @@
 // through menu_data's Context and memory::peek, as hud_corner.cpp and score_hud.cpp do.
 //
 // Every line it logs starts "SCORE_PROBE ", at most 8000 in all (said once when the cap is hit):
-// - each change of the game root's kind 7, 8, 10 and 19 fields (one level into its structures too),
+// - each change of the game root's text (kind 7), enum (8), bool (10), integer (11 to 17) and float
+//   (19, 20) fields (one level into its structures too),
 //   its arrays' counts, its labels' Text (by the member's hash and by the first 8 bytes), and of the
 //   stack's items, with QPC milliseconds and the skater's physics state;
 // - every member of ScoringHUDViewModel's type once at bind;

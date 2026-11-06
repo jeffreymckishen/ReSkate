@@ -91,10 +91,15 @@ std::uint64_t game_line_score_handle() noexcept { return line_score_handle.load(
 
 namespace {
 // ---- What the probe knows of the score HUD (score_hud.cpp, hud_corner.h, throwdown_menu.cpp).
-constexpr std::uint32_t line_score = 0x40bff667, sequence_state = 0x7f3e74e7;
+constexpr std::uint32_t line_score = 0x40bff667, sequence_state = 0x7f3e74e7, multiplier = 0x6a41d8c6;
 constexpr std::uint32_t sequence_header = 0xb3e9db3c, sequence_descriptor = 0xe8264626;
 constexpr std::uint32_t label_schema = 0xbfe23948, label_text = 0x4d8e01b9; // LabelViewModel and its Text
-constexpr unsigned kind_structure = 2, kind_array = 4, kind_text = 7, kind_int = 8, kind_bool = 10, kind_float = 19;
+// Value kinds as named_settings.cpp decodes them: 8 Enum, 10 Boolean, 15 Int32, 16 Uint32, 19 Float32. The
+// integers between (11 to 17) are taken as signed for odd kinds and unsigned for even ones, as 15 and 16 are,
+// and 20 as Float64; each line says the kind, so a wrong guess can be read again from the bytes' size.
+constexpr unsigned kind_structure = 2, kind_array = 4, kind_text = 7, kind_enum = 8, kind_bool = 10, kind_float = 19, kind_double = 20;
+constexpr bool integer_kind(unsigned kind) { return kind >= 11 && kind <= 17; }
+constexpr bool float_kind(unsigned kind) { return kind == kind_float || kind == kind_double; }
 struct Known {
     std::uint32_t hash;
     std::string_view name;
@@ -102,7 +107,7 @@ struct Known {
 constexpr std::array<Known, 11> known{{
     {line_score, "LineScore"},
     {0xaf6e13b9, "IsSlam"},
-    {0x6a41d8c6, "Multiplier"},
+    {multiplier, "Multiplier"},
     {0x7aab675c, "ActionActive"},
     {sequence_header, "SequenceHeader"},
     {sequence_descriptor, "SequenceDescriptor"},
@@ -184,35 +189,29 @@ std::string hex_of(const unsigned char* bytes, unsigned size) {
     for (unsigned i = 0; i < size; ++i) out += std::format("{:02x}", unsigned{bytes[i]});
     return out;
 }
-// A kind 8 (integer), 10 (bool) or 19 (float) value as the log says it.
+// A whole number of 1, 2, 4 or 8 bytes, signed or not.
+std::string whole_text(bool is_signed, unsigned size, const unsigned char* bytes) {
+    std::uint64_t raw{};
+    std::memcpy(&raw, bytes, size);
+    if (!is_signed) return std::to_string(raw);
+    const unsigned shift = 64 - size * 8;
+    return std::to_string(static_cast<std::int64_t>(raw << shift) >> shift);
+}
+// A kind 8 (enum), 10 (bool), 11 to 17 (integers), 19 or 20 (floats) value as the log says it.
 std::string scalar_text(unsigned kind, unsigned size, const unsigned char* bytes) {
     if (kind == kind_bool && size == 1) return bytes[0] == 0 ? "false" : bytes[0] == 1 ? "true" : std::format("bool:{}", unsigned{bytes[0]});
-    if (kind == kind_float && size == 4) {
+    if (float_kind(kind) && size == 4) {
         float value{};
         std::memcpy(&value, bytes, 4);
         return std::format("{:.6g}", value);
     }
-    if (kind == kind_float && size == 8) {
+    if (float_kind(kind) && size == 8) {
         double value{};
         std::memcpy(&value, bytes, 8);
         return std::format("{:.9g}", value);
     }
-    if (kind == kind_int && size == 4) {
-        std::int32_t value{};
-        std::memcpy(&value, bytes, 4);
-        return std::to_string(value);
-    }
-    if (kind == kind_int && size == 8) {
-        std::int64_t value{};
-        std::memcpy(&value, bytes, 8);
-        return std::to_string(value);
-    }
-    if (kind == kind_int && size == 2) {
-        std::int16_t value{};
-        std::memcpy(&value, bytes, 2);
-        return std::to_string(value);
-    }
-    if (kind == kind_int && size == 1) return std::to_string(static_cast<int>(static_cast<std::int8_t>(bytes[0])));
+    const bool whole = kind == kind_enum || integer_kind(kind);
+    if (whole && (size == 1 || size == 2 || size == 4 || size == 8)) return whole_text(kind == kind_enum || kind % 2 == 1, size, bytes);
     return hex_of(bytes, size);
 }
 std::string asset_name(Address asset) {
@@ -276,6 +275,12 @@ struct Watch {
     std::string said_key, said_text, said_text2;
     std::int64_t said_ms{};
     unsigned changes{};
+    // Changes held back by the limits below since the last line: how many, and when the first came;
+    // and the value of the last tick, with when it first read so.
+    std::string seen_key;
+    std::int64_t seen_ms{};
+    unsigned held{};
+    std::int64_t held_since{};
 };
 struct Reading {
     std::string key, text, text2;
@@ -317,11 +322,14 @@ float float_in(const std::string& key) {
     return value;
 }
 // Whether a change is said now. A float said at most every 250 ms (a timer runs down every tick),
-// except from or to 0 (a line starting or ending); any field after 200 changes every 2 s.
+// except from or to 0 (a line starting or ending), and except LineScore and Multiplier, whose every
+// step is wanted to the tick (when a trick banks, and a multiplier rise rescaling the line); any field
+// after 200 changes every 2 s. What is held back is counted on the next line said (read_score).
 bool said_now(const Watch& w, const Reading& r, std::int64_t now) {
     if (!w.said) return true;
     if (w.changes >= 200) return now - w.said_ms >= 2000;
-    if (w.how != How::scalar || w.kind != kind_float) return true;
+    if (w.how != How::scalar || w.kind != kind_float || w.size != 4) return true;
+    if (w.hash == line_score || w.hash == multiplier) return true;
     if (float_in(w.said_key) == 0 || float_in(r.key) == 0) return true;
     return now - w.said_ms >= 250;
 }
@@ -526,7 +534,8 @@ void list_members(Probe& p, Address type) {
     }
 }
 bool watchable_scalar(const Member& m) {
-    return (m.kind == kind_int || m.kind == kind_bool || m.kind == kind_float) && m.size && m.size <= 8;
+    const bool scalar = m.kind == kind_enum || m.kind == kind_bool || integer_kind(m.kind) || float_kind(m.kind);
+    return scalar && (m.size == 1 || m.size == 2 || m.size == 4 || m.size == 8);
 }
 void build_watches(Probe& p, Address type) {
     p.watches.clear();
@@ -622,20 +631,31 @@ void read_score(Probe& p, const menu_data::Context& context, std::int64_t now, P
     menu_data::require(memory::peek_bytes(at, p.buffer.data(), p.buffer.size()), "the score model's value is unavailable");
     for (auto& w : p.watches) {
         auto r = reading(w, p.buffer);
-        if (w.said && r.key == w.said_key) continue;
-        if (!said_now(w, r, now)) continue;
+        const bool fresh = !w.said || r.key != w.seen_key; // a value this tick that the last tick did not read
+        if (fresh) {
+            w.seen_key = r.key;
+            w.seen_ms = now;
+        }
+        if (w.said && r.key == w.said_key && !w.held) continue; // (with changes held: back where it was said, still said)
+        if (!said_now(w, r, now)) {
+            if (fresh && !w.held++) w.held_since = now;
+            continue;
+        }
+        // A line after held changes says how many there were, when the first came and when this value did.
+        const std::string held = w.held ? std::format(" held={} first_ms={} value_ms={}", w.held, w.held_since, w.seen_ms) : std::string();
+        w.held = 0;
         const std::string was = w.said ? w.said_text : "(bind)", was2 = w.said ? w.said_text2 : "(bind)";
         switch (w.how) {
         case How::scalar:
         case How::text:
-            say(std::format("field {} hash=0x{:08x} off=0x{:x} kind={} {} -> {} ms={} {}", w.name, w.hash, w.offset, w.kind, was, r.text, now, physics.get()));
+            say(std::format("field {} hash=0x{:08x} off=0x{:x} kind={} {} -> {} ms={} {}{}", w.name, w.hash, w.offset, w.kind, was, r.text, now, physics.get(), held));
             break;
         case How::array:
-            say(std::format("array {} hash=0x{:08x} off=0x{:x} count {} -> {} ms={} {}", w.name, w.hash, w.offset, was, r.text, now, physics.get()));
+            say(std::format("array {} hash=0x{:08x} off=0x{:x} count {} -> {} ms={} {}{}", w.name, w.hash, w.offset, was, r.text, now, physics.get(), held));
             break;
         case How::label:
-            say(std::format("label {} hash=0x{:08x} off=0x{:x} text {} -> {} first8 {} -> {} ms={} {}", w.name, w.hash, w.offset, was, r.text, was2, r.text2, now,
-                physics.get()));
+            say(std::format("label {} hash=0x{:08x} off=0x{:x} text {} -> {} first8 {} -> {} ms={} {}{}", w.name, w.hash, w.offset, was, r.text, was2, r.text2, now,
+                physics.get(), held));
             break;
         }
         if (w.said && ++w.changes == 200) say(std::format("field {} busy: its changes are said at most every 2 s now", w.name));

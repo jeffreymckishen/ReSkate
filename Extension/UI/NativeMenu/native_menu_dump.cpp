@@ -16,7 +16,10 @@
 #include <format>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <set>
+#include <string>
+#include <utility>
 
 namespace dingosdk::multiplayer {
 namespace {
@@ -169,6 +172,23 @@ bool enqueue(Request request) {
 void tell_probe(const std::string& tag, std::string_view outcome) {
     if (!tag.empty()) score_probe::say_essential(std::format("dump {} {}", tag, outcome));
 }
+// How long a tagged dump held the client thread (walk and file write), said once it is done as
+// "dump <tag> took <n> ms for <what> from ms=<qpc> to ms=<qpc>", so that a stall seen in anything
+// else measured in the same launch (a mod's step gaps, say) can be set against it.
+struct Took {
+    std::string tag, what;
+    std::int64_t from{score_probe::now_ms()};
+    Took(std::string t, std::string w) : tag(std::move(t)), what(std::move(w)) {}
+    Took(const Took&) = delete;
+    Took& operator=(const Took&) = delete;
+    ~Took() {
+        if (tag.empty()) return;
+        try {
+            const auto to = score_probe::now_ms();
+            tell_probe(tag, std::format("took {} ms for {} from ms={} to ms={}", to - from, what, from, to));
+        } catch (...) {}
+    }
+};
 // Writes `text` to the dump file for `name` and says where.
 std::filesystem::path write_dump(const std::string& name, const std::string& tag, const std::string& text) {
     const auto path = dump_path(tag.empty() ? name : tag + '-' + name, GetTickCount64());
@@ -215,6 +235,10 @@ void run_pending_ui_dump(std::uintptr_t base) noexcept {
     }
     const auto& what = request.what;
     const auto& tag = request.tag;
+    std::optional<Took> took;
+    try {
+        if (!tag.empty()) took.emplace(tag, what);
+    } catch (...) {}
     try {
         const auto ui = read<Address>(base + addr::engine::ui_manager);
         const auto manager = ui ? read<Address>(ui + 0x140) : 0;
@@ -252,12 +276,16 @@ void run_pending_ui_dump(std::uintptr_t base) noexcept {
                     for (const auto word : inner) walker.out += ' ' + hex_number(word, 16);
                     walker.out += '\n';
                 }
-                // A record keeps its real type at +0x18 and its data at +0x20.
+                // A record keeps its real type at +0x18 and its data at +0x20. The walk follows model
+                // handles into the live registry (Context::type_of, models.value), so it holds the model
+                // lock as the roots walk below does: the score probe asks for this dump as the game
+                // pushes the score widget, while the UI thread may be writing those models.
                 try {
                     const auto data_type = words[3], data = words[4];
                     if (data_type && data) {
                         walker.out += "data <" + hex_number(schema_of(data_type), 8) + " k" + std::to_string(kind(data_type)) + " " +
                                       std::to_string(size(data_type)) + ">\n";
+                        game::ModelWriteLock lock(manager);
                         walker.walk(data_type, data, 1);
                     }
                 } catch (const std::exception &error) {

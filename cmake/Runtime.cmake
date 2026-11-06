@@ -307,11 +307,12 @@ add_library(dingosdk_runtime SHARED
     Extension/Boot/descriptor_heap_size.cpp
     Extension/Boot/game_fatal_dump.cpp)
 
-# The research tools that are whole files (cmake/ProjectOptions.cmake, DINGOSDK_DEV_TOOLS): `ui dump`
-# and `capture depth`. The rest are guarded where they are.
+# The research tools that are whole files (cmake/ProjectOptions.cmake, DINGOSDK_DEV_TOOLS): `ui dump`,
+# `capture depth` and the score probe. The rest are guarded where they are.
 if(DINGOSDK_DEV_TOOLS)
     target_sources(dingosdk_runtime PRIVATE
         Extension/UI/NativeMenu/native_menu_dump.cpp
+        Extension/UI/score_probe.cpp
         Extension/Rendering/Capture/capture_commands.cpp)
 endif()
 

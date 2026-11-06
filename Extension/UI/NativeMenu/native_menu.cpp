@@ -3,6 +3,7 @@
 #include "native_menu_internal.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "native_menu_dump.h"
+#include "Extension/UI/score_probe.h"
 #endif
 #include "throwdown_menu.h"
 #include "Extension/UI/own_ui_writes.h"
@@ -792,6 +793,7 @@ bool native_pause_menu_open() noexcept { return game_in_menu.load(std::memory_or
 void tick_native_menu(std::uintptr_t base, bool loading) noexcept {
     const ui::OwnUiWrites own_writes; // Custom labels are not the native trick list.
 #if defined(DINGOSDK_DEV_TOOLS)
+    score_probe::tick(base, loading); // the score probe (development builds), which may queue dumps for this tick
     run_pending_ui_dump(base); // `ui dump` (development builds)
 #endif
     // The menu sounds the overlay's pages asked for (ui_sound.h).

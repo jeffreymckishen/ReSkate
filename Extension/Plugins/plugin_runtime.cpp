@@ -25,6 +25,9 @@
 #include "Extension/Skater/trick_watch.h"
 #include "Extension/Trainer/trainer.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "Extension/UI/score_probe.h"
+#endif
 #include <Windows.h>
 #include <ShlObj.h>
 #include <algorithm>
@@ -271,6 +274,12 @@ void read_tricks() {
     // A wipeout is physics states 300-399.
     signals.wipeout = skater.skater && skater.physics_state >= 300 && skater.physics_state < 400;
     const auto event = trick_watch.update(signals);
+#if defined(DINGOSDK_DEV_TOOLS)
+    if (event.kind != tricks::TrickEvent::Kind::none) // the score probe: when the trick watch decides (score_probe.h)
+        score_probe::say(std::format("trick_event {} points={} multiplier={} line={} action={} ms={}",
+            event.kind == tricks::TrickEvent::Kind::started ? "started" : event.kind == tricks::TrickEvent::Kind::landed ? "landed" : "broken",
+            event.points, event.multiplier, hud->line_score, hud->action ? 1 : 0, score_probe::now_ms()));
+#endif
     environment->score_now = ScoreState{hud->line_score, hud->multiplier, trick_watch.in_trick(), hud->header, hud->descriptor,
                                         tricks::names_manual(*hud), hud->line_timer};
     if (!hud->header.empty()) last_trick_name = hud->header;

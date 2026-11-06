@@ -6,6 +6,9 @@
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/engine.h"
 #include "Engine/Game/Build/20260929/native_party.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "Extension/UI/score_probe.h"
+#endif
 #include <Windows.h>
 #include <array>
 #include <atomic>
@@ -20,6 +23,11 @@ namespace {
 constexpr std::uint32_t trick_name_member = 0x0002, trick_side_member = 0x009c, trick_landing_member = 0x0034;
 constexpr std::uint32_t trick_body_spin_member = 0x00bc, trick_board_spin_member = 0x00ac, trick_stance_member = 0x004e;
 constexpr std::uint32_t trick_late_member = 0x007c, trick_darkflip_member = 0x010d, trick_darkcatch_member = 0x00fd;
+#if defined(DINGOSDK_DEV_TOOLS)
+constexpr unsigned most_left_out_logged = 4000; // the score probe's build says what it leaves out (score_probe.h)
+#else
+constexpr unsigned most_left_out_logged = 8;
+#endif
 struct Feed {
     std::atomic<bool> on{};
     std::mutex mutex;
@@ -124,6 +132,20 @@ void tap(std::uintptr_t manager, std::uint64_t handle, std::uintptr_t type, cons
         }
         if (text.empty() && member == trick_name_member && first && first < 0x100000000ull) text = std::format("Trick #{:x}", first);
         if (text.empty()) return;
+#if defined(DINGOSDK_DEV_TOOLS)
+        // The score probe: every write of a trick list field number, before the kind checks and the
+        // gate, with its model record and the game's ScoringHUDViewModel root's (its LineScore's).
+        if (const auto lookup = model_record()) {
+            const auto game_handle = score_probe::game_line_score_handle();
+            const auto record = lookup(manager, handle, flag);
+            const auto game_record = game_handle ? lookup(manager, game_handle, 0) : 0;
+            score_probe::say_tap(std::format("tap ms={} member=0x{:04x} entry={} flag={} text=\"{}\" record=0x{:x} game_record=0x{:x} same={}",
+                score_probe::now_ms(), member, handle >> 16, unsigned{flag}, text, record, game_record, record && record == game_record ? 1 : 0));
+        } else {
+            score_probe::say_tap(std::format("tap ms={} member=0x{:04x} entry={} flag={} text=\"{}\" record=unknown", score_probe::now_ms(), member,
+                handle >> 16, unsigned{flag}, text));
+        }
+#endif
         char kind = 'n';
         if (member == trick_side_member) {
             if (!text.starts_with("ID_TRICK_")) return;
@@ -158,8 +180,8 @@ void tap(std::uintptr_t manager, std::uint64_t handle, std::uintptr_t type, cons
             for (auto& note : out)
                 if (f.notes.size() < 256) f.notes.push_back(std::move(note));
             left_out = f.gate.take_left_out();
-            if (f.left_out_logged >= 8) left_out.clear();
-            else if (left_out.size() > 8 - f.left_out_logged) left_out.resize(8 - f.left_out_logged);
+            if (f.left_out_logged >= most_left_out_logged) left_out.clear();
+            else if (left_out.size() > most_left_out_logged - f.left_out_logged) left_out.resize(most_left_out_logged - f.left_out_logged);
             f.left_out_logged += static_cast<unsigned>(left_out.size());
         }
         for (const auto& note : left_out)

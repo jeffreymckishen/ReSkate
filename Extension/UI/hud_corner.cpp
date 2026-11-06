@@ -322,6 +322,9 @@ bool hide_hud(bool hidden) noexcept {
     }
     return !c.cover.handle && !score_held();
 }
+#if defined(DINGOSDK_DEV_TOOLS)
+bool hook_on() noexcept { return hook().ready && hook().hooked.load(std::memory_order_acquire); }
+#endif
 }
 
 namespace dingosdk::hud_corner {

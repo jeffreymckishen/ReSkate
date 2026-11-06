@@ -6,11 +6,14 @@
 #include "Engine/Game/Build/addresses.h"
 #include "Engine/Game/Build/20260929/engine.h"
 #include "Engine/Core/Text/hex.h"
+#include "Extension/UI/score_probe.h"
 
 #include <Windows.h>
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <mutex>
 #include <set>
@@ -23,10 +26,17 @@ constexpr unsigned max_depth = 24, max_elements = 64, max_nodes = 400000;
 constexpr unsigned kind_structure = 2, kind_reference = 3, kind_array = 4, kind_text = 7, kind_handle = 18;
 constexpr std::uint32_t record_schema = 0x7aab0d43;
 
+// The dumps asked for, oldest first, one run per tick: the score probe (score_probe.h) asks for
+// two or three at once, and one pending request alone kept only the last of them.
+struct Request {
+    std::string what;
+    std::string tag; // the score probe's, or empty
+    std::uint64_t due{};
+};
+constexpr std::size_t most_requests = 16;
 std::mutex request_mutex;
-std::string request_what;
-std::atomic<bool> request_pending{false};
-std::atomic<std::uint64_t> request_due{0};
+std::deque<Request> requests; // under request_mutex
+std::atomic<std::size_t> request_count{0};
 
 std::uint32_t schema_of(Address type) { return read<std::uint32_t>(read<Address>(type)); }
 
@@ -146,34 +156,72 @@ std::filesystem::path dump_path(const std::string& what, std::uint64_t tick) {
     return logging::log_directory(std::filesystem::path(module.data()).parent_path()) /
         (L"ui-dump-" + tag + L'-' + std::to_wstring(tick) + L".txt");
 }
+
+bool enqueue(Request request) {
+    std::lock_guard lock(request_mutex);
+    if (requests.size() >= most_requests) return false;
+    requests.push_back(std::move(request));
+    request_count.store(requests.size(), std::memory_order_release);
+    return true;
+}
+
+// The score probe hears where each of its dumps went, or that one did not happen.
+void tell_probe(const std::string& tag, std::string_view outcome) {
+    if (!tag.empty()) score_probe::say_essential(std::format("dump {} {}", tag, outcome));
+}
+// Writes `text` to the dump file for `name` and says where.
+std::filesystem::path write_dump(const std::string& name, const std::string& tag, const std::string& text) {
+    const auto path = dump_path(tag.empty() ? name : tag + '-' + name, GetTickCount64());
+    std::ofstream out(path, std::ios::trunc);
+    out << text;
+    out.close();
+    tell_probe(tag, out ? "wrote " + path_utf8(path) : "failed to write " + path_utf8(path));
+    return path;
+}
 } // namespace
 
 std::string request_ui_dump(std::string_view what, unsigned delay_seconds) {
-    std::lock_guard lock(request_mutex);
-    request_what = what.empty() ? "all" : std::string(what);
+    const auto asked = what.empty() ? std::string("all") : std::string(what);
     const auto delay = std::min(delay_seconds, 600U);
-    request_due.store(GetTickCount64() + delay * 1000ULL, std::memory_order_relaxed);
-    request_pending.store(true, std::memory_order_release);
-    return "UI dump queued (" + request_what + ")" +
+    if (!enqueue({asked, {}, GetTickCount64() + delay * 1000ULL}))
+        return "UI dump not queued: " + std::to_string(most_requests) + " are waiting already.";
+    return "UI dump queued (" + asked + ")" +
         (delay ? ", firing in " + std::to_string(delay) + "s" : "") +
         ". The file lands in the game's logs folder.";
 }
 
-void run_pending_ui_dump(std::uintptr_t base) noexcept {
-    if (!request_pending.load(std::memory_order_acquire)) return;
-    if (GetTickCount64() < request_due.load(std::memory_order_relaxed)) return;
-    std::string what;
-    {
-        std::lock_guard lock(request_mutex);
-        if (!request_pending.exchange(false, std::memory_order_acq_rel)) return;
-        what = request_what;
+bool queue_tagged_ui_dump(std::string_view what, std::string_view tag) noexcept {
+    try {
+        return enqueue({std::string(what), std::string(tag), GetTickCount64()});
+    } catch (...) {
+        return false;
     }
+}
+
+void run_pending_ui_dump(std::uintptr_t base) noexcept {
+    if (!request_count.load(std::memory_order_acquire)) return;
+    Request request;
+    try {
+        std::lock_guard lock(request_mutex);
+        // The oldest one that is due: a console dump waiting out its delay holds up none behind it.
+        const auto now = GetTickCount64();
+        const auto due = std::find_if(requests.begin(), requests.end(), [now](const Request& r) { return r.due <= now; });
+        if (due == requests.end()) return;
+        request = std::move(*due);
+        requests.erase(due);
+        request_count.store(requests.size(), std::memory_order_release);
+    } catch (...) {
+        return;
+    }
+    const auto& what = request.what;
+    const auto& tag = request.tag;
     try {
         const auto ui = read<Address>(base + addr::engine::ui_manager);
         const auto manager = ui ? read<Address>(ui + 0x140) : 0;
         if (!manager || !game::native_data().models.value) {
             logging::write(logging::Level::warning, logging::Channel::ui,
                 "UI dump: the native model manager is not available yet.");
+            tell_probe(tag, "failed " + what + ": no model manager yet");
             return;
         }
         const Context context(base, manager);
@@ -219,8 +267,7 @@ void run_pending_ui_dump(std::uintptr_t base) noexcept {
                 break;
             }
             if (text.empty()) text = "asset " + name + " is not loaded in any domain\n";
-            const auto path = dump_path("asset", GetTickCount64());
-            std::ofstream(path, std::ios::trunc) << text;
+            const auto path = write_dump("asset", tag, text);
             logging::log(logging::Level::info, logging::Channel::ui, "UI dump: asset {} written to {}.", name, path_utf8(path));
             return;
         }
@@ -246,14 +293,15 @@ void run_pending_ui_dump(std::uintptr_t base) noexcept {
                 ++written;
             }
         }
-        const auto path = dump_path(what, GetTickCount64());
-        std::ofstream out(path, std::ios::trunc);
-        out << "roots " << roots << ", written " << written << ", filter " << (what.empty() ? "all" : what) << "\n"
-            << text;
+        const auto path = write_dump(what, tag, "roots " + std::to_string(roots) + ", written " + std::to_string(written) +
+            ", filter " + (what.empty() ? std::string("all") : what) + "\n" + text);
         logging::log(logging::Level::info, logging::Channel::ui,
             "UI dump: {} of {} roots written to {}.", written, roots, path_utf8(path));
     } catch (const std::exception& error) {
         logging::log(logging::Level::warning, logging::Channel::ui, "UI dump failed: {}.", error.what());
+        try { tell_probe(tag, "failed " + what + ": " + error.what()); } catch (...) {}
+    } catch (...) {
+        try { tell_probe(tag, "failed " + what); } catch (...) {}
     }
 }
 } // namespace dingosdk::multiplayer

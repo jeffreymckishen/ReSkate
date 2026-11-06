@@ -29,4 +29,8 @@ void ask(std::string_view owner, bool hidden);
 void release(std::string_view owner);
 // Client thread, every tick.
 void tick() noexcept;
+#if defined(DINGOSDK_DEV_TOOLS)
+// The score probe (score_probe.h): whether the model write hook is on, so the trick feed's tap runs.
+bool hook_on() noexcept;
+#endif
 }

@@ -11,6 +11,10 @@ namespace dingosdk::multiplayer {
 // what: "all" (every root), "roots" (one line per root), "0x<schema>" (roots of
 // one schema), or free text (roots whose tree mentions it). A delay lets the
 // caller arm the dump, open the native screen they want, and have it fire there.
+// Requests wait in a queue of up to 16 and run one per tick, oldest due first.
 std::string request_ui_dump(std::string_view what, unsigned delay_seconds = 0);
+// The score probe's (score_probe.h): due at once, and the probe logs where it went under `tag`
+// ("SCORE_PROBE dump <tag> wrote <path>"). False while the queue is full.
+bool queue_tagged_ui_dump(std::string_view what, std::string_view tag) noexcept;
 void run_pending_ui_dump(std::uintptr_t base) noexcept;
 } // namespace dingosdk::multiplayer

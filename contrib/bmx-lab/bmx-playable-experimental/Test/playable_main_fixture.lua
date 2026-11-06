@@ -7,15 +7,19 @@ local Runtime=require("./bike_runtime")
 local Survey=require("./ride_r1_record")
 local Entry=require("./bmx_playable_entry")
 local YButton=require("./y_button")
+local ScoreLine=require("./score_line")
 -- The one storage key that outlives a launch: whether bike mode is on. Entry keeps it at load and clears the rest.
 local SETTINGS_KEY="bmx_settings_v1"
 local bike=Entry.new(reskate,Runtime,Survey,{admitted=EXPERIMENTAL_ADMITTED,slot=SLOT,experimental_two_cycle=true,session_renewable=SESSION_RENEWABLE,auto_return=true,settings_key=SETTINGS_KEY})
 -- Bike mode: Y gets on the bike and off it. Made after Entry, whose load has already cleared a malformed setting.
 local ybutton=YButton.new(reskate,bike,SETTINGS_KEY)
+-- While the bike rides, its tricks go to skate.'s own score HUD at the bottom left, display only (score_line.lua).
+local scoreline=ScoreLine.new(reskate,bike)
 local unloaded=false
--- The mod draws no score of its own. All it puts on screen is one help line, and only while the mod needs something
--- from the rider: stand still while the bike gets ready, let go of the controls, press A to get up, or why a Mount did
--- not start. Nothing is drawn during a normal ride, or on the skateboard when there is nothing to say.
+-- The mod draws no score of its own: the bike's tricks are shown by skate.'s own score HUD (score_line.lua). All the
+-- mod draws itself is one help line, and only while the mod needs something from the rider: stand still while the bike
+-- gets ready, let go of the controls, press A to get up, or why a Mount did not start. Nothing is drawn during a normal
+-- ride, or on the skateboard when there is nothing to say.
 local MAX_HELP=96
 -- Positions are scaled here. SDK style sizes already scale by screen height in the overlay, so the font size is not.
 local HELP_STYLE=table.freeze({colour="#FFFFFF",size=18,font="body",shadow=true})
@@ -83,6 +87,8 @@ end)
 reskate.on("tick",function(dt_ms)
     bike:step(dt_ms)
     ybutton:step()
+    -- In its own pcall too: the score line reads Entry's score view and status, and a fault in it ends nothing else.
+    pcall(scoreline.step,scoreline,dt_ms)
     -- The help is read in its own pcall, so it cannot interrupt the riding owner, and the draw reads only what it left.
     local ok,help=pcall(read_help)
     help_text=ok and help or nil
@@ -116,6 +122,6 @@ reskate.menu.page("BMX",function(ui)
     ui:note(s.detail)
     ui:info("Mounts used",tostring(s.attempts_used)..(s.body_reuse==false and " of "..tostring(s.attempt_limit) or ""))
 end)
-reskate.on("unload",function() unloaded=true;help_text=nil;ybutton:unload();bike:unload() end)
+reskate.on("unload",function() unloaded=true;help_text=nil;pcall(scoreline.unload,scoreline);ybutton:unload();bike:unload() end)
 
 end

@@ -24,7 +24,8 @@ function T.run()
             "only this closed experimental Main selects the private bounded manager")
         return object
     end}
-    local modules={["./bike_runtime"]=Runtime,["./ride_r1_record"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton}
+    local modules={["./bike_runtime"]=Runtime,["./ride_r1_record"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton,
+        ["./score_line"]=require("./score_line")}
     Main(R,function(name)check(modules[name]~=nil,"no new SDK or module dependency");return modules[name]end)
     check(count==1,"one inert manager is constructed once")
     check(count_binds==6,"exactly six binds")

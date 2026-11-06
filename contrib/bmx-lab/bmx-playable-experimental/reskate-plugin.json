@@ -19,6 +19,7 @@
     "world.physics.reuse",
     "world.entities",
     "world.raycast",
-    "board"
+    "board",
+    "hud.score"
   ]
 }

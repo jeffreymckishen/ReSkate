@@ -1,6 +1,7 @@
 -- Test-only exact-main wrapper and constructor/event/menu wiring. No game APIs.
 local Main=require("./playable_main_fixture")
 local YButton=require("./y_button")
+local ScoreLine=require("./score_line")
 local Tests={}
 function Tests.run()
     local cases,assertions=0,0
@@ -14,7 +15,7 @@ function Tests.run()
     end
     local function setup(score_view,world)
         local f={new_calls=0,callbacks={},buttons={},mounts=0,returns=0,recovers=0,cancels=0,steps=0,unloads=0,status_reads=0,score_reads=0,help_reads=0,requires={},binds={},notes={},
-            toggles={},controls={},events={}}
+            toggles={},controls={},events={},score_lines={}}
         local Runtime,Survey={},{}
         local controller={}
         function controller:mount() f.mounts+=1;f.events[#f.events+1]="mount";return false,"closed" end
@@ -39,7 +40,7 @@ function Tests.run()
             if f.help_error then error(f.help_error) end
             return f.help
         end
-        -- Main no longer reads the score; this counts any read so the cases can show that.
+        -- Main draws no score. Only the score line reads it, once a tick, for skate.'s own HUD; this counts the reads.
         function controller:score_view()
             f.score_reads+=1
             if score_view==nil then return nil,"ride_unavailable","unavailable" end
@@ -50,7 +51,12 @@ function Tests.run()
             if f.report then return f.report end
             return {phase="idle",detail="closed",admitted=false,core_phase="idle",cleanup_pending=false,cleanup_unknown=false}
         end
-        local R={menu={},input={}}
+        local R={menu={},input={},hud={}}
+        -- skate.'s score HUD: each line the score line sends, "nil" for a clear.
+        function R.hud.score_line(line)
+            f.score_lines[#f.score_lines+1]=line==nil and "nil" or table.clone(line)
+            return true
+        end
         if world then
             R.storage,R.time,R.skater={},{},{}
             function R.storage.get(key) return world.records[key] end
@@ -77,7 +83,7 @@ function Tests.run()
             f.options=options
             return controller
         end
-        local modules={["./bike_runtime"]=Runtime,["./ride_r1_record"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton}
+        local modules={["./bike_runtime"]=Runtime,["./ride_r1_record"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton,["./score_line"]=ScoreLine}
         local function require_one(name) check(modules[name]~=nil,"no undeclared main dependency");f.requires[#f.requires+1]=name;return modules[name] end
         Main(R,require_one)
         local ui={}
@@ -90,8 +96,9 @@ function Tests.run()
         end
         f.ui=ui;return f
     end
-    case("one inert controller and four declared Lua dependencies",function()
-        local f=setup();check(f.new_calls==1 and #f.requires==4 and f.requires[4]=="./y_button","main creates one owner coordinator once")
+    case("one inert controller and five declared Lua dependencies",function()
+        local f=setup();check(f.new_calls==1 and #f.requires==5 and f.requires[4]=="./y_button" and f.requires[5]=="./score_line",
+            "main creates one owner coordinator once")
         check(type(f.callbacks.tick)=="function" and type(f.callbacks.draw)=="function" and type(f.callbacks.unload)=="function" and type(f.callbacks.action)=="function" and type(f.menu)=="function","entry binds normal events/menu")
     end)
     case("explicit Mount Return Cancel reach the same controller",function()
@@ -244,6 +251,8 @@ function Tests.run()
         f.help="Getting the bike ready: stand still."
         f.callbacks.tick(16)
         check(f.steps==1 and f.last_dt==16 and f.help_reads==1,"only tick reads the help, once, after the step")
+        check(f.score_reads==1 and f.status_reads==0 and #f.score_lines==0,
+            "the tick reads the score view once for the score line, whose view here has no counters and shows nothing")
         f.callbacks.draw(draw)
         check(draw.sizes==1 and draw.measures==1 and #draw.calls==1 and #draw.panels==1 and #draw.order==2
             and draw.order[1]=="rect" and draw.order[2]=="text","one size read, one measurement, one backing, then one line")
@@ -257,7 +266,7 @@ function Tests.run()
             and panel.style.colour=="#10151DE6","the backing is a frozen, rounded, translucent dark fill")
         check(panel.a.x==32 and panel.a.y==32 and math.abs(panel.b.x-(64+measured))<.001 and math.abs(panel.b.y-88)<.001,
             "the backing fits the one measured line with scaled padding")
-        check(f.help_reads==1 and f.score_reads==0 and f.status_reads==0 and f.steps==1 and #f.notes==0
+        check(f.help_reads==1 and f.score_reads==1 and f.status_reads==0 and f.steps==1 and #f.notes==0
             and f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0,
             "drawing reads only the cached help: no score, status, menu or lifecycle action")
         f.callbacks.unload();f.callbacks.draw(draw)
@@ -273,7 +282,8 @@ function Tests.run()
             for _=1,30 do f.callbacks.tick(16);f.callbacks.draw(draw) end
             check(f.steps==30 and f.help_reads==30,"every tick still steps and asks for help")
             check(#draw.calls==0 and #draw.panels==0 and draw.sizes==0 and draw.measures==0,"no help, no line and no backing")
-            check(f.score_reads==0,"the score is never read for the screen")
+            check(f.score_reads==30 and #f.score_lines==0,
+                "the score is read once a tick for skate.'s HUD only, and no line is sent: Entry is not riding")
             f.help="";f.callbacks.tick(16);f.callbacks.draw(draw)
             check(#draw.calls==0 and #draw.panels==0,"an empty help is no help")
             f.help="Press A to get up.";f.callbacks.tick(16);f.callbacks.draw(draw)
@@ -307,8 +317,8 @@ function Tests.run()
             "a draw call that fails is contained in the draw's own pcall")
         f.callbacks.draw(draw)
         check(#draw.calls==2 and draw.calls[2].text==f.help,"and the next frame draws the help again")
-        check(f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0 and f.score_reads==0,
-            "no failure turns into a lifecycle action or a score read")
+        check(f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0 and f.score_reads==f.steps,
+            "no failure turns into a lifecycle action or a score read beyond the score line's one a tick")
     end)
     case("in bike mode a Y press's line is drawn in place of Entry's, and Entry's comes back once it has gone",function()
         -- On foot with the next ride starting on the board, the game keeps Y: it brings the board out, and the press
@@ -331,7 +341,7 @@ function Tests.run()
             "a press that ran out says the bike didn't come, in place of Entry's line")
         world.now+=4000;f.callbacks.tick(16);f.callbacks.draw(draw)
         check(#draw.calls==4 and draw.calls[4].text==f.help,"and Entry's line is back once that has gone")
-        check(f.mounts==0 and f.returns==0 and f.score_reads==0,"the press that ran out asked Entry for nothing")
+        check(f.mounts==0 and f.returns==0 and f.score_reads==f.steps,"the press that ran out asked Entry for nothing")
         -- Told again, then LB + A: the word asks for Y, and Entry's own line answers the Mount at once.
         f.callbacks.action("bmx_y");world.now+=6016;f.callbacks.tick(16);f.callbacks.draw(draw)
         check(#draw.calls==5 and draw.calls[5].text=="The bike didn't come. Stand still, then press Y again.","told again")
@@ -397,8 +407,8 @@ function Tests.run()
         local hopeless=target(1024,768,8,5000);f.callbacks.draw(hopeless)
         check(#hopeless.calls==0 and #hopeless.panels==0 and hopeless.measures==2,
             "a cut that would leave under 8 characters draws nothing")
-        check(f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0 and f.score_reads==0,
-            "fitting the line takes no lifecycle action and reads no score")
+        check(f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0 and f.score_reads==f.steps,
+            "fitting the line takes no lifecycle action and reads the score only for the score line's tick")
     end)
     case("the sixth bind is Y on its own, and does nothing until bike mode is switched on",function()
         local f=setup()
@@ -448,6 +458,30 @@ function Tests.run()
         f.callbacks.unload()
         check(#world.masks==2 and world.masks[2][1]==0 and f.events[#f.events]=="unload" and f.events[#f.events-1]=="mask 0"
             and f.hold()==false,"unload gives Y back, then unloads Entry")
+    end)
+    case("while the bike rides its hop goes to skate.'s score HUD every tick, and unload clears the line once",function()
+        -- A hop in the air with a barspin and a tailwhip caught, as Entry's score view gives it.
+        local hop={scope="authored_mod_score_only",calibration="C0_UNRUN",native_score=false,active=true,stopped=false,
+            issue="pending_landing",pending_points=550,pending_score=1320,eligible_pending_score=1320,banked_total=0,
+            best_combo=0,landed_combos=0,tricks=2,observed_command_tricks=2,multiplier=2,combo_factor=1.2,
+            rows={{name="Barspin"},{name="Tailwhip"}}}
+        local f=setup(hop)
+        f.report={phase="idle",admitted=true,detail="",core_phase="idle",cleanup_pending=false,cleanup_unknown=false}
+        f.callbacks.tick(16)
+        check(#f.score_lines==0 and f.status_reads==1,"not riding: nothing is sent")
+        f.report.phase="riding"
+        local draw=target(1920,1080)
+        for _=1,3 do f.callbacks.tick(16);f.callbacks.draw(draw) end
+        check(#f.score_lines==3 and f.score_reads==4 and f.status_reads==4,"riding: one line a tick, read once a tick")
+        local line=f.score_lines[3]
+        check(type(line)=="table" and #line.tricks==2 and line.tricks[1]=="Barspin" and line.tricks[2]=="Tailwhip"
+            and line.points==55 and math.abs(line.multiplier-2.4)<1e-9 and line.line==0 and line.timer==1 and line.closed==false,
+            "the hop's tricks, its points at the display scale and its multiplier with the combination")
+        check(#draw.calls==0 and #draw.panels==0 and draw.sizes==0,"and the mod draws none of it itself")
+        f.callbacks.unload()
+        check(#f.score_lines==4 and f.score_lines[4]=="nil" and f.unloads==1,"unload clears the line once")
+        f.callbacks.tick(16)
+        check(#f.score_lines==4,"and nothing is sent after it")
     end)
     return {cases=cases,assertions=assertions,game_evidence=false,native_actions=0}
 end

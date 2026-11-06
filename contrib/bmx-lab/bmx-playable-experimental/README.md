@@ -5,8 +5,9 @@ ReSkate's general plugin APIs.
 
 The bike comes with it. The mod folder holds the plugin and the bike's own native pack (`layout.toc`,
 `.reskate-studio-patch`, `BMX-NATIVE.txt` and `Win32`), so there is nothing else to install. It needs a ReSkate build
-with the session follow API and body reuse (`world.physics.reuse`): an older one refuses to load it. The bike is
-"BMX (Free)" by Ermakov, CC BY 4.0: see `CREDITS.md`.
+with the session follow API, body reuse (`world.physics.reuse`) and the score line in the game's HUD (`hud.score`,
+`reskate.hud.score_line`): an older one refuses to load it. The bike is "BMX (Free)" by Ermakov, CC BY 4.0: see
+`CREDITS.md`.
 
 An older separate `BMX_Prototype` pack is no longer needed. Remove it from `Mods`, or turn it off: both add the same
 bike, and whichever is higher in the mod list supplies it, so an old copy can stand in for this mod's bike. The mod
@@ -32,7 +33,8 @@ next Mount. When a Mount is undone while the bike gets ready, because there is n
 you moved or got on the skateboard, its line stays until a Mount starts again, even while you skate away. So does
 the line after a ride that did not finish. A Mount refused straight away, such as one pressed on the skateboard,
 says why for about four seconds. In bike mode a Y press says what it is waiting for in the same line (see Bike mode
-below). Nothing is drawn there during a normal ride, or on the skateboard when there is nothing to say.
+below). Nothing is drawn there during a normal ride, or on the skateboard when there is nothing to say. The bike's
+tricks show in the game's own score HUD at the bottom left instead (see The score HUD below).
 
 - A pedals, B brakes, the left stick steers.
 - Click the right stick to hop. A full hop rises about 0.6 m, a street bunny hop, with about three quarters of a
@@ -121,6 +123,31 @@ skateboard.
 - While Y is kept from the game, other mods cannot press controller buttons for you or take the controller over.
 - Bike mode's Y is a bind of its own, `bmx_y`. Leave it on Y: it is Y that the mod keeps from the game, whichever
   button the bind is on.
+
+### The score HUD
+
+While you ride the bike, its tricks show in skate.'s own score HUD at the bottom left, the way the game shows a
+board line. It is display only: it never counts toward the game's score, challenges, XP or progression, and the
+game's own score readers never see it. What it shows is the mod's own scoring of what the bike did:
+
+- A line starts when the first trick of a hop is caught. Its rows are the tricks caught in the line (Barspin,
+  Tailwhip, One Hander, One Footer), newest last; the HUD draws the newest three.
+- The big number is the hop's points and the ring the hop's multiplier: x1.5 for one trick, more for different
+  tricks together. The ring includes the mod's bonus for different tricks, so a Barspin and Tailwhip hop shows x2.4.
+  The big number times the ring is what the hop adds when it lands.
+- A hop that lands cleanly is banked: LINE adds its points. A Barspin hop adds 30, a Barspin and Tailwhip 132.
+  The numbers are a tenth of the mod's own points, so they read like a board trick's (an Ollie scores 2, a Kickflip
+  15); the mod's own scoring is not changed.
+- Hops chain into one line while the ring's timer runs. It fills at each banked hop and empties in about 10 s, as
+  the game's does, and it waits while a hop with a trick caught is in the air. When it runs out, the line shows
+  "LINE: N" for 2 seconds and goes.
+- A hop the mod does not bank, because it does not count the landing or the rider crashes with a trick in the air,
+  is lost: the line ends on what it had banked, shown as "LINE: N" for 2 seconds, or goes at once if it had banked
+  nothing. Going back to the skateboard ends the line the same way.
+- On the skateboard or on foot the score HUD is the game's. The bike's line also gives way while the game's own line
+  is up, and it is not shown in multiplayer sessions, throwdowns, challenges and activities, the replay editor or a
+  menu. Trick names show only once the game has shown a trick row of its own in the level, such as after a first board
+  trick; until then the line shows its points, ring and LINE without them.
 
 ## Smooth riding
 
@@ -220,7 +247,8 @@ offline the game does not keep it, so set it again each launch.
 - Riding into a parked car stops the bike at the bumper, in a nose manual too: the back wheel comes down with the
   front tyre at the bumper. Faster than about 4 m/s it is a crash, over the bars.
 - Mounting refuses ground steeper than 12 degrees and anywhere without room for the bike.
-- The mod shows no score of its own, and BMX tricks do not count toward the game's points yet.
+- The mod draws no score of its own. The bike's tricks show in the game's score HUD, display only: they never count
+  toward the game's points (see The score HUD).
 
 ## Tests
 

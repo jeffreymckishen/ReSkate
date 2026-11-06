@@ -6,6 +6,36 @@ local T={}
 function T.run()
  local n=0
  local function check(ok,why)n+=1;assert(ok,why)end
+ -- Small ground corrections have more stick travel, with the existing lock, air input and gesture channels.
+ local Input=require("./input")
+ local function request(x,grounded,settings,y)
+  local mapper=Input.new(settings)
+  local raw=Input.raw({available=true})
+  mapper:update_observation(raw,{grounded=grounded},1/60)
+  raw.left_x,raw.left_y=x,y or 0
+  return mapper:update_observation(raw,{grounded=grounded},1/60)
+ end
+ local half=request(.56,true)
+ check(half.active and math.abs(half.steer-.3875)<1e-10,"half ground stick gives a finer steering request")
+ check(math.abs(request(-.56,true).steer+half.steer)<1e-10,"fine steering is symmetric")
+ check(math.abs(request(.56,false).steer-.5)<1e-10,"the air keeps its original half-stick response")
+ check(math.abs(request(.56,true,{steer_curve=0}).steer-.5)<1e-10,"a zero curve retains the linear response")
+ check(math.abs(request(.56,true,{steer_curve=1}).steer-.125)<1e-10,"the bounded curve can use a full cubic response")
+ local previous=-1
+ for i=0,10 do
+  local stick=i/10
+  local raw=stick==0 and 0 or .12+.88*stick
+  local out=request(raw,true)
+  check(out.active and out.steer>previous and out.steer<=stick+1e-10,"ground response increases through stick "..i)
+  check(math.abs(request(-raw,true).steer+out.steer)<1e-10,"left and right match at stick "..i)
+  check(not out.hop_pressed and out.manual==0 and out.nose_manual==0,"steering alone makes no hop or manual "..i)
+  previous=out.steer
+ end
+ check(request(0,true).steer==0 and request(.1,true).steer==0,"the neutral deadzone stays neutral")
+ check(request(1,true).steer==1 and request(-1,true).steer==-1,"both full-lock requests are retained")
+ local ground,air=request(.56,true,nil,.28),request(.56,false,nil,.28)
+ check(ground.front_weight==air.front_weight and ground.rear_weight==air.rear_weight,
+  "the steering curve leaves the weight channels alone")
  local stage=Stage.new()
  local recorded=Forces.proposed_body()
  recorded.linear_velocity={-.13,0,3.04};recorded.angular_velocity={.04,.95,-.20}
@@ -270,6 +300,6 @@ function T.run()
   "joint continuity neither filters explicit air yaw/manual torque nor adds upright assistance")
  check(not air_joint.grounded and air_joint.balance_support_mask==0 and M.length(air_joint.torque)<=2000,
   "explicit airborne channels preserve support and torque contracts")
- return{cases=9,assertions=n,native_qualified=false}
+ return{cases=10,assertions=n,native_qualified=false}
 end
 return T

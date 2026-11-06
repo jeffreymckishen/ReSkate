@@ -4,8 +4,8 @@
   "flat_file_count": 91,
   "quota_file_count": 92,
   "expected_processes": 48,
-  "expected_cases": 561,
-  "expected_assertions": 185902,
+  "expected_cases": 562,
+  "expected_assertions": 185943,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -252,8 +252,8 @@
     {
       "source": "plugin/mounted_pose.lua",
       "destination": "mounted_pose.lua",
-      "bytes": 74512,
-      "sha256": "ABD581AB923AB8E36484C809633741F2EC7FCCB7044F468125A39236D9E4E617"
+      "bytes": 74587,
+      "sha256": "A210C69BB859B5EEB89F7BE5E671797C0737AA7E414DCB2CB6FFB6D14C3E9BFB"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -306,8 +306,8 @@
     {
       "source": "plugin/input.lua",
       "destination": "input.lua",
-      "bytes": 19562,
-      "sha256": "D4A43EDD7EBF156EDBBAD73BC4CB960743AF73DDA9E470E469DD059697179AF6"
+      "bytes": 19897,
+      "sha256": "9B7699EED0974B5F258A5F1DA7664F091180F691C63099CAAEA704840F3F8B26"
     },
     {
       "source": "plugin/tire.lua",
@@ -348,8 +348,8 @@
     {
       "source": "Test/playable_steering_tests.lua",
       "destination": "playable_steering_tests.lua",
-      "bytes": 18917,
-      "sha256": "F91205C47B8D105C18CBF0AA2BD8A2CDF109303AD2AC26CB86E20F736544C040"
+      "bytes": 20796,
+      "sha256": "10202B6BF02404F64A768E1AA358BE4B1961DBA850B4BCC2204DE91509A136EB"
     },
     {
       "source": "Test/sim_world.lua",
@@ -474,8 +474,8 @@
     {
       "source": "Test/mounted_pose_fit_continuity_tests.lua",
       "destination": "mounted_pose_fit_continuity_tests.lua",
-      "bytes": 28796,
-      "sha256": "A9562515A5A60C23136C3EF693934E4E072FD06BCC0273D9A17B4F2BD3B05A20"
+      "bytes": 28794,
+      "sha256": "CF876847A353F0611A48E03070D8A792D38101297F8931C1DA3C0A4955C74F63"
     },
     {
       "source": "Test/steered_hub_geometry_tests.lua",
@@ -660,8 +660,8 @@
     },
     {
       "source": "plugin/input.lua",
-      "bytes": 19562,
-      "sha256": "D4A43EDD7EBF156EDBBAD73BC4CB960743AF73DDA9E470E469DD059697179AF6"
+      "bytes": 19897,
+      "sha256": "9B7699EED0974B5F258A5F1DA7664F091180F691C63099CAAEA704840F3F8B26"
     },
     {
       "source": "plugin/lease_identity.lua",
@@ -680,8 +680,8 @@
     },
     {
       "source": "plugin/mounted_pose.lua",
-      "bytes": 74512,
-      "sha256": "ABD581AB923AB8E36484C809633741F2EC7FCCB7044F468125A39236D9E4E617"
+      "bytes": 74587,
+      "sha256": "A210C69BB859B5EEB89F7BE5E671797C0737AA7E414DCB2CB6FFB6D14C3E9BFB"
     },
     {
       "source": "plugin/pump.lua",
@@ -715,8 +715,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 24292,
-      "sha256": "69A0F9FDE693B00B1FB54FFA9542A9A98792EE5A5F56F0D0E0B110ACE23476E0"
+      "bytes": 24643,
+      "sha256": "995686F82FC9B30B3A50084656873F55A35F17EEF6DA7DC93D1FB1F677CF6BB0"
     },
     {
       "source": "reskate-plugin.json",
@@ -939,8 +939,8 @@
       "suite": "playable_steering_tests",
       "invoked": "playable_steering_tests",
       "context": "flat",
-      "expected_cases": 9,
-      "expected_assertions": 5655
+      "expected_cases": 10,
+      "expected_assertions": 5696
     },
     {
       "suite": "playable_spawn_survey_tests",

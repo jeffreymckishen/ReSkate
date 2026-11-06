@@ -383,7 +383,7 @@ function Tests.run()
 
     -- The bars at the walk's full lock (forces.lua walk_lock, 32 degrees), either way, seated on a level bike at 24
     -- crank phases: both hands hold their grips with no arm stretched, the near hand, whose wrist is at its bend limit
-    -- there, turns no more than 15 degrees short of its grip, and the knees, thighs and shins keep 5 cm off the bar line
+    -- there, turns no more than 8 degrees short of its grip, and the knees, thighs and shins keep 5 cm off the bar line
     -- (7.4 cm at the old full lock, .4 rad). Against the bike's own mesh the knee joint is 12 cm from the bars there.
     local walk=require("./forces").tuning().walk_lock
     local level={root={0,.3,0},rotation={0,0,0,1}}
@@ -411,7 +411,7 @@ function Tests.run()
         end
     end
     check(not clamped and reach_miss<=1e-4,string.format("at the walk's lock both hands hold their grips: %.6f",reach_miss))
-    check(short<=15,string.format("the near hand turns %.1f degrees short of its grip",short))
+    check(short<=8,string.format("the near hand turns %.1f degrees short of its grip",short))
     check(bar_legs>=.05,string.format("the knees, thighs and shins stay %.3f off the bars",bar_legs))
     return {cases=6,assertions=assertions}
 end

@@ -197,8 +197,11 @@ offline the game does not keep it, so set it again each launch.
   of the way in a tenth of a second and all of it in about a third. They move back and sit down the same way after
   it, without a jump.
 - At a walk the bars turn up to about 32 degrees, so the bike turns round inside about 3.3 m, where it used to take
-  5.3 m. They come back to the old lock by 3 m/s, and from there steering is as before. With the bars that far round
-  the rider's near hand is drawn turned a little short of its grip, its wrist at the end of its bend.
+  5.3 m. They come back to the old lock by 3 m/s. Ground steering gives small stick movements a gentler response:
+  at half deflection after the deadzone, the steering request is about 22% smaller, with full lock retained.
+  Air steering and trick gestures keep their existing response. The bars and rider follow the same accepted steering
+  angle. The rider's elbows sit slightly farther back, keeping both palms on their grips through a tight turn; in
+  the constructed full-lock fit check the near hand turns at most 8 degrees short, within the existing wrist limit.
 - B in a corner keeps the corner. The bike stands up a little as the brake comes on and the turn opens for a moment,
   by about a fifth on the flat and up to a third down a steep street, then tightens as the bike slows, rather than
   running wide.

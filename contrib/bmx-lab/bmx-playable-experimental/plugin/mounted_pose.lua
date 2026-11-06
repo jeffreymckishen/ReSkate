@@ -227,7 +227,8 @@ local S = G0.scale
 MP.STANCE = freeze({
     hip_height = .9578988338, hip_z = -.2877711058,
     lean = .55, follow_bars = .35, crouch = 0,
-    elbow_pole = {.12, -1.70, -.05}, -- left arm; mirrored for the right: down, a little out and back
+    -- Elbows down and slightly back leave the near wrist more room to follow the grip in a tight turn.
+    elbow_pole = {.08, -1.70, -.20}, -- left arm; mirrored for the right
     knee_pole = {0, 0, 1}, wrist_slope = .30, forearm_twist_share = .5,
     seat_clearance = .03, max_fit = .15, foot_fore_aft = 0,
     -- bmx_rider_pose.h rejects a knee at or under 50 degrees (and from 176 straight).

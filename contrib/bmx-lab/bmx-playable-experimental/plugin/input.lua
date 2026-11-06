@@ -7,6 +7,8 @@ Mapper.__index = Mapper
 
 local defaults = {
     deadzone = 0.12, neutral_threshold = 0.18, trick_threshold = 0.7,
+    -- A little cubic response gives small ground corrections more room on the stick while keeping full lock.
+    steer_curve = 0.3,
     hop_back_threshold = 0.72, hop_forward_threshold = 0.55, hop_lateral_limit = 0.35,
     hop_flick_seconds = 0.30, hop_charge_seconds = 0.25, manual_threshold = 0.22,
     trigger_neutral = 0.05, max_sample_seconds = 0.10, modifier_threshold = 0.2,
@@ -49,6 +51,7 @@ local function sanitize(source)
         return clamp(finite(value) and value or defaults[name], low, high)
     end
     result.deadzone = bounded("deadzone", 0, 0.45)
+    result.steer_curve = bounded("steer_curve", 0, 1)
     result.neutral_threshold = bounded("neutral_threshold", 0.05, 0.40)
     result.trick_threshold = bounded("trick_threshold", math.max(0.55, result.neutral_threshold + 0.10), 0.95)
     result.hop_back_threshold = bounded("hop_back_threshold", 0.55, 0.95)
@@ -340,6 +343,10 @@ local function update(self, source, context, seconds, allow_zero)
     local quick_hop_pressed = raw.quick_hop and not self._quick_hop_held
     self._quick_hop_held = raw.quick_hop
     out.active, out.steer, out.front_weight, out.rear_weight = true, front.x, front.y, rear.y
+    if grounded then
+        local curve = self._settings.steer_curve
+        out.steer = front.x * (1 - curve + curve * front.x * front.x)
+    end
     local function trigger(value)
         if value <= self._settings.trigger_neutral then return 0 end
         return (value - self._settings.trigger_neutral) / (1 - self._settings.trigger_neutral)

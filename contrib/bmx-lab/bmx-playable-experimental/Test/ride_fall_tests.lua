@@ -13,6 +13,10 @@ local M=require("./force_math")
 local MP=require("./mounted_pose")
 local World=require("./sim_world")
 local T={}
+-- This file runs as two suites: ride_fall_tests, and ride_crank_tests, the same file with SUITE_PART "cranks"
+-- (Test/two_cycle_tests.json test_transform), which runs only the cases marked "cranks". Run whole it took about
+-- 177 s, at the runner's 180 s limit for one suite.
+local SUITE_PART="falls"
 local h=Forces.native_seconds
 local R=Geometry.wheel_radius
 local function roll_of(angle) return {0,0,math.sin(angle/2),math.cos(angle/2)} end
@@ -196,7 +200,7 @@ local NOSE=Geometry.front_axle[3]+R-Geometry.com[3]
 function T.run()
     local n,cases=0,0
     local function check(ok,why) n+=1;assert(ok,why) end
-    local function case(body) cases+=1;body() end
+    local function case(body,part) if (part or "falls")~=SUITE_PART then return end cases+=1;body() end
     local function steps(w,pose,count)
         for i=1,count do
             local out=w.step(pose)
@@ -1988,7 +1992,7 @@ function T.run()
         print(string.format("MEASURE cranks within 5 degrees of level in %.3f s at most at 8 m/s, %.3f at 4 (%s), %.3f at 1 (%s), %.3f at 0; back %.1f degrees at most, %.2f rad/s at most; %d went forward, %d back; rolling back they turned with the wheel on %d steps",
             (slowest[8] or 0)*h,(slowest[4] or 0)*h,tostring(slowest_at[4]),(slowest[1] or 0)*h,tostring(slowest_at[1]),(slowest[0] or 0)*h,
             math.deg(most_back),fastest/h,forward,backward,followed))
-    end)
+    end,"cranks")
     case(function() -- A tap of A from level cranks finishes its half stroke forward at the wheel's pace, and a stop on the way takes them back only the short way.
         local ratio=25/9
         local flat_cranks=math.atan2(Geometry.pedals[1][2]-Geometry.bottom_bracket[2],Geometry.pedals[1][3]-Geometry.bottom_bracket[3])
@@ -2128,7 +2132,7 @@ function T.run()
         end
         print(string.format("MEASURE a tap of A from level cranks: %.1f degrees at least, on to the next level in %.2f s at most at 2 to 7 m/s; stopped on the way, %d went back the short way, %d waited; quick taps back %.1f degrees in 6 s at most, %d reversals",
             math.deg(smallest),slowest*h,went_back,waited,math.deg(most_back),most_reversals))
-    end)
+    end,"cranks")
     case(function() -- A push of A from cranks under 2 degrees short of a level is a stroke as from on it, and one from a stop short of the level ahead is a stroke whichever way the stopped wheel crept last.
         local ratio=25/9
         local flat_cranks=math.atan2(Geometry.pedals[1][2]-Geometry.bottom_bracket[2],Geometry.pedals[1][3]-Geometry.bottom_bracket[3])
@@ -2249,7 +2253,7 @@ function T.run()
         end
         print(string.format("MEASURE pushes from under 2 degrees short of a level: %d let go past the next, %d with a first step shorter than the gap; %d from a stop short of the level ahead finished forward",
             found.b,found.d,finished))
-    end)
+    end,"cranks")
     case(function() -- With no pedal latch reported, as from ForceStage's zero stage, the cranks hold, and a rear wheel turning backward takes them back with it.
         local ratio=25/9
         local function turn_of(from,to) return math.atan2(math.sin(to-from),math.cos(to-from)) end
@@ -2278,7 +2282,7 @@ function T.run()
             last=now
         end
         check(held>=30 and turned>=150,string.format("the cranks held on %d steps and went back with the wheel on %d",held,turned))
-    end)
+    end,"cranks")
     case(function() -- In a nose manual the rider is drawn standing, hips forward over the bars by the physics' shift, and sits back down after it.
         local w=harness(flat)
         w.prompt=true
@@ -2719,10 +2723,11 @@ function T.run()
             local lined=early.turn_land and math.min(math.abs(early.turn_land),math.abs(early.turn_land+180))
             check(not early.stop and lined and lined<10,
                 string.format("let go 0.25 s in at %.1f m/s it lands %.1f degrees round: %s",speed,early.turn_land or 0,tostring(early.stop)))
-            -- Held on a second past the landing the stick steers again and the bike stays up: 25.4 degrees of lean at
-            -- most, at 7.5 m/s.
+            -- Held on a second past the landing, the 180 landed on its line keeps the bars straight (forces.lua
+            -- turn_landed): at 7.5 m/s the bike leans 3 degrees at most in the air and 1.7 after the landing. With the
+            -- stick steering again from the landing it stayed up but leaned 25.4.
             local kept=hop(speed,function(i,st) return i>=120 and (not st.landed or i<st.landed+60) and 1 or 0 end)
-            check(not kept.stop and kept.max_tilt<35,
+            check(not kept.stop and kept.max_tilt<8,
                 string.format("full lock held a second past the landing at %.1f m/s leans at most %.1f degrees: %s",
                     speed,kept.max_tilt,tostring(kept.stop)))
             -- The stick's push past air_turn_deadband counts squared, so 0.85 of it asks 4.5 rad/s, too slow for a 180
@@ -2859,11 +2864,12 @@ function T.run()
     end)
     case(function() -- A light steer held on past the landing, or from before the pop, falls no more than no stick does.
         -- 0.45 or 0.75 of the stick from the pop, held half a second past the landing, or from a fifth of a second
-        -- before it, held for the rest of the ride. The bike comes down on its back wheel nose up and the bars come
-        -- back to the stick as it lands; the lean the ground law asked for that corner rolled the pitched bike, the
+        -- before it, held for the rest of the ride. The bike comes down on its back wheel nose up, and the bars came
+        -- back to the stick as it landed; the lean the ground law asked for that corner rolled the pitched bike, the
         -- roll yawed it the other way and it went over, in all 4 of these rides, by step 254, where both hops with
         -- no stick land and ride on. The lean now follows the yaw the bike has while its front is up (forces.lua
-        -- LEAN_NOSE_UP). {degrees, height (m), lead (s), m/s, stick}
+        -- LEAN_NOSE_UP), and the bars stay straight while the stick is held after a turn that lands on its line
+        -- (forces.lua turn_landed). {degrees, height (m), lead (s), m/s, stick}
         for _,row in ipairs({{15,.3,.05,7,.45},{25,.3,.05,5,.75}}) do
             local deg,height,lead,speed,amount=row[1],row[2],row[3],row[4],row[5]
             local ground,lip=kicker(deg,height)
@@ -3059,10 +3065,10 @@ function T.run()
         -- A radius 2 m transition to 80 degrees, R3 as the bike slows to 1.2 m/s pitched past 35 degrees. The wheel
         -- rays look straight down, so in the air they do not see the wall, and how soon it comes back depends on how
         -- it curves above the bike (forces.lua AIR_TURN_FACE). At 4 to 5 m/s the hop is in the air 0.47 to 0.65 s and
-        -- the rider does not start the turn: held or let go, the bike lands fakie and rides back down at 3.3 to 4.6
+        -- the rider does not start the turn: held or let go, the bike lands fakie and rides back down at 3.6 to 4.7
         -- m/s, as with no stick. Started there, at 4 m/s the turn reached 154 degrees and the bike fell. At 6 and 6.5
         -- m/s the 180 lines up wherever the stick is let go, 120, 140 or 160 degrees round, or held to the landing,
-        -- 180 to 180.2 degrees, and rides down the wall forward at 5.5 and 5.1 m/s. At 7.5 m/s it lines up as well
+        -- 180 degrees, and rides down the wall forward at 5.5 m/s. At 7.5 m/s it lines up as well, 180.2 degrees round,
         -- and comes down nose first 78 degrees onto the 80 degree wall, and there the test world cannot show the
         -- ride: it has no collision with the wall, only the wheel rays, which look straight down here as in the game.
         -- The bike lands on its front wheel with the back wheel's tyre already 10 cm into the wall, that wheel's ray
@@ -3108,6 +3114,72 @@ function T.run()
                 end
             end
         end
+    end)
+    case(function() -- The stick makes no fall the same ride with no stick does not, let go early or held past the landing.
+        -- Each of these went over with the stick and rides on with none. Off a 15 degree, 0.5 m kicker at 7 m/s, full
+        -- lock from 0.2 s before the pop and let go 8 steps after it: the carve rolled the bike at 1.5 rad/s as it
+        -- left, the roll went on to 30 degrees, the turn's yaw about that rolled up turned it into pitch, the nose
+        -- rose from 13 to 46 degrees, and the bike landed on its back wheel at 60 and went over backwards. The rider
+        -- now levels the bike's sides to the ground while it turns (forces.lua AIR_TURN_LEVEL): the roll stops at 15
+        -- and it lands 23 degrees nose up. Off a 25 degree, 0.5 m one at 7.5 m/s with 0.9 or all of the stick from
+        -- 0.4 s before the pop, too early for the turn to arm, the bike carves into the hop and lands 47 degrees round,
+        -- nose up. The bars, held straight through that flight, came back to the stick on landing and it went over 57
+        -- steps later; now they stay where the stick has them unless the turn has the bike. All of the stick there
+        -- also leaned it for its yaw as the front came down, and it went over 55 steps after landing; now that lean
+        -- waits while the front wheel is within LEAN_FRONT_SECONDS of the ground. Off a 35 degree one at 3 m/s, full
+        -- lock from 0.2 s before the pop and held, the 180 lands rolling back down the face; the bars came back to the
+        -- full lock still held from the turn and it went over 154 steps later. After a turn that lands on its line
+        -- the bars now stay straight until the stick comes back (forces.lua turn_landed); onto a 25 cm box at 7 m/s,
+        -- full lock pushed 6 steps after the pop lands 139 degrees round, off its line, and went over with them
+        -- straight. A 180 onto a 35 cm box at 7 m/s, the stick held, lands 160 degrees round, short of its line, and
+        -- went over 89 steps later; levelled in the air it rides on. A manual hop's 180 at 7 m/s, the stick held,
+        -- went over 66 steps after landing; levelled and with the bars straight it lands leaning 6.5 degrees at most,
+        -- against 26 with the bars back on the stick and 33 not levelled. Off a 25 degree, 0.5 m kicker at 6 m/s, 0.8
+        -- of the stick from 0.2 s before a pop 0.05 s before the lip and let go 8 steps after it, the levelled bike
+        -- came down 42 degrees nose up, the approach brake on its back wheel pitched it to 57 by the touch, and it
+        -- went over backwards; that wheel is not braked now (forces.lua past_wheel). {ground,
+        -- the mark the rider pops for (m along), lead (s), m/s, stick, steps before the pop it goes across (less than
+        -- 0: after it), steps after the pop it is let go (nil: held for the rest of the ride), the right stick for a
+        -- manual hop popped at step 120, where}
+        local k15,lip15=kicker(15,.5) local k25,lip25=kicker(25,.5) local k35,lip35=kicker(35,.5)
+        local function box(top) return profile(function(z) return (z>=8 and z<=14) and top or 0 end,function() return 0 end) end
+        local rows={{k15,lip15,.15,7,1,12,8,nil,"off a 15 degree kicker"},{k25,lip25,.1,7.5,.9,24,nil,nil,"off a 25 degree kicker"},
+            {k25,lip25,.1,7.5,1,24,nil,nil,"off a 25 degree kicker"},{k35,lip35,.1,3,1,12,nil,nil,"off a 35 degree kicker"},
+            {box(.25),8,.3,7,1,-6,nil,nil,"onto a 25 cm box"},{box(.35),8,.3,7,1,12,nil,nil,"onto a 35 cm box"},
+            {flat,0,0,7,1,0,nil,-.75,"in a manual hop"},{k25,lip25,.05,6,.8,12,8,nil,"off a 25 degree kicker"}}
+        for _,row in ipairs(rows) do
+            local ground,mark,lead,speed,amount,early,letgo,manual,where=row[1],row[2],row[3],row[4],row[5],row[6],row[7],row[8],row[9]
+            for _,stick in ipairs({0,amount}) do
+                local pop,from=manual and 120,manual and 120
+                local lean=0
+                local st=ride(ground,World.place(World.terrain.flat(),{speed=speed}),400,function(i,b,st)
+                    if not pop and b.center_of_mass[3]+NOSE>=mark-speed*lead then pop=i end
+                    if not from and (early<0 and pop and i>=pop-early or early>=0 and b.center_of_mass[3]+NOSE>=mark-speed*(lead+early*h)) then from=i end
+                    local on=from and i>=from and not (letgo and pop and i>=pop+letgo)
+                    return {left_x=on and stick or 0,r3=pop and i>=pop and i<pop+6,right_y=manual and i>=60 and i<119 and manual or 0,
+                        a=(manual and i<50 or not manual and not pop) and along(b)<speed}
+                end,function(i,b,out,w,st) if st.landed then lean=math.max(lean,tilt(b)) end end)
+                local what=string.format("%.2f of the stick %s at %.1f m/s from %d steps %s the pop%s",stick,where,speed,math.abs(early),
+                    early<0 and "after" or "before",letgo and ", let go "..letgo.." steps after it," or ", held,")
+                check(not st.stop and st.landed~=nil,string.format("%s rides on: %s",what,tostring(st.stop)))
+                if manual and stick>0 then check(lean<15,string.format("%s lands leaning %.1f degrees at most",what,lean)) end
+            end
+        end
+    end)
+    case(function() -- Stalled on a kicker's face with full lock, the bike rolls back down it as it did before the nose-up lean.
+        -- No hop: full lock as the nose comes within a twentieth of a second of a 35 degree, 1.3 m kicker's lip at
+        -- 5 m/s, held until the bike is off the kicker. It stops on the face and rolls back down, and at the foot its
+        -- back wheel reaches the flat with the front still up the face. The lean that follows the yaw on the back wheel
+        -- (forces.lua LEAN_NOSE_UP) is for a bike rolling forward: rolling back it turned the bike 244.5 degrees and
+        -- it came off the kicker 55.6 off its line. Now 188.1 and 6.5, as before that lean.
+        local ground,lip=kicker(35,1.3)
+        local pop,err
+        local st=ride(ground,World.place(World.terrain.flat(),{speed=5}),400,function(i,b,st)
+            if not pop and b.center_of_mass[3]+NOSE>=lip-5*.05 then pop=i end
+            return {left_x=pop and not st.landed and 1 or 0,a=not pop and along(b)<5}
+        end,function(i,b,out,w,st) if st.landed==i then err=line_err(b) end end)
+        check(not st.stop and st.landed and err and err<15,string.format("stalled with full lock the bike comes off the kicker %.1f degrees round, %.1f off its line: %s",
+            st.turn_land or 0,err or -1,tostring(st.stop)))
     end)
     case(function() -- Rolling backward: the cranks go round with the rear wheel, A brakes the roll, B stops it, the bars hold.
         local function back(speed,pad,count)

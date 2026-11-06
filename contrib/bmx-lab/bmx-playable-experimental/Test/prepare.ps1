@@ -20,10 +20,10 @@ Assert-PlainPath $Package
 Assert-PlainPath $TestRoot
 $manifestPath=Join-Path $PSScriptRoot 'two_cycle_tests.json'
 Assert-PlainPath $manifestPath
-if((Get-FileHash -LiteralPath $manifestPath).Hash -cne 'A1B2F0C99982DED6617A477EB5EF9465DC590F3B27AE6BFE5D250A100459E460'){throw 'Exact matrix manifest changed'}
+if((Get-FileHash -LiteralPath $manifestPath).Hash -cne '2E62DAEA6D81B3255B5E3C98B61F2C421D28EEED4979BD0581E5815CBD28CF52'){throw 'Exact matrix manifest changed'}
 $plan=Get-Content -LiteralPath $manifestPath -Raw|ConvertFrom-Json
-if($plan.schema -ne 1 -or $plan.flat_file_count -ne 89 -or $plan.quota_file_count -ne 90 -or
-    @($plan.files).Count -ne 89 -or @($plan.runtime_files).Count -ne 36 -or @($plan.suites).Count -ne 47){throw 'Unexpected matrix shape'}
+if($plan.schema -ne 1 -or $plan.flat_file_count -ne 90 -or $plan.quota_file_count -ne 91 -or
+    @($plan.files).Count -ne 90 -or @($plan.runtime_files).Count -ne 36 -or @($plan.suites).Count -ne 48){throw 'Unexpected matrix shape'}
 function Assert-Source($Row){
     if($Row.source -notmatch '^(plugin|Test)/[A-Za-z0-9_-]+\.lua$' -and $Row.source -notin @('README.md','reskate-plugin.json')){throw 'Non-relative matrix input refused'}
     $source=Join-Path $Package $Row.source
@@ -61,9 +61,13 @@ function Copy-Files([string]$Destination,$Rows){
         $expectedBytes=$row.bytes;$expectedHash=$row.sha256
         if($null -ne $row.test_transform){
             $t=$row.test_transform
-            if($row.source -cne 'plugin/ride_runtime.lua' -or $row.destination -cne 'ride_runtime.lua' -or
-                $t.kind -cne 'inert_raw_ride_fixture' -or $t.before -cne 'local ACTIVATION_QUALIFIED = true' -or
-                $t.after -cne 'local ACTIVATION_QUALIFIED = false'){throw 'Unrecognized test-only alias transform'}
+            # The inert Ride alias, or ride_fall_tests run as its second suite, ride_crank_tests.
+            $ride=$row.source -ceq 'plugin/ride_runtime.lua' -and $row.destination -ceq 'ride_runtime.lua' -and
+                $t.kind -ceq 'inert_raw_ride_fixture' -and $t.before -ceq 'local ACTIVATION_QUALIFIED = true' -and
+                $t.after -ceq 'local ACTIVATION_QUALIFIED = false'
+            $part=$row.source -ceq 'Test/ride_fall_tests.lua' -and $row.destination -ceq 'ride_crank_tests.lua' -and
+                $t.kind -ceq 'suite_part' -and $t.before -ceq 'local SUITE_PART="falls"' -and $t.after -ceq 'local SUITE_PART="cranks"'
+            if(-not ($ride -or $part)){throw 'Unrecognized test-only alias transform'}
             $raw=[IO.File]::ReadAllText((Join-Path $Package $row.source))
             if(([regex]::Matches($raw,[regex]::Escape($t.before))).Count -ne 1){throw 'Raw Ride activation literal differs'}
             $inert=$raw.Replace($t.before,$t.after)
@@ -88,6 +92,6 @@ if($Matrix -ceq 'entry'){
     if((Get-FileHash -LiteralPath $alias).Hash -cne $plan.quota.sha256){throw 'Quota alias differs; preserve partials'}
     foreach($run in $plan.suites){$invocations+=[ordered]@{directory=(Join-Path $TestRoot $run.context);module=$run.invoked;suite=$run.suite;expected_cases=$run.expected_cases;expected_assertions=$run.expected_assertions}}
 }
-$result=[ordered]@{matrix=$Matrix;flat_files=$files.Count;quota_files=$(if($Matrix -ceq 'two-cycle'){90}else{0});destination=$TestRoot;source_admission='UNCHANGED_FALSE';executed=$false;invocations=$invocations}
+$result=[ordered]@{matrix=$Matrix;flat_files=$files.Count;quota_files=$(if($Matrix -ceq 'two-cycle'){91}else{0});destination=$TestRoot;source_admission='UNCHANGED_FALSE';executed=$false;invocations=$invocations}
 [IO.File]::WriteAllText((Join-Path $TestRoot 'preparation.json'),($result|ConvertTo-Json -Depth 8),$utf)
 $result|ConvertTo-Json -Depth 8 -Compress

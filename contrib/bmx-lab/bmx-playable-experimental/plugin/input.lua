@@ -24,8 +24,13 @@ local defaults = {
     -- more than air_turn_wind_seconds before the wheels leave the ground counts, so pushing it as you pop does;
     -- one held longer, steering through a corner into a hop, does not, as before, until in the air it comes back
     -- to the middle, crosses to the other side, or is pushed air_turn_push further out than the least it has been
-    -- held since take-off (a carve held part way, then pushed on to full lock). chop-phys's turn hops hold full
-    -- lock for 6 s before each hop, and in the game they turned 16 degrees in the air from the carve's own yaw.
+    -- held since take-off (a carve held part way, then pushed on to full lock). A carve pushed on that far in the
+    -- last air_turn_wind_seconds before take-off counts too, so throwing the bars over as you pop out of a carve
+    -- does: a carve of 0.2 to 0.6 held two seconds and thrown to full lock a step before the wheels leave lands
+    -- the 180, 179 to 185 degrees round and within a degree of its line at 2 to 7.5 m/s, where 28 of those 35 rides
+    -- turned only the carve's own 3 to 13 degrees; from 0.7 or 0.8, pushed on less than air_turn_push, it is still
+    -- the carve, 11 to 16. chop-phys's turn hops hold full lock for 6 s before each hop, and in the game they turned
+    -- 16 degrees in the air from the carve's own yaw.
     air_turn_wind_seconds = 0.3, air_turn_push = 0.4,
     -- Back on the ground for no longer than this in the middle of a flight, a wheel touching the top of a kerb, the
     -- turn keeps the arming it had, as the kernel keeps the flight through two steps of support (forces.lua
@@ -133,8 +138,9 @@ function Mapper:reset()
     self._quick_hop_held = false
     self._manual_held, self._manual_established, self._land_armed = false, false, false
     self._nose_held = false
-    -- Which side of the middle the left stick is on (0 in it), and for how long it has been out there.
-    self._steer_side, self._steer_out_seconds = 0, 0
+    -- Which side of the middle the left stick is on (0 in it), and for how long it has been out there; how far
+    -- across it has been on that side over the last air_turn_wind_seconds, each with how long ago.
+    self._steer_side, self._steer_out_seconds, self._steer_recent = 0, 0, {}
     -- The air turn's arming as the bike last came down, and how long it has been on the ground since.
     self._air_turn_kept, self._ground_seconds = nil, 0
     self:_clear_gestures()
@@ -366,9 +372,16 @@ local function update(self, source, context, seconds, allow_zero)
     end
     -- How long the left stick has been out of the middle on this side; crossing straight over starts it again.
     local side = steer_side(self._settings, front)
-    if side == 0 or side ~= self._steer_side then self._steer_out_seconds = 0 end
+    if side == 0 or side ~= self._steer_side then self._steer_out_seconds, self._steer_recent = 0, {} end
     if side ~= 0 then self._steer_out_seconds = self._steer_out_seconds + seconds end
     self._steer_side = side
+    local recent = {}
+    for _, row in ipairs(self._steer_recent) do
+        local ago = row.ago + seconds
+        if ago <= self._settings.air_turn_wind_seconds + HELD_SLACK then recent[#recent + 1] = { ago = ago, amount = row.amount } end
+    end
+    if side ~= 0 then recent[#recent + 1] = { ago = 0, amount = math.abs(front.x) } end
+    self._steer_recent = recent
     if not self._context_known or self._grounded ~= grounded then
         local known = self._context_known
         -- Leaving the ground, a landing may go back into the manual or nose manual held now.
@@ -382,10 +395,14 @@ local function update(self, source, context, seconds, allow_zero)
                 -- Only touched the ground: the flight goes on as it was.
                 self._air_turn_armed, self._air_turn_side, self._air_turn_least = touch.armed, touch.side, touch.least
             else
-                -- Taking off, the air turn is armed by a stick in the middle or one pushed out of it just now. Its
-                -- history is unknown on a first context in the air, so only the middle arms it there.
+                -- Taking off, the air turn is armed by a stick in the middle, one pushed out of it just now, or a
+                -- carve pushed on further just now. Its history is unknown on a first context in the air, so only
+                -- the middle arms it there.
+                local least = math.abs(front.x)
+                for _, row in ipairs(self._steer_recent) do least = math.min(least, row.amount) end
                 self._air_turn_armed = side == 0
-                    or known and self._steer_out_seconds <= self._settings.air_turn_wind_seconds + HELD_SLACK
+                    or known and (self._steer_out_seconds <= self._settings.air_turn_wind_seconds + HELD_SLACK
+                        or math.abs(front.x) >= least + self._settings.air_turn_push - HELD_SLACK)
                 self._air_turn_side, self._air_turn_least = side, math.abs(front.x)
             end
         end

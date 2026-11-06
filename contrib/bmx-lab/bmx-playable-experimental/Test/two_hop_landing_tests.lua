@@ -498,6 +498,15 @@ function Tests.run()
         local pushed=air_turn({{60,.5}},{.5,.5,.8,.8,1,1,.5})
         check(all(pushed,1,4,zero) and all(pushed,5,6,full) and math.abs(pushed[7]-.4318)<.001,
             "a carve held part way and pushed on to full lock in the air turns; pushed a little further it does not: "..list(pushed))
+        -- Pushed on just before take-off, within air_turn_wind_seconds, as a rider throws the bars over popping out of
+        -- a carve, it turns from the first step; pushed on too little, or long enough before that it is the carve, it
+        -- does not.
+        local thrown=air_turn({{60,.5},{10,1}},{1,1,1,1,1})
+        check(all(thrown,1,5,full),"a carve pushed on to full lock as the rider pops turns the bike from the first step: "..list(thrown))
+        local nudged=air_turn({{60,.7},{10,1}},{1,1,1,1,1})
+        check(all(nudged,1,5,zero),"a carve pushed on less than air_turn_push as the rider pops asks none: "..list(nudged))
+        local early=air_turn({{60,.5},{30,1}},{1,1,1,1,1})
+        check(all(early,1,5,zero),"a carve pushed on half a second before the pop is still a carve: "..list(early))
         local released=air_turn({{15,1}},{1,1,0,0,1})
         check(all(released,1,2,full) and all(released,3,4,zero) and full(released[5]),
             "armed, let go asks none and pushed again turns again: "..list(released))

@@ -262,9 +262,9 @@ function T.run()
  local level=World.terrain.flat()
  -- A kernel that has just popped a hop on level ground: only a flight a hop began, or one off a face pitched up,
  -- is the rider's to turn (forces.lua AIR_TURN_POP, air_turn_face).
- local function popped()
+ local function popped(speed)
   local kernel=Forces.new()
-  local body,wheels=World.place(level,{speed=0})
+  local body,wheels=World.place(level,{speed=speed or 0})
   for k=1,3 do
    local out,candidate=kernel:preview(Forces.native_seconds,body,wheels,World.contacts(level,body,Forces.tuning().gravity),
     Forces.controls(k==3 and {hop_event_id=1,hop_strength=1} or {}))
@@ -273,26 +273,36 @@ function T.run()
   end
   return kernel
  end
- local function second_air_step(body,controls,unpopped)
-  local kernel=unpopped and Forces.new() or popped()
-  local seed,seed_candidate=kernel:preview(Forces.native_seconds,body,Forces.proposed_wheels(),no_support,Forces.controls())
+ local function second_air_step(body,controls,unpopped,seed_controls,speed)
+  local kernel=unpopped and Forces.new() or popped(speed)
+  local seed,seed_candidate=kernel:preview(Forces.native_seconds,body,Forces.proposed_wheels(),no_support,Forces.controls(seed_controls))
   check(seed.valid,"constructed air-joint history seed")
   kernel:_adopt(seed_candidate)
   return kernel:preview(Forces.native_seconds,body,Forces.proposed_wheels(),no_support,Forces.controls(controls))
  end
+ -- The stick across from the first step in the air, so the turn has the bike from then on.
  local air_joint=second_air_step(rising(),{steer=1,air_yaw=1,manual=.25,rotation_reserved=true,
-   contact_compliance_available=true,landing_contact_compliance_selected=true})
+   contact_compliance_available=true,landing_contact_compliance_selected=true},false,{steer=1,air_yaw=1})
  -- In a flight that is not the rider's (no hop popped it) the bars still slew to the stick.
  local unpopped_joint=second_air_step(rising(),{steer=1,air_yaw=1,manual=.25,rotation_reserved=true,
    contact_compliance_available=true,landing_contact_compliance_selected=true},true)
  check(unpopped_joint.valid and math.abs(unpopped_joint.front_steer_angle)<=step_limit and
   math.abs(unpopped_joint.front_steer_angle-unpopped_joint.requested_front_steer_angle)>1e-4,
   "existing joint slew continues with explicit air intent")
- -- In the rider's own flight the stick is the air turn's and the bars come back straight for the landing
- -- (forces.lua requested_front_steer_angle).
- check(air_joint.valid and air_joint.requested_front_steer_angle==0 and math.abs(air_joint.front_steer_angle)<1e-12,
-  string.format("in a hop's flight the stick turns the bike, not the bars: %.4f asked, %.4f",
+ -- While the air turn has the bike the stick is the turn's and the bars come back straight for the landing
+ -- (forces.lua requested_front_steer_angle), from where the first step in the air, before the turn had it, left them.
+ check(air_joint.valid and air_joint.requested_front_steer_angle==0 and math.abs(air_joint.front_steer_angle)<=step_limit,
+  string.format("while the turn has the bike the stick turns it, not the bars: %.4f asked, %.4f",
    air_joint.requested_front_steer_angle,air_joint.front_steer_angle))
+ -- A carve held into a hop popped at 4 m/s, which Input does not arm (no air yaw), leaves the turn out of it, but
+ -- the bars still come back straight for the landing: it is a flight the turn could take. (Popped at a walk the
+ -- kernel takes the turn from the steer.)
+ local carved_joint=second_air_step(rising(),{steer=1,contact_compliance_available=true,landing_contact_compliance_selected=true},
+  false,{steer=1},4)
+ check(carved_joint.valid and not carved_joint.air_turn_active and carved_joint.requested_front_steer_angle==0 and
+  math.abs(carved_joint.front_steer_angle)<=step_limit,
+  string.format("a carve held into a hop comes down on straight bars as well: %.4f asked, %.4f",
+   carved_joint.requested_front_steer_angle,carved_joint.front_steer_angle))
  -- Full stick asks air_turn_rate about the bike's up, for the line behind the 0.92 s of air ahead. Two steps into
  -- the flight the turn's authority has built to 98 percent of air_turn_torque, and all of it is asked for. The pad's
  -- raw rotation (rotation_reserved) does not stop the turn; it still keeps the passive damping off.

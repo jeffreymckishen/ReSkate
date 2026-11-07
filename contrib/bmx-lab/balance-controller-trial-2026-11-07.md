@@ -287,3 +287,94 @@ SHA-256 is
 The independent audit is
 `E:\RESKATE DEV\score-line-validation\trial15-evidence-20261107\trial15-frozen-audit-final.txt`
 (SHA-256 `5CA8A6D3F5FE33025E082143CBEA07696DA84097A9978352C1578E4B95E8E1BB`).
+
+## Moving trial 16: trace expired before mounting
+
+This run used the committed rider-crossing correction at `8426286a` and the
+private `6bc6f3ec` integration of the pose replay change. The DLL hash was
+`781954810CAA1BA32C07A5CF120B565A61C0C60BECFAA6A7F9178C50B7E9AC5D`.
+The limit remained 6 ms and the controller remained D5. Actual-package checks
+passed ten cases and 111 assertions, including compilation of all 43 Lua modules.
+
+The route planned seven seconds of pedalling and eight seconds of coasting.
+Coasting retained substantial speed: 21 distinct active body samples cover
+63.035 m of horizontal endpoint displacement, with a sampled peak of 7.538 m/s.
+Ride reported `hit something at 5.3 m/s` during `coast_3`, before the planned
+R3 or Barspin. The controller suppressed further riding and explicit Return.
+Core was clean at 04:29:30.071 local log time; automatic stock-target observation
+completed at 04:29:34.086. No host time-budget stop occurred, but the incomplete
+route does not qualify general performance or handling.
+
+The recorder had already sealed with `no_eligible_start`, zero records and no
+error distribution. It sealed 16.034 seconds before the mount after its
+180-second no-eligible timeout. This was an operator setup delay, not evidence of accurate moving
+poses. The 56-byte empty capture is preserved with SHA-256
+`C593E210F2EB01372B738775B2F91266180CC1DE22691E03F40B1BFCDEE675B5`.
+
+Fifty parked-ready, visible and settled state observations span 49.465 seconds.
+Fresh stock positions later move 100.618 m horizontally with no further external
+driving request; the capture does not establish why. Neutral and disconnect
+completed after automatic return, then the game closed and the exact original
+DLL and cleaned selection were restored. The frozen log SHA-256 is
+`E763F5367BEF3B932DDB809C35DDF9A01EAEB8CD7DAFF24F0B80AF23C4F300A6`.
+The independent report is
+`E:\RESKATE DEV\score-line-validation\trial16-independent-audit-20261107\trial16-final-evidence.txt`.
+
+## Early-hop trial 17: catch, local landing and explicit Return
+
+The source and runtime were unchanged. The operator staged the launcher and
+screen observer before starting the game, then mounted within the recorder's
+arming period. The reviewed route requested one second of pedalling, one second
+of coasting, one R3/Barspin sequence, three seconds of viewing and one explicit
+Return. It completed all 13 published commands without an abort. File-read
+acknowledgments and the fresh SDK/QPC bridge correlate the observations; they
+do not prove input consumption.
+
+One accepted quick-hop model records the impulse `[0,376.3,0]`. Contact
+eligibility changes airborne then grounded over 0.786696 seconds. One authored
+Barspin regrip completes at accepted sequence 161, followed by a local landed
+combo banking 300 mod points. The authored event retains `prediction_only=true`,
+`native_catch=false` and `native_landing=false`. This qualifies the mod's
+catch/landing policy, not a native physical trick catch or scoring callback.
+The light observer's five detailed body snapshots skip the whole hop, so they
+cannot measure its body apex or rise.
+
+The native trace retained 363 observations from 363 publications for selected
+joint 7 and one combined component/buffer owner epoch. The recorder reports
+zero drops. The native placement root moves 18.567405 m horizontally between
+endpoints and has a 0.612671 m vertical range. These are placement-root
+measurements, separate from rigid-body measurements. First-to-last observations
+span 6.168499 seconds; the capture seals after 10.003292 seconds.
+
+All 363 native post-write readbacks match their targets at the recorded float precision. The
+old cached-interval counterfactual has a median error of 48.170 mm, a 95th
+percentile of 75.213 mm and a maximum of 76.097 mm. All observations meet the
+placement-root bookend filter of 0.5 mm translation, 0.0001 radians rotation and
+1e-6 scale change. The reads remain sequential and `render_receipt=false`.
+This is not an old-DLL A/B trial, a proof about every joint, visible jiggle,
+the right-pedal artifact or remote rendering. The trace SHA-256 is
+`BB34E8B9B8284DF6FEC991A0CAC4E044355C7ACBC506C87300E57C020DE3A939`.
+
+The HUD accepts `Barspin`, base `LINE 20` and ring `1.5`: display scale 0.1
+maps the raw base 200 and banked total 300 to `20 x 1.5 = 30`. The operator saw
+the points, LINE and ring, but no name in the two post-trick screenshots. The
+SDK explicitly reports that its native trick-row type is unavailable and falls
+back to the numeric display. Accepted calls therefore do not qualify rendered
+names. One catch also does not exercise seven identical catches or full rows.
+
+Explicit Return starts 6.452 seconds after following. Core is clean at
+04:41:54.119, stock target is observed at 04:41:58.136 and Entry reaches
+`skateboard` at 04:41:58.734. The controller remains connected and neutral during
+operator inspection, disconnecting 38.4076 seconds after the normal handoff;
+all 364 sampled reports in that interval are neutral. Fresh stock positions differ by only
+0.061 mm between endpoints over 37.383 seconds. This bounded case does not
+explain or fix the post-collision motion in trials 15 and 16. The parked bike
+is also visible beside the stock character in the terminal screenshot.
+
+Neutral release and disconnect completed before game closure, followed by
+exact restoration and exclusive trace/log archiving. No host budget stop
+occurred during this short route; broader performance and slope riding remain
+unqualified. The frozen log SHA-256 is
+`4EA4952B6F936F837A3AD0E317B0F1C0D178AAE9710FE13C29CFCCCB809EA603`.
+The independent report is
+`E:\RESKATE DEV\score-line-validation\trial17-independent-audit-20261107\trial17-final-evidence.txt`.

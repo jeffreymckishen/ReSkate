@@ -1247,3 +1247,91 @@ entity movement. It does not close the cross-thread order of animation/render
 callbacks. The existing entity API has no native transform readback; the
 separate internal static-prop reader samples one collection matrix and proves
 no previous/current pair or renderer use.
+
+## Trials32 and33: rider target alignment during a moving route
+
+The pair used the same fixed 4.15-second route: pedal straight, pedal through a
+gentle left turn, center steering, coast, press R3 for a quick hop, coast and
+request ordinary Return. Both private packages used the same observer bytes;
+their 53-file package maps differ only in Core's previous-versus-current pose
+body choice. SDK `9c62c66b`, DLL `94463EE9` and all 23 controller helpers stayed
+unchanged. No production code or balance force changed in these trials.
+
+The observer now retains odd seen pose calls, with explicit skipped counts.
+It does not promise a sampling frequency. Initial model support recovery occurs
+at observed calls 198/196, inside the previous first-200-call cap. The new observer
+also retains the later landing rebound peaks at calls 223/221 and their settling.
+The actual observer checks passed 15 cases / 1,136 assertions, compilation of
+46 actual modules passed 46 assertions without invoking production closures,
+and actual shared-serializer checks passed two cases / 1,201 assertions. Total:
+18 cases / 2,383 assertions. The serializer checks retained exactly 128 and 200
+rows, with maximum complete log arguments of 1,818 and 1,599 bytes. They are
+runner conversion/shared-library evidence, not plugin Host qualification.
+Each fresh root also passed 14 binding and eight path cases and refused its
+actual false catalog before controlled approval of only `baseline_4_15`.
+
+Both runs exported all 258 Motion and 129 Presentation rows with final summaries
+inside their 150-second quiet limits. Motion spans 4.283333078 native seconds
+without invalid, duplicate or native-gap rows. Presentation reports 258 seen
+calls and 129 intentional skips; the observed retained native step is 33.333 ms.
+There are 121 full-weight rows in each run. All recorded pedal source joins
+qualify, but the memoized poser facts are not new pose-publication receipts.
+
+| Retained observation | Previous body | Current body |
+|---|---:|---:|
+| Requested ankle-plane proxy | -53.773 to +44.422 mm | -0.392 to +0.746 mm |
+| Maximum horizontal speed | 4.238 m/s | 4.317 m/s |
+| Heading change | +8.086 degrees | +8.097 degrees |
+| Body roll range | -2.330 to +1.734 degrees | -2.362 to +1.734 degrees |
+
+The proxy uses the same scaled pedal-face point, accepted Lua matrix up axis
+and 90 mm ankle proxy as the quiet comparison. It measures requested geometry,
+not a shoe sole or rendered contact. Start position and heading match, but the
+actual controller publication/backend-read timings and hop samples differ. Both
+runs resume model support 46 observed body steps (0.766667 native seconds) after
+the hop and show a broad roll peak 25 observed body steps later,
+about 1.526 degrees. These observations support moving CPU target alignment;
+they do not establish better balance forces, harder-landing behavior or matching
+another game's physics.
+
+Trial32's selected trace expired idle before mounting. It is an 80-byte sealed
+header with zero records and reason 3. Root took too long between launch and
+mounting; no native foot comparison can be recovered from that run. The empty
+outcome is preserved separately from its complete Motion and Presentation data.
+
+Trial33 sealed 40 native selected records over 4.2156555 sampled seconds within
+a 5.0035176-second producer window. Writes and restores match byte-for-byte for
+joints 10/11/12; scales are one, sampled children remain coherent, and invalid
+and dropped counts are zero. There are 37 full-weight records. Publication
+brackets cover 39 records and leave one transaction gap; they are not input
+consumption receipts. Nineteen full-weight records have unique recorded-prior
+quaternion matches with conditional ankle distances of 0.548 to 0.746 mm.
+The other 18 have no qualifying recorded match and receive no target-distance
+claim. Intervening even requests were not retained, so exact request identity
+is still unproved. The post-hop placement-relative foot-height span is 0.033 mm;
+pedaling and turning include intentional crank motion and are not labelled
+jitter. These world transforms are composed from copied native CPU pose data.
+The empty baseline prevents a paired native-foot improvement measurement.
+
+Sparse normal-camera images show both rides, turns, hop publications and normal
+Return with a parked bike. They do not clearly isolate the reported right-pedal
+artifact. A rendered-artifact fix, stronger turns, steep slopes, native ragdoll
+falls, grinds and seven repeated native HUD rows remain unqualified.
+All six controller sessions in the pair exited zero with verified neutral and
+disconnection. Each game closed and its original DLL and all 80 manifest records
+matched before the other package was installed or the window was handed back.
+
+The previous-body run is
+`E:\RESKATE DEV\score-line-validation\reusable-moving-history-candidate-v5\trial26-run-20261107T222350Z-e98f26b3`;
+its archived log SHA-256 is
+`EF1C6F70A92CEF684A41889AEDB5D1FC77F5DA9E0E9C8263A0C9914B4A71FDF1`.
+The current-body run is
+`E:\RESKATE DEV\score-line-validation\reusable-moving-current-candidate-v5\trial26-run-20261107T222353Z-be4f7a08`;
+its archived log SHA-256 is
+`4537D3E62C97DBFE0120AFD9B103CC96D707371E7F6F726938CDC9FAA9546F50`.
+The paired body/request analysis is
+`E:\RESKATE DEV\score-line-validation\moving-history-current-audit-20261107-e98f26b3-be4f7a08\REPORT.txt`,
+SHA-256 `6E637E59884A00487035178B1BD79692263DD2BC80E58428D68D8CAA55A31981`.
+The selected-foot analysis is
+`E:\RESKATE DEV\score-line-validation\moving-pair-selected-foot-analysis-20261107-e98f26b3-be4f7a08\REPORT.md`,
+SHA-256 `34B2B45135C846453171602E703633227BF1A0C07B7D569C76DE673785A43097`.

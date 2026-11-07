@@ -961,3 +961,86 @@ SHA-256 `1F7173474C46ED2BDBBE6FD93816F61518177E1491BF354BC8357E2BCAC209F9`.
 The empty-foot outcome is
 `E:\RESKATE DEV\score-line-validation\empty-selected-trace-outcome-20261107T192807Z\OUTCOME.json`,
 SHA-256 `C7B6DB07D8ACCD9A505AFF1DA84760E212DE20AB4A08799DF469EF740EFD09ED`.
+
+## Trial28: the quiet bank repeats and the selected feet are captured
+
+This run used the same `cb48c062` production payload and SDK `9c62c66b` / DLL
+`94463EE9` as Trial27. No physics, pose, SDK or production plugin source changed.
+The existing full result remains 52 suites, 735 cases and 196,324 assertions;
+this was a live repeat, not another full test invocation. All three fixed
+controller plans and the read-only observer source were sealed before launch.
+
+Keyboard and mouse attempts at the ordinary settings menu changed the input
+hints but did not open that menu. No camera setting change was verified. The
+operator then used the staged controller navigation and positioning plans,
+checked the clear area and ran the same quiet Barspin route. There was no
+automatic retry, second mount or physics-gain adjustment.
+
+One authored Barspin regrip completed at serial 162 / sequence 75 while the
+measured body descended. The local score banked 300 for one landed combo,
+starting from zero. Its accepted HUD request held points 20, LINE 20 and ring
+1.5. A point-in-time image during Return shows LINE 20. The SDK again reported
+that native trick-list rows were not loaded; this run does not qualify native
+name pixels, the multiplier ring's pixels or seven repeated native rows.
+The event still says `prediction_only=true`, `native_catch=false` and
+`native_landing=false`; it is not a physical catch or native progression receipt.
+
+The controller wrapper's minimum ten-second yield delayed the observer until
+after the active mounting and hop phases. Its first note is labelled
+`neutral_settle_delayed_700ms`, but that is an intended observation label, not
+the phase actually shown. Its recorded publication QPC 250398.4356727 belongs
+to `return_wait_neutral`; the image shows Return with the parked bike. The note
+and its source remain unchanged as evidence of this timing mismatch. It is not
+a frame paired with the active selected-foot observations. No close rendered
+pedal-artifact or full-turn observation was obtained.
+
+All 128 Motion rows exported, with zero pending, invalid, duplicate, dump-failure
+or native-gap counts. The native step is 0.0166666657 seconds over 2.116666541
+seconds. The quick-hop CPU impulse was admitted at row 39, the sampled apex is
+at row 61, model support returns at row 85 and measured grounded at row 86, as
+in Trial27. Sampled hop rise is
+0.61283 m, compared with 0.61287 m before. Landing roll has one broad rebound
+from -0.15845 to +0.75699 degrees over 0.45 seconds, then declines to +0.63816
+before Return. There is no repeated rapid body-roll cycle in this interval.
+The start headings differ by 6.1097 degrees, and this run has two extra rows;
+the small differences are not a controlled improvement result. Roll is
+`atan2((qX).y, (qY).y)`; +X is transverse/rider-left, +Y up and +Z forward.
+
+Under the source's intentional one-step rule, adjacent measured body frames
+differ by up to 5.646 cm vertically on ascent and 4.702 cm on descent. The
+largest body orientation step is 0.09081 degrees. These source-derived frame
+differences are not measured rendered foot-to-pedal gaps or recorded same-call
+target comparisons. They motivate a separate presentation diagnostic rather
+than changing balance forces or physical contact normals.
+
+The selected-foot recorder now sealed 21 records, 66,272 bytes, for duration
+reason 1. It observed joints 10, 11 and 12 during the active ride. All records
+have paired qualified writes and restores with byte-identical expected native
+lanes and no selected stretch. The foot's native-derived CPU world position
+rises about 0.601 m through the hop. That world position is the SDK's composition
+of native CPU copies, not an independent GPU observation. This evidence does
+not identify the skin influences or final draw. A same-call ankle target and
+pedal matrix were not recorded, so the trace cannot alone establish their phase
+gap.
+
+The route observed ordinary stock Return and complete Source cleanup. Main
+STOP, neutral readback and disconnection were confirmed in 34.632 ms, and all
+three utilities and wrappers exited zero. After the complete Motion export,
+the game closed. The original DLL, exact selection and all 80 manifest records
+were restored, the shared-process guard passed, and the PC was returned to the
+other chat. No slope mount, native ragdoll fall or grind was attempted.
+
+The preserved run is
+`E:\RESKATE DEV\score-line-validation\reusable-runner-candidate-v2\trial26-run-20261107T201846Z-f0663dff`.
+Its archived log SHA-256 is
+`96419231DB03371A41C15230B7AAF7DA49AD061160F425900C1079F24488384C`;
+`root-live-trial-summary.json` is
+`87601A2CFAD5B6875A056AB99E05989C7A13F9780C1C99D5C6AEAB3B9DB63404`.
+The selected trace SHA-256 is
+`EF7FE3BAB35161756E1F475BF33765823F677FE2CC56009688060EA77E80FD52`.
+The body comparison is
+`E:\RESKATE DEV\score-line-validation\trial28-body-motion-audit-20261107-f0663dff\REPORT.txt`,
+SHA-256 `EBC7F0C4404F7F8232062197311F3D76F021E2A9384C3B3D99ABB45471B263A3`.
+The selected-foot analysis is
+`E:\RESKATE DEV\score-line-validation\trial28-foot-artifact-analysis-20261107\REPORT.md`,
+SHA-256 `6FEBA9B5E6AB66B4075DA8B02404FD56612C17D9361098CD55092C2D38E2FE4D`.

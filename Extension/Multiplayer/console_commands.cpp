@@ -268,9 +268,9 @@ void register_multiplayer_commands(Commands &registry) {
         out(multiplayer::challenge_lab_command(values.empty() ? std::string{} : std::get<std::string>(values[0])));
     };
     registry.add(std::move(challenge));
-    // Research aid: "all", "roots", "0x<schema>", or text every printed root must contain.
+    // Research aid: "score-rows" inspects only the current HUD's loaded asset links.
     auto what = argument("what", Type::text, true);
-    what.complete = [](const Model &, auto) { return std::vector<std::string>{"all", "roots"}; };
+    what.complete = [](const Model &, auto) { return std::vector<std::string>{"all", "roots", "score-rows"}; };
     auto delay = argument("delay_seconds", Type::unsigned_integer, true);
     delay.maximum = 600;
     auto dump = action("ui dump", "Write the live native UI model tree to the game's logs folder (research aid)",

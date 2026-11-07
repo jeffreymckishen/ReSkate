@@ -22,6 +22,24 @@ inline constexpr std::uintptr_t asset_record_type = 0x7492f00;
 // Asset list holding exported records.
 inline constexpr std::uintptr_t asset_list_type = 0x7492f90;
 
+// Read-only UI asset inspection uses the same reflected layouts as
+// native_menu_data. Keep their build-specific fields here as well.
+inline constexpr std::uint32_t type_metadata = 0;
+inline constexpr std::uint32_t metadata_fields_count = 0x2a;
+inline constexpr std::uint32_t metadata_asset_fields = 0x38, metadata_structure_fields = 0x60;
+inline constexpr std::uint32_t metadata_array_element = 0x30;
+inline constexpr std::uint32_t reflected_field_stride = 24, reflected_field_hash = 0;
+inline constexpr std::uint32_t reflected_field_offset = 8, reflected_field_type = 16;
+inline constexpr std::uint32_t asset_domain = 0x16, domain_parent = 0x42;
+inline constexpr std::uint16_t asset_domain_limit = 0xbbf;
+inline constexpr std::uint32_t record_data_type = 0x18, record_data = 0x20, record_name = 0x28;
+inline constexpr std::uint32_t array_count_before = 4;
+inline constexpr std::uint32_t model_registry_begin = 0x98, model_registry_end = 0xa0;
+inline constexpr std::uint32_t model_record_stride = 40, model_record_value = 8;
+inline constexpr std::uint32_t model_record_root = 16, model_record_type_index = 24, model_record_parent = 28;
+inline constexpr std::uint32_t type_registry_begin = 0x600, type_registry_end = 0x608;
+inline constexpr std::uint32_t type_registry_stride = 72, type_registry_values = 8;
+
 // UI textures (also used by the native compass indicator).
 // Pointer to the RimeTextureAsset registry; its table and critical-section
 // layout are verified by 0x4313bc0 / 0x4313cb0.

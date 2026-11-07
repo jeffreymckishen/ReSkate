@@ -174,6 +174,12 @@ function Controller:preview(h,body,wheels,samples,controls)
         if strength==nil then strength=0 end
         if not M.finite(id) or id%1~=0 or id<0 or id>4294967295 or not M.finite(strength)
             or strength<0 or strength>1 or (id==0)~=(strength==0) then return invalid("invalid_hop") end
+        local kind=controls and controls.hop_kind
+        if kind~=nil then
+            if kind~="legacy" and kind~="none" and kind~="quick" and kind~="flick" then return invalid("invalid_hop_kind") end
+            if kind=="none" and id>0 then return invalid("invalid_hop_kind") end
+            selected.hop_kind=kind
+        end
         selected.hop_event_id,selected.hop_strength=id,strength
         selected.contact_compliance_available=true
         selected.landing_contact_compliance_selected=true

@@ -1,5 +1,22 @@
 # Closed experimental entry checkpoint
 
+## Consistent wheel quick-hop experiment, 2026-11-07 UTC
+
+R3 quick hops now retain their own kind through pending input ownership and accepted force controls. On wheel
+support they launch along world up, following the source's consistent-quick-hop branch. Fully charged flicks
+and callers without a kind retain this adapter's existing tyre-normal direction. Peg-supported grind hops
+retain their separate normal-directed policy. Strength, timing, admission, caps and score policy are unchanged.
+
+All **52 suites, 659 cases and 192,847 assertions** pass. The physics suite now has 68 cases and 5,562 assertions;
+the existing input/grind suite has nine cases and 42 assertions. The delayed two-hop suite has three cases and
+4,351 assertions. They cover both bank/grade signs, two separate quick hops after measured support returns,
+full-strength flick and legacy directions, and event ownership across receipts, source changes, refusals and
+replays. Source fixtures and count pins were refreshed with the prescribed repin tool. A fresh controller
+comparison is still required for bank separation, retouch, landing response and rider feel.
+
+The matched source branch, authored settings and remaining parity limits are recorded in
+[`streets-movement-reference-2026-11-07.md`](../../streets-movement-reference-2026-11-07.md).
+
 ## Rider timing follow-up, 2026-11-07 UTC
 
 The rider's calibrated one-physics-step body delay now uses measured simulation time instead of the previous

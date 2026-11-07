@@ -134,3 +134,45 @@ with counts beside it. This pass used the original steering and the ordinary
 balance correction, with manuals excluded. Source/test pins were refreshed
 using the prescribed isolated Python repin tool. No SDK code, game build or
 in-game trial was part of this change.
+
+## Consistent wheel quick-hop direction follow-up
+
+The matched current source has a separate quick-hop branch: when
+`ConsistentQuickHopForce` is true, it chooses world up rather than the ordinary
+hop's prepared direction. The serialized ProtoBMX settings object 45647 contains
+that flag as true. Its 4,144 bytes round-trip exactly in the retained inventory;
+the serialized settings hash is
+`A619F7D98E7F594F6BE187DB792A92B2A01175CD382A38E947991E17069D963B`.
+The selected live settings and assists have not been measured, so this establishes
+the source branch and authored candidate rather than a live configuration claim.
+
+The branch is recorded in the private `current-jump-contract-v2.md` and
+`rea-current-quickhop.json` evidence, under the matched research folder above.
+The source's ordinary flick direction also blends toward world up, with an
+unnormalized magnitude and a separately read lean contribution. That law is
+not reproduced by the current adapter's normalized tyre-normal flick hop.
+
+The plugin experiment carries an explicit quick/flick kind from the actual
+gesture through its pending event and accepted force transaction. A full-strength
+flick remains a flick; strength alone never selects the quick-hop policy. Only
+wheel-supported quick hops change direction to world up. Existing strength,
+support admission, event consumption, force caps and the single combined-body
+impulse remain. Peg-supported grind hops retain their existing normal direction.
+
+At a 31.4474-degree bank, the existing 3.55 m/s pop magnitude would add about
+1.85 m/s horizontally when directed along the bank normal. World up adds no
+horizontal component, while reducing the launch speed normal to that bank from
+3.55 to about 3.03 m/s. That reduction may affect wheel separation and retouch;
+it needs the delayed contact regressions and a fresh controller trial. A linear
+impulse at the centre of mass supplies no angular impulse itself, so the earlier
+landing roll peaks cannot be attributed to hop direction alone.
+
+This experiment does not claim the source's hop height, force distribution,
+four-quarter timing, lateral request, manual reduction or native trajectories.
+
+The wheel-direction checkpoint passed all 52 Luau suites: 659 cases and 192,847
+assertions. The final result and counts are retained at
+`E:\RESKATE DEV\score-line-validation\quickhop-worldup-final-20261107.json`.
+The existing force and input fixtures were repinned using the prescribed tool;
+no SDK change is part of this plugin checkpoint. Bank launch/retouch and
+controller feel still need its own live comparison.

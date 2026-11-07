@@ -176,14 +176,14 @@ end
 function F.proposed_body() return {mass=106,inertia_body={26,32,10},orientation={0,0,0,1},center_of_mass={0,0,0},linear_velocity={0,0,0},angular_velocity={0,0,0}} end
 function F.proposed_wheels() return {{radius=F.wheel_radius,inertia=.23,angular_speed=0},{radius=F.wheel_radius,inertia=.23,angular_speed=0}} end
 function F.controls(overrides)
-    local c={enabled=true,pedal=0,brake=0,steer=0,manual=0,nose_manual=0,manual_held=false,nose_manual_held=false,air_yaw=0,hop_strength=0,hop_event_id=0,
+    local c={enabled=true,pedal=0,brake=0,steer=0,manual=0,nose_manual=0,manual_held=false,nose_manual_held=false,air_yaw=0,hop_strength=0,hop_event_id=0,hop_kind="legacy",
         recovery_step_verified=false,rotation_reserved=false,pump_operator_available=false,pump_inhibited=false,ground_pump=0,
         contact_compliance_available=false,landing_contact_compliance_selected=false}
     for key,value in overrides or {} do assert(c[key]~=nil,"unknown force control") c[key]=value end return c
 end
 local function result(issue)
     return {valid=false,grounded=false,hop_applied=false,issue=issue or "invalid_sample",force={0,0,0},torque={0,0,0},
-        linear_impulse={0,0,0},angular_impulse={0,0,0},hop_impulse={0,0,0},hop_event_id=0,wheels={},
+        linear_impulse={0,0,0},angular_impulse={0,0,0},hop_impulse={0,0,0},hop_event_id=0,hop_kind="none",wheels={},
         normal_load={0,0},normal_impulse={0,0},longitudinal_impulse={0,0},lateral_impulse={0,0},recovery_velocity={0,0},
         front_steer_angle=0,requested_front_steer_angle=0,turning_lean_angle=0,steering_limited=false,contact_scale=1,
         desired_support_angular_velocity={0,0,0},balance_support_mask=0,balance_continuation_mask=0,brake_impulse={0,0},
@@ -372,6 +372,10 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     for _,name in {"enabled","recovery_step_verified","rotation_reserved","pump_operator_available","pump_inhibited",
         "contact_compliance_available","landing_contact_compliance_selected","manual_held","nose_manual_held"} do if type(c[name])~="boolean" then return out end end
     if not M.finite(c.hop_event_id) or c.hop_event_id<0 or c.hop_event_id%1~=0 or c.hop_event_id>9007199254740991 then return out end
+    if c.hop_kind~="legacy" and c.hop_kind~="none" and c.hop_kind~="quick" and c.hop_kind~="flick" then
+        out.issue="invalid_hop_kind" return out
+    end
+    if c.hop_kind=="none" and c.hop_event_id>0 then out.issue="invalid_hop_kind" return out end
     if c.contact_compliance_available~=c.landing_contact_compliance_selected then out.issue="unsupported_policy" return out end
     local landing_selected=c.contact_compliance_available and c.landing_contact_compliance_selected
     if landing_selected and not (t.recovery_fraction>0 and t.recovery_fraction<1) then out.issue="unsupported_policy" return out end
@@ -989,18 +993,20 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     end
     local new_event=c.hop_event_id>self.last_hop_event
     if new_event and c.enabled and out.grounded and math.clamp(c.hop_strength,0,1)>0 then
-        -- A pop leaves an agreed plane, without the uphill or downhill kick a vertical impulse adds along it.
-        -- Only two current supporting tyres may choose that direction: balance normals, continuation and
-        -- distant landing rays cannot. At a sharp join or on a wall the existing vertical pop remains.
+        -- Streets' consistent quick hop leaves along world up. Keep that explicit
+        -- request separate from a full-strength flick, which retains this adapter's
+        -- agreed-plane direction. Older callers without a kind keep that direction.
+        -- Only current supporting tyres may choose the plane; balance normals,
+        -- continuation and distant landing rays cannot grant takeoff support.
         local hop_up=world_up
         local front,rear=hop_normals[1],hop_normals[2]
-        if front and rear and M.dot(front,rear)>=math.cos(math.rad(10))
+        if c.hop_kind~="quick" and front and rear and M.dot(front,rear)>=math.cos(math.rad(10))
             and M.dot(front,world_up)>=.5 and M.dot(rear,world_up)>=.5 then
             hop_up=M.unit(M.add(front,rear)) or world_up
         end
         -- Normalizing changes direction only. The pop keeps its existing delta-speed and energy from rest.
         out.hop_impulse=M.mul(hop_up,measured.mass*t.hop_delta_speed*math.clamp(c.hop_strength,0,1))
-        prediction.linear_velocity=M.add(prediction.linear_velocity,M.mul(out.hop_impulse,1/measured.mass)) out.hop_applied=true out.hop_event_id=c.hop_event_id
+        prediction.linear_velocity=M.add(prediction.linear_velocity,M.mul(out.hop_impulse,1/measured.mass)) out.hop_applied=true out.hop_event_id=c.hop_event_id out.hop_kind=c.hop_kind
     end
     out.wheels=M.copy(wheels)
     for i=1,2 do

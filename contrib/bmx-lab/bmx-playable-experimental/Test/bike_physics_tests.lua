@@ -146,6 +146,7 @@ local function run(ride)
         end
         local want=ride.controls and ride.controls(step,body,folded,forecast) or {}
         local input={pedal=want.pedal or 0,steer=want.steer or 0,brake=want.brake or 0}
+        if want.hop_kind then input.hop_kind=want.hop_kind end
         if want.hop then hop_id+=1;input.hop_event_id=hop_id;input.hop_strength=type(want.hop)=="number" and want.hop or 1 end
         if want.manual or want.nose then
             -- As Mapping sends them: only while a wheel is on the ground, and whether the stick holds one either way.
@@ -584,6 +585,69 @@ function T.run()
         local flat,body=preview_hop(Ground.plane(0,0),5)
         check(flat.valid and flat.hop_impulse[1]==0 and flat.hop_impulse[3]==0
             and flat.hop_impulse[2]==body.mass*Forces.tuning().hop_delta_speed,"flat ground keeps the exact vertical pop")
+    end)
+    case(function() -- Only an explicit quick-hop request selects world up, independent of full flick strength.
+        for _,rise in ipairs({{.4,0},{-.4,0},{0,.3},{0,-.3}}) do
+            local ground=Ground.plane(rise[1],rise[2])
+            local normal=M.unit({-rise[1],1,-rise[2]})
+            for _,kind in ipairs({"quick","flick","legacy"}) do
+                local body,wheels=place(ground,3)
+                local samples=contacts(ground,body,0)
+                local stage=Stage.new()
+                local controls={hop_event_id=1,hop_strength=1}
+                if kind~="legacy" then controls.hop_kind=kind end
+                local out,candidate=stage:preview(h,body,wheels,samples,controls)
+                local magnitude=body.mass*Forces.tuning().hop_delta_speed
+                local direction=kind=="quick" and {0,1,0} or normal
+                check(out.valid and out.hop_applied and out.hop_kind==kind,"the accepted stage carries "..kind.." without inferring from strength")
+                check(M.length(M.sub(out.hop_impulse,M.mul(direction,magnitude)))<1e-8,
+                    "both bank and grade signs keep the explicit "..kind.." direction")
+                check(math.abs(M.length(out.hop_impulse)-magnitude)<1e-8,"kind does not change hop magnitude")
+                stage:_adopt(candidate)
+                local replay=stage:preview(h,body,wheels,samples,controls)
+                check(replay.valid and not replay.hop_applied and replay.hop_kind=="none","the accepted ID cannot replay or relabel its kind")
+            end
+        end
+        local ground=Ground.plane(.4,0)
+        local body,wheels=place(ground,3)
+        local samples=contacts(ground,body,0)
+        local stage=Stage.new()
+        local bad=stage:preview(h,body,wheels,samples,{hop_event_id=1,hop_strength=1,hop_kind="guessed"})
+        check(not bad.valid and bad.issue=="invalid_hop_kind","unrecognized kinds are refused before application")
+        local unaccepted=stage:preview(h,body,wheels,samples,{hop_event_id=1,hop_strength=1,hop_kind="quick"})
+        local flick=stage:preview(h,body,wheels,samples,{hop_event_id=1,hop_strength=1,hop_kind="flick"})
+        check(unaccepted.valid and unaccepted.hop_kind=="quick" and flick.valid and flick.hop_kind=="flick",
+            "a refused or unadopted preview cannot consume another request's event")
+        check(M.length(M.sub(flick.hop_impulse,M.mul(samples[1].contact.normal,body.mass*Forces.tuning().hop_delta_speed)))<1e-8,
+            "a strength-one flick remains surface-directed after a quick preview")
+    end)
+    case(function() -- Quick hops clear and reacquire real model support before a distinct second request.
+        for _,rise in ipairs({{.4,0},{-.4,0},{0,.3},{0,-.3}}) do
+            local ground=Ground.plane(rise[1],rise[2])
+            local normal=M.unit({-rise[1],1,-rise[2]})
+            local hops,stable,air,second=0,0,false,false
+            local peak=run({steps=400,speed=3,ground=ground,controls=function(step)
+                local hop=step==30 or hops==1 and stable>=20 and not second
+                if hops==1 and hop then second=true end
+                return {hop=hop,hop_kind="quick"}
+            end,each=function(step,body,out)
+                if out.hop_applied then
+                    hops+=1;stable=0;air=false
+                    check(out.hop_kind=="quick" and math.abs(out.hop_impulse[1])+math.abs(out.hop_impulse[3])<1e-8,
+                        "each accepted quick hop keeps the vertical request")
+                end
+                if hops>0 then
+                    local samples=contacts(ground,body,0)
+                    local front=Forces.eligible_support(body,samples[1],.005,.10)
+                    local rear=Forces.eligible_support(body,samples[2],.005,.10)
+                    if not front and not rear then air=true end
+                    stable=air and front and rear and math.abs(M.dot(body.linear_velocity,normal))<=.4 and stable+1 or 0
+                end
+            end})
+            check(peak.refused==0,"explicit quick-hop bank/grade ride retains its command budgets")
+            check(hops==2 and second,"only two separate supported quick hops are applied")
+            check(air and stable>=10,"the second quick hop lands and remains supported")
+        end
     end)
     case(function() -- One wheel, a distant floor and a sharp join do not establish a takeoff plane.
         local ground=Ground.plane(.3,0)

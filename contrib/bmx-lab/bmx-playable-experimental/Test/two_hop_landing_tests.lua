@@ -106,6 +106,8 @@ function Tests.run()
             commands+=1
             check(controls.hop and model.hop_event_id==commands and model.hop_event_id==controls.hop.id,
                 "each actual fresh R3 edge owns the next exact hop identity")
+            check(controls.hop.kind=="quick" and controls.force_controls.hop_kind=="quick" and model.hop_kind=="quick",
+                "the exact R3 event keeps its kind through mapping, stage preview and adoption")
             check(math.abs(M.length(model.hop_impulse)-body.mass*tuning.hop_delta_speed)<1e-6,
                 "hop keeps the original mass-scaled impulse")
             check(mapper:claim_hop(model.hop_event_id),"exact locally accepted hop becomes receipt-owned")

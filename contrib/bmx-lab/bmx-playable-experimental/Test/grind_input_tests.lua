@@ -6,6 +6,7 @@ local function fixture()
     local mapper=Mapping.new()
     local lease,epoch=newproxy(),newproxy()
     local serial,time=100,1000
+    local source_epoch="78"
     local last
     local function context(support,wheel)
         return {grounded=wheel==true,hop_supported=support,focused=true,menu_open=false,
@@ -14,7 +15,7 @@ local function fixture()
     local function sample(quick,right_y)
         serial+=1;time+=17
         last={input_ok=true,phase="capturing",generation=1,lease_handle=lease,
-            sample={user=0,sequence="77",source_epoch="78",context_generation="79",
+            sample={user=0,sequence="77",source_epoch=source_epoch,context_generation="79",
                 observation_serial=tostring(serial),observed_ms=tostring(time),packet=serial,
                 pad={left_x=0,left_y=0,right_x=0,right_y=right_y or 0,left_trigger=0,right_trigger=0,
                     buttons={a=false,b=false,right_stick=quick==true,lb=false,rb=false}}}}
@@ -29,6 +30,7 @@ local function fixture()
         local ctx=context(support,false)
         return mapper:observe(last,ctx),mapper:controls(ctx)
     end
+    function w.change_source() source_epoch=source_epoch=="78" and "80" or "81" end
     return w
 end
 function T.run()
@@ -105,6 +107,59 @@ function T.run()
         local seen,controls=w.step(nil,true,nil,true)
         check(seen.hop and seen.hop.id==1 and controls.force_controls.hop_event_id==1,
             "ordinary wheel hops retain their input path")
+    end)
+    case(function() -- A full flick keeps its gesture kind while an accepted command owns its receipt.
+        local w=fixture()
+        w.step(true,false,nil,true)
+        for _=1,16 do w.step(true,false,-1,true) end
+        local seen,controls=w.step(true,false,1,true)
+        check(seen.hop and seen.hop.strength==1 and seen.hop.kind=="flick","a fully charged flick is explicitly a flick")
+        check(controls.actions.hop_kind=="flick" and controls.force_controls.hop_kind=="flick",
+            "the request carries kind from input to the force owner")
+        seen.hop.kind="quick"
+        check(w.mapper:controls(w.context(true,true)).hop.kind=="flick","returned copies cannot relabel the pending event")
+        check(w.mapper:claim_hop(1),"the accepted flick claims its original event")
+        w.step(true,false,0,true)
+        local suppressed,held=w.step(true,true,0,true)
+        check(suppressed.issue=="hop_press_suppressed" and suppressed.hop.kind=="flick",
+            "a later R3 edge cannot relabel an accepted flick")
+        check(not held.actions.hop_pressed and held.actions.hop_kind=="none" and held.force_controls.hop_kind=="flick",
+            "suppressed input intent stays separate from the receipt-owned kind")
+        check(w.mapper:retire_hop(1,"accepted"),"the original receipt retires the flick")
+        local repeated,after=w.repeat_sample(true)
+        check(repeated.hop==nil and after.force_controls.hop_kind=="none","a duplicate held R3 cannot replay as quick after retirement")
+        w.step(true,false,0,true)
+        local quick=w.step(true,true,0,true)
+        check(quick.hop and quick.hop.id==2 and quick.hop.kind=="quick","a distinct R3 press owns a distinct quick-hop event")
+    end)
+    case(function() -- The existing R3 override wins when a charged flick fires in the same observation.
+        local w=fixture()
+        w.step(true,false,nil,true)
+        for _=1,16 do w.step(true,false,-1,true) end
+        local seen,controls=w.step(true,true,1,true)
+        check(seen.hop and seen.hop.id==1 and seen.hop.strength==1 and seen.hop.kind=="quick",
+            "simultaneous R3 and flick keep one event with R3 priority")
+        check(controls.actions.hop_kind=="quick" and controls.force_controls.hop_kind=="quick",
+            "the override kind reaches the pending force request")
+        check(w.mapper:claim_hop(1) and w.mapper:retire_hop(1,"accepted"),"the one event retires normally")
+        local held=w.step(true,true,1,true)
+        check(held.hop==nil and w.mapper:status().hop_counter==1,"held simultaneous inputs do not repeat")
+    end)
+    case(function() -- Source changes and refusals cannot carry a kind into a replacement gesture.
+        local w=fixture()
+        w.step(true,false,nil,true)
+        local first=w.step(true,true,nil,true)
+        check(first.hop and first.hop.kind=="quick","fixture has unsubmitted quick-hop intent")
+        w.change_source()
+        local changed,blocked=w.step(true,true,nil,true)
+        check(changed.hop==nil and not changed.active and not blocked.valid,"a held press in a replacement source cannot inherit quick-hop intent")
+        w.step(true,false,nil,true)
+        for _=1,16 do w.step(true,false,-1,true) end
+        local flick=w.step(true,false,1,true)
+        check(flick.hop and flick.hop.id==2 and flick.hop.kind=="flick","replacement source gets a fresh flick kind and lifetime ID")
+        local refused=w.step("invalid",false,nil,true)
+        check(not refused.valid and refused.hop==nil,"a refused context clears local intent and its kind")
+        check(w.mapper:status().actions.hop_kind=="none","refusal leaves no stale action kind")
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

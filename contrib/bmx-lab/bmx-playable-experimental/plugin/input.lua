@@ -72,7 +72,7 @@ end
 
 function Input.actions()
     return {
-        active = false, hop_pressed = false, steer = 0, front_weight = 0, rear_weight = 0,
+        active = false, hop_pressed = false, hop_kind = "none", steer = 0, front_weight = 0, rear_weight = 0,
         pedal = 0, brake = 0, preload = 0, hop_strength = 0, manual = 0, nose_manual = 0, manual_held = false,
         nose_manual_held = false,
         handlebar = "none", tailwhip = "none", air_pitch = 0, movement = catalog.none,
@@ -196,7 +196,7 @@ function Mapper:_ground(rear, seconds, out)
         else
             out.preload = self._charge_seconds / settings.hop_charge_seconds
             if rear.y >= settings.hop_forward_threshold then
-                out.hop_pressed = true
+                out.hop_pressed, out.hop_kind = true, "flick"
                 out.hop_strength = clamp(out.preload, 0.25, 1)
                 out.preload, self._hop_pending, self._manual_carry = 0, false, false
                 return
@@ -356,7 +356,7 @@ local function update(self, source, context, seconds, allow_zero)
         self:_ground(rear, seconds, out)
         if quick_hop_pressed then
             -- R3 pops at once, from a manual too: this step sends none.
-            out.hop_pressed, out.hop_strength, out.preload = true, 1, 0
+            out.hop_pressed, out.hop_strength, out.preload, out.hop_kind = true, 1, 0, "quick"
             out.manual, out.nose_manual = 0, 0
             self._hop_pending, self._rear_armed = false, false
             self._charge_seconds, self._release_seconds = 0, 0

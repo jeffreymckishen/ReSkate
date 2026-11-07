@@ -729,3 +729,50 @@ SHA-256 `7715686ECAEBDB3E9691C339ADF16A1B463C7F43074CA9ACAAC5793E1F7BE1D1`.
 The separate motion report is
 `E:\RESKATE DEV\score-line-validation\trial23-motion-audit-20261107\REPORT.md`,
 SHA-256 `662096C6464A9E3A0F5B2F6FEB34FBD8055676281ACF9CE6A38E234A715FA07F`.
+
+## Trial24: positioning completed; the foot capture was not attempted
+
+The unchanged plugin at `9520515a` was packaged with private SDK checkpoint
+`9c62c66b`, DLL SHA-256
+`94463EE9777AB91738FA74D2E69CE173170941F7A5102AF1AC6B1E381AC4469C`.
+The new developer-only capture selects joints 10, 11 and 12 around CPU pose
+submission and restoration. It does not observe skinning or final pixels.
+Its `/W4 /WX` runtime build and six focused suites passed; the selected-trace
+suite has seven constructed cases and 98 assertions. The compiled format is
+an 80-byte header with 3152-byte records, bounded to 128 records, 10 Hz and
+five seconds after the first eligible general replay write.
+
+The package passed 16 cases and 134 assertions, with all 45 Lua modules
+compiled. The motion observer passed 24 cases and 210 assertions. Final
+controller checks passed the inherited 142 cases plus ten separate manual
+positioning cases and four PowerShell parses. One direct inventory peer
+verified the exact source, package, runtime and capture layout. These are
+offline checks, not evidence of native pose application.
+
+Game PID 37544 started with the exact private DLL. NAV closed the Hub and
+walked right; a separate manual session stepped back for one second and
+orbited the native camera for one second. Both utilities completed, both
+controller wrappers exited zero, and each STOP was followed by observed
+neutral readback and disconnect. Root then observed the rider on foot with a
+clear corridor beside the pillar. Setup had taken 167.434 seconds from the
+game's recorded creation, beyond Root's conservative 150-second operating
+cutoff. No main controller, mount request or riding route was started.
+
+The owned capture file was absent after closure and restoration. This is not
+an idle-timeout receipt. SDK configuration is reached through eligible engine
+ticks, and the 180-second idle clock belongs to that successful configuration,
+not process creation. Shutdown was only 174.670 seconds after the first
+observed eligible runtime state; the exact arming instant and environment
+acceptance were not logged. No SDK timeout change was made. The attempt
+establishes no riding, foot-pose, artifact, fall, slope or collision result.
+
+The original DLL and selection were restored, and all 80 named manifest
+records matched at the closed-game handoff. No test, build or controller job
+remained. The preserved attempt is
+`E:\RESKATE DEV\score-line-validation\trial24-run-20261107T154344Z-a8316e6a`.
+Its archived log has SHA-256
+`1D7849CEDEA4582669C719F21E22B785D5B42D5A6610B5D0394E5FAFFB3D03DD`;
+the live-evidence receipt is
+`E2966453F8CFCBEF0621B6D5996166EC4553F5C04A31C141660BF79AA16792E9`,
+and Root's restoration receipt is
+`46ADC6140FBB428381B392886A21A5CA6D0269E71178F75AD1E34E02C8B0E402`.

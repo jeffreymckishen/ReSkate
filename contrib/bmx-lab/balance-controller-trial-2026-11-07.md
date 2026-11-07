@@ -1335,3 +1335,39 @@ SHA-256 `6E637E59884A00487035178B1BD79692263DD2BC80E58428D68D8CAA55A31981`.
 The selected-foot analysis is
 `E:\RESKATE DEV\score-line-validation\moving-pair-selected-foot-analysis-20261107-e98f26b3-be4f7a08\REPORT.md`,
 SHA-256 `34B2B45135C846453171602E703633227BF1A0C07B7D569C76DE673785A43097`.
+
+## Applying the current-frame pose selection
+
+The public Core now passes the same measured body sample to the rider pose as
+to the bike visual. It removes the obsolete previous-body/interpolation block;
+current articulation, measured owner/epoch checks, Follow lease handling,
+Poser validation, board restoration and stop/unload paths stay in place. No
+balance force, SDK API or DLL changes. The live private current-frame variant
+still computed history before discarding it, so those runs do not qualify the
+exact public source bytes or their rendered result.
+
+The complete public Core wrapper now drives the actual Poser and Visual in
+three added cases: translation with supplied descent/landing articulation,
+rotation with current steering/crank, and stop/unload cleanup. Source, Ride,
+physics samples, board operations and pose acceptance remain constructed.
+Supplied landing frames do not execute the contact/landing producer. Existing
+cadence checks now require the current sample through skipped, repeated and
+reset supplied frames instead of requiring the old delay.
+
+The first baseline attempt stopped on an incomplete handoff fixture and is
+preserved as invalid regression evidence. After correcting that fixture, the
+historical public Core fails the actual ankle-to-current-pedal target assertion.
+The current-frame Core passes all 52 suites: 738 cases / 196,416 assertions.
+Game/build/controller/provider guards were clear before and after execution.
+The prescribed isolated Python runner was used, then the prescribed repin tool
+refreshed the counts and source pins. Strict file preparation verifies 101 flat
+and 102 quota files with admission unchanged false; preparation executes no
+tests. Runtime inputs remain byte-identical to those tested after repinning.
+
+The qualification record is
+`E:\RESKATE DEV\score-line-validation\public-pose-current-frame-qualification-20261107-root-01\QUALIFICATION.json`,
+SHA-256 `A79123D4043E9DA8E86F5BF89291BF5CFEEE93BA0A6E369376872A76D4981164`.
+The matrix SHA-256 is
+`679FA907EBC4D841BE8081DAFD4051DEF28E1956E103DAE99A4CC68D0AC60690`.
+Rendered foot/pedal fit, the reported floor artifact, stronger turns, steep
+mounts, hard/native-ragdoll falls and grinds still need focused game trials.

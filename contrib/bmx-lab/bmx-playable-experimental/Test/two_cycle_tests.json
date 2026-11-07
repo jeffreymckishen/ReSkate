@@ -4,8 +4,8 @@
   "flat_file_count": 101,
   "quota_file_count": 102,
   "expected_processes": 52,
-  "expected_cases": 735,
-  "expected_assertions": 196324,
+  "expected_cases": 738,
+  "expected_assertions": 196416,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -179,8 +179,8 @@
     {
       "source": "plugin/bike_runtime_core.lua",
       "destination": "bike_runtime_core.lua",
-      "bytes": 151965,
-      "sha256": "4DBF11F9ABD1EE65E64AB357EACEF51A3153EFC9A28C07EC4D3DC4837D5724AF"
+      "bytes": 149649,
+      "sha256": "EB57D155410686ADAF1F963D8E8D26EA975A7A5D3F4480616987A12F35B46170"
     },
     {
       "source": "plugin/force_math.lua",
@@ -366,8 +366,8 @@
     {
       "source": "Test/session_spawn_travel_tests.lua",
       "destination": "session_spawn_travel_tests.lua",
-      "bytes": 6596,
-      "sha256": "EF081EAA3BF41943EF94F593FA723B72C17F260F5B7FC745C8C465B186E0B773"
+      "bytes": 6589,
+      "sha256": "4E1667487D1D38DC5DD84CCAFE55F9D8E7CDDF6244AAB2B19564F23840C8714A"
     },
     {
       "source": "plugin/trick_adapter.lua",
@@ -396,14 +396,14 @@
     {
       "source": "Test/barspin_rider_pose_integration_tests.lua",
       "destination": "barspin_rider_pose_integration_tests.lua",
-      "bytes": 28131,
-      "sha256": "C2B99F0CBBD7327232574FABD620BFBD65B3C54D640CD86C28055675CDF3E1F7"
+      "bytes": 28791,
+      "sha256": "946101B5B77245359C76BBD85796D623BEB090E6AD0011AF1E1BDDD81138D53C"
     },
     {
       "source": "Test/core_session_renewable_fixture.lua",
       "destination": "core_session_renewable_fixture.lua",
-      "bytes": 151995,
-      "sha256": "4CFB5CBB1803B5016157CE5515356F288E00C2F152B8801C3FE5DE9733689D7A"
+      "bytes": 149679,
+      "sha256": "632F68428437E2D198B565397A757E84CD785CD7D90C2A8A5E86464D79DF496F"
     },
     {
       "source": "Test/tailwhip_integration_tests.lua",
@@ -426,8 +426,8 @@
     {
       "source": "Test/core_session_renewable_tests.lua",
       "destination": "core_session_renewable_tests.lua",
-      "bytes": 34189,
-      "sha256": "15159B7AB0BB585B204F78D47E8CF8DFB5D5C2D93F3651E8491F6C1401A20338"
+      "bytes": 42368,
+      "sha256": "37EE5914FA957E9F50E3D03D628BB7E9A827B351DA308728A3365C85B8C3C860"
     },
     {
       "source": "plugin/score_runtime.lua",
@@ -635,8 +635,8 @@
     },
     {
       "source": "plugin/bike_runtime_core.lua",
-      "bytes": 151965,
-      "sha256": "4DBF11F9ABD1EE65E64AB357EACEF51A3153EFC9A28C07EC4D3DC4837D5724AF"
+      "bytes": 149649,
+      "sha256": "EB57D155410686ADAF1F963D8E8D26EA975A7A5D3F4480616987A12F35B46170"
     },
     {
       "source": "plugin/bike_runtime.lua",
@@ -775,8 +775,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 28704,
-      "sha256": "2E826688B3A759FA952EA473150646E66F180C813136F1FA6BE5B626F92A1427"
+      "bytes": 29029,
+      "sha256": "50FC6C2D671821EB1AC50273159BCC694F8A0D4C830616E761BFF532F40DB3D6"
     },
     {
       "source": "reskate-plugin.json",
@@ -859,8 +859,8 @@
     {
       "source": "plugin/bike_runtime_core.lua",
       "fixture": "Test/core_session_renewable_fixture.lua",
-      "source_sha256": "4DBF11F9ABD1EE65E64AB357EACEF51A3153EFC9A28C07EC4D3DC4837D5724AF",
-      "fixture_sha256": "4CFB5CBB1803B5016157CE5515356F288E00C2F152B8801C3FE5DE9733689D7A",
+      "source_sha256": "EB57D155410686ADAF1F963D8E8D26EA975A7A5D3F4480616987A12F35B46170",
+      "fixture_sha256": "632F68428437E2D198B565397A757E84CD785CD7D90C2A8A5E86464D79DF496F",
       "prefix": "return function(require)\n",
       "suffix": "\nend\n"
     }
@@ -1058,7 +1058,7 @@
       "invoked": "barspin_rider_pose_integration_tests",
       "context": "flat",
       "expected_cases": 2,
-      "expected_assertions": 110
+      "expected_assertions": 125
     },
     {
       "suite": "tailwhip_integration_tests",
@@ -1085,8 +1085,8 @@
       "suite": "core_session_renewable_tests",
       "invoked": "core_session_renewable_tests",
       "context": "flat",
-      "expected_cases": 16,
-      "expected_assertions": 118
+      "expected_cases": 19,
+      "expected_assertions": 195
     },
     {
       "suite": "pedal_brake_priority_tests",

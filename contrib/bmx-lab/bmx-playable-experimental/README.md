@@ -189,6 +189,9 @@ offline the game does not keep it, so set it again each launch.
 
 ## What to expect
 
+- The rider's pose uses the same current measured bike position and rotation as the bike visual, with current
+  steering and crank articulation. This aligns the CPU pose targets with the requested bike transforms. Rendered
+  foot-to-pedal fit, stronger turns and hard or steep-slope landings still need visual qualification.
 - Getting back on reuses the bike from the last ride, so mounts are not limited. Reloading the mod needs a new one,
   and a game launch can make eight, shared with other mods: past that, restart the game. After changing level,
   restart the game to ride again.

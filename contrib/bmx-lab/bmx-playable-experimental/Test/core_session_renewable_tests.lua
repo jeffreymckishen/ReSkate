@@ -5,6 +5,10 @@ local BuildFacade=require("./two_cycle_facade_fixture")
 local Main=require("./playable_main_fixture")
 local Entry=require("./bmx_playable_entry")
 local Identity=require("./lease_identity")
+local MP=require("./mounted_pose")
+local V=require("./bike_visual")
+local G=require("./bike_geometry")
+local M=require("./force_math")
 local Tests={}
 local function copy(row)
     if type(row)~="table" then return row end
@@ -24,7 +28,14 @@ local function fixture(session,options)
     -- A case may change what the hidden on-foot rider reads: f.state, f.ragdoll, f.wipeouts, f.teleport, f.skater, f.valid.
     function R.skater.telemetry() return {skater=f.skater~=false,airborne=false,teleport_pending=f.teleport==true,
         watch={valid=f.valid~=false,state=f.state or 504,ragdoll_known=true,ragdoll=f.ragdoll==true,wipeouts=f.wipeouts or 0}} end
-    function R.skater.pose() return true end
+    function R.skater.pose(pose,weight)
+        if options.real_pose then
+            if weight==MP.PROBE_WEIGHT then error("place has a position, a rotation or both",0) end
+            if pose==nil then f.pose_clears=(f.pose_clears or 0)+1
+            else f.last_pose=pose;f.last_weight=weight;f.pose_sends=(f.pose_sends or 0)+1 end
+        end
+        return true
+    end
     function R.level.current() return {name=f.level} end
     function R.json.encode() return "bounded constructed Core diagnostic" end
     function R.storage.get() return nil end
@@ -85,9 +96,11 @@ local function fixture(session,options)
     function P.read(body)
         assert(body==f.body)
         f.body_reads+=1;f.epoch=newproxy()
-        return {serial=tostring(f.body_reads+1),epoch=not f.omit_epoch and f.epoch or nil,
-            time=f.now/1000,seconds=.2,position=vector.create(0,1,0),rotation={0,0,0,1},
+        local sample={serial=tostring(f.body_reads+1),epoch=not f.omit_epoch and f.epoch or nil,
+            time=f.native_time or f.now/1000,seconds=options.real_pose and 1/60 or .2,
+            position=f.body_position or vector.create(0,1,0),rotation=f.body_rotation or {0,0,0,1},
             velocity=vector.create(0,0,0),angular_velocity=vector.create(0,0,0),mass=106,inertia=vector.create(26,32,10)}
+        f.sample=sample;return sample
     end
     function P.probe_batch(body,epoch)
         assert(body==f.body and epoch==f.epoch,"query keeps the same measured body/epoch")
@@ -124,8 +137,25 @@ local function fixture(session,options)
     function spawn:request() return true end
     function spawn:update() self.phase="spawned" end
     function spawn:status() return {phase=self.phase,cleanup_unknown=false,creation_unknown=false,body=false,visual_remove_requested=false} end
-    function spawn:handoff_follow() self.phase="follow_owned";return f.body,{serial="1"},nil end
-    function spawn:follow_visual(sample) self.sample=sample;return true end
+    function spawn:handoff_follow()
+        self.phase="follow_owned"
+        if not options.real_pose then return f.body,{serial="1"},nil end
+        -- Actual Spawn hands off the measured sample it has already validated and drawn.
+        local sample={serial="1",epoch=newproxy(),time=f.now/1000,seconds=1/60,
+            position=f.body_position or vector.create(0,1,0),rotation=f.body_rotation or {0,0,0,1},
+            velocity=vector.create(0,0,0),angular_velocity=vector.create(0,0,0),
+            mass=G.mass,inertia=vector.create(G.inertia[1],G.inertia[2],G.inertia[3])}
+        self.sample=sample
+        return f.body,sample,nil
+    end
+    function spawn:follow_visual(sample,_,pose)
+        self.sample=sample
+        if options.real_pose then
+            f.visual_sample=sample;f.visual_pose=pose
+            f.visual_matrices=assert(V.from_sample(sample,pose))
+        end
+        return true
+    end
     function spawn:owned_measurement() return f.body,self.sample end
     function spawn:floor_height() return 0 end
     function spawn:actor_floor_clearance() return f.return_height end
@@ -134,7 +164,7 @@ local function fixture(session,options)
     function FakeRide.new(api)
         local ride={stopped=false}
         function ride:status() return {phase=self.stopped and "stopped" or "running",force_pending=false,
-            unknown=false,stop_requested=self.stopped,submitted=0,acknowledged=0} end
+            unknown=false,stop_requested=self.stopped,submitted=0,acknowledged=0,presentation_pose=f.presentation_pose} end
         function ride:observe(_,sample)
             api.probe_batch(sample.epoch,{{}}, {require_contact=true,exclude_local_actor=true})
             return self:status()
@@ -155,8 +185,8 @@ local function fixture(session,options)
     local FakeBoard={}
     function FakeBoard.new()
         local board={state="held"}
-        function board:drop() self.state="dropped";return {called=true} end
-        function board:restore() self.state="restored";return {called=true} end
+        function board:drop() f.board_drops=(f.board_drops or 0)+1;self.state="dropped";return {called=true} end
+        function board:restore() f.board_restores=(f.board_restores or 0)+1;self.state="restored";return {called=true} end
         function board:status() return {state=self.state,clear_result=self.state=="restored" and "cleared" or nil} end
         return board
     end
@@ -167,7 +197,7 @@ local function fixture(session,options)
             return source
         end},
         ["./bike_spawn"]={new=function()return spawn end,floor_spawn_qualified=function()return false end},
-        ["./ride_runtime"]=FakeRide,["./mounted_pose"]=FakePose,["./board_drop"]=FakeBoard,
+        ["./ride_runtime"]=FakeRide,["./mounted_pose"]=options.real_pose and MP or FakePose,["./board_drop"]=FakeBoard,
     }
     f.R=R
     f.Core=BuildCore(function(name) return overrides[name] or require(name) end)
@@ -185,7 +215,9 @@ local function fixture(session,options)
     function f.start()
         f.tick_renews=0
         local out=f.core:step(16)
-        assert(out.phase=="following","actual Core reserve/receipt/publish transition")
+        assert(out.phase=="following",string.format("actual Core reserve/receipt/publish transition (phase=%s; stop=%s; pose=%s)",
+            tostring(out.phase),string.sub(tostring(out.stop_reason),1,120),
+            string.sub(tostring(out.pose and out.pose.issue),1,120)))
         f.published_at=f.now
         return out
     end
@@ -523,6 +555,103 @@ function Tests.run()
             "target uses NEW55m-away body+ground and measured root clearance, never old origin or COM height")
         check(plan.expires_ms-plan.stop_ms==20000 and f.stops==1,"normal Follow stop and original20s cleanup deadline preserved")
         check(not f.core:request_return() or f.body_reads==reads+1,"stopped Return does not recapture or replay a body query")
+    end)
+    -- The complete public Core wrapper drives the actual Poser and Visual maths here. Source, Ride,
+    -- physics samples, board operations and skater.pose acceptance remain constructed SDK boundaries.
+    local function pose_fixture()
+        local f=fixture(true,{real_pose=true})
+        f.presentation_pose=V.neutral();f.presentation_pose.crank_phase=.4;f.presentation_pose.steer=.1
+        f.start()
+        local out
+        for _=1,7 do out=f.tick(50) end
+        check(out.phase=="following" and out.pose.state=="mounted" and out.pose.weight==1,
+            "actual Poser completes its existing mount blend in the full Core path")
+        check(f.board_drops==1 and not f.board_restores,"mount still hides the board once")
+        return f,out
+    end
+    local function aligned_pose(f,out)
+        check(out.phase=="following" and not out.stop_latched and out.pose.issue==nil and f.last_weight==1,
+            "a current full-weight request stays on the existing following path")
+        check(f.visual_sample==f.sample and G.blueprints[8]=="reskate/bmx/right_pedal",
+            "Core's visual boundary uses this same measured sample and the actual right-pedal geometry")
+        local matrix=f.visual_matrices[8]
+        local face=MP.CONTACTS.pedal_face.right
+        local at={matrix[1]*face[1]+matrix[5]*face[2]+matrix[9]*face[3]+matrix[13],
+            matrix[2]*face[1]+matrix[6]*face[2]+matrix[10]*face[3]+matrix[14],
+            matrix[3]*face[1]+matrix[7]*face[2]+matrix[11]*face[3]+matrix[15]}
+        local normal=assert(M.unit({matrix[5],matrix[6],matrix[7]}))
+        local target=M.add(at,M.mul(normal,MP.CONTACTS.ankle_from_sole))
+        local ankle=out.pose.plan.ankles[2]
+        check(M.length(M.sub(ankle,target))<2e-6,
+            "the actual Poser's right-ankle target meets the current Visual pedal-plane proxy in all three axes")
+        check(math.abs(M.dot(M.sub(ankle,at),normal)-MP.CONTACTS.ankle_from_sole)<2e-6,
+            "the requested ankle-to-pedal plane distance keeps the existing sole offset")
+        check(f.last_pose[10].place.relative_to=="world" and f.last_pose[10].place.position==nil,
+            "the right foot still requests a world rotation without a new foot position override")
+        return ankle
+    end
+    case("public Core aligns current translations through a constructed descent and landing presentation",function()
+        local f=pose_fixture()
+        for _,height in ipairs({1.06,1,1.12,.98}) do
+            f.body_position=vector.create(.06,height,.12)
+            local out=f.tick(17)
+            aligned_pose(f,out)
+        end
+        -- A missed native read and a landing's current pitch/lift/shift still use the actual current body.
+        -- These supplied frames do not run the contact or landing producer and are not native landings.
+        f.native_time=f.sample.time+4/60;f.body_position=vector.create(.12,.94,.18)
+        f.presentation_pose.movement_bike_pitch=.06
+        f.presentation_pose.movement_bike_lift=.02;f.presentation_pose.movement_bike_shift=-.01
+        aligned_pose(f,f.tick(67))
+        f.native_time=nil;f.body_position=vector.create(.15,.96,.21)
+        f.presentation_pose=V.neutral();f.presentation_pose.crank_phase=.8;f.presentation_pose.steer=-.12
+        aligned_pose(f,f.tick(17))
+        check(f.board_drops==1,"fresh frames never remount or hide the board again")
+    end)
+    case("public Core keeps measured body rotation and current turning articulation",function()
+        local f=pose_fixture()
+        for _,direction in ipairs({-1,1}) do
+            f.body_rotation=M.normalized({math.sin(math.rad(18)/2),direction*math.sin(math.rad(22)/2),
+                direction*math.sin(math.rad(7)/2),math.cos(math.rad(18)/2)})
+            local a=V.neutral();a.crank_phase=direction==1 and 1 or .6;a.steer=direction*.3
+            a.movement_bike_pitch=.1;a.movement_bike_lift=.03;a.movement_bike_shift=-.02
+            f.presentation_pose=a
+            local out=f.tick(17)
+            aligned_pose(f,out)
+            local expected,why=MP.compose({bike={center_of_mass=f.sample.position,rotation=f.sample.rotation},
+                articulation={crank_phase=a.crank_phase,steer=a.steer,movement_bike_pitch=a.movement_bike_pitch,
+                    movement_bike_lift=a.movement_bike_lift,movement_bike_shift=a.movement_bike_shift}})
+            check(expected~=nil,"actual MP.compose accepts the same supplied current body and articulation: "..tostring(why))
+            for side=1,2 do
+                check(M.length(M.sub(out.pose.plan.wrists[side],expected.targets.wrists[side]))<2e-6,
+                    "the current turn keeps each wrist on the actual current mounted-pose target")
+            end
+            local q,want=f.last_pose[10].place.rotation,expected.pose[10].place.rotation
+            local dot=0;for i=1,4 do dot+=q[i]*want[i] end
+            check(math.abs(1-math.abs(dot))<1e-10,"the requested right-foot world turn uses current measured rotation")
+        end
+    end)
+    case("public current-frame pose preserves stop and unload release lifecycle",function()
+        for _,action in ipairs({"stop","unload"}) do
+            local f=pose_fixture()
+            f.body_position=vector.create(.06,1.06,.06);aligned_pose(f,f.tick(17))
+            local out
+            if action=="stop" then
+                check(f.core:request_stop("current pose cleanup"),"ordinary explicit stop is still accepted")
+                out=f.tick(200)
+                check(out.phase=="done" and out.bike_cleanup_complete and not out.cleanup_unknown and f.acks==1,
+                    "the existing terminal Follow receipt and ACK complete the constructed stop")
+            else out=f.core:unload() end
+            check(out.pose.stopped and out.pose.nil_accepted and f.pose_clears==1,
+                action.." ends the held actual Poser request exactly once")
+            check(out.board.state=="restored" and f.board_drops==1 and f.board_restores==1,
+                action.." retains the existing one-time board restore")
+            check(f.stops==1 and f.source_stops>=1,action.." still stops the original Follow and input Source")
+            local sends,reads=f.pose_sends,f.body_reads
+            f.core:unload();f.core:unload();f.tick(50)
+            check(f.pose_clears==1 and f.board_restores==1 and f.pose_sends==sends and f.body_reads==reads,
+                "repeated teardown cannot resend, reread, remount or clear the pose twice")
+        end
     end)
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false}
 end

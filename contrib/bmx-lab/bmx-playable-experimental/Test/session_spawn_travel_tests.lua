@@ -92,7 +92,7 @@ function Tests.run()
     check(not owner:follow_visual(accepted,181),"unchanged native sample still expires after100 ms")
     check(owner.sample==accepted and owner.follow_observed_at==observed and owner.root==root,
         "all rejected paths retain the accepted sample, freshness and original root")
-    -- The bike is drawn from the newest body: the rider is the one posed a step late (Core's pose_body).
+    -- The bike and rider use the newest measured body; the visual must stay on this current step.
     local newest,tr=fixture({session_renewable=true})
     for i=1,5 do check(newest:follow_visual(tr.sample(i+1,i),i*16),"each measured step is accepted") end
     local expected=assert(Visual.from_sample(tr.sample(99,5)))[1]

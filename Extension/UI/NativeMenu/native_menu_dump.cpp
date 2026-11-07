@@ -244,7 +244,9 @@ ScoreRowsProbe inspect_score_rows(const Context& context) {
             const auto handle = read<Handle>(probe_at(at, layout::model_record_root));
             if (context.type_of(handle) != hud_type) continue;
             const auto value = game::native_data().models.value(context.manager, handle, 0, 0);
-            if (!value) continue;
+            // A matching root whose value disappeared cannot establish that a
+            // different anchor is the only eligible current HUD.
+            if (!value) { unresolved(); continue; }
             ++report.registry_roots;
             const auto stack = probe_field(context, hud_type, value, corner::dpad_scoring_stack);
             const auto items = probe_field(context, stack.first, stack.second, corner::stack_items);
@@ -292,8 +294,10 @@ ScoreRowsProbe inspect_score_rows(const Context& context) {
                 }
                 const auto owner = read<Address>(probe_at(context.base + addr::engine::domain_owners, std::size_t{domain} * sizeof(Address)));
                 require(owner, "UI asset probe anchor domain owner is unavailable.");
-                report.domains.push_back(domain);
                 report.domain_owners.push_back(owner);
+                // Formatting indexes owners by domain. Keep that relation valid
+                // even when allocating the next domain entry fails.
+                report.domains.push_back(domain);
                 domain = read<std::uint16_t>(probe_at(owner, layout::domain_parent));
             }
             if (!report.scope_truncated) {

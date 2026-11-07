@@ -3,9 +3,14 @@
 // never dropped, the game's root picked over ours and copied only while idle, a new line's rows, and
 // what a line writes.
 #include "Extension/UI/score_line.h"
+#include "Extension/UI/NativeMenu/ui_asset_probe.h"
 #include <cstdint>
+#include <functional>
 #include <iostream>
+#include <limits>
+#include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -167,6 +172,244 @@ void a_line_looks_like_the_games() {
     line.tricks = {"1", "2", "3", "4", "5", "6", "7"};
     check(look_of(line, 400).rows == std::vector<std::string>{"7", "6", "5", "4", "3"}, "more rows than the list keeps");
 }
+
+namespace probe = dingosdk::ui_asset_probe;
+const probe::Expected probe_expected{0x12345678, 2, 128, 7};
+probe::Node probe_node(std::uintptr_t id) { return {1, id, false}; }
+probe::Child probe_child(std::uintptr_t id, std::string edge) { return {probe_node(id), std::move(edge)}; }
+probe::Candidate probe_candidate(std::uintptr_t id) {
+    probe::Candidate candidate;
+    candidate.asset = 0x100 + id;
+    candidate.type = 0x200 + id;
+    candidate.domain = 7;
+    candidate.schema = probe_expected.schema;
+    candidate.kind = probe_expected.kind;
+    candidate.size = probe_expected.size;
+    candidate.label_mask = 15;
+    candidate.name = "owned-record";
+    return candidate;
+}
+struct ProbeReader {
+    struct Record {
+        probe::Description description;
+        std::vector<probe::Child> children;
+        bool fail{};
+        std::set<std::uint64_t> bad_children;
+    };
+    std::map<std::uintptr_t, Record> records;
+    std::function<void(probe::Node)> on_describe;
+    unsigned describes{}, child_calls{}, writes{};
+    Record& add(std::uintptr_t id, probe::NodeKind kind, std::vector<probe::Child> children = {},
+                std::optional<probe::Candidate> candidate = {}) {
+        auto& record = records[id];
+        record.description = {kind, static_cast<std::uint64_t>(children.size()), true, std::move(candidate)};
+        record.children = std::move(children);
+        return record;
+    }
+    probe::Description describe(probe::Node node) {
+        ++describes;
+        if (on_describe) on_describe(node);
+        const auto& record = records.at(node.value);
+        if (record.fail) throw std::runtime_error("unreadable description");
+        return record.description;
+    }
+    probe::Child child(probe::Node node, std::uint64_t index) {
+        ++child_calls;
+        const auto& record = records.at(node.value);
+        if (record.bad_children.contains(index)) throw std::runtime_error("unreadable child");
+        return record.children.at(static_cast<std::size_t>(index));
+    }
+    void create() { ++writes; }
+    void publish() { ++writes; }
+};
+probe::Result probe_walk(ProbeReader& reader, const std::vector<probe::Child>& roots, probe::Limits limits = {}) {
+    return probe::walk(reader, roots, probe_expected, limits, [] { return 0.; });
+}
+
+void asset_probe_reports_owned_records_without_entering_foreign_branches() {
+    ProbeReader reader;
+    reader.add(1, probe::NodeKind::structure, {probe_child(2, "record"), probe_child(3, "foreign")});
+    reader.add(2, probe::NodeKind::record, {}, probe_candidate(2));
+    auto& foreign = reader.add(3, probe::NodeKind::asset, {probe_child(4, "must-not-read")}, probe_candidate(3));
+    foreign.description.allowed = false;
+    // There is deliberately no record 4. Entering the excluded branch would fail the read.
+    const auto result = probe_walk(reader, {probe_child(1, "root")});
+    check(result.complete() && result.candidates.size() == 1 && result.candidates[0].accepted,
+          "an owned compatible record was not reported");
+    check(result.candidates[0].path == "root/record" && result.candidates[0].name == "owned-record",
+          "the observed record lost its bounded graph path or name");
+    check(result.counters.foreign_nodes == 1 && result.counters.child_reads == 2 && reader.describes == 3,
+          "a foreign branch was consumed or counted as incomplete coverage");
+    check(reader.writes == 0, "a read probe created or published a model");
+}
+
+void asset_probe_keeps_incompatible_schema_matches_as_observations() {
+    ProbeReader reader;
+    reader.add(1, probe::NodeKind::structure,
+               {probe_child(2, "kind"), probe_child(3, "size"), probe_child(4, "labels"), probe_child(5, "identity"), probe_child(6, "other")});
+    auto wrong_kind = probe_candidate(2); wrong_kind.kind = 3;
+    auto wrong_size = probe_candidate(3); ++wrong_size.size;
+    auto wrong_labels = probe_candidate(4); wrong_labels.label_mask = 3;
+    auto no_identity = probe_candidate(5); no_identity.asset = 0;
+    auto other_schema = probe_candidate(6); ++other_schema.schema;
+    reader.add(2, probe::NodeKind::record, {}, wrong_kind);
+    reader.add(3, probe::NodeKind::record, {}, wrong_size);
+    reader.add(4, probe::NodeKind::record, {}, wrong_labels);
+    reader.add(5, probe::NodeKind::record, {}, no_identity);
+    reader.add(6, probe::NodeKind::record, {}, other_schema);
+    const auto result = probe_walk(reader, {probe_child(1, "root")});
+    check(result.complete() && result.candidates.size() == 4, "incompatible matching records disappeared from the evidence");
+    check(std::none_of(result.candidates.begin(), result.candidates.end(), [](const auto& c) { return c.accepted; }),
+          "an incompatible record was accepted");
+    check(result.counters.schema_mismatches == 1 && result.counters.shape_mismatches == 3 && result.counters.label_mismatches == 1,
+          "schema, shape and label refusals were not distinguished");
+    check(reader.writes == 0, "shape inspection invoked a writer");
+}
+
+void asset_probe_bounds_cycles_and_duplicate_record_references() {
+    ProbeReader reader;
+    reader.add(1, probe::NodeKind::structure, {probe_child(2, "first"), probe_child(2, "again"), probe_child(3, "alias")});
+    reader.add(2, probe::NodeKind::record, {probe_child(1, "back")}, probe_candidate(2));
+    reader.add(3, probe::NodeKind::record, {}, probe_candidate(2));
+    const auto result = probe_walk(reader, {probe_child(1, "root")});
+    check(result.complete() && result.candidates.size() == 1 && result.candidates[0].path == "root/first",
+          "cycles or aliases duplicated an observed record");
+    check(result.counters.cycles == 2 && result.counters.unique_nodes == 3 && result.counters.duplicate_candidates == 1,
+          "graph cycles and repeated record identities were not distinguished");
+    check(reader.describes == 3 && reader.writes == 0, "a cycle repeated a native-style read or invoked a writer");
+}
+
+void asset_probe_stops_at_node_and_depth_budgets() {
+    ProbeReader reader;
+    reader.add(1, probe::NodeKind::structure, {probe_child(2, "child")});
+    reader.add(2, probe::NodeKind::structure, {probe_child(3, "grandchild")});
+    reader.add(3, probe::NodeKind::leaf);
+    probe::Limits limits;
+    limits.nodes = 1;
+    auto result = probe_walk(reader, {probe_child(1, "root")}, limits);
+    check(result.limits.nodes && result.truncated && !result.complete() && reader.describes == 1 && reader.child_calls == 0,
+          "the node budget allowed a later child read");
+    reader.describes = reader.child_calls = 0;
+    limits = {}; limits.depth = 1;
+    result = probe_walk(reader, {probe_child(1, "root")}, limits);
+    check(result.limits.depth && result.counters.nodes == 2 && reader.child_calls == 1,
+          "the depth budget entered a grandchild");
+    reader.describes = reader.child_calls = 0;
+    limits = {}; limits.nodes = 0;
+    result = probe_walk(reader, {probe_child(1, "root")}, limits);
+    check(result.limits.nodes && reader.describes == 0 && reader.child_calls == 0, "zero nodes performed a read");
+    check(reader.writes == 0, "budget exhaustion invoked a writer");
+}
+
+void asset_probe_refuses_untrusted_counts_and_bounds_array_sampling() {
+    ProbeReader fields;
+    fields.add(1, probe::NodeKind::structure).description.children = 129;
+    auto result = probe_walk(fields, {probe_child(1, "root")});
+    check(result.limits.fields && result.truncated && fields.child_calls == 0, "an oversized field table was traversed");
+    ProbeReader array;
+    array.add(1, probe::NodeKind::array).description.children = std::numeric_limits<std::uint64_t>::max();
+    result = probe_walk(array, {probe_child(1, "root")});
+    check(result.limits.array_count && array.child_calls == 0, "an untrusted array count was traversed");
+    array.records.clear(); array.describes = array.child_calls = 0;
+    array.add(1, probe::NodeKind::array, {probe_child(2, "0"), probe_child(3, "1"), probe_child(4, "2")});
+    array.add(2, probe::NodeKind::leaf); array.add(3, probe::NodeKind::leaf);
+    probe::Limits limits; limits.array_entries = 2;
+    result = probe_walk(array, {probe_child(1, "root")}, limits);
+    check(result.limits.array_entries && result.counters.nodes == 3 && array.child_calls == 2,
+          "array sampling went beyond its admitted prefix");
+    check(fields.writes == 0 && array.writes == 0, "count inspection invoked a writer");
+}
+
+void asset_probe_bounds_paths_names_and_candidate_storage() {
+    ProbeReader reader;
+    reader.add(1, probe::NodeKind::structure, {probe_child(2, "long-edge")});
+    reader.add(2, probe::NodeKind::record, {}, probe_candidate(2));
+    probe::Limits limits; limits.path = 8;
+    auto result = probe_walk(reader, {probe_child(1, "root")}, limits);
+    check(result.limits.path && reader.describes == 1 && reader.child_calls == 1 && result.candidates.empty(),
+          "a long child path entered its target");
+    reader.describes = reader.child_calls = 0;
+    result = probe_walk(reader, {probe_child(1, "oversized-root")}, limits);
+    check(result.limits.path && reader.describes == 0, "a long root path performed a read");
+    reader.records.clear();
+    auto candidate = probe_candidate(1); candidate.name = "oversized-name";
+    reader.add(1, probe::NodeKind::record, {}, candidate);
+    result = probe_walk(reader, {probe_child(1, "root")}, limits);
+    check(result.limits.path && result.candidates.size() == 1 && !result.candidates[0].accepted && result.candidates[0].name.size() == 8,
+          "a long candidate name escaped the bounded observation");
+    reader.records.clear();
+    reader.add(1, probe::NodeKind::structure, {probe_child(2, "first"), probe_child(3, "second")});
+    reader.add(2, probe::NodeKind::record, {}, probe_candidate(2));
+    reader.add(3, probe::NodeKind::record, {}, probe_candidate(3));
+    limits = {}; limits.candidates = 1;
+    result = probe_walk(reader, {probe_child(1, "root")}, limits);
+    check(result.limits.candidates && result.candidates.size() == 1 && !result.complete(), "candidate storage exceeded its cap");
+    check(reader.writes == 0, "bounded observations invoked a writer");
+}
+
+void asset_probe_reports_unreadable_edges_without_losing_readable_siblings() {
+    ProbeReader reader;
+    auto& root = reader.add(1, probe::NodeKind::structure,
+                            {probe_child(2, "bad-edge"), probe_child(3, "bad-node"), probe_child(4, "good")});
+    root.bad_children.insert(0);
+    reader.add(3, probe::NodeKind::record).fail = true;
+    reader.add(4, probe::NodeKind::record, {}, probe_candidate(4));
+    const auto result = probe_walk(reader, {probe_child(1, "root")});
+    check(result.unreadable && !result.complete() && !result.truncated && result.counters.unreadable_nodes == 2,
+          "unreadable nodes and edges were not reported as incomplete coverage");
+    check(result.candidates.size() == 1 && result.candidates[0].path == "root/good" && result.candidates[0].accepted,
+          "an unreadable sibling suppressed a readable record");
+    check(reader.writes == 0, "a failed read invoked a writer");
+}
+
+void asset_probe_deadlines_bracket_reads_and_reject_bad_clocks() {
+    ProbeReader reader;
+    reader.add(1, probe::NodeKind::record, {probe_child(2, "must-not-read")}, probe_candidate(1));
+    double now = 0;
+    reader.on_describe = [&](probe::Node) { now = 21; };
+    auto result = probe::walk(reader, std::vector{probe_child(1, "root")}, probe_expected, probe::Limits{}, [&] { return now; });
+    check(result.limits.time && result.truncated && result.candidates.empty() && reader.child_calls == 0,
+          "a read that exceeded the deadline adopted a result or entered a child");
+    reader.on_describe = {}; reader.describes = 0;
+    for (const auto initial : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        result = probe::walk(reader, std::vector{probe_child(1, "root")}, probe_expected, probe::Limits{}, [=] { return initial; });
+        check(result.clock_invalid && !result.complete() && reader.describes == 0, "a nonfinite clock performed a read");
+    }
+    unsigned clock_calls = 0;
+    result = probe::walk(reader, std::vector{probe_child(1, "root")}, probe_expected, probe::Limits{}, [&] { return clock_calls++ ? 9. : 10.; });
+    check(result.clock_invalid && reader.describes == 0, "a regressing clock performed a read");
+    clock_calls = 0;
+    result = probe::walk(reader, std::vector{probe_child(1, "root")}, probe_expected, probe::Limits{}, [&] {
+        return clock_calls++ ? std::numeric_limits<double>::max() : -std::numeric_limits<double>::max();
+    });
+    check(result.clock_invalid && reader.describes == 0, "an overflowing elapsed clock performed a read");
+    const std::function<double()> unavailable_clock = []() -> double {
+        throw std::runtime_error("clock unavailable");
+    };
+    result = probe::walk(reader, std::vector{probe_child(1, "root")}, probe_expected, probe::Limits{}, unavailable_clock);
+    check(result.clock_invalid && reader.describes == 0, "an unavailable clock performed a read");
+    probe::Limits limits; limits.time_ms = -1;
+    result = probe_walk(reader, {probe_child(1, "root")}, limits);
+    check(result.clock_invalid && reader.describes == 0, "an invalid duration performed a read");
+    limits.time_ms = 0;
+    result = probe_walk(reader, {probe_child(1, "root")}, limits);
+    check(result.limits.time && reader.describes == 0 && reader.writes == 0, "a zero duration performed a read or write");
+}
+
+void asset_probe_text_has_a_separate_output_budget() {
+    probe::BoundedText text(5);
+    check(text.append("abc") && !text.append("def") && text.str() == "abcde" && text.remaining() == 0 && text.truncated(),
+          "bounded text exceeded its byte budget or lost truncation");
+    check(text.append("") && !text.append("x") && text.str() == "abcde", "a full buffer grew on a later append");
+    probe::BoundedText records(4);
+    check(records.append_exact("a") && !records.append_exact("bcde") && records.str() == "a" && records.remaining() == 3,
+          "an atomic record was partially appended");
+    check(records.append_exact("bc") && records.str() == "abc" && records.truncated(), "a refused record lost its truncation marker");
+    probe::BoundedText empty(0);
+    check(!empty.append("x") && empty.str().empty() && empty.truncated(), "a zero output budget allocated text");
+    const probe::Limits limits;
+    check(limits.parent_domains == 32 && limits.output == 65536, "native root and formatting budgets changed without their adapter contract");
+}
 } // namespace
 
 int main() {
@@ -181,6 +424,15 @@ int main() {
         the_games_root_is_copied_only_while_idle();
         a_new_line_starts_its_rows_again();
         a_line_looks_like_the_games();
+        asset_probe_reports_owned_records_without_entering_foreign_branches();
+        asset_probe_keeps_incompatible_schema_matches_as_observations();
+        asset_probe_bounds_cycles_and_duplicate_record_references();
+        asset_probe_stops_at_node_and_depth_budgets();
+        asset_probe_refuses_untrusted_counts_and_bounds_array_sampling();
+        asset_probe_bounds_paths_names_and_candidate_storage();
+        asset_probe_reports_unreadable_edges_without_losing_readable_siblings();
+        asset_probe_deadlines_bracket_reads_and_reject_bad_clocks();
+        asset_probe_text_has_a_separate_output_budget();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

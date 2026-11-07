@@ -63,6 +63,7 @@ inline constexpr std::string_view slam_icon = "UI/Textures/Icons/Scoring/img_Ico
 
 // ---- LabelViewModel (104 bytes): its Text (kind 7, a char*) @+0x0.
 inline constexpr std::uint32_t label_schema = 0xbfe23948;
+inline constexpr std::uint16_t label_size = 104;
 inline constexpr std::uint32_t label_text = 0x4d8e01b9;
 
 // ---- What a plugin's own line (Extension/UI/score_line_hud.cpp) writes: a ScoringHUDViewModel of

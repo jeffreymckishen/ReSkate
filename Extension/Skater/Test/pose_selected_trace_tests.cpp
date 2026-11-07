@@ -19,7 +19,7 @@ void check(bool ok, const char* message) {
     std::cerr << "FAILED: " << message << '\n';
     std::exit(1);
 }
-bool near(const anim_studio::Vec3& a, const anim_studio::Vec3& b) {
+bool close_position(const anim_studio::Vec3& a, const anim_studio::Vec3& b) {
     return std::abs(a[0] - b[0]) < 1e-4f && std::abs(a[1] - b[1]) < 1e-4f && std::abs(a[2] - b[2]) < 1e-4f;
 }
 Selection selection() { return *parse(L"10,11,12"); }
@@ -107,8 +107,8 @@ void a_parent_turn_keeps_child_locals_and_moves_their_worlds() {
     check(std::memcmp(&f.original[11], &f.native[11], sizeof(NativeBone)) == 0 &&
           std::memcmp(&f.original[12], &f.native[12], sizeof(NativeBone)) == 0, "the descendant native local lanes are untouched");
     const auto anchor = row.resolved.joints[0].world.position;
-    check(near(row.resolved.joints[1].world.position, {anchor[0], anchor[1] + .2f, anchor[2]}), "the first child follows the parent's quarter turn");
-    check(near(row.resolved.joints[2].world.position, {anchor[0] - .1f, anchor[1] + .1f, anchor[2]}), "the second child follows the same composed frame");
+    check(close_position(row.resolved.joints[1].world.position, {anchor[0], anchor[1] + .2f, anchor[2]}), "the first child follows the parent's quarter turn");
+    check(close_position(row.resolved.joints[2].world.position, {anchor[0] - .1f, anchor[1] + .1f, anchor[2]}), "the second child follows the same composed frame");
     check(equal_lanes(row.resolved, row.after.observed), "actual post-write selected lanes match the prepared native buffer");
     check(f.native[10].scale[3] == f.original[10].scale[3] && f.native[10].position[3] == f.original[10].position[3],
           "the opaque fourth lanes survive the existing replay");

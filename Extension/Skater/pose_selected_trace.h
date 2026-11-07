@@ -89,14 +89,17 @@ inline std::optional<Selection> parse(std::wstring_view text) noexcept {
     return std::nullopt;
 }
 struct Observed {
-    std::uint32_t joint{};
-    Joint local, world;
     NativeBone lanes{};
+    Joint local, world;
+    std::uint32_t joint{};
+    std::array<std::uint32_t, 3> reserved{};
 };
 struct Snapshot {
     Joint placement;
+    std::array<std::uint32_t, 2> placement_reserved{};
     std::array<Observed, most_joints> joints{};
     std::uint32_t count{};
+    std::array<std::uint32_t, 3> reserved{};
 };
 inline bool snapshot(const Selection& selection, std::span<const Joint> local, Snapshot& out) noexcept {
     if (!selection.count || selection.count > most_joints || local.size() != anim_studio::skeleton_joints) return false;
@@ -148,14 +151,16 @@ struct Identity {
     bool operator==(const Identity&) const = default;
 };
 struct Plan {
-    bool eligible{};
+    Snapshot animation;
     std::uint64_t publication{};
     double at{};
     float weight{};
-    Snapshot animation;
+    std::uint32_t eligible{};
+    std::array<std::uint32_t, 2> reserved{};
 };
 struct Readback {
     std::uint32_t binding_before{}, binding_after{}, read{};
+    std::uint32_t reserved{};
     double began{}, ended{};
     Snapshot observed;
 };
@@ -183,6 +188,7 @@ struct Capture {
     Identity owner;
     double started{-1}, ended{}, last_sample{-1};
     Reason reason{};
+    std::array<std::uint32_t, 3> reserved{};
     explicit Capture(Selection selected, std::uint32_t maximum = static_cast<std::uint32_t>(capacity)) noexcept
         : selection(selected), limit(std::clamp(maximum, 1u, static_cast<std::uint32_t>(capacity))) {}
     void seal(Reason why, double now) noexcept {

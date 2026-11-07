@@ -776,3 +776,49 @@ the live-evidence receipt is
 `E2966453F8CFCBEF0621B6D5996166EC4553F5C04A31C141660BF79AA16792E9`,
 and Root's restoration receipt is
 `46ADC6140FBB428381B392886A21A5CA6D0269E71178F75AD1E34E02C8B0E402`.
+
+## Trial25: navigation refused its evidence filename before movement
+
+The plugin at `f949ed0d` includes the rail-approach release reset and parked
+bank alignment. It used the same qualified `9c62c66b` SDK and selected-joint
+capture as Trial24. Its package passed four suites, 16 cases and 134
+assertions, with all 45 Lua modules compiled. The faster motion observer
+passed 38 cases and 940 assertions; its offline consumer passed 19 cases.
+Final controller validation passed 225 cases and five PowerShell parses.
+These results qualify those checks, not a successful live route.
+
+The single inventory peer found no runtime blocker. The prior correction
+candidate comparison is 115 exact files plus three later administrative
+updates: the preparation manifest hash, matrix repins and test documentation.
+Runtime files and all Luau test modules match the corrected candidate. The
+52-suite coverage remains 51 passing suites from the full run plus the
+corrected isolated grind suite, not one entirely green full invocation.
+
+Game PID 41220 loaded the exact private runtime. After the Hub appeared,
+the new batch supervisor started its NAV controller and utility. The utility
+refused its output path because NAV evidence must use a separate `nav-`
+prefix. The supervisor had supplied a batch-prefixed filename. Its mocked
+success fixtures had not exercised this actual validation contract. The
+utility exited one before publishing movement; all 174 recorded controller
+reports were neutral. No manual session, mount or main route was attempted.
+
+Root closed the exact game instead of starting another controller session.
+The controller's foreground guard recorded an error, confirmed neutral
+readback and disconnected. The original supervisor did not retain a proved
+zero exit for this failure path; its `cleanup_unconfirmed` result remains
+unchanged. The later closed-process guard and neutral/disconnect records
+establish cleanup without turning the failed batch into a successful STOP.
+
+The selected trace was absent. This attempt supplies no riding, foot-pose,
+artifact, slope, fall or grind result. The filename integration needs a
+regression against the actual NAV validator before another live attempt.
+All used Trial25 inputs and failure records remain unchanged.
+
+The original DLL and selection were restored, all 80 original named
+manifest records matched, and the closed-process guard passed before the
+shared game window was released. The preserved attempt is
+`E:\RESKATE DEV\score-line-validation\trial25-run-20261107T170152Z-dc13b450`.
+The archived log has SHA-256
+`403D28E5FEABFC6065B614BCEC8FCE7B05D6EC4C9A4A24BAE4DFCA5CBD5188E4`;
+Root's restoration receipt is
+`D785F31995ED785CD70960742933463FFED9FEA1EC4CC65392FB29E587C5DD81`.

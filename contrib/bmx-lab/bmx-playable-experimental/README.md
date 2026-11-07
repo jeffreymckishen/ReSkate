@@ -282,6 +282,9 @@ offline the game does not keep it, so set it again each launch.
 - An ordinary hop landing keeps its impact recovery while the tyres settle on a bank. Taking load for the first
   time no longer drops that recovery on the next step. Constructed landings settle on banks up to 31.45 degrees;
   this change still needs an in-game landing trial. Manual and nose-manual bump responses keep their own rules.
+- Ordinary balance follows gravity and the corner without also commanding the bank's unrelated roll rate. This reduces
+  rocking across changing banks while retaining road pitch and the tyre camber limit. The spring and damping
+  strength are unchanged. The correction has constructed settling checks and still needs an in-game feel trial.
 - Mounting checks the current spot, including slopes up to 35 degrees and uneven ground such as curb edges.
   A short surrounding survey follows the measured slope while checking room; seven fresh measurements fit the two wheels
   before a body is created. The old requirement for a clearing flat within 3 mm no longer applies to play.

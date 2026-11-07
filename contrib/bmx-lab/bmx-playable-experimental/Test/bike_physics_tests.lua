@@ -122,6 +122,13 @@ local function run(ride)
         local axle=M.turn(body.orientation,M.sub(ride.pitch>=0 and G.rear_axle or G.front_axle,G.com))
         body.center_of_mass={0,R-axle[2]-.005,0}
     end
+    if ride.roll then
+        local a=math.rad(ride.roll)
+        body.orientation={0,0,math.sin(a/2),math.cos(a/2)}
+        local axle=M.turn(body.orientation,M.sub(G.rear_axle,G.com))
+        body.center_of_mass={0,R-axle[2]-.005,0}
+    end
+    if ride.roll_rate then body.angular_velocity={0,0,ride.roll_rate} end
     if ride.lift then body.center_of_mass={body.center_of_mass[1],body.center_of_mass[2]+ride.lift,body.center_of_mass[3]} end
     local previous
     local angle,hop_id=0,0
@@ -758,8 +765,17 @@ function T.run()
         end
     end)
     case(function() -- A bank does not add to the lean: gravity sets the roll, not the ground.
-        local peak=run({steps=360,speed=5,ground=Ground.twist(math.rad(33),2,6)})
-        check(peak.tilt<30 and peak.refused==0,"across a 33 degree bank, wheels straight: "..peak.tilt)
+        for _,side in ipairs({-1,1}) do
+            local torque=0
+            local peak=run({steps=360,speed=5,ground=Ground.twist(side*math.rad(33),2,6),each=function(step,body,out)
+                if out.valid then
+                    local forward=M.turn(M.normalized(body.orientation),{0,0,1})
+                    torque=math.max(torque,math.abs(M.dot(out.balance_torque,forward)))
+                end
+            end})
+            check(peak.tilt<5 and peak.refused==0,"crossing a 33 degree bank stays near plumb: "..peak.tilt)
+            check(torque<100,"the bank does not add a competing roll-rate command: "..torque)
+        end
         local falling=run({steps=240,speed=7,ground=Ground.plane(math.tan(math.rad(30)),0),controls=function() return {steer=-1} end})
         check(falling.tilt<=31,"full left down a 30 degree plane: "..falling.tilt)
         local clamped=false
@@ -771,6 +787,51 @@ function T.run()
             end
         end})
         check(clamped,"the surface is steep enough for that to bind")
+    end)
+    case(function() -- A camber-clamped bank keeps its roll transport, and pitch still follows a rising road.
+        for _,kind in ipairs({"camber","pitch"}) do
+            local first=kind=="camber" and Ground.plane(math.tan(math.rad(50)),0) or Ground.plane(0,math.tan(math.rad(20)))
+            local second=kind=="camber" and Ground.plane(math.tan(math.rad(50.1)),0) or Ground.plane(0,math.tan(math.rad(20.1)))
+            local body,wheels=place(first,3)
+            local controller=Forces.new()
+            local prime=controller:step(h,body,wheels,contacts(first,body,0),Forces.controls())
+            local out=controller:step(h,body,wheels,contacts(second,body,0),Forces.controls())
+            check(prime.valid and out.valid and out.balance_support_mask==3,kind..": two measured tyres support transport")
+            local up=out.balance_reference_up
+            local body_up=M.turn(M.normalized(body.orientation),{0,1,0})
+            local forward=M.turn(M.normalized(body.orientation),{0,0,1})
+            forward=M.unit(M.sub(forward,M.mul(up,M.dot(forward,up))))
+            local axis=kind=="camber" and forward or M.cross(up,forward)
+            local desired_omega=M.sub(out.desired_support_angular_velocity,M.mul(up,M.dot(out.desired_support_angular_velocity,up)))
+            check(math.abs(M.dot(desired_omega,axis))>.01,kind..": the road supplies a nonzero transport rate")
+            local expected=M.limited(M.add(M.mul(M.cross(body_up,out.desired_balance_up),Forces.tuning().balance_stiffness),
+                M.mul(desired_omega,Forces.tuning().balance_damping)),Forces.tuning().balance_torque_limit)
+            check(math.abs(M.dot(M.sub(out.balance_torque,expected),axis))<1e-7,kind..": the physical target retains its transport")
+        end
+    end)
+    case(function() -- Small roll disturbances settle through the actual two-step command path.
+        for _,row in ipairs({{speed=0,roll=5},{speed=5,roll=5},{speed=5,roll=-5},
+            {speed=5,roll_rate=.5},{speed=5,roll_rate=-.5},{speed=5,roll=5,lift=.6},{speed=5,roll=-5,lift=.6}}) do
+            local after_three,tail,last,flips=0,0,0,0
+            row.steps=600
+            row.each=function(step,body,out)
+                local up=M.turn(M.normalized(body.orientation),{0,1,0})
+                local roll=math.deg(math.atan2(-up[1],up[2]))
+                if step>180 then
+                    after_three=math.max(after_three,math.abs(roll))
+                    if math.abs(roll)>.01 then
+                        if last*roll<0 then flips+=1 end
+                        last=roll
+                    end
+                end
+                if step>480 then tail=math.max(tail,math.abs(roll)) end
+            end
+            local peak=run(row)
+            check(peak.refused==0,"roll recovery retains its command budget")
+            check(after_three<.1,"roll settles within three seconds: "..after_three)
+            check(tail<.005,"the final two seconds remain settled: "..tail)
+            check(flips==0,"the settled bike does not rock from side to side: "..flips)
+        end
     end)
     case(function() -- A wheel pushing back up out of a step is still on the ground.
         local body=Forces.proposed_body()

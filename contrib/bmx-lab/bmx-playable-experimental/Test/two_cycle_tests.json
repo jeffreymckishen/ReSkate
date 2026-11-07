@@ -4,8 +4,8 @@
   "flat_file_count": 101,
   "quota_file_count": 102,
   "expected_processes": 52,
-  "expected_cases": 651,
-  "expected_assertions": 192682,
+  "expected_cases": 653,
+  "expected_assertions": 192719,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -282,8 +282,8 @@
     {
       "source": "plugin/forces.lua",
       "destination": "forces.lua",
-      "bytes": 97535,
-      "sha256": "64C8E200518D9922BCA1E95DAC5A711F07E5AD9B99713AE90DBFC9693B3662FC"
+      "bytes": 98259,
+      "sha256": "F6E9A451D8E81FA3D8F8671CCE7550333065FDFFC58676FF61A0597800888512"
     },
     {
       "source": "plugin/ride_inflight.lua",
@@ -546,8 +546,8 @@
     {
       "source": "Test/bike_physics_tests.lua",
       "destination": "bike_physics_tests.lua",
-      "bytes": 152171,
-      "sha256": "CE0E390E4543A6ABCB85F5C26DEC9F7F0C63D772B87B1734F60A26BA6C8984C8"
+      "bytes": 156032,
+      "sha256": "F3C570D52C056AADF972CB8A7A969F81DBF76458CD196E8EC6E23C33A54A8E69"
     },
     {
       "source": "Test/ride_fall_tests.lua",
@@ -710,8 +710,8 @@
     },
     {
       "source": "plugin/forces.lua",
-      "bytes": 97535,
-      "sha256": "64C8E200518D9922BCA1E95DAC5A711F07E5AD9B99713AE90DBFC9693B3662FC"
+      "bytes": 98259,
+      "sha256": "F6E9A451D8E81FA3D8F8671CCE7550333065FDFFC58676FF61A0597800888512"
     },
     {
       "source": "plugin/frame_identity.lua",
@@ -775,8 +775,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 27866,
-      "sha256": "1B99A65168415B493B086EB98E752788A0621AE3DB6BEBD8161CF557D2413663"
+      "bytes": 28206,
+      "sha256": "5C18C9A8441015A0BD47D12AA459D119C4C85B4C0DC30BDB897A64E031F26C21"
     },
     {
       "source": "reskate-plugin.json",
@@ -1190,8 +1190,8 @@
       "suite": "bike_physics_tests",
       "invoked": "bike_physics_tests",
       "context": "flat",
-      "expected_cases": 64,
-      "expected_assertions": 5454
+      "expected_cases": 66,
+      "expected_assertions": 5491
     },
     {
       "suite": "ride_fall_tests",

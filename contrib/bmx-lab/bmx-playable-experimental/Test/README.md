@@ -1,5 +1,27 @@
 # Closed experimental entry checkpoint
 
+## Balance response follow-up, 2026-11-07 UTC
+
+The ordinary balance correction removes the bank normal's roll-rate feedforward only while the actual roll target
+stays inside the camber limit. Manuals and nose manuals retain their coupled roll/yaw behavior. Pitch transport
+and the camber-clamped branch keep their existing rates. Spring and
+damping gains, steering, manuals, hop forces, collisions and admission gates retain their existing settings.
+
+The bank transition regression now checks both directions against 5 degrees of tilt and 100 Nm of roll balance
+torque, replacing the previous 30-degree tilt-only bound. Separate supported samples check that road pitch and
+camber-clamped transport remain active. Seven delayed Stage/InFlight rides cover positive/negative roll
+disturbances at rest, while riding and at touchdown, plus a roll-rate kick. They check settling and repeated
+sign crossings, rather than only a peak angle. These are constructed checks; live riding, turning and landing
+wobble still need an in-game trial.
+
+Final full matrix: **52 suites, 653 cases, 192,719 assertions**, all passing. The physics suite accounts for
+66 cases and 5,491 assertions. The prescribed repin tool refreshed source hashes, fixtures and counts.
+
+The current-build Streets steering experiment is retained outside the repository and was removed from the
+runtime change after it caused a nose-manual collision regression. See
+[`streets-movement-reference-2026-11-07.md`](../../streets-movement-reference-2026-11-07.md) for the matched source,
+fresh air-rotation findings and the deferred movement work.
+
 > Current source checkpoint proposal: the closed Main now selects a bounded TWO-attempt manager. The one-shot implementation descriptions and receipts below are historical prior-source evidence. Default Entry/Runtime/Core constructors still preserve one-shot semantics. The donor package README remains byte-exact historical text; it is not replaced by the private trial README. Current behavior and the portable matrix are described at the end of this document.
 This experiment started from the32-leaf,610,695-byte source package from reviewed entry-v2 seal72369C1DF470E7478EA1059766044A254612D5D6F291389C27B121B3348B3A83. Its donor README is preserved byte-for-byte and records the author's earlier pretrial state; current execution status is below. The bounded input cleanup reconciliation below changes the experimental runtime from that baseline; the manifest, public BMX package and admission literal remain unchanged. `plugin/main.lua` keeps `EXPERIMENTAL_ADMITTED=false`.
 

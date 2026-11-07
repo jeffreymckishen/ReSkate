@@ -806,6 +806,15 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
             out.desired_balance_up=desired
             local omega=M.sub(measured.angular_velocity,M.mul(up,M.dot(measured.angular_velocity,up)))
             local desired_omega=M.sub(out.desired_support_angular_velocity,M.mul(up,M.dot(out.desired_support_angular_velocity,up)))
+            -- Below the camber limit, the roll target follows plumb and the corner,
+            -- rather than the bank. Following the bank's roll rate as well made the
+            -- damper push sideways against that target on every surface change.
+            -- Pitch still follows the road, and a camber-clamped target follows
+            -- the bank because the tyre contact then limits how upright it can be.
+            -- One-wheel manuals keep their coupled roll and yaw controller.
+            if not manual_engaged and not nose_engaged and math.abs(neutral+out.turning_lean_angle)<MAXIMUM_CAMBER then
+                desired_omega=M.sub(desired_omega,M.mul(forward,M.dot(desired_omega,forward)))
+            end
             assist=M.limited(M.sub(M.mul(M.cross(body_up,desired),t.balance_stiffness),M.mul(M.sub(omega,desired_omega),t.balance_damping)),t.balance_torque_limit)
             local weight=measured.mass*math.max(0,-M.dot(t.gravity,up))
             if manual_law then

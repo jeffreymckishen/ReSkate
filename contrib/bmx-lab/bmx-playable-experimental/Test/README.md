@@ -1,5 +1,22 @@
 # Closed experimental entry checkpoint
 
+## Peg recovery and parked banks, 2026-11-07 UTC
+
+Measured peg approaches now invalidate interrupted authored-air history before force admission. Released hands
+and feet return immediately, accepted input and command high-water marks remain, and fresh neutral wheel
+support primes later air tricks. A blocked force admission cannot leave a release frozen on the rail.
+
+The parked model fits five nearby ground measurements, follows consistent banks up to 35 degrees and rests
+with 15 mm clearance along their normal. Missing, non-finite, uneven or steeper ground retains the measured
+visual and its half-second retry. The model remains non-solid; these tests do not establish live fall persistence.
+
+All **52 suites, 694 cases and 194,787 assertions** are covered by passing runs. The full run passed 51 suites;
+the new grind fixture incorrectly held measured velocity fixed while accepted support packets entered the
+forecast. Its existing receipt-delayed integrator corrected that mismatch, and the isolated 12-case grind suite
+then passed with 694 assertions. Only that unshared test file changed between runs; the other 117 package files,
+including every runtime input, matched. The original failed result is retained with the full-plus-focused lineage.
+The parked-ground suite now covers 21 cases, including both bank directions and the 35-degree boundary.
+
 ## Rider-crossing proof, 2026-11-07 UTC
 
 Only a complete, clear rider-crossing query can now supply the current or one-step cached clear marker.

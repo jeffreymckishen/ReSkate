@@ -498,6 +498,110 @@ function Tests.run()
     local end_queries=queries
     ending:unload();unavailable=false;now+=10000;ending:step()
     check(not ending:status().visible and queries==end_queries,"unload during a ground delay cannot revive a later model")
-    return {cases=7,assertions=assertions,constructed=true,native_qualified=false}
+    local parked_slope_cases=0
+    do
+        local function slope_fixture(b,c,yaw)
+            local f={now=0,queries=0,set_calls=0,b=b,c=c,yaw=yaw,sets={},center_bump=0}
+            f.root={4,.1,6}
+            local api={level={},time={},world={},entities={}}
+            function api.level.current() return {name="parked slope"} end
+            function api.time.now() return f.now end
+            function api.world.raycast(from,to)
+                f.queries+=1
+                if f.missing_fifth and f.queries%5==0 then return nil end
+                local dx,dz=from.x-f.root[1],from.z-f.root[3]
+                local y=f.b*dx+f.c*dz
+                if math.abs(dx)+math.abs(dz)<1e-6 then y+=f.center_bump end
+                if f.invalid_y then y=0/0 end
+                return vector.create(from.x,y,from.z)
+            end
+            function api.entities.set(id,_,transform,_,_,options)
+                check(id>=9 and id<=16 and options.solid==false,"slope placement remains a non-solid prop on its own IDs")
+                f.set_calls+=1;f.sets[id]=copy(transform.matrix);return true
+            end
+            function api.entities.remove(id) f.sets[id]=nil end
+            f.owner=Parked.new(api);f.owner:step()
+            for part=1,8 do f.owner:set_bounds(part,vector.create(-.1,-.2,-.3),vector.create(.1,.2,.3)) end
+            local q={0,math.sin(yaw/2),0,math.cos(yaw/2)}
+            local center=M.add(f.root,M.turn(q,G.com))
+            check(f.owner:leave({position=vector.create(unpack(center)),rotation=q},nil,"parked slope"),
+                "a measured bike is retained before slope placement")
+            f.original=copy(f.sets)
+            return f
+        end
+        local function same_visible(a,b)
+            for id=9,16 do
+                if not a[id] or not b[id] then return false end
+                for i=1,16 do if a[id][i]~=b[id][i] then return false end end
+            end
+            return true
+        end
+        local function plane_clearance(f)
+            local normal=M.unit({-f.b,1,-f.c})
+            local minimum=math.huge
+            for id=9,16 do
+                local m=f.sets[id]
+                for _,x in ipairs({-.1,.1}) do for _,y in ipairs({-.2,.2}) do for _,z in ipairs({-.3,.3}) do
+                    local px=m[1]*x+m[5]*y+m[9]*z+m[13]
+                    local py=m[2]*x+m[6]*y+m[10]*z+m[14]
+                    local pz=m[3]*x+m[7]*y+m[11]*z+m[15]
+                    local gap=(py-f.b*(px-f.root[1])-f.c*(pz-f.root[3]))*normal[2]
+                    minimum=math.min(minimum,gap)
+                    check(gap>=.015-1e-6,"every parked bound stays above the measured bank")
+                end end end
+            end
+            check(math.abs(minimum-.015)<1e-6,"one parked bound meets the bank at 15 mm instead of floating above its highest sample")
+            local m=f.sets[9]
+            local forward={math.sin(f.yaw),0,math.cos(f.yaw)}
+            forward=M.unit(M.sub(forward,M.mul(normal,M.dot(forward,normal))))
+            check(M.length(M.sub({m[9],m[10],m[11]},forward))<1e-6,
+                "the stopped heading follows its projection onto the bank")
+            check(math.abs(M.dot({m[5],m[6],m[7]},normal)-math.cos(math.rad(75)))<1e-6,
+                "the bike reclines 75 degrees from the bank normal")
+        end
+        local k=math.tan(math.rad(20))
+        local limit=math.tan(math.rad(35))
+        for _,surface in ipairs({
+            {0,0,0},{0,0,math.rad(127)},
+            {k,0,0},{-k,0,0},{0,k,math.rad(90)},{0,-k,math.rad(90)},
+            {limit,0,0},{-limit,0,math.pi},
+            {limit/math.sqrt(2),limit/math.sqrt(2),math.rad(127)},
+            {-limit/math.sqrt(2),-limit/math.sqrt(2),math.rad(-145)},
+        }) do
+            parked_slope_cases+=1
+            local f=slope_fixture(unpack(surface));f.owner:step()
+            check(f.owner:status().visible and f.owner:status().settled and f.queries==5,
+                "flat ground, either bank direction and the accepted 35 degree edge settle from five hits")
+            plane_clearance(f)
+            local queries,calls,matrices=f.queries,f.set_calls,copy(f.sets)
+            for _=1,300 do f.now+=16;f.owner:step() end
+            check(f.queries==queries and f.set_calls==calls and same_visible(f.sets,matrices),
+                "a settled bank placement persists without repeated queries or movement")
+            f.owner:unload()
+        end
+        for _,bad in ipairs({
+            {name="missing_fifth",value=true,repair=false},
+            {name="center_bump",value=.04,repair=0},
+            {name="b",value=math.tan(math.rad(35.01)),repair=k},
+            {name="invalid_y",value=true,repair=false},
+        }) do
+            parked_slope_cases+=1
+            local f=slope_fixture(k,0,.7)
+            f[bad.name]=bad.value;f.owner:step()
+            check(f.owner:status().visible and not f.owner:status().settled and same_visible(f.sets,f.original),
+                "missing, conflicting, too-steep or non-finite floor retains the measured visual")
+            local queries,calls=f.queries,f.set_calls
+            check(queries>=1 and queries<=5 and calls==8,"failed slope placement never partly replaces the retained bike")
+            for _=1,20 do f.owner:step() end
+            f.now=499;f.owner:step()
+            check(f.queries==queries and f.set_calls==calls,"invalid floor still respects the half-second retry bound")
+            f[bad.name]=bad.repair;f.now=500;f.owner:step()
+            check(f.owner:status().visible and f.owner:status().settled and f.queries==queries+5,
+                "the same retained bike can settle when streaming or floor data recovers")
+            plane_clearance(f)
+            f.owner:unload()
+        end
+    end
+    return {cases=7+parked_slope_cases,assertions=assertions,constructed=true,native_qualified=false}
 end
 return table.freeze(Tests)

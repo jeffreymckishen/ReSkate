@@ -1859,10 +1859,10 @@ local function packet(model,companions,h,crash,push,peg_response)
     elseif M.length(impulse) ~= 0 then return nil end
     return freeze(command)
 end
-local function invalidate_actor_tricks(s,frame)
+local function invalidate_authored_tricks(s,frame,reason,failure)
     if not s.accepted_barspin then return true end
     local adapter=s.accepted_barspin
-    local invalidated=invoke(s,adapter.invalidate_support,adapter,frame,"actor_support_continuity_lost")
+    local invalidated=invoke(s,adapter.invalidate_support,adapter,frame,reason)
     if invalidated.current==false or s.stopped then return false end
     local qualified=invalidated[1] and invalidated.n==3 and invalidated[2]==true and invalidated[3]=="support_invalidated"
     local status=qualified and invoke(s,adapter.status,adapter) or nil
@@ -1872,7 +1872,7 @@ local function invalidate_actor_tricks(s,frame)
         -- Authored proof is optional to riding. If its own chronology cannot
         -- be reset, fence those channels until a new Ride instead of turning
         -- a presentation refusal into a new force or fall stop.
-        local cancelled=invoke(s,adapter.cancel,adapter,"actor_support_history_unavailable")
+        local cancelled=invoke(s,adapter.cancel,adapter,failure)
         if cancelled.current==false or s.stopped then return false end
         status=invoke(s,adapter.status,adapter)
         if status.current==false or s.stopped then return false end
@@ -1880,8 +1880,8 @@ local function invalidate_actor_tricks(s,frame)
         s.barspin_state=status[1] and status.n==2 and type(status[2])=="table" and status[2].stopped==true and status[2] or nil
     else s.barspin_state=status[2] end
     s.barspin_candidate,s.barspin_preview,s.barspin_presentation=nil,nil,nil
-    s.barspin_issue=qualified and "actor_support_continuity_lost" or "actor_support_history_unavailable"
-    -- Unknown support revokes the authored release even when no force command
+    s.barspin_issue=qualified and reason or failure
+    -- Interrupted support revokes the authored release even when no force command
     -- can be admitted. It must not leave hands or feet frozen off the bike.
     if s.pose then
         local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0
@@ -2023,7 +2023,7 @@ local function observe(s,source_frame,raw,context)
                 or why=="rider tripwire hit" and "authored_rider_crossings_hit_v1"
                 or "authored_rider_crossings_unavailable_v1"
         end
-        if not s.tripwire_clear and not invalidate_actor_tricks(s,frame) then return end
+        if not s.tripwire_clear and not invalidate_authored_tricks(s,frame,"actor_support_continuity_lost","actor_support_history_unavailable") then return end
     end
     s.ahead=nil
     -- Wheel diagnostics follow the complete wheel binding. The independent
@@ -2054,6 +2054,10 @@ local function observe(s,source_frame,raw,context)
     end
     local peg_supported=GrindProbe.supported(peg_facts,frame)
     local peg_candidate=peg_facts~=nil and peg_facts.available and peg_facts.pair~=nil
+    -- Peg candidates interrupt the authored air interval. Observe that boundary
+    -- without advancing a trick, so leaving the rail cannot keep old releases
+    -- or strand the next preview behind a permanent body-serial gap.
+    if peg_candidate and not invalidate_authored_tricks(s,frame,"peg_support_interrupts_air_tricks","peg_support_history_unavailable") then return end
     -- The frame is frozen whole, so a shallow copy shares everything in it.
     local enriched=table.clone(frame)
     -- contact is complete here and only read from now on (the fold and the

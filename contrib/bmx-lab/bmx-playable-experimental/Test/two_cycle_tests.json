@@ -4,8 +4,8 @@
   "flat_file_count": 101,
   "quota_file_count": 102,
   "expected_processes": 52,
-  "expected_cases": 679,
-  "expected_assertions": 193405,
+  "expected_cases": 694,
+  "expected_assertions": 194787,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -227,14 +227,14 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime.lua",
-      "bytes": 163107,
-      "sha256": "D896758FBBF62FD9C56D79D0EFFAAF2E082DD318E36FBD12118239AE3242F065",
+      "bytes": 163475,
+      "sha256": "CD67A38805E2FDFD46A342312517C9F33D0ACA0D52EA3EBFF4D25E5FC6D82461",
       "test_transform": {
         "kind": "inert_raw_ride_fixture",
         "before": "local ACTIVATION_QUALIFIED = true",
         "after": "local ACTIVATION_QUALIFIED = false",
-        "bytes": 163108,
-        "sha256": "43BB2A95E7AAFC7FFC172A4C866368C7A82E8D337245FF700BBDF87031FBCC37"
+        "bytes": 163476,
+        "sha256": "E0648F8628787028DC1216A96116C6FF8431E785E5CC126D1F875C7F053B4B5F"
       }
     },
     {
@@ -390,8 +390,8 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime_qualified_fixture.lua",
-      "bytes": 163107,
-      "sha256": "D896758FBBF62FD9C56D79D0EFFAAF2E082DD318E36FBD12118239AE3242F065"
+      "bytes": 163475,
+      "sha256": "CD67A38805E2FDFD46A342312517C9F33D0ACA0D52EA3EBFF4D25E5FC6D82461"
     },
     {
       "source": "Test/barspin_rider_pose_integration_tests.lua",
@@ -420,8 +420,8 @@
     {
       "source": "Test/playable_grade_spawn_tests.lua",
       "destination": "playable_grade_spawn_tests.lua",
-      "bytes": 32281,
-      "sha256": "3B39FD1E7DFA73360994257635AF8A1EE68731ECD2457B54AE5E369019152058"
+      "bytes": 38042,
+      "sha256": "AAF8C498E3CC5A249EA32C6DD57EC1525F2AC8C6A6D850BE36D5CBE6687DDF6C"
     },
     {
       "source": "Test/core_session_renewable_tests.lua",
@@ -570,8 +570,8 @@
     {
       "source": "plugin/parked_bike.lua",
       "destination": "parked_bike.lua",
-      "bytes": 4756,
-      "sha256": "5A5BE08FC5FCF02362BF34A9771DB192D9BFA1771B5A21EBEF9F8807FC91B57F"
+      "bytes": 6780,
+      "sha256": "2E57EA04C67E7B254592F1EBE50FBB2F7540E019AF5DE70F4547DCBD5B4BA8D2"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -612,8 +612,8 @@
     {
       "source": "Test/grind_ride_tests.lua",
       "destination": "grind_ride_tests.lua",
-      "bytes": 17992,
-      "sha256": "1D13E8C90132BE0A19D62B1F6220B102BBC1B419719A26FA2198BDA7CE342092"
+      "bytes": 22553,
+      "sha256": "18B11A649C8AA8FF47018CC393D5A13EF1B2D3E0A484B326BB6371C26DF429A8"
     },
     {
       "source": "Test/grind_tests.lua",
@@ -765,8 +765,8 @@
     },
     {
       "source": "plugin/ride_runtime.lua",
-      "bytes": 163107,
-      "sha256": "D896758FBBF62FD9C56D79D0EFFAAF2E082DD318E36FBD12118239AE3242F065"
+      "bytes": 163475,
+      "sha256": "CD67A38805E2FDFD46A342312517C9F33D0ACA0D52EA3EBFF4D25E5FC6D82461"
     },
     {
       "source": "plugin/tire.lua",
@@ -775,8 +775,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 28206,
-      "sha256": "5C18C9A8441015A0BD47D12AA459D119C4C85B4C0DC30BDB897A64E031F26C21"
+      "bytes": 28487,
+      "sha256": "CE1804657267826F118238D2535840357D2CA5151F105F942AE6478873310C33"
     },
     {
       "source": "reskate-plugin.json",
@@ -815,8 +815,8 @@
     },
     {
       "source": "plugin/parked_bike.lua",
-      "bytes": 4756,
-      "sha256": "5A5BE08FC5FCF02362BF34A9771DB192D9BFA1771B5A21EBEF9F8807FC91B57F"
+      "bytes": 6780,
+      "sha256": "2E57EA04C67E7B254592F1EBE50FBB2F7540E019AF5DE70F4547DCBD5B4BA8D2"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -1078,8 +1078,8 @@
       "suite": "playable_grade_spawn_tests",
       "invoked": "playable_grade_spawn_tests",
       "context": "flat",
-      "expected_cases": 7,
-      "expected_assertions": 291
+      "expected_cases": 21,
+      "expected_assertions": 1503
     },
     {
       "suite": "core_session_renewable_tests",
@@ -1225,8 +1225,8 @@
       "suite": "grind_ride_tests",
       "context": "flat",
       "invoked": "grind_ride_tests",
-      "expected_cases": 11,
-      "expected_assertions": 524
+      "expected_cases": 12,
+      "expected_assertions": 694
     },
     {
       "suite": "grind_tests",

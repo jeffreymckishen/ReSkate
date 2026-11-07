@@ -111,7 +111,7 @@ local function harness(surface)
     function force.reset() return stage:reset() end
     w.mapping=Mapping.new()
     w.ride=Ride.new(api,{mapping=w.mapping,force=force,contact=Contact},{body_handle=owner,incarnation=incarnation})
-    function w.step(body,quick)
+    function w.step(body,quick,selection)
         w.serial+=1;w.time+=h
         local p,v,a=body.position,body.velocity or {0,0,0},body.angular_velocity or {0,0,0}
         w.raw={epoch=newproxy(),serial=tostring(w.serial),time=w.time,seconds=h,mass=G.mass,
@@ -122,8 +122,12 @@ local function harness(surface)
         w.source={input_ok=true,phase="capturing",generation=1,lease_handle=lease,
             sample={user=0,sequence="77",source_epoch="78",context_generation="79",observation_serial=tostring(input_serial),
                 observed_ms=tostring(1000+math.floor((input_serial-80)*h*1000+.5)),packet=input_serial,
-                pad={left_x=0,left_y=0,right_x=0,right_y=0,left_trigger=0,right_trigger=0,
-                    buttons={a=false,b=false,right_stick=quick==true,lb=false,rb=false}}}}
+                pad={left_x=0,left_y=0,
+                    right_x=(selection=="one_hand_left" or selection=="one_foot_left") and -1 or 0,
+                    right_y=selection=="bar_left" and -1 or 0,
+                    left_trigger=selection=="one_foot_left" and 1 or 0,right_trigger=0,
+                    buttons={a=false,b=false,right_stick=quick==true,
+                        lb=selection=="bar_left" or selection=="one_hand_left",rb=false}}}}
         return w.repeat_observation()
     end
     function w.repeat_observation()
@@ -306,6 +310,79 @@ function T.run()
                 "the complete peg command above its force or torque cap never reaches native admission")
             check(not out.grind.active and out.grind.accepted_sequence==nil,
                 "discarding the combined packet does not adopt its peg support")
+        end
+    end)
+    case(function()
+        for _,selection in ipairs({"one_hand_left","one_foot_left"}) do
+            local w=harness(function(from,to) return plane(from,to,0) end)
+            for _=1,4 do riding(w.step(ground_pose())) end
+            w.surface=clear
+            local air=pose(G.com[2]+.2)
+            riding(w.step(air));riding(w.step(air))
+            local released
+            for _=1,13 do released=w.step(air,nil,selection);riding(released) end
+            local release=selection=="one_hand_left" and "release_left_hand" or "release_left_foot"
+            check((released.presentation_pose[release] or 0)>0,
+                "an accepted authored release exists before peg contact: "..selection)
+            local sequence=released.model.accepted_barspin.accepted_sequence
+            local function cleared(out)
+                for _,name in ipairs({"barspin_release","tailwhip_release","release_left_hand",
+                    "release_right_hand","release_left_foot","release_right_foot"}) do
+                    if out.presentation_pose[name]~=nil and out.presentation_pose[name]~=0 then return false end
+                end
+                return out.presentation_pose.barspin==0 and out.presentation_pose.tailwhip==0
+                    and out.presentation_trick==nil
+            end
+            w.surface=rail();w.admission="full"
+            local blocked=w.step(pose());riding(blocked)
+            check(cleared(blocked),"a measured peg candidate clears releases even before force admission")
+            check(blocked.model.barspin_issue=="peg_support_interrupts_air_tricks"
+                and blocked.model.accepted_barspin.accepted_sequence==sequence,
+                "peg interruption preserves the accepted-sequence high-water mark without adopting a trick")
+            no_score(blocked)
+            w.admission=nil
+            -- Keep the measured body moving under accepted packets. Holding its
+            -- velocity at zero would turn prior support into an opening forecast.
+            local rail_body={mass=G.mass,inertia_body={26,32,10},center_of_mass={0,G.com[2],0},
+                orientation={0,0,0,1},linear_velocity={0,0,2},angular_velocity={0,0,0}}
+            for _=1,3 do
+                local on_rail
+                on_rail,rail_body=w.integrate(rail_body);riding(on_rail)
+                check(on_rail.grind.active and cleared(on_rail),
+                    "accepted peg support cannot retain a release or manufacture an authored catch")
+                no_score(on_rail)
+            end
+            w.surface=clear
+            local left=w.step(air);riding(left)
+            check(left.model.barspin_issue=="neutral_ground_prime_required" and cleared(left),
+                "the first post-rail successor waits for a wheel prime instead of refusing an old frame gap")
+            no_score(left)
+            for _=1,3 do
+                local unprimed=w.step(air,nil,"bar_left");riding(unprimed)
+                check(unprimed.model.barspin_issue=="neutral_ground_prime_required" and cleared(unprimed),
+                    "rail exit alone cannot rearm an authored air trick")
+                no_score(unprimed)
+            end
+            w.surface=function(from,to) return plane(from,to,0) end
+            for _=1,4 do
+                local grounded=w.step(ground_pose());riding(grounded)
+                check(grounded.model.barspin_issue=="predictive_accepted",
+                    "fresh neutral wheel support can adopt the new prime")
+                no_score(grounded)
+            end
+            w.surface=clear
+            riding(w.step(air));riding(w.step(air));riding(w.step(air,nil,"bar_left"))
+            local caught=false
+            for _=1,40 do
+                local out=w.step(air);riding(out)
+                local event=out.presentation_trick and out.presentation_trick.authored_events
+                if event then
+                    check(event[1].channel=="barspin" and event[1].native_catch==false,
+                        "a separately primed post-grind air interval may complete a fresh authored catch")
+                    caught=true;break
+                end
+            end
+            check(caught,"peg support does not permanently disable later authored catches: "..selection)
         end
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}

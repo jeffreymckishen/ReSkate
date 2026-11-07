@@ -105,7 +105,9 @@ releases them when the edge ends or contact becomes unavailable. A flat platform
 ground. Deep contact that also reaches the native frame collision is left to that collision response.
 
 Peg support is separate from wheel support: it enables a hop off the rail, while the trick score still waits for
-an actual wheel landing. Grinds do not add score yet. The contact solver and delayed rail-entry cases have
+an actual wheel landing. A measured peg approach ends unfinished air-trick poses, even if the rail is missed.
+Touch down on the wheels with neutral controls before starting another air trick. Grinds do not add score yet.
+The contact solver and delayed rail-entry cases have
 automated tests; the new grind path still needs in-game qualification.
 
 ### Bike mode
@@ -254,8 +256,9 @@ offline the game does not keep it, so set it again each launch.
 - A stopped bike holds on a street grade, so hold A for a moment to start down a gentle hill. Ramps steeper than about 15% roll back.
 - After a crash (the bike going over, a hit at speed, or the rider being knocked off), press A to get up and
   release the controls for the return to the skateboard. The bike stays at the last measured position, then rests
-  on its side on the measured ground. If the ground is still loading, the bike stays visible and settles when
-  ground measurements are available. It is a parked visual model; it does not roll or collide with the player.
+  on its side along consistent ground, including banks up to 35 degrees. Missing, uneven or steeper ground keeps
+  the bike visible in its last measured pose while placement retries. It is a parked visual model; it does not
+  roll or collide with the player. The bank placement has constructed tests and still needs a live fall trial.
   Mount again when ready, either there or wherever you have moved. There is only one bike: a successful mount
   replaces the parked model, and a refused mount restores it. Changing levels or unloading the mod removes it.
   Banks and quarter pipes do not count as going over.

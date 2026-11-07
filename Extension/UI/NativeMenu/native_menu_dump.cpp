@@ -350,6 +350,7 @@ std::string score_rows_text(const ScoreRowsProbe& report) {
     // report cannot be mistaken for a complete absence of an authored record.
     probe::BoundedText text(limits.output - 512);
     text.append("score-rows: read-only current HUD loaded-asset inspection\n");
+    text.append("graph scope: reflected own-field links only; superclass fields are not traversed\n");
     text.append("registered row type: " + hex_number(report.registered_type, 16) + "\nContext::type exception: " +
         (report.type_error.empty() ? "none" : report.type_error) + "\n");
     text.append("type lookup ms (outside traversal budget): " + std::to_string(report.type_lookup_ms) +

@@ -422,3 +422,55 @@ Both remain under
 The independent audit is
 `E:\RESKATE DEV\score-line-validation\ui18-independent-audit-20261107.txt`,
 SHA-256 `EA2D4C9BE92A39C3B28FA9D5643ED9DAEE0557772C5C14FF27B4E338F33A2657`.
+
+## Trial 19: a cold HUD anchor, but no mounted ride
+
+This preserved attempt used source `75dd7f1e` and the clean private integration
+`85b7bc0a`, DLL SHA-256
+`2B215446B4104FC2FDFC1FC7B4684D8FFD36D32A0B5C7C5F6AC31E98C5951A81`.
+The unchanged source still has 52 suites, 679 cases and 193,405 assertions.
+The actual private package passed four constructed suites, 28 cases and 165
+assertions, including compilation of all 45 Lua modules without invoking their
+production closures. Separate motion fixtures passed 24 cases/210 assertions;
+the final bound controller helpers passed 69 cases. Those checks do not prove
+native riding, permissions, performance or rendering.
+
+The working integration reached the world. Its log reports the separate game
+data redirect ready under `RESKATE_DATA_ROOT` and the native storage path verified
+inside the isolated test profile. One manual `ui dump score-rows` inspected
+30,189 registry records, two eligible HUD roots and one current anchor. All three
+expected widgets were loaded; all six visited graph nodes were described, with
+no read failure or budget hit. The row type remained unregistered and no matching
+record was observed. Coverage is complete only for reflected own-field links;
+the probe did not inspect superclass fields. It did not create, load, copy,
+publish or dispatch a model. This qualifies neither row construction nor names
+on screen. The report is 1,584 bytes, SHA-256
+`2EF2D209650A225873FAEAAD942ABA39B93AF1FFB0CE7F07A1205F88AC35FA6E`.
+
+A separate controller session requested B for 0.15 seconds to leave the Hub,
+then neutral and STOP. Its 335 sampled reports include two B requests and 333
+neutral requests, followed by confirmed neutral release and disconnect. The
+operator saw the Hub close. That navigation session was closed before the
+single riding-route attempt began.
+
+The route published only its initial neutral packet. Creating its clock nonce
+file failed because the private plugin command directory did not exist; no
+clock bridge, Y, mount, A, R3 or Return followed. The prepared path had been
+checked without checking the real directory's readiness. The preceding helper
+fakes used a fake control publisher or an already-created temporary directory,
+so they did not reach this missing-parent condition. No same-run retry or
+manual directory repair is folded into this result.
+
+STOP led to confirmed neutral release at QPC 218554.9696686 and disconnect at
+218554.9697547. The route observed safe cleanup 40.1651 ms after its first STOP
+publication bookend, within its three-second bound. Every sampled report in
+this controller session was neutral. The game then closed, and the original
+raw DLL, selection and all 40 manifest files matched their backups after restore.
+There is no riding, right-pedal, wobble, slope, landing or persistence result
+from this attempt.
+
+The frozen log SHA-256 is
+`C25FA272F21F330C2A247C258E49296156E40B007BE3F66C904D9A9B4B38B243`.
+The independent report is
+`E:\RESKATE DEV\score-line-validation\trial19-independent-audit-20261107\trial19-final-evidence.txt`,
+SHA-256 `82F5A5EED008A9FDFD856683EDB6C65E1EE6CC8180ED7118A9A483B0F9293BE3`.

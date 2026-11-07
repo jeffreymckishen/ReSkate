@@ -1044,3 +1044,97 @@ SHA-256 `EBC7F0C4404F7F8232062197311F3D76F021E2A9384C3B3D99ABB45471B263A3`.
 The selected-foot analysis is
 `E:\RESKATE DEV\score-line-validation\trial28-foot-artifact-analysis-20261107\REPORT.md`,
 SHA-256 `6FEBA9B5E6AB66B4075DA8B02404FD56612C17D9361098CD55092C2D38E2FE4D`.
+
+## Trial29: a matched pedal request and visible LINE and ring
+
+This run kept production source `cb48c062`, SDK `9c62c66b` and DLL `94463EE9`.
+The private package added observations in metrics and Motion plus one protected
+callback after all eight follow-visual Lua setters returned true. No force,
+articulation, pose-target or controller behavior changed. The other 50 private
+package files stayed byte-exact. The existing production result remains 52
+suites, 735 cases and 196,324 assertions.
+
+The private observations passed 12 constructed cases / 337 assertions, actual
+compilation of all 45 private Lua modules, and two JSON-size cases / 866
+assertions: 15 cases and 1,248 assertions total. The JSON check uses the runner's
+test-only conversion and shared JSON library, not the plugin Host. Another 14
+binding and eight path cases passed at the new runner root; its actual false
+catalog refused before approval. Controller helpers, SDK, permissions and the
+fixed `one_barspin` route stayed unchanged. Those checks do not establish live
+callback cost, a native consumer or rendering correctness.
+
+All controller plans and a concurrent read-only image observer were sealed
+before launch. Six images span preparation, neutral riding, hop publications,
+the delayed settle observation and completed Return. One publication bracket
+crosses from R3 to air-neutral; these are point-in-time images, not exact input
+consumption times or continuous video. The settle image directly shows big
+points 20, LINE 20 and the x1.5 ring while riding. Native trick names remain
+unavailable because the SDK's row schema is still cold. The back view does not
+clearly identify the reported pedal-to-floor artifact.
+
+One authored Barspin regrip completed at serial 161 / sequence 75. The mod
+banked 300 local points for one combo from zero, and requested LINE 20 / x1.5,
+the display's existing tenth scale. The event remains prediction-only, with
+native catch and native landing false. No real score or progression receipt
+is claimed.
+
+Motion exported all 130 rows over 2.149999872 native seconds, without pending,
+invalid, duplicate, dump-failure or native-gap rows. The first 128 quaternion,
+angular-velocity, position and velocity rows match Trial28 at recorded
+precision when aligned relative to capture, rather than by absolute serial or
+native clock. The new capture starts one epoch earlier and has two extra rows.
+Sampled rise remains 0.61283 m, with the same broad landing rebound and no
+repeated rapid body-roll cycle in the retained observations.
+
+Presentation exported all 130 contiguous 63-field rows with a final summary.
+All pedal joins use the identical supplied sample object and unchanged copied
+serial, native time and step; the copied body position corroborates the join.
+The matrix records eight accepted Lua requests, not native application. One
+row uses the current body and the remaining 129 use the previous body, matching
+the source's intentional one-step rule. The first 15 rows are below full pose
+weight and are excluded from the clearance comparison.
+
+Across the 115 full-weight joined rows, the requested ankle-to-pedal-plane
+clearance proxy spans -56.9027 to +46.6412 mm. The comparison transforms the
+authored right pedal-face point by matrix 8, uses its up axis and subtracts
+the existing 90 mm ankle proxy. It is not a measured shoe sole or skin gap.
+Adding the recorded current-minus-target body translation projected onto the
+same pedal-up axis leaves less than 0.869 mm residual, RMS 0.331 mm. Thus the
+one-step body rule explains nearly
+all of this CPU-requested offset. This is evidence for a controlled current-
+frame comparison, not a proven rendered-jiggle fix or a reason to change
+balance forces.
+
+The selected recorder sealed another 21 records. Writes and restores match
+byte-for-byte for joints 10/11/12, with unit scales and no sampled selected
+stretch. All 18 full-weight samples have a unique recorded prior request quaternion
+match within 0.0001 degrees. Their conditional CPU-foot-to-requested-ankle
+distance is 0.521 to 0.797 mm. Exact request identity remains unqualified:
+the plugin's pose timestamp precedes the actual call, and the SDK animation
+timestamp follows its snapshot load. These values strongly support the nominal
+association without proving the missing publication/load timing join or GPU
+consumption.
+
+The presentation byte guard rejected 129 oversized pairs and saved each as a
+single row instead. All 130 rows appear in the frozen log, with no pending
+rows or log raises; the largest presentation log argument is 1,565 bytes,
+below 1,880. No plugin budget refusal was logged. Saving both streams finished
+after ordinary Return and controller disconnection; it did not extend HID.
+Main STOP, neutral readback and disconnection were confirmed in 22.388 ms.
+All three utilities and wrappers exited zero. The game closed, the original
+DLL, selection and all 80 manifest records matched, and the shared-process
+guard passed before the PC was released. No slope mount, native ragdoll fall,
+grind or seven-catch native-row trial was attempted.
+
+The preserved run is
+`E:\RESKATE DEV\score-line-validation\reusable-runner-candidate-v3\trial26-run-20261107T205318Z-113b396f`.
+Its archived log SHA-256 is
+`FBEB74893B08FB3BAF834FED557C59AAB651C07C5E18CE6C44B584F2D0008A72`;
+`root-live-trial-summary.json` is
+`FD2D721972A598DCBD024456B64D7C25A71649EB1DFDF20AA2122416A2E2901E`.
+The requested-plane audit is
+`E:\RESKATE DEV\score-line-validation\trial29-requested-pedal-plane-audit-20261107-113b396f\REPORT.txt`,
+SHA-256 `5B761715E1E67D2455D43C14356AA5FA426330BB1BE37D9C6C7736A77430C2DE`.
+The selected-foot audit is
+`E:\RESKATE DEV\score-line-validation\trial29-foot-artifact-analysis-20261107\REPORT.md`,
+SHA-256 `EA8D6981D5661A420B87C21B996BB7AD201E0B6446B022236BDEDDDEB7F353D0`.

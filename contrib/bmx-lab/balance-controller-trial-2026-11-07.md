@@ -140,3 +140,38 @@ The complete local audit is
 Original analyses are archived with hashes; the correction and SDK-only
 replacements are documented in
 `E:\RESKATE DEV\score-line-validation\clock-correction-20261107\CLOCK-CORRECTION.md`.
+
+## Bank quick-hop trial 10: stopped on the time budget
+
+The private trial of `ee0e8dca` used the existing `06571DC1` runtime and the
+unchanged 6 ms plugin limit. It mounted on a measured 31.4463-degree bank and
+settled near upright. One accepted R3 quick hop requested the world-up impulse
+`[0, 376.3, 0]`. The sampled body rose 0.6119 m and lost tyre-support eligibility
+for 748.4 ms before touching down on the bank.
+
+The landing still rocked: sampled roll reached 22.43 degrees, with ten brief
+support-eligibility pulses across 614.4 ms while both rays continued to hit.
+Those are plugin support facts, not a native collision manifold. The run does
+not qualify a smooth bank landing or the reported visual jiggle.
+
+The host then stopped the plugin at 6.10 ms per tick over five seconds. Timing
+pressure preceded the hop; the observer and bike costs were not isolated, so
+this result does not identify the expensive component. The score observer had
+28 queued events at the stop. No authored catch or HUD call was logged, and
+the incomplete queue cannot qualify their absence. The bike disappeared after
+plugin unload, which is not a fall-persistence test or a completed Return.
+
+The replacement controller ledger uses QPC and keeps the legacy monotonic
+clock separate. All eight SDK nonce echoes fell inside the corresponding
+host-QPC request/reply bookends. These are transport bounds, not input latency
+or renderer-consumption measurements, and they do not repair the older trials'
+cross-clock comparisons.
+
+The controller confirmed neutral before disconnect. The game closed normally
+and the exact original runtime and cleaned mod selection were restored. The
+final log SHA-256 is
+`04F0D20F82D208B792E8ED24A8FE81EE794CD975BEF156D6AE417F4B4E5861B9`.
+The complete partial-result audit is retained at
+`E:\RESKATE DEV\score-line-validation\trial10-evidence-20261107\trial10-partial-final.md`.
+A lighter observer must demonstrate the unchanged time budget before the
+missing catches, fall persistence and riding checks can continue.

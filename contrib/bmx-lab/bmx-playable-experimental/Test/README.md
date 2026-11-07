@@ -88,3 +88,21 @@ The playable-grade regression checks the measured 1.59 degree mount case, local 
 A full hop (R3, or a flick charged a quarter second) now adds 3.55 m/s of upward speed instead of 4.5. In bike_physics_tests it rises .61 m on the flat from a stop to 7 m/s, against .99 m before, and the wheels are off the ground for 45 steps (.75 s) instead of 58: they leave 2 steps after R3 and the first touches 47 steps after. The game's trial f9 measured the old .99 m on all 12 hops; the new height is not yet measured in the game. On the step a manual or nose-manual hop pops, the rider's pitch push is the balance spring's taken 1.5 times (hop_pitch_push), so a hop from the highest manual still lands near level: 7.3 degrees nose up at 4 m/s against 18.5 with the spring alone in the lower hop.
 
 The air tricks were timed for the 1 m hop. The tail turn now takes .34 s instead of .55 and the bar turn .31 s instead of .45, so a tailwhip or barspin picked 19 or 20 steps after R3, as the chop-tricks pad picks it, ends its catch 2 or more steps before the first wheel touches. The one hander's .18 s enter and .12 s recover are unchanged. The tail and bar statements above that give .55 and .45 seconds are historical. bike_physics_tests checks both the height and that each trick finishes before the touch.
+
+## Peg grinds, bank landings and moving obstacles, 2026-11-07
+
+The complete portable matrix passed **52 suites, 651 cases and 192,682 assertions**. Its pins now cover
+101 flat files and 102 quota files, and strict preparation passed. Source admission remains closed.
+
+The four grind suites account for 51 cases and 5,353 assertions. They cover the visible peg transforms, fresh
+edge evidence, coupled normal and sliding friction, accepted command history, hop receipts, combined force
+limits and unchanged wheel scoring. Twenty-four independent delayed captures cover both sides, forward and
+backward slides, rails and ledges, and descents of 1, 2 and 3 m/s. Missed pegs, excessive descent and departure
+from the edge release support. The complete Ride query path uses at most four batches and 58 native casts.
+
+The physics suite retains impact recovery while an ordinary bank landing settles, without changing manual
+and nose-manual bump behavior. The collision suite checks relative surface motion and prevents another
+obstacle from inheriting a previous impact or stationary hold.
+
+These are constructed Luau results. They do not qualify native rail geometry, live query cost, controller
+feel, moving-object collisions or in-game bank settling. Peg support grants no native grind or game points.

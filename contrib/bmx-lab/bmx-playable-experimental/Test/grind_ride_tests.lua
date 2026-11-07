@@ -1,0 +1,313 @@
+-- Real Ride, Mapping, Contact and ForceStage with a constructed narrow rail.
+-- The transport models delayed receipts; these checks are not native grind evidence.
+local Ride=require("./ride_runtime_qualified_fixture")
+local Mapping=require("./ride_input_mapping")
+local Contact=require("./contact_runtime")
+local Stage=require("./force_stage")
+local Forces=require("./forces")
+local G=require("./bike_geometry")
+local Pegs=require("./peg_geometry")
+local World=require("./sim_world")
+local T={}
+local h=Forces.native_seconds
+local function clear() return {status="clear"} end
+local function plane(from,to,y)
+    if math.abs(to.y-from.y)<1e-9 then return clear() end
+    local f=(y-from.y)/(to.y-from.y)
+    if f<0 or f>1 then return clear() end
+    return {status="hit",position=from+(to-from)*f,fraction=f,normal=vector.create(0,1,0),
+        surface_velocity=vector.create(0,0,0),normal_available=true,surface_velocity_available=true,motion="measured"}
+end
+local function rail(side)
+    local x=(Pegs.inner+Pegs.outer)*.5*(side=="right" and -1 or 1)
+    return function(from,to)
+        if math.abs(from.x-x)>.021 then return clear() end
+        return plane(from,to,G.front_axle[2]-Pegs.radius)
+    end
+end
+local function pose(y,speed)
+    return {position={0,y or G.com[2],0},rotation={0,0,0,1},velocity={0,0,speed or 2}}
+end
+local function ground_pose() return pose(G.wheel_radius+G.com[2]-G.rear_axle[2]) end
+local function harness(surface)
+    local owner,incarnation,lease=newproxy(),newproxy(),newproxy()
+    local w={serial=1000,time=1,submits={},requested={},samples={},by_serial={},batches={},acks={},
+        surface=surface,adoptions=0,attempts=0}
+    local api={}
+    function api.probe_batch(epoch,plan,options)
+        local record={serial=w.serial,count=#plan,native_casts=2*#plan}
+        w.batches[#w.batches+1]=record
+        assert(options.require_contact==true,"Ride requires measured contacts")
+        if #plan==20 and w.peg_mode=="throw" then error("constructed peg query failure") end
+        if #plan==20 and w.peg_mode=="stale" then return w.saved_peg_batch end
+        local batch={status="available",epoch=epoch,native_casts=record.native_casts,budget_exhausted=false,
+            local_actor_excluded=false,owned_bodies_excluded=true,requested_query_preset="camera",
+            named_actor_categories_absent=true,rays={}}
+        if #plan==20 and w.peg_mode=="unavailable" then
+            batch.status="unavailable";batch.reason="contact_measurement_unavailable"
+            return batch
+        end
+        for i,r in ipairs(plan) do batch.rays[i]=w.surface(r.from,r.to,#plan,i) end
+        if #plan==20 then
+            if w.peg_mode=="budget" then batch.budget_exhausted=true end
+            if w.peg_mode=="unknown_normal" then
+                for _,r in ipairs(batch.rays) do
+                    if r.status=="hit" then r.normal=nil;r.normal_available=false end
+                end
+            end
+            w.saved_peg_batch=batch
+        end
+        return batch
+    end
+    local sequence=5000
+    function api.submit(epoch,command)
+        w.attempts+=1
+        assert(epoch==w.raw.epoch,"the command belongs to the observed body")
+        if w.admission=="full" then return false,"force_pipeline_full" end
+        if w.admission=="refused" then return false,"constructed_refusal" end
+        if w.admission=="unknown" then error("constructed unknown admission") end
+        sequence+=1
+        w.submits[#w.submits+1]=command;w.by_serial[w.serial]=command
+        w.requested[tostring(sequence)]=w.serial
+        return true,nil,tostring(sequence)
+    end
+    function api.receipt(got)
+        local at=assert(w.requested[got],"only exact accepted commands have receipts")
+        if w.serial<=at then
+            return {sequence=got,requested_serial=tostring(at),produced_serial="0",outcome="queued",
+                force_attempted=false,torque_attempted=false,retained=false,quarantined=false,cleanup_disposition="none"}
+        end
+        -- Application is reported at N+1. Its confirming body sample only
+        -- exists at N+2, so that earlier applied receipt has no successor yet.
+        return {sequence=got,requested_serial=tostring(at),produced_serial=tostring(at+1),outcome="applied",
+            force_attempted=true,torque_attempted=true,retained=false,quarantined=false,cleanup_disposition="none",
+            successor=w.samples[at+2]}
+    end
+    function api.acknowledge(sequence)
+        assert(w.requested[sequence] and not w.acks[sequence],"each exact receipt is acknowledged once")
+        w.acks[sequence]=true
+        return true
+    end
+    local stage=Stage.new()
+    local force={hop_policy=stage.hop_policy,tuning=stage.tuning}
+    function force.preview(_,...)
+        w.controls=select(5,...)
+        local model,candidate=stage:preview(...)
+        -- Only the combined-cap case adds a residual after the real stage.
+        -- It checks Ride's composition boundary, not a replacement force solver.
+        if model and model.valid and w.extra then
+            model=table.clone(model)
+            for name,extra in pairs(w.extra) do
+                local old=model[name]
+                model[name]={old[1]+extra[1],old[2]+extra[2],old[3]+extra[3]}
+            end
+        end
+        w.model=model
+        return model,candidate
+    end
+    function force._adopt(_,...) w.adoptions+=1;return stage:_adopt(...) end
+    function force.invalidate_continuity() return stage:invalidate_continuity() end
+    function force.admit_measured(_,...) return stage:admit_measured(...) end
+    function force.reset() return stage:reset() end
+    w.mapping=Mapping.new()
+    w.ride=Ride.new(api,{mapping=w.mapping,force=force,contact=Contact},{body_handle=owner,incarnation=incarnation})
+    function w.step(body,quick)
+        w.serial+=1;w.time+=h
+        local p,v,a=body.position,body.velocity or {0,0,0},body.angular_velocity or {0,0,0}
+        w.raw={epoch=newproxy(),serial=tostring(w.serial),time=w.time,seconds=h,mass=G.mass,
+            position=vector.create(p[1],p[2],p[3]),velocity=vector.create(v[1],v[2],v[3]),
+            angular_velocity=vector.create(a[1],a[2],a[3]),inertia=vector.create(26,32,10),rotation=body.rotation}
+        w.samples[w.serial]=w.raw
+        local input_serial=w.serial-920
+        w.source={input_ok=true,phase="capturing",generation=1,lease_handle=lease,
+            sample={user=0,sequence="77",source_epoch="78",context_generation="79",observation_serial=tostring(input_serial),
+                observed_ms=tostring(1000+math.floor((input_serial-80)*h*1000+.5)),packet=input_serial,
+                pad={left_x=0,left_y=0,right_x=0,right_y=0,left_trigger=0,right_trigger=0,
+                    buttons={a=false,b=false,right_stick=quick==true,lb=false,rb=false}}}}
+        return w.repeat_observation()
+    end
+    function w.repeat_observation()
+        return w.ride:observe(w.source,w.raw,{now_ms=1000,focused=true,menu_open=false,loaded=true})
+    end
+    function w.integrate(body,quick)
+        local out=w.step({position=body.center_of_mass,rotation=body.orientation,
+            velocity=body.linear_velocity,angular_velocity=body.angular_velocity},quick)
+        -- A command from N acts between N+1 and N+2. Current commands never
+        -- move the same sample from which Ride chose them.
+        local command=w.by_serial[w.serial-1]
+        local packet={force={0,0,0},torque={0,0,0},hop_impulse={0,0,0}}
+        if command then
+            packet.force={command.force.x,command.force.y,command.force.z}
+            packet.torque={command.torque.x,command.torque.y,command.torque.z}
+            if command.impulse then packet.hop_impulse={command.impulse.x,command.impulse.y,command.impulse.z} end
+        end
+        return out,World.integrate(body,packet,Forces.tuning().gravity,h)
+    end
+    return w
+end
+function T.run()
+    local cases,n=0,0
+    local function check(ok,why) n+=1;assert(ok,why) end
+    local function case(fn) cases+=1;fn() end
+    local function riding(out) check(not out.stop_requested,"Ride continues: "..tostring(out.issue)) end
+    local function no_score(out)
+        check(out.mod_score and out.mod_score.banked_total==0 and out.mod_score.landed_combos==0
+            and out.mod_score.pending_points==0 and not out.mod_score.active and out.mod_score.native_score==false,
+            "peg support creates no catch, landing, or score")
+    end
+    case(function()
+        local w=harness(function(from,to) return plane(from,to,0) end)
+        for step=1,6 do
+            local out=w.step(ground_pose());riding(out)
+            -- Later forecasts include the preceding command, while this
+            -- posed case keeps the measured wheel ray on the same floor.
+            if step==1 then check(w.model.grounded==true,"initial wheel contact reaches the tire stage: "..tostring(out.issue)) end
+            check(w.model.valid,"the tire stage remains valid: "..tostring(out.issue))
+            check(not out.grind.active and out.grind.phase=="none","wheels do not become a peg grind")
+        end
+        for _,batch in ipairs(w.batches) do check(batch.count~=20,"grounded riding spends no peg query batch") end
+    end)
+    case(function()
+        for _,side in ipairs({"left","right"}) do
+            local w=harness(rail(side))
+            local body={mass=G.mass,inertia_body={26,32,10},center_of_mass={0,G.com[2],0},
+                orientation={0,0,0,1},linear_velocity={0,0,2},angular_velocity={0,0,0}}
+            for step=1,3 do
+                local out
+                out,body=w.integrate(body);riding(out)
+                check(out.grind.active and out.grind.side==side,"the measured peg pair owns support: "..side.." step "..step
+                    .." phase "..tostring(out.grind.phase).." reason "..tostring(out.grind.reason).." issue "..tostring(out.issue))
+                check(out.grind.support_steps==step and out.grind.phase==(step<3 and "peg_contact" or "double_peg"),
+                    "the named grind needs three consecutive accepted contact steps")
+                check(out.grind.accepted_sequence==tostring(5000+step) and out.grind.serial==tostring(w.serial),
+                    "grind diagnostics identify the exact accepted command and observed body")
+                check(out.grind.native_grind==false and out.grind.prediction_only==true and out.grind.wheel_grounded==false,
+                    "authored peg support does not claim native grind or tire contact")
+                check(w.model.grounded==false and not w.model.hop_applied,"the real tire stage remains airborne")
+                no_score(out)
+            end
+        end
+    end)
+    case(function()
+        local w=harness(rail());local out=w.step(pose());riding(out)
+        local calls,casts,sizes=0,0,{}
+        for _,batch in ipairs(w.batches) do
+            calls+=1;casts+=batch.native_casts;sizes[batch.count]=true
+        end
+        check(sizes[2] and sizes[3] and sizes[20] and sizes[4],"wheels, rider tripwire, pegs and ahead drive all queried")
+        check(calls<=4 and casts<=64,"all four owners share one native serial's query budget")
+    end)
+    case(function()
+        for _,mode in ipairs({"unavailable","throw","unknown_normal","budget","stale"}) do
+            local w=harness(rail());local first=w.step(pose());riding(first)
+            check(first.grind.active,"failure containment starts from fresh measured support")
+            w.peg_mode=mode
+            local out=w.step(pose());riding(out)
+            check(out.submitted==2 and w.adoptions==2,"a failed peg query leaves ordinary force acceptance running: "..mode)
+            check(not out.grind.active and out.grind.phase=="none","old peg support is not held through "..mode)
+            check(w.model.grounded==false,"a missing rail cannot manufacture tire grounding")
+            no_score(out)
+        end
+    end)
+    case(function()
+        local w=harness(rail());local first=w.step(pose());riding(first)
+        local calls,submits=#w.batches,#w.submits
+        local repeated=w.repeat_observation();riding(repeated)
+        check(#w.batches==calls and #w.submits==submits,"the same body sample cannot query or submit twice")
+        check(repeated.grind.accepted_sequence==first.grind.accepted_sequence and repeated.grind.support_steps==1,
+            "polling an old observation cannot advance the grind's accepted history")
+    end)
+    case(function()
+        local w=harness(rail());riding(w.step(pose()))
+        w.admission="full"
+        local blocked=w.step(pose());riding(blocked)
+        check(blocked.submitted==1 and w.adoptions==1,"an unaccepted force packet advances neither owner")
+        check(not blocked.grind.active and blocked.grind.accepted_sequence==nil,"a refused preview is never presented as accepted support")
+        w.admission=nil
+        local recovered=w.step(pose());riding(recovered)
+        check(recovered.grind.active and recovered.grind.support_steps==1 and recovered.grind.phase=="peg_contact",
+            "a gap in accepted commands restarts the contact settling count")
+    end)
+    case(function()
+        for _,mode in ipairs({"refused","unknown"}) do
+            local w=harness(rail());w.admission=mode
+            local out=w.step(pose())
+            check(out.stop_requested and out.submitted==0 and w.adoptions==0,"failed force admission adopts no grind: "..mode)
+            check(not out.grind.active and out.grind.accepted_sequence==nil,"failed admission exposes no accepted peg phase")
+            check(out.unknown==(mode=="unknown"),"only uncertain command admission retains unknown debt")
+        end
+    end)
+    case(function()
+        local w=harness(rail());riding(w.step(pose()))
+        local popped=w.step(pose(),true);riding(popped)
+        check(popped.grind.phase=="hop_out" and popped.grind.hop_applied==true and not popped.grind.active,
+            "fresh R3 leaves the measured pegs")
+        local hop=w.submits[#w.submits]
+        check(hop.impulse_id==1 and hop.impulse and hop.impulse.y>0,"the peg pop has one receipt-owned impulse ID")
+        check(w.mapping:status().pending_hop.id==1,"the accepted hop stays owned until its application receipt")
+        w.surface=clear
+        local away=pose(G.com[2]+.2)
+        local out
+        for _=1,5 do out=w.step(away,true);riding(out) end
+        local impulses=0
+        for _,command in ipairs(w.submits) do if command.impulse then impulses+=1 end end
+        check(impulses==1,"holding R3 through loss of support cannot send the impulse again")
+        check(w.acks["5002"]==true and out.hop_disposition and out.hop_disposition.id==1
+            and out.hop_disposition.disposition=="accepted" and out.hop_disposition.confirmed==true,
+            "the exact peg-hop application receipt is acknowledged and retires its input")
+        local mapping=w.mapping:status()
+        check(mapping.pending_hop==nil and mapping.last_retired.event.id==1 and mapping.last_retired.disposition=="accepted",
+            "receipt cleanup leaves no hop intent to replay")
+        check(w.model.grounded==false,"peg-hop cleanup never sets tire grounding")
+        no_score(out)
+    end)
+    case(function()
+        local w=harness(function(from,to) return plane(from,to,0) end)
+        local body={mass=G.mass,inertia_body={26,32,10},center_of_mass=ground_pose().position,
+            orientation={0,0,0,1},linear_velocity={0,0,2},angular_velocity={0,0,0}}
+        local out
+        out,body=w.integrate(body);riding(out)
+        out,body=w.integrate(body,true);riding(out)
+        local command=w.submits[#w.submits]
+        check(command.impulse and command.impulse_id==1 and w.model.hop_applied,"ordinary wheel R3 still reaches the tire hop: "
+            ..tostring(out.issue).." disposition "..tostring(out.hop_disposition and out.hop_disposition.disposition))
+        check(not out.grind.active and out.grind.phase=="none","wheel hopping creates no peg phase")
+        no_score(out)
+    end)
+    case(function()
+        -- Unlike the posed acceptance cases above, these bodies move under
+        -- the actual accepted packets with the same one-interval command delay.
+        for _,descent in ipairs({1,2,3}) do
+            local w=harness(rail())
+            local body={mass=G.mass,inertia_body={26,32,10},center_of_mass={0,G.com[2]+.12,0},
+                orientation={0,0,0,1},linear_velocity={0,-descent,2},angular_velocity={0,0,0}}
+            local touched,named,minimum=false,false,math.huge
+            for step=1,60 do
+                local out
+                out,body=w.integrate(body);riding(out)
+                touched=touched or out.grind.phase=="peg_contact"
+                named=named or out.grind.phase=="double_peg"
+                if step<=35 then
+                    local pegs=Pegs.world(body,out.presentation_pose)
+                    minimum=math.min(minimum,pegs.front_left.center[2]-G.front_axle[2],pegs.rear_left.center[2]-G.rear_axle[2])
+                end
+                no_score(out)
+            end
+            check(touched and named,"real Ride catches and settles a delayed "..descent.." m/s descent")
+            check(minimum>=-.0041,"the delayed peg descent stays clear of native frame penetration: "..tostring(minimum))
+        end
+    end)
+    case(function()
+        for _,extra in ipairs({{force={15001,0,0}},{torque={2001,0,0}}}) do
+            local w=harness(rail());w.extra=extra
+            local out=w.step(pose());riding(out)
+            check(w.model.valid,"the real stage produced the residual used at the composition boundary")
+            check(w.attempts==0 and out.submitted==0 and w.adoptions==0,
+                "the complete peg command above its force or torque cap never reaches native admission")
+            check(not out.grind.active and out.grind.accepted_sequence==nil,
+                "discarding the combined packet does not adopt its peg support")
+        end
+    end)
+    return {cases=cases,assertions=n,native_authority=false,constructed=true}
+end
+return T

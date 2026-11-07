@@ -92,6 +92,22 @@ tricks show in the game's own score HUD at the bottom left instead (see The scor
 
 Mounting and going back to the skateboard can be changed in Binds. Pedal, brake, steering, hop and the manuals cannot.
 
+### Experimental double-peg grinds
+
+Hop onto a stationary rail or ledge so the front and rear pegs on the same side meet its top edge. The mod checks
+the visible pegs, the edge beside them, and room for the frame before applying contact forces. A slide carries the
+bike's existing speed and slows through peg friction. Hold B for more drag; R3 or the usual charged hop leaves the
+rail. The rider helps balance over the pegs; the bike can still slip or tip off. Braking can turn the bike off a
+narrow rail: the mod does not steer it back onto the edge.
+
+This first implementation covers double-peg slides and stalls. It needs fresh measurements at both pegs and
+releases them when the edge ends or contact becomes unavailable. A flat platform with no nearby edge is ordinary
+ground. Deep contact that also reaches the native frame collision is left to that collision response.
+
+Peg support is separate from wheel support: it enables a hop off the rail, while the trick score still waits for
+an actual wheel landing. Grinds do not add score yet. The contact solver and delayed rail-entry cases have
+automated tests; the new grind path still needs in-game qualification.
+
 ### Bike mode
 
 Bike mode puts getting on and off the bike on Y alone. Switch on **Switch to bike: Y gets on and off** on the BMX
@@ -259,6 +275,13 @@ offline the game does not keep it, so set it again each launch.
   them.
 - Riding into a parked car stops the bike at the bumper, in a nose manual too: the back wheel comes down with the
   front tyre at the bumper. Faster than about 4 m/s it is a crash, over the bars.
+- Obstacle braking uses the bike's speed relative to the measured surface. An object moving away at the bike's
+  speed does not brake it as if it were parked, and a moving object cannot leave a stationary bumper hold behind.
+  These cases have constructed tests; moving-object contact still needs an in-game trial. The forward checks do
+  not cover every object approaching from the side or behind.
+- An ordinary hop landing keeps its impact recovery while the tyres settle on a bank. Taking load for the first
+  time no longer drops that recovery on the next step. Constructed landings settle on banks up to 31.45 degrees;
+  this change still needs an in-game landing trial. Manual and nose-manual bump responses keep their own rules.
 - Mounting checks the current spot, including slopes up to 35 degrees and uneven ground such as curb edges.
   A short surrounding survey follows the measured slope while checking room; seven fresh measurements fit the two wheels
   before a body is created. The old requirement for a clearing flat within 3 mm no longer applies to play.

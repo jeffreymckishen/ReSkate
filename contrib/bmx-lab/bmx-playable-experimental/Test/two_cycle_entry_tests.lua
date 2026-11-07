@@ -1193,6 +1193,59 @@ function Tests.run()
         local m=fixture({two=true});m.riding();fall(m,"hit something at 4.5 m/s")
         check(m.entry:help_line()=="The rider came off. Hold LB and press A to ride again.","without the automatic Return the rider is told what to press")
     end)
+    case("grind help names only current accepted double-peg support",function()
+        local f=fixture({two=true});f.riding()
+        local function supported(phase)
+            return {phase="observing",stop_requested=false,unknown=false,last_serial="901",
+                model_history={kind="predictive_accepted",serial="901",sequence="902"},
+                grind={active=true,phase=phase or "double_peg",side="left",support_steps=3,
+                    serial="901",accepted_sequence="902",native_grind=false,wheel_grounded=false,
+                    prediction_only=true,scope="measured_peg_support"}}
+        end
+        local function show(ride) f.latest.ride=ride;f.tick();return f.entry:help_line() end
+        local line="Double-peg grind: B to slow, R3 to hop off."
+        check(show(supported())==line,"accepted current support names the grind and its controls")
+        check(f.entry:set_controls("y") and f.entry:help_line()==line,"bike mode keeps the same riding controls")
+        check(show(supported("peg_stall"))=="Double-peg stall: R3 to hop off.","a supported stall asks for the hop out")
+        for _,phase in {"none","peg_approach","peg_contact","hop_out"} do
+            check(show(supported(phase))==nil,"unqualified or departed peg support has no named grind: "..phase)
+        end
+        for _,change in {
+            function(r)r.last_serial="903"end,
+            function(r)r.grind.accepted_sequence="903"end,
+            function(r)r.model_history.serial="900"end,
+            function(r)r.model_history.kind="refused"end,
+            function(r)r.model_history=nil end,
+            function(r)r.grind.active=false end,
+            function(r)r.grind.support_steps=2 end,
+            function(r)r.grind.support_steps=3.5 end,
+            function(r)r.grind.side="none"end,
+            function(r)r.grind.native_grind=true end,
+            function(r)r.grind.wheel_grounded=true end,
+            function(r)r.grind.prediction_only=false end,
+            function(r)r.grind.scope="native_trick"end,
+            function(r)r.grind.serial="0";r.last_serial="0";r.model_history.serial="0"end,
+            function(r)r.grind.accepted_sequence="0";r.model_history.sequence="0"end,
+            function(r)r.grind.accepted_sequence="18446744073709551616";r.model_history.sequence=r.grind.accepted_sequence end,
+            function(r)r.unknown=true end,
+            function(r)r.stop_requested=true end,
+            function(r)r.phase="stopped"end,
+        } do
+            local ride=supported();change(ride)
+            check(show(ride)==nil,"stale, rejected, malformed or native facts cannot name a bike grind")
+        end
+        check(show(supported())==line,"fresh qualified support can show the help again")
+        local mount_count,toggle_count=f.mounts,f.toggles
+        for _=1,5 do check(f.entry:help_line()==line,"HUD reads keep the last current accepted serial") end
+        check(f.mounts==mount_count and f.toggles==toggle_count,"grind help sends no mount or equipment request")
+        check(f.entry:return_to_skateboard(),"Return remains available during a grind")
+        check(f.entry:help_line()~="Double-peg grind: B to slow, R3 to hop off.","Return help takes priority over the old grind")
+        local g=fixture({two=true});g.riding();g.latest.ride=supported();g.tick()
+        fall(g,"hit something at 4.5 m/s")
+        check(g.entry:help_line()=="The rider came off. Hold LB and press A to ride again.","a fall notice takes priority over grind help")
+        local h=fixture({two=true});h.riding();h.latest.ride=supported();h.tick();h.step_raise=true;h.tick()
+        check(h.entry:status().phase=="blocked" and h.entry:help_line()~=line,"unreadable current lifecycle status cannot retain grind help")
+    end)
     case("a failure shows the blocked help line, and the log keeps why",function()
         local lines={}
         local f=fixture({two=true,auto_return=true});f.R.log=function(line) lines[#lines+1]=line end

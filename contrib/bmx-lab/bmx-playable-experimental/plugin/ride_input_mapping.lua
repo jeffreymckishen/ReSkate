@@ -156,8 +156,12 @@ function Mapper:observe(frame, context)
     -- The native source adapter supplies input_ok only after its fresh checks.
     if not plain(frame) or frame.input_ok ~= true then return self:_refuse("input_unavailable") end
     if not plain(context) or type(context.grounded) ~= "boolean"
+        or (context.hop_supported ~= nil and type(context.hop_supported) ~= "boolean")
         or type(context.focused) ~= "boolean" or type(context.menu_open) ~= "boolean"
         or type(context.rotation_reserved) ~= "boolean" then return self:_refuse("context_unavailable") end
+    -- Measured peg support can start a hop gesture without claiming that a
+    -- tyre landed. Wheel support still decides manuals and landing scores.
+    local supported = context.grounded or context.hop_supported == true
     if not context.focused then return self:_refuse("focus_lost") end
     if context.menu_open then return self:_refuse("menu_open") end
     if type(frame.lease_handle) ~= "userdata" or not integer(frame.generation, 0, 9007199254740991)
@@ -180,8 +184,8 @@ function Mapper:observe(frame, context)
             return self:_refuse("inconsistent_observation")
         end
         self._rotation_reserved = context.rotation_reserved
-        if self._grounded ~= context.grounded and not self:_held_ground(context.grounded) then
-            self._grounded = context.grounded
+        if self._grounded ~= supported and not self:_held_ground(supported) then
+            self._grounded = supported
             return self:_refuse("ground_context_changed")
         end
         return self:_observation(true, self._active and "duplicate_observation" or "awaiting_fresh_observation", false)
@@ -204,16 +208,16 @@ function Mapper:observe(frame, context)
     end
     self._serial_floor, self._time_floor = current.observation_serial, current.observed_ms
     self._source, self._last_sample = current, copy(current)
-    local ground_changed = self._grounded ~= nil and self._grounded ~= context.grounded
+    local ground_changed = self._grounded ~= nil and self._grounded ~= supported
     -- Fresh input may cancel local intent, but an accepted command keeps its
     -- original hop identity until its owner supplies a receipt disposition.
     if ground_changed and self._pending and self._receipt_hop ~= self._pending.id then
         self._last_retired = { event = copy(self._pending), disposition = "ground_context_changed" }
         self._pending, self._receipt_hop = nil, nil
     end
-    self._grounded, self._rotation_reserved = context.grounded, context.rotation_reserved
+    self._grounded, self._rotation_reserved = supported, context.rotation_reserved
     local raw = raw_input(current)
-    local actions = self._mapper:update_observation(raw, { grounded = context.grounded }, self._needs_prime and 0 or elapsed)
+    local actions = self._mapper:update_observation(raw, { grounded = supported }, self._needs_prime and 0 or elapsed)
     self._needs_prime, self._raw, self._actions = false, raw, actions
     self._valid, self._active, self._issue = true, actions.active, actions.active and "none" or "neutral_required"
     if actions.hop_pressed then
@@ -244,13 +248,15 @@ function Mapper:controls(context)
     local out = { valid = false, issue = self._issue, submission_allowed = false }
     if not plain(context) or type(context.physics_epoch) ~= "userdata"
         or not finite(context.h) or context.h <= 0 or context.h > self._settings.max_sample_seconds
+        or (context.hop_supported ~= nil and type(context.hop_supported) ~= "boolean")
         or type(context.grounded) ~= "boolean" or type(context.rotation_reserved) ~= "boolean" then
         self:_invalidate("invalid_step_context")
         out.issue = self._issue
         return out
     end
-    if self._grounded ~= context.grounded and not self:_held_ground(context.grounded) then
-        self._grounded = context.grounded
+    local supported = context.grounded or context.hop_supported == true
+    if self._grounded ~= supported and not self:_held_ground(supported) then
+        self._grounded = supported
         self:_invalidate("ground_context_changed")
         out.issue = self._issue
         return out

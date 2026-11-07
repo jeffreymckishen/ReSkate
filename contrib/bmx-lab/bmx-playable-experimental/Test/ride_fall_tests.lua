@@ -147,6 +147,19 @@ local function face(z,normal,min_x)
         return flat(from,to)
     end
 end
+-- The obstacle's measured point velocity belongs only to its face. The road stays still.
+local function moving_face(z,velocity,normal,min_x)
+    local read=face(z,normal,min_x)
+    return function(from,to)
+        local row=read(from,to)
+        if row.status=="hit" and math.abs(row.normal.y)<.5 then
+            row.surface_velocity=velocity and vector.create(velocity[1],velocity[2],velocity[3]) or nil
+            row.surface_velocity_available=velocity~=nil
+            row.motion=velocity and "measured" or "unknown"
+        end
+        return row
+    end
+end
 -- A face through (0, 0, z) turned this many degrees about up, facing back toward a bike coming along +z, met only by
 -- rays running along the road.
 local function turned(z,degrees)
@@ -612,6 +625,138 @@ function T.run()
         local w=harness(face(NOSE+.05))
         local pose=level();pose.velocity={0,0,-1}
         check(steps(w,pose,20)==nil and math.abs(pushed(w))<500,"rolling back from a face is let go: "..pushed(w))
+    end)
+    case(function() -- Following a moving face is not riding into a parked wall.
+        local pose=level();pose.velocity={0,0,3}
+        local free=harness(flat)
+        check(steps(free,pose,1)==nil,"the comparison bike rolls freely")
+        local ordinary=pushed(free)
+        for _,speed in ipairs({3,5}) do
+            local w=harness(moving_face(NOSE+.03,{0,0,speed}))
+            check(steps(w,pose,1)==nil,"a measured moving face does not stop the ride")
+            check(math.abs(pushed(w)-ordinary)<1e-6,"a matching or receding face does not brake: "..speed.." / "..pushed(w))
+        end
+    end)
+    case(function() -- An approaching face needs a response to relative speed, even at a slow bike speed.
+        local pose=level();pose.velocity={0,0,1}
+        local parked=harness(face(NOSE+.1))
+        local approaching=harness(moving_face(NOSE+.1,{0,0,-3}))
+        check(steps(parked,pose,1)==nil and steps(approaching,pose,1)==nil,"both measured faces are admitted")
+        check(pushed(approaching)<pushed(parked)-3000,"the approaching face is braked at its relative speed")
+    end)
+    case(function() -- Sliding sideways along an angled face changes neither its gap nor closing speed.
+        local normal=M.unit({-.5,0,-.87})
+        local tangent={-normal[3]*4,0,normal[1]*4}
+        local pose=level();pose.velocity={0,0,2}
+        local parked=harness(face(NOSE+.05,normal))
+        local sliding=harness(moving_face(NOSE+.05,tangent,normal))
+        check(steps(parked,pose,1)==nil and steps(sliding,pose,1)==nil,"the angled faces are measured")
+        local a,b=parked.submits[1].force,sliding.submits[1].force
+        check(M.length({a.x-b.x,a.y-b.y,a.z-b.z})<1e-4,"only normal motion changes a face's response")
+        local pa,pb=parked.ride:status().metrics.samples,sliding.ride:status().metrics.samples
+        check(math.abs(pa[#pa].ahead_gap-pb[#pb].ahead_gap)<1e-6,"tangential translation does not move the plane toward the bike")
+    end)
+    case(function() -- The measured obstacle plane and the bike use the same one-step forecast.
+        local pose=level();pose.velocity={0,0,3}
+        local parked,moving=harness(face(NOSE+.5)),harness(moving_face(NOSE+.5,{0,0,2}))
+        check(steps(parked,pose,1)==nil and steps(moving,pose,1)==nil,"both faces are in reach")
+        local pa,pb=parked.ride:status().metrics.samples,moving.ride:status().metrics.samples
+        check(math.abs(pb[#pb].ahead_gap-pa[#pa].ahead_gap-2*h)<1e-6,"the moving plane advances by its measured normal speed for one step")
+    end)
+    case(function() -- Unknown obstacle motion is not silently treated as a parked car.
+        local pose=level();pose.velocity={0,0,3}
+        local free,unknown=harness(flat),harness(moving_face(NOSE+.02,nil))
+        check(steps(free,pose,1)==nil and steps(unknown,pose,1)==nil,"unknown face motion leaves the ride available")
+        check(math.abs(pushed(unknown)-pushed(free))<1e-6,"unknown motion supplies no invented collision push")
+    end)
+    case(function() -- A moving face cannot keep a stationary hold after the rays lose it in a crash.
+        local pose=level();pose.velocity={0,0,3}
+        local w=harness(moving_face(NOSE+.03,{0,0,-2}))
+        w.prompt=true
+        check(steps(w,pose,1)==nil,"the moving impact starts")
+        check(w.submits[1].torque.x-w.model.torque[1]>1000,"relative impact speed starts the crash")
+        pose.rotation=pitch_of(-math.rad(40));pose.velocity={0,0,2}
+        w.ground=flat
+        check(steps(w,pose,2)==nil,"the rider still tips after losing the moving face")
+        check(pushed(w)>-2500,"an old moving surface cannot pin the bike to its last point: "..pushed(w))
+    end)
+    case(function() -- A previously parked face that starts moving gives up its stationary crash hold.
+        local pose=level();pose.velocity={0,0,7.4}
+        local w=harness(face(NOSE+.03));w.prompt=true
+        check(steps(w,pose,1)==nil and w.submits[1].torque.x-w.model.torque[1]>1000,"the parked impact starts")
+        w.ground=moving_face(NOSE+.03,{0,0,5})
+        check(steps(w,pose,1)==nil,"the next query measures the face moving")
+        w.ground=flat;pose.rotation=pitch_of(-math.rad(40));pose.velocity={0,0,2}
+        check(steps(w,pose,2)==nil and pushed(w)>-2500,"the old stationary point no longer holds the bike")
+    end)
+    case(function() -- Motion on the old face still clears its hold when another face asks for a stronger stop.
+        local pose=level();pose.velocity={0,0,7.4}
+        local w=harness(face(NOSE+.03));w.prompt=true
+        check(steps(w,pose,1)==nil,"the original stationary face starts the impact")
+        local moving=moving_face(NOSE+.03,{0,0,5})
+        local other=face(.36-Geometry.com[3]+.03)
+        w.ground=function(from,to,count,i)
+            if count==4 then
+                if i==1 then return moving(from,to) elseif i==2 then return other(from,to) end
+                return clear()
+            end
+            return flat(from,to)
+        end
+        check(steps(w,pose,1)==nil,"the old face moves while a nearer static face asks for the stop")
+        w.ground=flat;pose.rotation=pitch_of(-math.rad(40));pose.velocity={0,0,2}
+        check(steps(w,pose,2)==nil and pushed(w)>-2500,"the unselected moving face leaves no old stationary hold")
+    end)
+    case(function() -- A receding tyre-lane face cannot hide an approaching face at a bar end.
+        local near=moving_face(NOSE+.03,{0,0,4})
+        local other=moving_face(NOSE+.2,{0,0,-4},M.unit({-.5,0,-.87}))
+        local w=harness(function(from,to,count,i)
+            if count==4 then
+                if i==1 then return near(from,to) elseif i==2 then return other(from,to) end
+                return clear()
+            end
+            return flat(from,to)
+        end)
+        local pose=level();pose.velocity={0,0,4}
+        check(steps(w,pose,1)==nil,"two moving faces are measured")
+        check(w.submits[1].force.x<-2000,"the approaching face supplies its own response direction")
+    end)
+    case(function() -- Coplanar faces with different velocities cannot combine one gap with the other's closing speed.
+        local near=moving_face(NOSE-.06,{0,0,2})
+        local other=moving_face(NOSE-.06,{0,0,.8})
+        local w=harness(function(from,to,count,i)
+            if count==4 then
+                if i==1 then return near(from,to) elseif i==2 then return other(from,to) end
+                return clear()
+            end
+            return flat(from,to)
+        end)
+        local pose=level();pose.velocity={0,0,2}
+        local free=harness(flat)
+        check(steps(w,pose,1)==nil and steps(free,pose,1)==nil,"the different moving surfaces are measured")
+        check(math.abs(pushed(w)-pushed(free))<1e-6,"neither measured surface needs the combined invented stop")
+    end)
+    case(function() -- A face moving in front of a ramp is no longer hidden by that ramp.
+        local low=face(NOSE+.2,M.unit({0,.7,-.71}))
+        local function scene(velocity)
+            local high=moving_face(NOSE+.25,velocity)
+            return harness(function(from,to,count,i)
+                if count==4 then return i==4 and low(from,to) or high(from,to) end
+                return flat(from,to)
+            end)
+        end
+        local parked,approaching=scene({0,0,0}),scene({0,0,-10})
+        local pose=level();pose.velocity={0,0,1}
+        check(steps(parked,pose,1)==nil and steps(approaching,pose,1)==nil,"the low ramp and both face positions are measured")
+        check(pushed(approaching)<pushed(parked)-3000,"ramp and face ordering uses the same forecast time")
+    end)
+    case(function() -- Selecting a different face cannot inherit the previous face's impact speed.
+        local pose=level();pose.velocity={0,0,5}
+        local w=harness(moving_face(NOSE+.5,{0,0,-2}));w.prompt=true
+        check(steps(w,pose,1)==nil and pushed(w)<-3000,"the distant approaching face asks for braking")
+        check(math.abs(w.submits[1].torque.x-w.model.torque[1])<1e-4,"the distant face has not been hit")
+        w.ground=moving_face(NOSE+.02,{0,0,4})
+        check(steps(w,pose,1)==nil,"the next measured face closes slowly")
+        check(math.abs(w.submits[#w.submits].torque.x-w.model.torque[1])<1e-4,"the new face does not cause the old face's crash")
     end)
     -- Rolls a bike along z, pedal off, over ground(z), which gives the height there and the slope dy/dz. Each hub
     -- rolls a wheel radius off the plane its ray found the step before, so it meets a new surface a step after its

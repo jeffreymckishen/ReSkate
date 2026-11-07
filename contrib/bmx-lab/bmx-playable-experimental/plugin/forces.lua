@@ -401,10 +401,14 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
             local prior=prior_normals[i]
             local supported=prior.valid and prior.normal_load>0
             local recovering=prior_impact[i] and s.separation < -landing.maximum_deflection
-            -- A wheel in the air may land on anything up to a 60 degree bank. A rolling wheel keeps the
-            -- rigid law above 18 degrees, which is what carries it up a ramp's foot.
+            -- A wheel in the air may land on anything up to a 60 degree bank. Acquiring load cannot narrow
+            -- that envelope while its impact is still recovering: on a steep bank that removed the cushion
+            -- on the next step. Wheel-balance manoeuvres keep their own contact law; retaining the cushion
+            -- under a manual's rear wheel changed its bump response. Ordinary rolling keeps the rigid law
+            -- above 18 degrees for a ramp's foot.
+            local retaining_impact=prior_impact[i] and not prior_manual and not prior_nose and c.manual==0 and c.nose_manual==0
             local floor_plane=landing_selected and c.enabled
-                and M.dot(basis.normal,gravity_up)>=(supported and landing.floor_cosine or .5)
+                and M.dot(basis.normal,gravity_up)>=(supported and not retaining_impact and landing.floor_cosine or .5)
                 and M.length(contact.surface_velocity)<=landing.stationary_speed
             local landing_plane=floor_plane
                 and (not supported or recovering or prior_impact[i] and closing>t.recovery_speed_limit)

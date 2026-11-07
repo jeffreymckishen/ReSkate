@@ -159,7 +159,7 @@ local function run(ride)
         if out.valid then
             stage:_adopt(candidate)
             wheels=out.wheels;angle=out.front_steer_angle;command=out
-        else peak.refused+=1;stage:invalidate_continuity() end
+        else peak.refused+=1;peak.first_issue=peak.first_issue or out.issue;stage:invalidate_continuity() end
         -- A command shows in the sample two steps after the one it was made from.
         if ride.immediate and command then body=World.integrate(body,command,gravity,h)
         elseif previous then body=World.integrate(body,previous,gravity,h)
@@ -429,6 +429,76 @@ function T.run()
         check(out.valid and out.landing_recovery_mask~=0 and math.abs(M.dot(out.contact_torque,forward))<600,
             "nor does the first hard step of a touchdown: "..M.dot(out.contact_torque,forward))
     end)
+    case(function() -- Acquiring load on a bank cannot discard an impact while the tyres are still compressed.
+        local ground=Ground.plane(math.tan(math.rad(31.45)),0)
+        local normal=M.unit({-math.tan(math.rad(31.45)),1,0})
+        local body,wheels=place(ground,0)
+        body.center_of_mass=M.sub(body.center_of_mass,M.mul(normal,.02))
+        body.linear_velocity=M.mul(normal,-.6)
+        local landing=Forces.controls({contact_compliance_available=true,landing_contact_compliance_selected=true})
+        local kernel=Forces.new()
+        local samples=contacts(ground,body,0)
+        check(samples[1].contact.status=="hit" and samples[2].contact.status=="hit"
+            and M.dot(samples[1].contact.normal,samples[2].contact.normal)>1-1e-10,"two current measurements agree on the bank")
+        local first=kernel:step(h,body,wheels,samples,landing)
+        check(first.valid and first.landing_recovery_mask==3 and first.compliant_normal_mask==3
+            and first.normal_load[1]>0 and first.normal_load[2]>0,"the first bank impact admits compliance and loads both tyres")
+        body.linear_velocity=M.mul(normal,-.2)
+        local second=kernel:step(h,body,wheels,contacts(ground,body,0),landing)
+        check(second.valid and second.landing_recovery_mask==3 and second.compliant_normal_mask==3,
+            "the newly loaded bank keeps its impact law while still compressed")
+        -- Once the existing compression envelope is recovered, the ordinary steep-bank law resumes.
+        body.center_of_mass=M.add(body.center_of_mass,M.mul(normal,.015))
+        body.linear_velocity={0,0,0}
+        local releasing=kernel:step(h,body,wheels,contacts(ground,body,0),landing)
+        local released=kernel:step(h,body,wheels,contacts(ground,body,0),landing)
+        check(releasing.valid and releasing.landing_recovery_mask==0 and released.valid
+            and released.landing_recovery_mask==0 and released.compliant_normal_mask==0,"settled compression ends bank impact retention")
+        for _,reset in ipairs({"clear","reset","moving","manual","nose"}) do
+            local fresh=Forces.new()
+            body.center_of_mass=M.sub(body.center_of_mass,M.mul(normal,.015))
+            body.linear_velocity=M.mul(normal,-.6)
+            local impact=fresh:step(h,body,wheels,contacts(ground,body,0),landing)
+            check(impact.valid and impact.landing_recovery_mask==3,reset..": impact history is first admitted")
+            if reset=="clear" then
+                local cleared=fresh:step(h,body,wheels,{{contact={status="clear"}},{contact={status="clear"}}},landing)
+                check(cleared.valid and cleared.landing_recovery_mask==0,"clear measurements end the prior impact")
+            elseif reset=="moving" then
+                local moving=contacts(ground,body,0)
+                for _,s in ipairs(moving) do s.contact.surface_velocity={0,0,.01} end
+                local changed=fresh:step(h,body,wheels,moving,landing)
+                check(changed.valid and changed.landing_recovery_mask==0 and changed.compliant_normal_mask==0,
+                    "current moving-surface evidence ends the stationary impact law")
+            elseif reset=="manual" or reset=="nose" then
+                local controls=M.copy(landing)
+                controls[reset=="manual" and "manual" or "nose_manual"]=.75
+                local changed=fresh:step(h,body,wheels,contacts(ground,body,0),controls)
+                check(changed.valid and changed.landing_recovery_mask==0 and changed.compliant_normal_mask==0,
+                    reset..": wheel balance keeps its own contact law")
+            else fresh:reset() end
+            body.linear_velocity=M.mul(normal,-.2)
+            local initial=fresh:step(h,body,wheels,contacts(ground,body,0),landing)
+            local ordinary=fresh:step(h,body,wheels,contacts(ground,body,0),landing)
+            check(initial.valid and initial.landing_recovery_mask==0 and ordinary.valid
+                and ordinary.landing_recovery_mask==0 and ordinary.compliant_normal_mask==0,reset..": old impact history cannot return")
+            body.center_of_mass=M.add(body.center_of_mass,M.mul(normal,.015))
+        end
+    end)
+    case(function() -- Established rolling retains the existing ramp boundary without an impact in progress.
+        local landing=Forces.controls({contact_compliance_available=true,landing_contact_compliance_selected=true})
+        for _,angle in ipairs({17,19,31.45}) do
+            local ground=Ground.plane(math.tan(math.rad(angle)),0)
+            local body,wheels=place(ground,0)
+            local kernel=Forces.new()
+            local first=kernel:step(h,body,wheels,contacts(ground,body,0),landing)
+            check(first.valid and first.landing_recovery_mask==0 and first.normal_load[1]>0 and first.normal_load[2]>0,
+                angle.." degrees: ordinary support first carries both tyres")
+            local loaded=kernel:step(h,body,wheels,contacts(ground,body,0),landing)
+            local expected=angle==17 and 3 or 0
+            check(loaded.valid and loaded.landing_recovery_mask==0 and loaded.compliant_normal_mask==expected,
+                angle.." degrees: ordinary loaded rolling keeps its original contact law")
+        end
+    end)
     -- A full hop on the flat, R3 on step 40: the step its command is made (pop), the first step neither wheel is on the
     -- ground and the first one either is again, as Ride reads support for the tricks, and how far the centre of mass
     -- rises. strength is a flick's, or nil for R3.
@@ -560,11 +630,13 @@ function T.run()
             "the rear continues balance without current support")
         check(M.length(M.sub(out.hop_impulse,{0,body.mass*Forces.tuning().hop_delta_speed,0}))<1e-8,"continuation cannot aim the hop")
     end)
-    case(function() -- The delayed physics path clears a bank or grade and returns to it on the same force budgets.
-        for _,rise in ipairs({{0,.3},{0,-.3},{.4,0},{-.4,0}}) do
+    case(function() -- The delayed physics path clears a bank or grade and settles on both tyres on the same force budgets.
+        local bank=math.tan(math.rad(31.45))
+        for _,rise in ipairs({{0,.3},{0,-.3},{.4,0},{-.4,0},{bank,0},{-bank,0}}) do
             local ground=Ground.plane(rise[1],rise[2])
             local normal=M.unit({-rise[1],1,-rise[2]})
-            local measured,pop,start,highest,landed=nil,nil,nil,-math.huge,false
+            local measured,pop,start,highest=nil,nil,nil,-math.huge
+            local settled,best_settled,settled_at=0,0,nil
             local ride=run({ground=ground,steps=180,speed=3,controls=function(step,body)
                 measured=body
                 return step==40 and {hop=true} or {}
@@ -573,16 +645,22 @@ function T.run()
                 if pop then
                     highest=math.max(highest,M.dot(body.center_of_mass,normal))
                     if step>pop+15 then
+                        local both=true
                         for i=1,2 do
-                            if samples[i].contact.status=="hit" and Forces.eligible_support(measured,samples[i],.005,.10) then landed=true end
+                            both=both and samples[i].contact.status=="hit" and Forces.eligible_support(measured,samples[i],.005,.10)
                         end
+                        settled=both and math.abs(M.dot(measured.linear_velocity,normal))<=.4 and settled+1 or 0
+                        best_settled=math.max(best_settled,settled)
+                        if settled>=10 and not settled_at then settled_at=step end
                     end
                 end
             end})
             local what=string.format("grade %.1f, bank %.1f",rise[2],rise[1])
             check(ride.refused==0 and pop==40,what..": the pop stays inside the delayed force budgets")
             check(start~=nil and highest-start>=.55 and highest-start<=.8,what..": finite clearance above the plane")
-            check(landed,what..": the bike returns to support")
+            check(best_settled>=10 and settled_at~=nil and 180-settled_at>=30,
+                string.format("%s: ten consecutive settled two-wheel samples, then at least30 more observed steps (%d at %s)",what,best_settled,tostring(settled_at)))
+            check(settled>=10,what..": both tyres remain settled at the end: "..settled)
         end
     end)
     case(function() -- Each air trick picked as the chop-tricks pad picks it finishes in a full hop, 2 or more steps clear.
@@ -1064,7 +1142,8 @@ function T.run()
                         most=math.max(most,p)
                         if step==215 then last={pitch=p,active=out.manual_active} end
                     end})
-                check(over.refused==0 and most<65,string.format("a %d cm bump at m=%.2f: no fall, at most %.1f degrees",bump*100,row.m,most))
+                check(over.refused==0 and most<65,string.format("a %d cm bump at m=%.2f: %.1f degrees, %d refused packets (first %s)",
+                    bump*100,row.m,most,over.refused,tostring(over.first_issue)))
                 check(last.active==true and math.abs(last.pitch-row.pitch)<=1.5,
                     string.format("and the manual is still held a second after it: %.1f degrees",last.pitch))
             end

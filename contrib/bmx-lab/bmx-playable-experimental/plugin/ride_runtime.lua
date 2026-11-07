@@ -10,6 +10,8 @@ local InFlight = require("./ride_inflight")
 local TrickAdapter = require("./trick_adapter")
 local ModScore = require("./score_runtime")
 local MeasuredLanding = require("./measured_landing")
+local GrindProbe = require("./grind_probe")
+local Grind = require("./grind_runtime")
 local Ride, Object = {}, {}
 -- Each Ride's state, which the Ride keeps through its own metatable (HOLDER). Luau's weak keys are not ephemerons:
 -- the table would still mark a state, and a state reaches its own Ride (its api leads back to the Core that holds it),
@@ -1179,6 +1181,8 @@ local function stop(s, reason)
     s.nose_manual_active=false
     if not s.stopped then
         s.stopped=true;s.generation+=1;s.issue=detail(text)
+        s.grind:reset()
+        s.grind_state={active=false,phase="none",reason="stopped",native_grind=false,wheel_grounded=false}
         score_stop(s,text)
         if s.accepted_barspin then
             pcall(s.accepted_barspin.cancel,s.accepted_barspin,text)
@@ -1308,6 +1312,7 @@ local function status(s)
         model_history=s.model_history,hop_disposition=s.hop_disposition,metrics=s.metrics,
         last_force_refusal=s.last_force_refusal,
         presentation_pose=s.pose,presentation_trick=s.barspin_presentation,
+        grind=s.grind_state,
         mod_score=s.mod_score,mod_score_issue=s.score_issue,mod_landing_phase=s.score_landing_phase,
         model={trick_status=s.trick_status,trick_fallbacks=s.trick_fallbacks,
             accepted_barspin=s.barspin_state,barspin_issue=s.barspin_issue,
@@ -1636,8 +1641,16 @@ local function rider_tripwire(s,frame,options)
     end
     return true
 end
--- The nearest face ahead of a body and what it asks of it, {gap, closing, face, force}, or nil when the rays
--- found none. Ride passes the forecast this step's command acts on, so last step's push is already in its speed.
+-- A hit's remembered speed belongs to its own measured plane and motion, never the next obstacle in view.
+local function same_ahead_face(a,b)
+    local elapsed=b.time-a.time
+    if elapsed<0 or elapsed>.1 and not (a.stationary and b.stationary)
+        or M.dot(a.normal,b.normal)<.99999 or M.length(M.sub(a.surface_velocity,b.surface_velocity))>1e-6 then return false end
+    local point=M.add(a.point,M.mul(a.surface_velocity,elapsed))
+    return math.abs(M.dot(M.sub(b.point,point),a.normal))<=.025
+end
+-- The face asking for the strongest bounded stop, {gap, closing, face, force}, or nil when the rays found none.
+-- Ride passes the forecast this step's command acts on, so last step's push is already in its speed.
 -- A batch the lane cannot read stops nothing, and says so: nil, "unread".
 local function ahead(s,frame,body,options,contact)
     local q=M.normalized(body.orientation)
@@ -1751,11 +1764,17 @@ local function ahead(s,frame,body,options,contact)
         return row.status=="hit" and row.normal_available==true and M.vec(row.position,100000) and M.vec(row.normal,1)
             and M.length(row.normal)>.5
     end
-    local low,ramp=decoded.rays[4],nil
-    if usable(low) and math.abs(M.dot(M.unit(low.normal),up))>=AHEAD_FACE_UP then
-        ramp=M.dot(M.sub(low.position,parts[4]),travel)
+    local function motion_known(row)
+        return row.surface_velocity_available==true and row.motion=="measured" and M.vec(row.surface_velocity,50)
     end
-    local face,pressing=nil,nil
+    local low,ramp=decoded.rays[4],nil
+    if usable(low) and motion_known(low) and math.abs(M.dot(M.unit(low.normal),up))>=AHEAD_FACE_UP then
+        local along=M.dot(travel,low.normal)
+        if math.abs(along)>1e-6 then
+            ramp=M.dot(M.sub(M.add(low.position,M.mul(low.surface_velocity,h)),parts[4]),low.normal)/along
+        end
+    end
+    local faces,unknown_motion,moving_face_seen={},false,false
     for i=1,#AHEAD_RAYS do
         local row=decoded.rays[i]
         if usable(row) then
@@ -1764,28 +1783,55 @@ local function ahead(s,frame,body,options,contact)
             -- From the part of the bike in that lane to the face, along the travel and then square to the face.
             local reached=M.dot(M.sub(row.position,parts[i]),travel)
             if math.abs(M.dot(n,up))<AHEAD_FACE_UP and (not under or math.abs(M.dot(n,under))<AHEAD_FACE_UP)
-                and facing>AHEAD_FACING and not (ramp and ramp<reached) then
-                local gap=reached*facing
-                if not face or gap<face.gap then face={gap=gap,normal=n,point=copy(row.position)} end
-                if turning then
-                    local g=s.geometry
-                    local at=M.turn(q,M.sub(g[AHEAD_LANE_PARTS[i]],g.com))
-                    local lane=-M.dot(M.add(mass_velocity,M.cross(turning,at)),n)
-                    pressing=math.max(pressing or lane,lane)
+                and facing>AHEAD_FACING then
+                if not motion_known(row) then unknown_motion=true
+                else
+                    local velocity=row.surface_velocity
+                    -- The bike is forecast one step ahead. Move the measured plane through that same step,
+                    -- along its normal: sliding along a face must not change the gap to it.
+                    local gap=reached*facing-M.dot(velocity,n)*h
+                    local forecast_reached=reached-M.dot(velocity,n)*h/facing
+                    local stationary=M.length(velocity)<=1e-6
+                    moving_face_seen=moving_face_seen or not stationary
+                    if ramp and ramp<forecast_reached then continue end
+                    local closing=-M.dot(M.sub(mass_velocity,velocity),n)
+                    local pressing=closing
+                    if turning then
+                        local at=M.turn(q,M.sub(s.geometry[AHEAD_LANE_PARTS[i]],s.geometry.com))
+                        pressing=math.max(pressing,-M.dot(M.sub(M.add(mass_velocity,M.cross(turning,at)),velocity),n))
+                    end
+                    local face={gap=gap,normal=n,point=M.add(row.position,M.mul(velocity,h)),surface_velocity=copy(velocity),
+                        stationary=stationary,time=frame.time,closing=closing,pressing=pressing}
+                    -- A tyre and bar can press the same face at different speeds. Other faces, or moving
+                    -- surfaces with different velocities, cannot lend their speed to that face's response.
+                    local joined=false
+                    for _,other in ipairs(faces) do
+                        if same_ahead_face(other,face) then
+                            other.gap=math.min(other.gap,gap)
+                            other.pressing=math.max(other.pressing,pressing)
+                            joined=true;break
+                        end
+                    end
+                    if not joined then faces[#faces+1]=face end
                 end
             end
         end
     end
-    if not face then return nil end
-    local closing=-M.dot(mass_velocity,face.normal)
-    local out={gap=face.gap,closing=closing,face=face}
-    pressing=math.max(closing,pressing or closing)
-    if pressing<=0 then return out end
-    local allowed=face.gap>0 and math.sqrt((AHEAD_DECEL*h)^2+2*AHEAD_DECEL*face.gap)-AHEAD_DECEL*h or -AHEAD_REBOUND*pressing
-    if pressing>allowed then out.force=M.mul(face.normal,math.min(body.mass*(pressing-allowed)/h,AHEAD_FORCE)) end
-    return out
+    local out,strongest=nil,-1
+    for _,face in ipairs(faces) do
+        local pressing,force=face.pressing,0
+        if pressing>0 then
+            local allowed=face.gap>0 and math.sqrt((AHEAD_DECEL*h)^2+2*AHEAD_DECEL*face.gap)-AHEAD_DECEL*h or -AHEAD_REBOUND*pressing
+            force=math.clamp(body.mass*(pressing-allowed)/h,0,AHEAD_FORCE)
+        end
+        if force>strongest or force==strongest and face.gap<out.gap then
+            out={gap=face.gap,closing=face.closing,face=face,force=force>0 and M.mul(face.normal,force) or nil}
+            strongest=force
+        end
+    end
+    return out,unknown_motion and "motion" or nil,moving_face_seen
 end
-local function packet(model,companions,h,crash,push)
+local function packet(model,companions,h,crash,push,peg_response)
     if type(model) ~= "table" or model.valid ~= true or not M.vec(model.force) or not M.vec(model.torque)
         or not M.vec(model.hop_impulse) then return nil end
     local torque = crash and M.add(model.torque,crash) or copy(model.torque)
@@ -1800,6 +1846,9 @@ local function packet(model,companions,h,crash,push)
         torque = M.add(torque,request.torque)
     end
     local force,impulse = push and M.add(model.force,push) or model.force,model.hop_impulse
+    if peg_response and (M.length(force)>Grind.force_limit or M.length(torque)>Grind.torque_limit) then
+        return nil,"combined peg force limit"
+    end
     if M.length(force)>40000 or M.length(torque)>4000 or M.length(impulse)>600
         or M.length(M.add(force,M.mul(impulse,1/h)))>40000 then return nil end
     local command = {force=native(force),torque=native(torque)}
@@ -1901,6 +1950,7 @@ local function observe(s,source_frame,raw,context)
         serial=sample.serial,time=sample.time,seconds=sample.seconds,body=body,sample=sample,source=model_source,
         owner={body_handle=s.body,lease_handle=model_source.lease_handle},gates={focused=true,menu_open=false},
         now_ms=s.now,active=true,loaded=true,telemetry=copy(context.telemetry),observed=copy(context.observed)})
+    s.grind_state={active=false,phase="none",reason="awaiting_acceptance",native_grind=false,wheel_grounded=false}
     local authored_steer=s.pose.steer
     local plan,centers=wheel_plan(frame,s.geometry,s.force.tuning.gravity,s.wheel_probe_extra,authored_steer)
     if not plan then stop(s,"authored wheel geometry unavailable");return end
@@ -1946,6 +1996,24 @@ local function observe(s,source_frame,raw,context)
     s.metrics_step.measured_rear_hit=contact.samples[2].contact.point
     s.metrics_step.measured_rear_normal=contact.samples[2].contact.normal
     curb_strike(s,body,contact)
+    -- Wheel support already owns ordinary rolling. Airborne peg checks use
+    -- the one remaining batch beside wheel, rider and ahead queries; the
+    -- wheel fallback has spent that allowance and cannot borrow another.
+    local peg_facts
+    if not contact.grounded and not s.crash and s.wheel_rereads==rereads then
+        local peg_plan=GrindProbe.plan(frame,s.pose)
+        if peg_plan then
+            local queried=invoke(s,s.api.probe_batch,sample.epoch,peg_plan.rays,query_options)
+            if queried.current==false or s.stopped then return end
+            if queried[1] and queried.n==2 then
+                local decoded=invoke(s,s.contact.decode,frame,peg_plan.rays,queried[2])
+                if decoded.current==false or s.stopped then return end
+                if decoded[1] and decoded.n==2 then peg_facts=GrindProbe.decode(peg_plan,decoded[2]) end
+            end
+        end
+    end
+    local peg_supported=GrindProbe.supported(peg_facts,frame)
+    local peg_candidate=peg_facts~=nil and peg_facts.available and peg_facts.pair~=nil
     -- The frame is frozen whole, so a shallow copy shares everything in it.
     local enriched=table.clone(frame)
     -- contact is complete here and only read from now on (the fold and the
@@ -1956,7 +2024,7 @@ local function observe(s,source_frame,raw,context)
         table.remove(s.input_queue,1)
         s.input_consumed+=1
         metrics_report(s,model_source)
-        local mapped=invoke(s,s.mapping.observe,s.mapping,input_frame,{grounded=contact.grounded,
+        local mapped=invoke(s,s.mapping.observe,s.mapping,input_frame,{grounded=contact.grounded,hop_supported=peg_supported,
             focused=true,menu_open=false,rotation_reserved=false})
         if not mapped[1] or mapped.n~=2 or not mapped.current or s.stopped or type(mapped[2])~="table" then
             stop(s,"input mapping unavailable");return
@@ -1964,7 +2032,7 @@ local function observe(s,source_frame,raw,context)
         s.model_source=detached(model_source)
     end
     local controlled=invoke(s,s.mapping.controls,s.mapping,{physics_epoch=sample.epoch,h=sample.seconds,
-        grounded=contact.grounded,rotation_reserved=false})
+        grounded=contact.grounded,hop_supported=peg_supported,rotation_reserved=false})
     local controls=controlled[1] and controlled.n==2 and controlled[2] or nil
     if not controlled.current or s.stopped then return end
     if type(controls)~="table" or controls.valid~=true or controls.submission_allowed~=true then
@@ -1981,13 +2049,13 @@ local function observe(s,source_frame,raw,context)
     -- its earlier projection. Remember its owner before consuming receipts.
     local hop_owned=controls.hop and accepted_hop_owner(s,controls.hop.id) or false
     if controls.hop and (s.hop_policy=="suppress"
-        or s.hop_policy=="grounded_once" and not contact.grounded and not hop_owned) then
+        or s.hop_policy=="grounded_once" and not contact.grounded and not peg_supported and not hop_owned) then
         local id=controls.hop.id
         if not suppress_hop(s,id) then return end
         -- Refresh the same pure action projection after local retirement. No
         -- source observation, body step, force receipt or native hop is made.
         local refreshed=invoke(s,s.mapping.controls,s.mapping,{physics_epoch=sample.epoch,h=sample.seconds,
-            grounded=contact.grounded,rotation_reserved=false})
+            grounded=contact.grounded,hop_supported=peg_supported,rotation_reserved=false})
         local next_controls=refreshed[1] and refreshed.n==2 and refreshed[2] or nil
         if not refreshed.current or s.stopped or type(next_controls)~="table" or next_controls.valid~=true
             or next_controls.submission_allowed~=true or next_controls.physics_epoch~=sample.epoch
@@ -2015,7 +2083,7 @@ local function observe(s,source_frame,raw,context)
     -- This new path observes the already qualified ray frame before the gate,
     -- while the existing companions above retain their observed-step policy.
     -- It changes no accepted trick state until the command is admitted below.
-    if s.accepted_barspin then
+    if s.accepted_barspin and not peg_candidate then
         local prepared=invoke(s,s.accepted_barspin.preview,s.accepted_barspin,frame,controls.actions)
         if prepared.current==false or s.stopped then return end
         local value=prepared[1] and type(prepared[2])=="table" and prepared[2] or nil
@@ -2075,9 +2143,14 @@ local function observe(s,source_frame,raw,context)
     -- Faces ahead of the forecast. One batch more, but not on a step whose wheels already took the slow path:
     -- a serial allows four.
     local looked=s.wheel_rereads==rereads
-    local unread
-    if looked then s.ahead,unread=ahead(s,frame,folded[2],query_options,contact) end
+    local unread,moving_face_seen
+    if looked then s.ahead,unread,moving_face_seen=ahead(s,frame,folded[2],query_options,contact) end
     if s.stopped then return end
+    -- Cached holds have a stationary point. Fresh motion, or a face whose motion is unknown, cannot keep one.
+    if unread=="motion" or moving_face_seen then
+        s.ahead_stall=nil
+        if s.crash then s.crash.face=nil end
+    end
     -- Brought to rest at a face in a nose manual, the rider stalls there on the brakes while the rear comes down. The
     -- body is rigid, so as it levels about the front hub held at the face its centre of mass has to go back .34 m, the
     -- rider's weight going back over the bike, and the push that does that left it rolling back at 1.2 to 1.5 m/s once
@@ -2090,7 +2163,7 @@ local function observe(s,source_frame,raw,context)
     do
         local b,g=folded[2],s.geometry
         local q=M.normalized(b.orientation)
-        if not s.crash and s.nose_manual_active and s.ahead and s.ahead.force and s.ahead.gap<=AHEAD_STALL_GAP
+        if not s.crash and s.nose_manual_active and s.ahead and s.ahead.face.stationary and s.ahead.force and s.ahead.gap<=AHEAD_STALL_GAP
             and math.abs(M.dot(b.linear_velocity,M.turn(q,{0,0,1})))<AHEAD_STALL_SPEED then
             s.ahead_stall=s.ahead_stall or {face=s.ahead.face,steps=0}
         end
@@ -2116,11 +2189,18 @@ local function observe(s,source_frame,raw,context)
         end
     end
     local closing_face=s.ahead~=nil and s.ahead.closing>0
-    if s.ahead and s.ahead.force and s.ahead.closing>=HIT_DROP then s.ahead_hit=math.max(s.ahead_hit or 0,s.ahead.closing)
-    elseif looked and not unread and not closing_face then s.ahead_hit=nil end
+    if s.ahead and s.ahead_hit_face and not same_ahead_face(s.ahead_hit_face,s.ahead.face) then
+        s.ahead_hit,s.ahead_hit_face=nil,nil
+    end
+    if s.ahead and s.ahead.force and s.ahead.closing>=HIT_DROP then
+        s.ahead_hit=math.max(s.ahead_hit or 0,s.ahead.closing)
+        s.ahead_hit_face=s.ahead.face
+    elseif looked and not unread and not closing_face then s.ahead_hit,s.ahead_hit_face=nil,nil
+    elseif s.ahead and s.ahead_hit then s.ahead_hit_face=s.ahead.face end
     if s.ahead_hit and not s.crash and closing_face and s.ahead.gap<AHEAD_PEDAL_GAP then
         local forward=M.turn(M.normalized(body.orientation),{0,0,1})
-        s.crash={speed=s.ahead_hit,steps=0,way=M.dot(body.linear_velocity,forward)<0 and -1 or 1,face=s.ahead.face}
+        s.crash={speed=s.ahead_hit,steps=0,way=M.dot(body.linear_velocity,forward)<0 and -1 or 1,
+            face=s.ahead.face.stationary and s.ahead.face or nil}
         -- The rider lets go from this first step too, as for a crash already running. Set after that was done
         -- above, the step still sent the manual that holds the front up.
         force_controls.pedal,force_controls.manual,force_controls.nose_manual,force_controls.nose_manual_held=0,0,0,false
@@ -2141,20 +2221,44 @@ local function observe(s,source_frame,raw,context)
     if s.metrics_step.contact and s.ahead then
         s.metrics_step.contact.ahead_gap,s.metrics_step.contact.ahead_closing=s.ahead.gap,s.ahead.closing
     end
-    local preview=invoke(s,s.force.preview,s.force,sample.seconds,folded[2],s.wheels,folded[3],force_controls)
+    local peg_controls=copy(force_controls)
+    if s.crash then peg_controls.enabled=false end
+    if hop_owned then peg_controls.hop_event_id=0;peg_controls.hop_strength=0 end
+    local grind_result,grind_candidate=s.grind:preview(frame,peg_facts,folded[2],peg_controls,contact.grounded)
+    local peg_response=grind_result.valid and (grind_result.active or grind_result.hop_applied)
+    local force_samples=folded[3]
+    if peg_response then
+        -- Pegs own this contact. The tire solver sees no wheel support and
+        -- cannot add its separate landing cushion or air steering to it.
+        force_samples={{contact={status="clear"}},{contact={status="clear"}}}
+        force_controls.pedal,force_controls.brake,force_controls.steer=0,0,0
+        force_controls.manual,force_controls.nose_manual=0,0
+        force_controls.manual_held,force_controls.nose_manual_held=false,false
+        force_controls.air_yaw,force_controls.ground_pump=0,0
+        force_controls.rotation_reserved=true
+        force_controls.hop_event_id,force_controls.hop_strength=0,0
+    end
+    local preview=invoke(s,s.force.preview,s.force,sample.seconds,folded[2],s.wheels,force_samples,force_controls)
     local model,candidate=preview[2],preview[3]
     if not preview[1] or preview.n~=3 or not preview.current or s.stopped or type(candidate)~="table" then
         stop(s,"force preview unavailable");return
+    end
+    if peg_response and type(model)=="table" and model.valid==true then
+        model=table.clone(model)
+        model.force=M.add(model.force,grind_result.force)
+        model.torque=M.add(model.torque,grind_result.torque)
+        model.hop_impulse=copy(grind_result.hop_impulse)
+        model.hop_applied=grind_result.hop_applied;model.hop_event_id=grind_result.hop_event_id
     end
     -- A kerb's push rides with a stop's, added to it: both are the world taking speed off the bike.
     local push=s.ahead and s.ahead.force
     local curb,curb_paid=curb_push(s,folded[2],sample.seconds)
     if curb then push=push and M.add(push,curb) or curb end
-    local command=packet(model,companions,sample.seconds,s.crash and crash_torque(s,body) or nil,push)
+    local command,packet_issue=packet(model,companions,sample.seconds,s.crash and crash_torque(s,body) or nil,push,peg_response)
     if not command then -- Name the ForceStage refusal and the unsent magnitudes.
         local d=type(model)=="table" and (type(model.diagnostic)=="table" and model.diagnostic or model) or {}
         local b=folded[2]
-        local why=type(model)=="table" and tostring(model.issue) or "no model"
+        local why=packet_issue or (type(model)=="table" and tostring(model.issue) or "no model")
         force_refusal(s,why,d,sample,body,b,contact)
         if M.vec(d.force) and M.vec(d.torque) then why..=string.format(" |F| %.0f N |T| %.0f N*m",M.length(d.force),M.length(d.torque)) end
         if M.vec(b.linear_velocity) and M.vec(b.angular_velocity) then
@@ -2170,6 +2274,12 @@ local function observe(s,source_frame,raw,context)
     local pose,ground,motion=presentation(s.pose,model,wheels,sample.seconds,contact.samples,s.geometry,body.orientation,
         M.unit(M.mul(s.force.tuning.gravity,-1)),s.drawn_ground,s.drawn_motion)
     if not pose then stop(s,"bounded presentation model unavailable");return end
+    if peg_response then
+        -- Preserve the exact fork/frame articulation that the fresh rays
+        -- measured. The body's measured rotation still moves the whole bike.
+        for _,name in ipairs({"steer","barspin","tailwhip","movement_bike_pitch","movement_bike_roll",
+            "movement_bike_lift","movement_bike_shift","movement_bike_normal"}) do pose[name]=s.pose[name] end
+    end
     local p={serial=sample.serial,time=sample.time,seconds=sample.seconds,submitted_at=s.now,
         hop_id=model.hop_applied and model.hop_event_id or nil,wheels=wheels,
         force=array(command.force),torque=array(command.torque),impulse=array(command.impulse),impulse_id=command.impulse_id}
@@ -2205,6 +2315,15 @@ local function observe(s,source_frame,raw,context)
         end
         if not submitted.current or not adopted.current or s.stopped then
             stop(s,"stopped during force admission");return
+        end
+        if grind_candidate then
+            s.grind:adopt(grind_candidate,sequence)
+            s.grind_state={active=grind_result.active,phase=grind_result.phase,side=grind_result.side,
+                reason=grind_result.reason,speed=grind_result.speed,support_steps=grind_result.support_steps,
+                class=grind_result.class,front_separation=grind_result.front_separation,rear_separation=grind_result.rear_separation,
+                forecast_front_separation=grind_result.forecast_front_separation,forecast_rear_separation=grind_result.forecast_rear_separation,
+                serial=sample.serial,accepted_sequence=sequence,hop_applied=grind_result.hop_applied,
+                native_grind=false,wheel_grounded=false,prediction_only=true,scope="measured_peg_support"}
         end
         if s.barspin_candidate then
             local accepted=invoke(s,s.accepted_barspin.adopt,s.accepted_barspin,s.barspin_candidate,sequence)
@@ -2273,6 +2392,7 @@ function Ride.new(force_api,models,options)
     local object=setmetatable({},meta)
     local s={api=force_api,body=options.body_handle,incarnation=options.incarnation,
         mapping=models.mapping or Mapping.new(options.input),force=models.force or Forces.new(options.force),
+        grind=Grind.new(),grind_state={active=false,phase="none",reason="unobserved",native_grind=false,wheel_grounded=false},
         contact=models.contact,tricks=models.tricks,recovery=models.recovery,alignment=models.alignment,
         accepted_barspin=accepted_barspin,barspin_state=accepted_barspin and accepted_barspin:status() or nil,
         alignment_options=detached(options.alignment),geometry=detached(options.geometry or Geometry),

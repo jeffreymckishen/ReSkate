@@ -22,6 +22,26 @@ local function clean(s)
         and s.bike_authority==false and s.cleanup_pending==false and s.cleanup_unknown==false
         and s.stock_toggle_blocked==false and s.unloaded~=true
 end
+local function nonzero_u64(v)
+    return type(v)=="string" and #v<=20 and v:match("^[1-9][0-9]*$")~=nil
+        and (#v<20 or v<="18446744073709551615")
+end
+local function grind_help(ride)
+    if not plain(ride) or ride.phase~="observing" or ride.stop_requested~=false or ride.unknown~=false then return nil end
+    local g,accepted=ride.grind,ride.model_history
+    if not plain(g) or g.active~=true or g.native_grind~=false or g.wheel_grounded~=false
+        or g.prediction_only~=true or g.scope~="measured_peg_support"
+        or (g.side~="left" and g.side~="right") or not finite(g.support_steps)
+        or g.support_steps<3 or g.support_steps%1~=0 or not nonzero_u64(g.serial)
+        or g.serial~=ride.last_serial or not nonzero_u64(g.accepted_sequence)
+        or not plain(accepted) or accepted.kind~="predictive_accepted" or accepted.serial~=g.serial
+        or accepted.sequence~=g.accepted_sequence then return nil end
+    -- Only the current measured pair and its accepted response name a grind.
+    -- An approach, old prediction or native trick name says nothing about it.
+    if g.phase=="double_peg" then return "Double-peg grind: B to slow, R3 to hop off." end
+    if g.phase=="peg_stall" then return "Double-peg stall: R3 to hop off." end
+    return nil
+end
 -- A display/intent classification only. The lifecycle still proves all cleanup.
 local function fall_cause(s)
     local ride=plain(s) and s.stop_latched==true and s.ride or nil
@@ -1490,6 +1510,11 @@ function Entry.new(R,Runtime,Survey,options)
         if phase=="blocked" and blocked_help then return words[blocked_help] end
         if phase=="preflight_refused" and refused_help then return words[refused_help] end
         if phase=="preflight_refused" and surface_help then return surface_help end
+        if phase=="riding" and known and latest.phase=="following" and latest.stop_latched==false
+            and latest.bike_authority==true and latest.cleanup_unknown==false and latest.unloaded==false then
+            local help=grind_help(latest.ride)
+            if help then return help end
+        end
         return words.help[phase] or HELP[phase]
     end
     function object:score_view()

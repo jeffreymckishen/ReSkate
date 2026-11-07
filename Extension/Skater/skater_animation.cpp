@@ -6,6 +6,9 @@
 #include "Extension/Multiplayer/Remote/native_pose_layout.h"
 #include "Extension/Multiplayer/Remote/native_skater.h"
 #include "Extension/Skater/pose_offset.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "Extension/Skater/pose_render_trace.h"
+#endif
 #include <Windows.h>
 #include <algorithm>
 #include <atomic>
@@ -383,6 +386,9 @@ struct Pending {
     std::vector<pose_offset::Delta> deltas;
     std::vector<PoseOffset> replay; // place/kept-child requests resolved on the current render pose
     float replay_weight{};
+#if defined(DINGOSDK_DEV_TOOLS)
+    pose_render_trace::Plan trace;
+#endif
     std::vector<std::pair<std::uint16_t, pose_offset::Written>> written; // the render thread's, a joint each
     std::uintptr_t written_buffer{};
     std::uintptr_t written_interface{}, written_component{};
@@ -404,6 +410,9 @@ struct Pending {
         deltas.clear();
         replay.clear();
         written.clear();
+#if defined(DINGOSDK_DEV_TOOLS)
+        trace.eligible = false;
+#endif
     }
 };
 Pending& pending() {
@@ -882,6 +891,9 @@ void on_animation(std::uintptr_t component) noexcept {
             else p.replay = snap->offsets;
             p.replay_weight = snap->offsets_weight;
             p.at = at;
+#if defined(DINGOSDK_DEV_TOOLS)
+            pose_render_trace::publish(p.trace, l.pose, p.replay, p.replay_weight, p.first, p.last, p.at);
+#endif
         } else if (last > first) {
             for (std::size_t i = first; i < last; ++i)
                 if (!finite(l.pose[i])) throw std::runtime_error("a clip made a broken pose; nothing was written");
@@ -907,6 +919,9 @@ void on_animation(std::uintptr_t component) noexcept {
                 p.bones.assign(l.bones.begin() + static_cast<std::ptrdiff_t>(first), l.bones.begin() + static_cast<std::ptrdiff_t>(last));
                 p.deltas.clear();
                 p.replay.clear();
+#if defined(DINGOSDK_DEV_TOOLS)
+                p.trace.eligible = false;
+#endif
                 p.at = at;
             }
             if (clip) {
@@ -1084,18 +1099,45 @@ void on_render(std::uintptr_t animation_interface) noexcept {
             thread_local std::vector<NativeBone> drawn;
             thread_local pose_replay::Written candidate;
             drawn.resize(layout.count);
+#if defined(DINGOSDK_DEV_TOOLS)
+            const bool trace_wanted = pose_render_trace::wanted(p.trace);
+            pose_render_trace::Bookends trace_times;
+            if (trace_wanted) trace_times.pre_read_started = now_seconds();
+#endif
             if (!peek(layout.buffer, drawn.data(), drawn.size() * sizeof(NativeBone))) {
                 SetLastError(error);
                 return;
             }
+#if defined(DINGOSDK_DEV_TOOLS)
+            if (trace_wanted) trace_times.pre_read_done = now_seconds();
+            const auto trace_before = pose_render_trace::before(p.trace, drawn, component, layout.buffer);
+#endif
             pose_replay::Range range;
             candidate = p.written;
-            if (pose_replay::draw(drawn, p.replay, p.replay_weight, candidate, p.game, range) &&
-                poke(layout.buffer + range.first * sizeof(NativeBone), drawn.data() + range.first, p.game.size() * sizeof(NativeBone))) {
+            bool applied = pose_replay::draw(drawn, p.replay, p.replay_weight, candidate, p.game, range);
+            if (applied) {
+#if defined(DINGOSDK_DEV_TOOLS)
+                if (trace_before) trace_times.poke_started = now_seconds();
+#endif
+                applied = poke(layout.buffer + range.first * sizeof(NativeBone), drawn.data() + range.first, p.game.size() * sizeof(NativeBone));
+#if defined(DINGOSDK_DEV_TOOLS)
+                if (trace_before) trace_times.poke_done = now_seconds();
+#endif
+            }
+            if (applied) {
                 p.written.swap(candidate);
                 p.game_first = range.first;
                 p.game_buffer = layout.buffer;
                 p.game_interface = animation_interface;
+#if defined(DINGOSDK_DEV_TOOLS)
+                if (trace_before) {
+                    trace_times.post_read_started = now_seconds();
+                    const bool observed = peek(layout.buffer, drawn.data(), drawn.size() * sizeof(NativeBone));
+                    trace_times.post_read_done = now_seconds();
+                    if (observed) pose_render_trace::append(p.trace, *trace_before, drawn, trace_times);
+                    else pose_render_trace::missed();
+                }
+#endif
             } else p.game.clear();
             SetLastError(error);
             return;
@@ -1350,6 +1392,10 @@ std::string current_trick() noexcept {
 }
 
 void tick(std::uintptr_t base, std::uintptr_t component, bool allowed) {
+#if defined(DINGOSDK_DEV_TOOLS)
+    if (const auto error = pose_render_trace::tick(now_seconds()))
+        logging::log(Level::info, Channel::skater, "Private pose trace finished: error {}, render receipt false", *error);
+#endif
     auto& l = live();
     if (component && base) {
         // The skater's board (its own entity, with a 16-bone rig): its animation holder.

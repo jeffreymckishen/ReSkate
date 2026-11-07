@@ -664,3 +664,68 @@ SHA-256 is `3793C731641039D599E2F56FF84959AC6E9FCBD97138AF57942D2C13E19176C1`.
 The independent audit is
 `E:\RESKATE DEV\score-line-validation\trial22-independent-audit-20261107\trial22-final-evidence.txt`,
 SHA-256 `A9FBDC92154106073C79B6252122326A840E47CB67E9F3E1AAF756C7ECF3316B`.
+
+## Trial 23: a gentle turn, one visible hop and an observed Return
+
+This attempt used source `65509c36`, the unchanged tested mod tree and private
+`dd6e3650`/B7 runtime. The camera helper remained inert and physical gains were
+unchanged. Package checks passed four suites/16 cases/134 assertions; Motion
+passed 24 cases/210 assertions. Final changed-route/navigation/controller
+checks passed 142 cases and three PowerShell parses, bound by receipt
+`4F9E8D4F3FC725C89CB90A0B9B2F67F7104388E23985F9F07306DF79390A99AB`.
+
+The reviewed rightward navigation completed once, but the operator found the
+rider facing a pillar and did not start the mount route there. Two separate
+manual preparation sessions followed: a one-second backward step, then a
+one-second native on-foot camera orbit. Each used a fresh guarded D6 channel
+and ended with neutral readback, disconnect and exit 0. One intervening mouse
+drag had no observed camera effect. These corrections are outside the 142-case
+fixture claim, not a replacement NAV result. A fresh operator observation of
+the eastward paved corridor preceded the single mounting-route attempt.
+
+The route requested straight pedaling, a gentle left turn, centered pedaling,
+coasting, one R3 quick hop, another coast and Return. Eleven publications had
+eleven file-read acknowledgments. Its 682 regular HID reports include 659
+neutral, 11 straight A, six A with left X=-0.35, two R3 and four Y, with no
+reader error. These receipts do not establish native input consumption.
+
+The plugin recorded one admitted quick-hop model at serial 238. Its contact
+observer changed to airborne at 240 and grounded at 285; the transition
+observations were 0.7443 seconds apart. The landing view subsequently reached
+landed and grounded. The operator saw both wheels above the pavement with a
+separate shadow, then the bicycle back at pavement. This supports one visible
+hop and recontact, without proving applied native impulse, a clean native
+landing or its exact trajectory. Coarse body-position snapshots omit the
+entire flight interval, so they cannot establish hop height. There was no
+scored catch: tricks, banked points, landed combos and HUD calls remained zero.
+
+Motion selected/emitted 37 of 258 admissions over 4.2 native seconds, with 221
+intentional rate skips and no invalid, pending, capacity-skipped or dump-failure
+rows. Projecting the rounded measured rotations gives about 8.1 degrees of
+heading change, roll from -2.32 to +1.73 degrees and pitch below 0.9 degrees.
+The small lean/rebound diminishes over the observed interval; selected ground
+rows show both-wheel model support and selected air rows none. This does not
+reproduce a large physical wobble or qualify long-term stability, faster visual
+jiggle, desired-roll tracking or native wheel contacts. Model demand, admitted
+total torque and actual applied torque remain different quantities. The
+evidence does not justify a gain change; selected foot/joint and presentation
+timing are the next diagnostic target.
+
+The stock target was observed at 09:31:03.094 and final Entry skateboard/Core
+done at 03.424, before STOP. Confirmed neutral/disconnect cleanup was observed
+24.1434 ms after STOP began. Thirty-three sampled parked states had all eight
+separate visual entities ready over 32.3674 seconds. The shutdown flag with
+entities absent is excluded. The final screen showed the skateboard rider
+beside the bicycle. No real fall, remount, slope or grind was tested, and the
+five descriptive screen bookends do not exclude a transient pedal artifact.
+
+The game closed, all four controller wrappers exited, and the exact original
+DLL, selection and 40 manifest hashes were restored. These named-file checks
+do not prove unchanged profile storage. The frozen log SHA-256 is
+`72D08B7EA673CFF5FDE0787B84964447D9101AACC29456C23749F58E75F80C2C`.
+The canonical independent audit is
+`E:\RESKATE DEV\score-line-validation\trial23-independent-audit-20261107\trial23-final-evidence.txt`,
+SHA-256 `7715686ECAEBDB3E9691C339ADF16A1B463C7F43074CA9ACAAC5793E1F7BE1D1`.
+The separate motion report is
+`E:\RESKATE DEV\score-line-validation\trial23-motion-audit-20261107\REPORT.md`,
+SHA-256 `662096C6464A9E3A0F5B2F6FEB34FBD8055676281ACF9CE6A38E234A715FA07F`.

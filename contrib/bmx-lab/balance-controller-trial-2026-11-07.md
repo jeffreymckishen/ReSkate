@@ -474,3 +474,64 @@ The frozen log SHA-256 is
 The independent report is
 `E:\RESKATE DEV\score-line-validation\trial19-independent-audit-20261107\trial19-final-evidence.txt`,
 SHA-256 `82F5A5EED008A9FDFD856683EDB6C65E1EE6CC8180ED7118A9A483B0F9293BE3`.
+
+## Trial 20: a seeded control file, then a pre-mount reader fault
+
+This preserved attempt used source `fc7ef230` and private integration `dd6e3650`,
+DLL SHA-256
+`B7D2297ACDEBB8181D10C95FD85D596AB3FFE45B16DE908543F7063E370DAD26`.
+The sealed final controller-validation receipt records 69 safety cases and 24
+real-filesystem cases, with unchanged helper hashes. Its SHA-256 is
+`65BED22C11825ED961E60D6B533ABABB5FFD4DAF5700564E23DAAE7FA7F91C73`.
+The installer created the fresh plugin command directory and its read-only
+clock seed. The game echoed that exact seed once, demonstrating real seeded
+file transport. It was not the later route nonce or a bounded route clock
+bridge. The owned seed was archived after restoration.
+
+The expanded cold HUD probe inspected 30,667 registry records, one anchor and
+three loaded widget roots. Its scope now includes reflected own fields, proved
+superclass views and exact record payloads, checked afresh for each borrowed,
+non-atomic view. It reached 4,096 nodes, describing 3,939, with 337 superclass
+edges. Node, depth and array-entry limits were hit; six unreadable observations
+and six lineage rejections were reported. Coverage is explicitly incomplete.
+The row type remained unregistered and no candidate was observed; this does
+not establish absence beyond the bounded read. No model was created, loaded,
+copied, published or dispatched, and no rendered-name result follows.
+
+An earlier Hub navigation session requested B for 0.15 seconds, then neutral
+and STOP. Its 191 sampled reports contain two B requests and 189 neutral
+requests; neutral readback and backend closure were confirmed. The operator
+reported that the Hub closed.
+
+The riding route published only initial-neutral `20000`, without an
+acknowledgment. The controller's only acknowledged command was earlier
+setup-neutral `19999`. While the scheduler was publishing the first handoff,
+the reader raised `PermissionError` on the run's `hid-commands.json` at QPC
+221315.9682652. This falls within the publication bookends; those bookends do
+not isolate the exact replacement syscall or establish the Windows access cause.
+The wrapper's error/finally path confirmed all-zero neutral at 221315.9684438
+and disconnected the backend at 221315.9685053, before publication completed.
+All 424 sampled reports in this session were neutral.
+
+The scheduler then aborted and published STOP during
+221316.0195024–221316.0686312, after the device had already disconnected. It
+recorded `cleanup_unconfirmed`: there was no later neutral/disconnect receipt
+for that STOP. The earlier self-cleanup is real, but cannot be relabeled as a
+successful post-STOP acknowledgment. The retained lock preserves the failed
+attempt and does not imply that a controller process remains active.
+
+No route clock bridge, Y, mount, pedal, hop or Return followed. The 359 STATUS
+and 178 STATE records remain idle, with zero HUD calls and no source or motion
+measurements. There is no riding, right-pedal, wobble, slope, landing or
+persistence qualification. After game closure, the original DLL, cleaned mod
+selection and all 40 manifest hashes matched their backups; the owned namespace
+and trial package were archived outside the Mods folders. These checks do not
+prove unchanged profile data.
+
+The 1,797-byte cold report SHA-256 is
+`2F6E8BE309FAF710D9899A1F883D8BA51C0A4B990A08BB4E09E0CD3EF15F7B2D`.
+The archived log SHA-256 is
+`95C0D90D7A0CE0839D139EBC20CB82B14DC7748FA28328FEF0E617039CC32EB0`.
+The independent report is
+`E:\RESKATE DEV\score-line-validation\trial20-independent-audit-20261107\trial20-final-evidence.txt`,
+SHA-256 `750DC9CE44F3DC204BD73336F0FFCBBB343AB52A31E8419CB80AA5EFA84662EA`.

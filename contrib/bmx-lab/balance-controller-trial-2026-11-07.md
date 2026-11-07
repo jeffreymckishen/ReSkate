@@ -226,3 +226,64 @@ the plugin host, but does not install the host's safe-point time-limit callback.
 Offline microbenchmarks therefore guide candidate selection; they do not predict
 an exact in-game saving. Source validation, full suites and a fresh unchanged-budget
 live trial remain required before calling a performance change successful.
+
+## Frame-reuse trial 14
+
+The next light-observer trial used `7eb240e8` and the existing runtime. After an
+on-foot move onto the street, it mounted on flat ground and followed for 21.104
+seconds before the host stopped the plugin at 6.43 ms per tick over five seconds.
+All 41 retained body snapshots stayed at the same position. This does not
+qualify the default budget or establish a performance change: the terrain and
+timing differ from the earlier stationary trials.
+
+The controller ledger records the five-second A request 23.759 seconds after
+the Y request on its own QPC clock. There was no fresh trial14 nonce bridge or
+pedal telemetry, so exact SDK arrival and admission timing remain unproven.
+The manual request produced no qualified moving-bike capture. No hop, authored
+catch, HUD line, fall or Return was qualified. Neutral and disconnect completed,
+the game closed and the original runtime and mod selection were restored.
+
+The frozen log SHA-256 is
+`3ACF551B9E91A7DB963BB5E672E4C6C83D79097B9DBD69FF488C4086EF7D2DB6`.
+The independent audit is
+`E:\RESKATE DEV\score-line-validation\trial14-evidence-20261107\trial14-frozen-audit.txt`.
+
+## Timed riding trial 15: collision and persistence
+
+This trial retained the same source and runtime. Its finite external controller
+program waited for a fresh following observation, then requested pedalling and
+brief balanced steering. A fresh nonce response fell inside the SDK/QPC
+transport bookends. The first A publication completed 11.506 ms after the
+following log was observed, with its controller acknowledgment at 11.535 ms.
+Those are file/transport observations, not input-consumption receipts.
+
+The body moved 61.86 m horizontally across 20 distinct sampled positions,
+reaching a sampled speed of 7.672 m/s. After 10.719 seconds of following, Ride
+reported `hit something at 6.9 m/s`. The program stopped further riding input
+before its hop phase, kept the controller neutral for SDK cleanup, and recorded
+the automatic stock-board return. No Return Y was sent. Core was clean by
+03:34:41.574 local log time; the stock target was observed at 03:34:45.588.
+
+The parked bike remained ready, visible and settled in 391 one-second state
+observations spanning 393.766 seconds. A separate parked-camera view visibly
+showed it lying on the road beside the parked car. This supports persistence
+after this mod collision and automatic return. It does not qualify a native
+ragdoll bail, every fall case, or native dynamic settling of the parked parts.
+The stock character later travelled 101.052 m with no further external driving
+request; the capture does not establish why. The parked-camera command did not
+teleport the actor.
+
+No host time-budget stop occurred in this run, but the incomplete route does not
+qualify general performance or rider feel. The hop, Barspin, score HUD, rendered
+rider alignment and mounted pedal artifact remain unqualified. The existing
+rider-crossing marker was also found to claim clear after a failed query; this
+run cannot qualify that marker as three clear rays. Its later source correction
+is validated separately.
+
+Neutral readback and disconnect completed after the automatic stock return.
+The game then closed and the exact originals were restored. The frozen log
+SHA-256 is
+`F6ACBDC5ACDD04186A9BDC9ECB6F32E015873987DB15E01DFC2EE4D23E595E8C`.
+The independent audit is
+`E:\RESKATE DEV\score-line-validation\trial15-evidence-20261107\trial15-frozen-audit-final.txt`
+(SHA-256 `5CA8A6D3F5FE33025E082143CBEA07696DA84097A9978352C1578E4B95E8E1BB`).

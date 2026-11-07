@@ -378,3 +378,47 @@ unqualified. The frozen log SHA-256 is
 `4EA4952B6F936F837A3AD0E317B0F1C0D178AAE9710FE13C29CFCCCB809EA603`.
 The independent report is
 `E:\RESKATE DEV\score-line-validation\trial17-independent-audit-20261107\trial17-final-evidence.txt`.
+
+## UI18: the cold-row inspection remains a loading-session result
+
+This was a separate HUD diagnostic, with all 374 mod rows disabled, no new
+plugin, no automatic command, no HID controller and no scored action. The clean
+SDK build was `126780acdd84cc2213be34e3720d255fee1d1a0e`, DLL SHA-256
+`0DA6D11F335AAC25E8221508D7DE93CF65304646EAA0E6A0ECEE35F64B5EED34`
+(28,648,960 bytes). Its DEV runtime compiled with `/W4 /WX`; focused CTest
+`score_line` passed 1/1, covering 19 test functions, nine added for the probe.
+No production row initialization or plugin API behavior changed.
+
+The screen stayed on animated loading. One `ui dump score-rows` command was
+logged at 05:43:19.621, queued at .634 and wrote its report at .637. The exact
+type lookup failed with `Native menu schema has not loaded yet (hash 3210643990,
+size 2048).` The registry scan inspected 25,865 records and found one eligible
+HUD root, but no proved current anchor. It therefore visited no asset graph
+and explicitly reported incomplete coverage. This does not qualify a current
+riding HUD's row assets, missing-name repair or seven identical catches.
+The graph policy covers reflected own-field links; inherited fields are outside
+its scope. The probe did not create, load, copy, publish or dispatch a model.
+
+The runtime log was isolated. Complete game/profile isolation was not verified:
+this older SDK still derives those paths from `LOCALAPPDATA` and does not honor
+the intended `RESKATE_DATA_ROOT` override. The inherited value and a profile
+database baseline were not retained, so existing AppData files cannot be claimed
+unchanged. The working private integration also has a local-profile startup
+adapter absent here. That is a source-backed comparison to investigate, not a
+proven explanation of the stall or evidence against disabled mods.
+
+The first close request while the console was open did not exit the game; the
+restore guard correctly refused while both processes remained. Closing the
+console, then the game, allowed guarded restoration and exclusive archiving.
+The original raw DLL, mod selection and all 40 manifest files match their
+backups. This file restoration does not prove unchanged profile storage.
+
+The archived log SHA-256 is
+`61A33D4FA473FF99FE249D40F7B041B88B0A161814307508D7358FCC6981DC67`;
+the 1,180-byte report is
+`D284F26F6C723D69BB10B8DFE8B0C7729CC37CD407CF09657F5B7DD71CEDEFD8`.
+Both remain under
+`E:\RESKATE DEV\score-line-validation\ui18-run-20261107T103814Z-e7d44bd5\evidence`.
+The independent audit is
+`E:\RESKATE DEV\score-line-validation\ui18-independent-audit-20261107.txt`,
+SHA-256 `EA2D4C9BE92A39C3B28FA9D5643ED9DAEE0557772C5C14FF27B4E338F33A2657`.

@@ -88,8 +88,13 @@ inline std::optional<Selection> parse(std::wstring_view text) noexcept {
     }
     return std::nullopt;
 }
+// Trace values do not need the native buffer's SIMD alignment. Keeping their byte-identical lanes
+// unaligned avoids changing the alignment of the existing pending-pose container.
+struct NativeLanes {
+    std::array<float, 4> scale{}, rotation{}, position{};
+};
 struct Observed {
-    NativeBone lanes{};
+    NativeLanes lanes{};
     Joint local, world;
     std::uint32_t joint{};
     std::array<std::uint32_t, 3> reserved{};
@@ -132,7 +137,7 @@ inline bool snapshot(const Selection& selection, std::span<const NativeBone> nat
     for (std::uint32_t i = 0; i < selection.count; ++i) {
         const auto joint = selection.joints[i];
         auto& observed = candidate.joints[i];
-        observed.lanes = native[joint];
+        std::memcpy(&observed.lanes, &native[joint], sizeof(NativeLanes));
     }
     out = candidate;
     return true;
@@ -141,7 +146,7 @@ inline bool equal_lanes(const Snapshot& a, const Snapshot& b) noexcept {
     if (!a.count || a.count != b.count) return false;
     for (std::uint32_t i = 0; i < a.count; ++i)
         if (a.joints[i].joint != b.joints[i].joint ||
-            std::memcmp(&a.joints[i].lanes, &b.joints[i].lanes, sizeof(NativeBone))) return false;
+            std::memcmp(&a.joints[i].lanes, &b.joints[i].lanes, sizeof(NativeLanes))) return false;
     return true;
 }
 // Pointer identities stay private. Only their epoch and matching flags enter the output.
@@ -298,9 +303,10 @@ struct Header {
 static_assert(std::is_standard_layout_v<Record> && std::is_trivially_copyable_v<Record>);
 // Version two is a fixed Windows x64 binary layout. The focused test emits every field offset
 // from these definitions, so a decoder can bind the actual built schema without guessing padding.
-static_assert(sizeof(Joint) == 40 && sizeof(NativeBone) == 48 && sizeof(Selection) == 16);
+static_assert(sizeof(Joint) == 40 && sizeof(NativeBone) == 48 && sizeof(NativeLanes) == 48 && sizeof(Selection) == 16);
 static_assert(sizeof(Observed) == 144 && sizeof(Snapshot) == 496 && sizeof(Readback) == 528);
 static_assert(sizeof(Header) == 80 && sizeof(Record) == 3152);
+static_assert(alignof(NativeLanes) == alignof(float) && alignof(Plan) == alignof(std::uint64_t));
 inline std::atomic<State*> current{};
 inline bool active(State* state) noexcept {
     if (!state) return false;

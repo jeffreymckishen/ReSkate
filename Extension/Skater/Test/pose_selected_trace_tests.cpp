@@ -112,6 +112,10 @@ void a_parent_turn_keeps_child_locals_and_moves_their_worlds() {
     check(equal_lanes(row.resolved, row.after.observed), "actual post-write selected lanes match the prepared native buffer");
     check(f.native[10].scale[3] == f.original[10].scale[3] && f.native[10].position[3] == f.original[10].position[3],
           "the opaque fourth lanes survive the existing replay");
+    check(std::all_of(row.resolved.placement_reserved.begin(), row.resolved.placement_reserved.end(), [](auto v) { return v == 0; }) &&
+          std::all_of(row.resolved.reserved.begin(), row.resolved.reserved.end(), [](auto v) { return v == 0; }) &&
+          std::all_of(row.resolved.joints[0].reserved.begin(), row.resolved.joints[0].reserved.end(), [](auto v) { return v == 0; }),
+          "the trace's explicit reserved bytes start at zero");
 }
 void a_restore_requires_observed_bytes() {
     ++cases;
@@ -232,6 +236,7 @@ void print_layout() {
     type("selection", sizeof(Selection), {TRACE_FIELD(Selection, joints), TRACE_FIELD(Selection, count)});
     type("joint", sizeof(anim_studio::Joint), {TRACE_FIELD(anim_studio::Joint, scale), TRACE_FIELD(anim_studio::Joint, rotation), TRACE_FIELD(anim_studio::Joint, position)});
     type("native_bone", sizeof(NativeBone), {TRACE_FIELD(NativeBone, scale), TRACE_FIELD(NativeBone, rotation), TRACE_FIELD(NativeBone, position)});
+    type("native_lanes", sizeof(NativeLanes), {TRACE_FIELD(NativeLanes, scale), TRACE_FIELD(NativeLanes, rotation), TRACE_FIELD(NativeLanes, position)});
     type("observed", sizeof(Observed), {TRACE_FIELD(Observed, joint), TRACE_FIELD(Observed, local), TRACE_FIELD(Observed, world), TRACE_FIELD(Observed, lanes)});
     type("snapshot", sizeof(Snapshot), {TRACE_FIELD(Snapshot, placement), TRACE_FIELD(Snapshot, joints), TRACE_FIELD(Snapshot, count)});
     type("readback", sizeof(Readback), {TRACE_FIELD(Readback, binding_before), TRACE_FIELD(Readback, binding_after), TRACE_FIELD(Readback, read),

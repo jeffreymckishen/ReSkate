@@ -30,7 +30,7 @@ step-duration changes, quaternion sign/arc continuity, clock resets and fresh mo
 counts were refreshed with the prescribed repin tool.
 
 The controller trial of the preceding balance commit exercised flat riding, turns, a measured 31.45-degree
-bank and four hops. Settled body measurements did not show sustained alternating roll, but the user still
+bank and four hops. Sparse body measurements included settled intervals, but the user still
 reported visual jiggle. Rendered alignment remains unqualified by the request-timing observations below.
 The trial also retained a failed stair route and a final stock-board return cut short by controller shutdown. See
 [`balance-controller-trial-2026-11-07.md`](../../balance-controller-trial-2026-11-07.md) for the evidence and limits.
@@ -41,6 +41,10 @@ interpolation. Rendered alignment and the user's visual jiggle remain unqualifie
 on stock skateboard 100 before controller disconnect, and the bike stayed parked between mounts. The complete
 report above separates those observations from the unqualified authored-catch/HUD attempts and the bank hop's
 landing on different, lower terrain.
+
+The original controller timestamps used a different clock from SDK wall time. Command-defined motion/quiet
+windows and controller-to-SDK delay figures are withdrawn. Within-SDK pose bookends, native hop observations
+and lifecycle outcomes remain separate evidence; the report above records the correction and archived analyses.
 
 ## Balance response follow-up, 2026-11-07 UTC
 

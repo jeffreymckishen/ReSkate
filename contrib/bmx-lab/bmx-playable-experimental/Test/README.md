@@ -1,5 +1,21 @@
 # Closed experimental entry checkpoint
 
+## Immutable frame reuse, 2026-11-07 UTC
+
+`Frame.copy` now retains its own deeply frozen projections when the trick and landing models classify the
+same observation again. A private weak-key registry recognizes only outputs made by that module. Arbitrary
+caller tables, including frozen tables and claimed validation flags, still receive the complete projection and
+alias checks. Body/source chronology, current owner checks, queries and physics settings are unchanged.
+
+All **52 suites, 663 cases and 192,861 assertions** pass. The measured-landing suite now has nine cases and
+56 assertions, covering caller mutation, frozen tables with mutable children, forged provenance, changed
+duplicate measurements, reused read credentials and focus changes. The prescribed repin tool refreshed the
+source and count pins; strict preparation retained 101 flat files and 102 quota files with admission closed.
+
+An isolated existing landing fixture measured a median 87.24 to 61.35 microseconds per observation. This is
+standalone Luau wall time, not a live saving or a plugin-budget qualification. The next live comparison retains
+the 6 ms limit and the complete production pose, collision and force paths.
+
 ## Consistent wheel quick-hop experiment, 2026-11-07 UTC
 
 R3 quick hops now retain their own kind through pending input ownership and accepted force controls. On wheel

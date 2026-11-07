@@ -5,6 +5,7 @@ local Score=require("./score_runtime")
 local Forces=require("./forces")
 local G=require("./bike_geometry")
 local M=require("./force_math")
+local Frame=require("./frame_identity")
 local Tests={}
 local H=Forces.native_seconds
 local function fixture()
@@ -150,6 +151,71 @@ function Tests.run()
         contact.grounded=true;contact.support.grounded=true
         local result=f.producer:step(frame,contact,proofs)
         check(result.issue=="none" and not result.landed,"a wheel held on a kerb is measured, not a broken geometry: "..tostring(result.issue))
+    end
+    cases+=1 do
+        local f=fixture()
+        local raw=f:at(0,0)
+        local projected=assert(Frame.copy(raw))
+        check(not rawequal(projected,raw) and not table.isfrozen(raw),"a caller frame is projected without freezing its owner")
+        check(table.isfrozen(projected) and table.isfrozen(projected.sample.position)
+            and table.isfrozen(projected.body.center_of_mass) and table.isfrozen(projected.source)
+            and table.isfrozen(projected.owner) and table.isfrozen(projected.gates),"the retained projection is immutable through its contract fields")
+        check(rawequal(Frame.copy(projected),projected),"an owned immutable projection can be retained without changing its identity")
+        raw.body.center_of_mass[1]=42;raw.sample.position.x=42
+        local changed=assert(Frame.copy(raw))
+        check(projected.body.center_of_mass[1]==0 and changed.body.center_of_mass[1]==42,
+            "a later caller mutation cannot alter a retained projection or reuse its old values")
+    end
+    cases+=1 do
+        local f=fixture()
+        local raw=f:at(0,0)
+        raw.canonical=true;raw.validated=true;raw.produced=true
+        table.freeze(raw)
+        local first=assert(Frame.copy(raw))
+        check(not rawequal(first,raw) and first.canonical==nil and first.validated==nil and first.produced==nil,
+            "caller flags and a frozen outer table do not establish projection provenance")
+        raw.body.linear_velocity[3]=7;raw.sample.velocity.z=7
+        local changed=assert(Frame.copy(raw))
+        check(first.body.linear_velocity[3]==2 and changed.body.linear_velocity[3]==7,
+            "mutable children of a frozen caller frame are revalidated and detached")
+        raw.body.mass=105
+        local invalid,why=Frame.copy(raw)
+        check(invalid==nil and why=="body_alias_mismatch","a retained outer identity cannot hide a later invalid body alias")
+    end
+    cases+=1 do
+        local function frozen_tree(value)
+            if type(value)=="table" then
+                for _,child in value do frozen_tree(child) end
+                table.freeze(value)
+            end
+            return value
+        end
+        local f=fixture()
+        local raw=frozen_tree(f:at(0,0))
+        check(not rawequal(assert(Frame.copy(raw)),raw),"even a fully frozen arbitrary frame still receives the contract projection")
+        local forged=f:at(0,0)
+        forged.canonical=true;forged.sample.time+=H
+        frozen_tree(forged)
+        local invalid,why=Frame.copy(forged)
+        check(invalid==nil and why=="sample_alias_mismatch","fully frozen forged provenance cannot bypass sample alias validation")
+    end
+    cases+=1 do
+        local f=fixture()
+        local previous=assert(Frame.copy(f:at(0,0)))
+        local current=assert(Frame.copy(f:at(1,0)))
+        local step=Frame.classify(previous,current)
+        check(step.kind=="successor" and step.serial_delta==1 and math.abs(step.physical_elapsed-H)<1e-6,
+            "retained projections preserve measured successor chronology")
+        local reread=assert(Frame.copy(f:at(1,0)))
+        check(Frame.classify(current,reread).kind=="duplicate","a fresh read token alone does not manufacture another body step")
+        local changed=f:at(1,0)
+        changed.body.linear_velocity[3]=3;changed.sample.velocity.z=3
+        check(Frame.classify(current,changed).reason=="body_duplicate_changed","retention cannot hide a changed duplicate measurement")
+        local relabelled=f:at(2,0)
+        relabelled.physics_epoch=current.physics_epoch;relabelled.sample.epoch=current.physics_epoch
+        check(Frame.classify(current,relabelled).reason=="read_credential_relabelled","retention cannot relabel an old read credential as a successor")
+        local unfocused=f:at(2,0);unfocused.gates.focused=false
+        check(Frame.classify(current,unfocused).reason=="gate_facts_changed","current focus facts remain part of continuity classification")
     end
     return {cases=cases,assertions=n,native_actions=0,game_evidence=false,calibration="C0_UNRUN"}
 end

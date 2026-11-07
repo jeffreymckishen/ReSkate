@@ -4,8 +4,8 @@
   "flat_file_count": 101,
   "quota_file_count": 102,
   "expected_processes": 52,
-  "expected_cases": 659,
-  "expected_assertions": 192847,
+  "expected_cases": 663,
+  "expected_assertions": 192861,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -294,8 +294,8 @@
     {
       "source": "plugin/frame_identity.lua",
       "destination": "frame_identity.lua",
-      "bytes": 11881,
-      "sha256": "58B5CE629707FE97D35DFA1E2A3ECF93DFF874E9782636D20DB4ADD15A5799A7"
+      "bytes": 12178,
+      "sha256": "9B1984E1FF3BAFA05829DBA36259F34F8D9D0128E594E9D49FB53059F013CBC8"
     },
     {
       "source": "plugin/bones.lua",
@@ -504,8 +504,8 @@
     {
       "source": "Test/measured_landing_tests.lua",
       "destination": "measured_landing_tests.lua",
-      "bytes": 10601,
-      "sha256": "5852761CBEFC56AC7C830D321942F2A283F80BFC0A23210165BE279189AE1141"
+      "bytes": 14605,
+      "sha256": "56F3A698D7514A2733FFD57FB3B64925CE09D3D46F5B9AA29E5331732E92FB10"
     },
     {
       "source": "Test/ride_score_wiring_tests.lua",
@@ -715,8 +715,8 @@
     },
     {
       "source": "plugin/frame_identity.lua",
-      "bytes": 11881,
-      "sha256": "58B5CE629707FE97D35DFA1E2A3ECF93DFF874E9782636D20DB4ADD15A5799A7"
+      "bytes": 12178,
+      "sha256": "9B1984E1FF3BAFA05829DBA36259F34F8D9D0128E594E9D49FB53059F013CBC8"
     },
     {
       "source": "plugin/input.lua",
@@ -1148,8 +1148,8 @@
       "suite": "measured_landing_tests",
       "context": "flat",
       "invoked": "measured_landing_tests",
-      "expected_cases": 5,
-      "expected_assertions": 42
+      "expected_cases": 9,
+      "expected_assertions": 56
     },
     {
       "suite": "ride_score_wiring_tests",

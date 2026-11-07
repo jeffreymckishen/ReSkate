@@ -3,6 +3,9 @@
 -- current Source guard remain mandatory. Epoch userdata is a per-read token.
 local Identity = require("./lease_identity")
 local Frame = {}
+-- Every table in a projection made here is frozen. Reuse those exact outputs
+-- during continuity checks; arbitrary caller tables still need full validation.
+local produced = setmetatable({}, { __mode = "k" })
 local MAX_SAFE = 9007199254740991
 local source_u64 = { "sequence", "source_epoch", "context_generation", "observation_serial", "observed_ms" }
 local body_arrays = { "inertia_body", "orientation", "center_of_mass", "linear_velocity", "angular_velocity" }
@@ -99,6 +102,7 @@ local function source_copy(raw)
 end
 
 function Frame.copy(raw)
+    if produced[raw] then return raw end
     if not plain(raw) or rawget(raw, "valid") ~= true or type(rawget(raw, "fresh")) ~= "boolean"
         or type(rawget(raw, "body_handle")) ~= "userdata"
         or type(rawget(raw, "physics_epoch")) ~= "userdata" then return nil, "invalid_frame" end
@@ -121,11 +125,13 @@ function Frame.copy(raw)
     -- cycles/functions/userdata) are never traversed, invoked or serialized.
     -- Optional bail_state/fall_generation have no agreed type/meaning here and
     -- are omitted. The real owner must validate them before using their facts.
-    return frozen({ valid = true, fresh = raw.fresh, body_handle = raw.body_handle,
+    local out = frozen({ valid = true, fresh = raw.fresh, body_handle = raw.body_handle,
         physics_epoch = sample.epoch, serial = sample.serial, time = sample.time, seconds = sample.seconds,
         body = body, sample = sample, source = source,
         owner = frozen({ body_handle = raw.body_handle, lease_handle = source.lease_handle }),
         gates = frozen({ focused = gates.focused, menu_open = gates.menu_open }) })
+    produced[out] = true
+    return out
 end
 Frame.validate = Frame.copy
 

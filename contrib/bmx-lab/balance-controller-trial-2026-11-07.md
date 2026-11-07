@@ -175,3 +175,54 @@ The complete partial-result audit is retained at
 `E:\RESKATE DEV\score-line-validation\trial10-evidence-20261107\trial10-partial-final.md`.
 A lighter observer must demonstrate the unchanged time budget before the
 missing catches, fall persistence and riding checks can continue.
+
+## Budget isolation trials 11 through 13
+
+These three trials retained the quick-hop payload and the 6 ms plugin limit.
+Trial 11 replaced the heavy observer with bounded change events and a twice-a-second
+snapshot. It mounted on a gentle 1.73-degree surface but stopped at 6.09 ms per tick
+over five seconds, before pedalling or hopping. All seven observer events drained,
+with reported post-batch pending peaking at two and none lost. This removes the large event backlog as
+an explanation for that run, without isolating the remaining cost.
+
+Trial 12 used a separately built, private development runtime integrating the
+general render-pose replay change in draft upstream PR 448. It also stopped while
+stationary, at 6.49 ms per tick over five seconds. Its native trace captured 283
+successful pose publications over a 10.013-second start-to-seal window. All 283
+captured world-position goals read back at the captured float precision. The old
+cached-pose counterfactual differed by at most 0.06104 mm in this stationary sample.
+There was no sampled parent motion, rendered-frame receipt or moving alignment
+comparison, so this is native publication evidence, not evidence that the visible
+jiggle is fixed. Raw native pose data stays outside the repository.
+
+Trial 13 returned to the existing `06571DC1` runtime and added a bounded wall-time
+profile. It completed 480 neutral frames before the host stopped the plugin at
+6.51 ms per tick over five seconds. The profile's inclusive means were 5.467 ms
+for Core, 3.904 ms for Ride, 0.943 ms for force preview and 0.521 ms for rider pose.
+The nested spans overlap; these are wall times including collection, scheduling
+and instrumentation, and cannot be added or interpreted as CPU costs. Detailed
+calls were sampled every eighth frame, which aliases the every-other-frame rider
+tripwire. Only the eight largest sampled call rows were reported.
+
+All 480 solves selected the existing braked path: neutral input intentionally
+engages the low-speed hill hold. That accounts for 92,160 wheel passes, 192 per
+solve; it is not evidence of a held B button. The wheel and ahead probes ran every
+frame, rider tripwires ran 240 times and airborne peg probing ran once. A general
+grind-query frequency reduction is therefore not justified by this stationary
+profile.
+
+None of these trials reached an authored catch, HUD line, hop, fall or explicit
+Return. Their budget-triggered owner releases do not qualify Return or fall
+persistence. Each controller confirmed neutral and disconnected before normal
+game closure; the original runtime and cleaned mod selection were restored.
+The final frozen log SHA-256 values are:
+
+- Trial 11: `083DCCC8CE338F7BE66A22922B79275DB9CEB8423FFAA23B0ADE25088DC41FD7`.
+- Trial 12: `38EE5A2D967461B61BCCD84A5B847D724153BE420BFA2FBC37C2CDD294C01AF2`.
+- Trial 13: `E72F4BD74150EF144575A3F6BACE14DC78FDA7306CBB3FE32A2218748D3B034C`.
+
+The standalone Luau runner uses the same compiler optimization/debug levels as
+the plugin host, but does not install the host's safe-point time-limit callback.
+Offline microbenchmarks therefore guide candidate selection; they do not predict
+an exact in-game saving. Source validation, full suites and a fresh unchanged-budget
+live trial remain required before calling a performance change successful.

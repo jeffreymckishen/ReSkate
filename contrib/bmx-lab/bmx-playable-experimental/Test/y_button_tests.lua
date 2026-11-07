@@ -105,7 +105,7 @@ end
 -- the game's input, fails the case: in the SDK a change of the mask revokes all three, and a hidden button refuses them.
 local function chain(check,options)
     options=options or {}
-    local w=Chain.new({entry={settings_key=KEY},storage=on_record()})
+    local w=Chain.new({entry={settings_key=KEY},storage=on_record(),observed_onfoot=options.onfoot==true})
     w.stock=options.stock or 504
     w.mask,w.mask_calls,w.mounts,w.phases=0,0,0,{}
     local R=w.R
@@ -1187,6 +1187,38 @@ function T.run()
         l.leaky=false;l.tick(10)
         check(l.stock==504 and l.phase()=="skateboard","stepped off, on the board's phase")
         bail_after(l,LEAK,400,nil,nil,"the game got the Y")
+    end)
+    case(function() -- A direct-on-foot policy can change its next start after a native Y leak.
+        local w=on({state=504,start=504})
+        w.pad.buttons.y=true;check(w.y:press(),"direct on-foot Y is latched")
+        w.state=100;w.start=100;w.tick()
+        check(w.y:status().pending==nil and w.y:notice()==LEAK and w.mounts==0,
+            "a changed next-start never silently retargets a held Y to boarding")
+        w.pad.buttons.y=false;w.tick()
+        check(w.mask==0,"the next Y can finish the native switch to the original target")
+        check(w.press(100),"retry follows the original target")
+        w.state=504;w.start=504;w.tick(50)
+        check(w.mounts==1 and w.y:status().pending==nil,"the native retry mounts once, without alternating targets")
+    end)
+    case(function() -- The real later-session path starts on foot without taking out the board.
+        local w=chain(check,{onfoot=true})
+        w.first_ride_and_back()
+        w.stock=504;w.tick(3)
+        check(w.entry:next_start_state()==504 and w.mask==Y_BIT,"later on foot, Y is kept for the bike")
+        local pulses=w.pulse_n
+        check(w.press_y(100),"direct later Y")
+        check(w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked" end,1500),"direct preparation completes")
+        check(w.phase()=="riding" and w.mounts==2 and w.stock==504 and w.pulse_n==pulses,
+            "later on-foot ride makes no equipment request: "..w.phase())
+    end)
+    case(function() -- A real native-pad leak keeps the original target for the next Y.
+        local w=chain(check,{onfoot=true})
+        w.first_ride_and_back();w.leaky=true
+        check(w.press_y(100),"native pad gets Y too");w.tick(10)
+        check(w.stock==504 and w.y:notice()==LEAK and w.mask==0,"leak is explained and native Y remains available")
+        check(w.press_y(100),"next Y can finish the native board transition")
+        check(w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked" end,1500),"retry completes")
+        check(w.phase()=="riding" and w.mounts==2,"one retry rides through the guarded board path: "..w.phase())
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

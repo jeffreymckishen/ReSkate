@@ -31,6 +31,7 @@ local function new_runtime(services,options,two_cycle)
     local object={}
     local core,api,pending,running,cancelling
     local session_owner,mounts_burned,next_preparation,next_admitted_at= nil,0,false,nil
+    local next_onfoot=false
     local loaded={}
     local function status()
         if core then return core:status() end
@@ -141,6 +142,9 @@ local function new_runtime(services,options,two_cycle)
     function object:playable_grade_policy()
         return qualification_only and session_renewable and "measured_plane_grade_v1" or nil
     end
+    function object:observed_onfoot_policy()
+        return two_cycle and qualification_only and session_renewable and "observed_onfoot_v1" or nil
+    end
     function object:request_mount(slot,grade)
         if grade~=nil and (not qualification_only or not session_renewable or type(grade)~="table"
             or getmetatable(grade)~=nil or not table.isfrozen(grade) or grade.policy~="measured_plane_grade_v1"
@@ -173,16 +177,21 @@ local function new_runtime(services,options,two_cycle)
         end
         return admission("mount",slot,grade)
     end
-    function object:can_prepare_next_mount()
+    function object:can_prepare_next_mount(expected)
         if not two_cycle or running or pending or T.unloaded or T.startup_closed or mounts_burned<1
             or next_preparation or not session_owner then return false,"No clean successor available" end
+        if expected==504 then
+            if not qualification_only or not session_renewable then return false,"Observed on-foot preparation unavailable" end
+            return session_owner:can_archive_onfoot()
+        end
         return session_owner:can_archive_return()
     end
-    function object:prepare_next_mount(slot,admitted_at_ms)
+    local function prepare_next(slot,admitted_at_ms,onfoot)
         if not two_cycle or not valid_slot(slot) or running or pending or T.unloaded or T.startup_closed
             or mounts_burned<1 or next_preparation or not session_owner or not core then
             return false,"Second preparation unavailable"
         end
+        if onfoot and (not qualification_only or not session_renewable) then return false,"Observed on-foot preparation unavailable" end
         -- Entry may wait for its Mount chord to release before admission. Keep
         -- that same intent's original arm deadline rather than starting it again.
         if admitted_at_ms~=nil then
@@ -193,9 +202,11 @@ local function new_runtime(services,options,two_cycle)
             end
         end
         -- A preparation that fails has spent nothing native, so the next Mount from the board can ask again.
-        next_preparation=true;next_admitted_at=admitted_at_ms;running=true
-        local ok,why=session_owner:archive_return()
+        next_preparation=true;next_admitted_at=admitted_at_ms;next_onfoot=onfoot;running=true
+        local ok,why
+        if onfoot then ok,why=session_owner:archive_onfoot() else ok,why=session_owner:archive_return() end
         if not ok then next_preparation=false;running=false;return false,why end
+        if onfoot then running=false;return true end
         local previous=T.gear_admission_at
         T.gear_admission_at=admitted_at_ms
         local called,accepted,reason=pcall(core.request_stock_toggle,core,slot)
@@ -207,6 +218,8 @@ local function new_runtime(services,options,two_cycle)
         end
         return true
     end
+    function object:prepare_next_mount(slot,admitted_at_ms) return prepare_next(slot,admitted_at_ms,false) end
+    function object:prepare_next_onfoot(slot,admitted_at_ms) return prepare_next(slot,admitted_at_ms,true) end
     function object:next_mount_ready()
         if not two_cycle or not next_preparation or running or pending or T.unloaded or T.startup_closed then
             return false,"Second preparation unavailable"
@@ -220,7 +233,8 @@ local function new_runtime(services,options,two_cycle)
     end
     -- A terrain retry is a new explicit Mount press, so it arms its own 60 s, as the press that began the cycle did.
     -- The step-off already finished under the old time; only the mount still to come (its equipment request and
-    -- acquisition) uses the new one. ready() binds the on-foot ACK by equipment attempt number, not by time.
+    -- acquisition) uses the new one. ready() keeps the real equipment attempt
+    -- number, or rechecks the direct lane's observed on-foot proof.
     function object:renew_second_admission(admitted_at_ms,renewed_at_ms)
         if not two_cycle or running or pending or T.unloaded or T.startup_closed or mounts_burned<1
             or not next_preparation or not finite(next_admitted_at) or admitted_at_ms~=next_admitted_at or not api then
@@ -247,8 +261,9 @@ local function new_runtime(services,options,two_cycle)
             if not now or now<next_admitted_at or now-next_admitted_at>=60000 then
                 return false,"Second Mount admission expired"
             end
-            -- ready() retains full old body/Follow/Source/pose/board cleanup,
-            -- NEW504 terminal ACK and fresh same-context readiness predicates.
+            -- ready() retains full old body/Follow/Source/pose/board cleanup.
+            -- The chosen lane must still prove its newer504 terminal ACK or a
+            -- current on-foot observation, plus the same clean owner context.
             local ok,why=session_owner:ready()
             if not ok then return false,why end
             local after=api.clock()
@@ -259,7 +274,9 @@ local function new_runtime(services,options,two_cycle)
             return true,why
         end))
         running=false
-        if not out[1] or out.n~=3 or out[2]~=true or not finite(out[3]) or out[3]%1~=0 or out[3]<2 then
+        local proof=next_onfoot and out[3]=="observed_onfoot"
+            or not next_onfoot and finite(out[3]) and out[3]%1==0 and out[3]>=2
+        if not out[1] or out.n~=3 or out[2]~=true or not proof then
             if not out[1] then T.startup_closed=true elseif out[3]~="pending" then next_preparation=false end
             return false,out[1] and out[3] or "Second terrain proof raised; no retry"
         end

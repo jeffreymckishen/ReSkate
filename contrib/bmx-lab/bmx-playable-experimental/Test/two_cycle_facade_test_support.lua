@@ -1,6 +1,7 @@
 local Wrapper=require("./two_cycle_facade_fixture")
 local M={}
-function M.new(check)
+function M.new(check,options)
+    options=options or {}
     local f={now=1000,state=504,events={},core_count=0,archives=0,stock_requests=0,done504=false,aborted=false}
     local function event(s) f.events[#f.events+1]=s end
     local Admission={}
@@ -32,12 +33,17 @@ function M.new(check)
         local owner={}
         function owner:first(_,_,t)f.old=t;return core(t)end
         function owner:can_archive_return()return not f.aborted end
+        function owner:can_archive_onfoot()return not f.aborted and f.state==504 end
+        function owner:archive_onfoot()
+            event("archiveObserved");f.observed_onfoot=true
+            return self:can_archive_onfoot()
+        end
         function owner:archive_return()
             f.archives+=1;event("archive100")
             if f.on_archive then f.on_archive()end
             return not f.aborted,f.aborted and "cancelled" or nil
         end
-        function owner:ready()if f.on_ready then return f.on_ready()end;if f.aborted then return false,"cancelled"end;return f.done504,f.done504 and 2 or "pending"end
+        function owner:ready()if f.on_ready then return f.on_ready()end;if f.aborted then return false,"cancelled"end;if f.observed_onfoot then return f.state==504,"observed_onfoot"end;return f.done504,f.done504 and 2 or "pending"end
         function owner:abort_preparation()f.aborted=true;event("abort")end
         function owner:successor(_,_,t)
             event("archive504");f.old.retired=true;event("retire")
@@ -54,7 +60,7 @@ function M.new(check)
         return {}
     end)
     f.Runtime=Runtime
-    f.manager=assert(Runtime.new_experimental_two_cycle({}, {qualification_only=true}))
+    f.manager=assert(Runtime.new_experimental_two_cycle({}, {qualification_only=true,session_renewable=options.onfoot==true}))
     check(Runtime.new_experimental_two_cycle({}, {qualification_only=true})==nil,"second manager constructor refuses before callbacks")
     check(f.manager:request_mount(0),"first facade intent admitted")
     for _=1,80 do f.manager:step(16)end

@@ -480,6 +480,8 @@ function M.new(options)
                     function owner:first(s,o,t) w.T=t;return real:first(s,o,t) end
                     function owner:can_archive_return() return real:can_archive_return() end
                     function owner:archive_return() return real:archive_return() end
+                    function owner:can_archive_onfoot() return real:can_archive_onfoot() end
+                    function owner:archive_onfoot() return real:archive_onfoot() end
                     function owner:ready() return real:ready() end
                     function owner:successor(s,o,t)
                         local object,why2=real:successor(s,o,t)
@@ -498,6 +500,11 @@ function M.new(options)
     function Runtime.new_experimental_two_cycle(s,o)
         local m,why=Facade.new_experimental_two_cycle(s,o)
         w.manager=m
+        -- Older Entry callers see no direct-on-foot capability. Keep those
+        -- guarded board/ACK paths available to the compatibility suites.
+        if m and options.observed_onfoot==false then
+            m=setmetatable({observed_onfoot_policy=false},{__index=m})
+        end
         if m then return m end -- Entry requires exactly one return value here.
         return nil,why
     end

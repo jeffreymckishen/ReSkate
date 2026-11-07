@@ -69,6 +69,18 @@ function T.run()
     check(renew.marker_arm==again and renew.marker_admitted==again,"the mount arms from the latest renewal")
     check(not renew.manager:renew_second_admission(again,math.floor(renew.now)),"nothing renews after the mount request")
     check(renew.core_count==2 and renew.stock_requests==1 and renew.archives==1,"renewals repeat no step-off or archive")
-    return {cases=4,assertions=n,constructed=true,native_authority=false}
+    local foot=Support.new(check,{onfoot=true})
+    foot.state=504
+    local foot_at=math.floor(foot.now)
+    check(foot.manager:observed_onfoot_policy()=="observed_onfoot_v1","only explicit renewable facade offers current-on-foot preparation")
+    check(foot.manager:can_prepare_next_mount(504),"clean current504 can prepare without a board")
+    check(foot.manager:prepare_next_onfoot(0,foot_at),"facade archives a direct on-foot preparation")
+    check(foot.stock_requests==0 and foot.archives==0,"direct preparation never requests or claims a stock switch")
+    local foot_ready,foot_proof=foot.manager:second_preflight_ready(foot_at)
+    check(foot_ready and foot_proof=="observed_onfoot","terrain readiness keeps the observed proof distinct from a new equipment attempt")
+    check(foot.manager:request_mount(0),"fresh observed504 admits the next actual facade session")
+    check(foot.old.retired and foot.core_count==2 and foot.stock_requests==0,"retirement precedes one successor with no board roundtrip")
+    check(not legacy:prepare_next_onfoot(0,0),"legacy/default facade does not offer direct on-foot admission")
+    return {cases=5,assertions=n,constructed=true,native_authority=false}
 end
 return T

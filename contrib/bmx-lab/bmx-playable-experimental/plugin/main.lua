@@ -106,7 +106,7 @@ reskate.menu.page("BMX",function(ui)
     if mode~=ybutton:enabled() then ybutton:set_enabled(mode) end
     if ybutton:enabled() then
         ui:note("Bike mode: standing still on foot or on the skateboard, press Y once and let go of the controls while the bike gets ready. Don't press Y again until you ride. Riding, Y goes back to the skateboard.")
-        ui:note("Y is then for the bike. Before the first ride of a launch, on the skateboard, Y steps off first. After it, on foot, Y brings the skateboard out first, and on the skateboard Y no longer steps off. When no ride can start, Y does what it does in the game. LB + A, F8 and LB + RB + R3 still work.")
+        ui:note("On foot, get on the bike directly. On the skateboard, the mod steps off before mounting. When no ride can start, Y does what it does in the game. LB + A, F8 and LB + RB + R3 still work.")
         ui:note("A PlayStation controller without Steam Input can still pass Y to the game. The HUD then says so: press Y again.")
     end
     ui:note("Mount where you want to ride, including slopes and uneven ground: hold LB, press A, then let go of the controls. Leave a little room for the bike.")

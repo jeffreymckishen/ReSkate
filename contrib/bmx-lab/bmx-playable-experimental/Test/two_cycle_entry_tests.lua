@@ -114,6 +114,12 @@ function Tests.run()
             return false,"pending"
         end
         function owner:playable_grade_policy()return options.playable and Survey.PLAYABLE_GRADE_POLICY or nil end
+        function owner:observed_onfoot_policy()return options.onfoot and "observed_onfoot_v1" or nil end
+        function owner:prepare_next_onfoot(slot,admitted_at_ms)
+            check(options.onfoot and f.stock==504 and slot==0,"direct preparation reads the real current on-foot state")
+            f.direct_preps=(f.direct_preps or 0)+1;f.second_admitted_at=admitted_at_ms
+            return true
+        end
         -- As the runtime does: a later press than the current one, no later than now, within its own 60 s.
         function owner:renew_second_admission(admitted_at_ms,renewed_at_ms)
             f.renewals=(f.renewals or 0)+1
@@ -128,9 +134,10 @@ function Tests.run()
             if f.on_preflight_proof then return f.on_preflight_proof(admitted_at_ms) end
             -- The runtime's own window: a proof read with a Mount time 60 s old is refused (reuse6 in game).
             if f.now<admitted_at_ms or f.now-admitted_at_ms>=60000 then return false,"Second Mount admission expired" end
-            if f.stepoffs~=1 or f.mounts~=1 or admitted_at_ms~=f.second_admitted_at or f.stock~=504 then
+            if (f.stepoffs~=1 and f.direct_preps~=1) or f.mounts~=1 or admitted_at_ms~=f.second_admitted_at or f.stock~=504 then
                 return false,"No current unrequested second intent"
             end
+            if f.direct_preps then return true,"observed_onfoot" end
             return self:next_mount_ready()
         end
         f.R=R;f.owner=owner
@@ -1337,6 +1344,27 @@ function Tests.run()
         f.tick(120)
         check(f.mounts==1 and not f.entry:status().recovery_pending,"waiting near the bike does not mount or consume an attempt")
         check(f.entry:mount(),"the player can explicitly mount again")
+    end)
+    case("a later on-foot mount keeps the current spot without boarding",function()
+        local f=fixture({two=true,playable=true,onfoot=true});first_return(f)
+        check(f.entry:next_start_state()==100,"a board start keeps its existing guarded path")
+        f.stock=504;f.on_ready504=function()return true,"observed_onfoot" end
+        check(f.entry:next_start_state()==504,"standing on foot can start the next ride directly")
+        local toggles=f.toggles
+        check(f.entry:mount(),"on-foot LB+A asks for the bike rather than the skateboard")
+        f.await_mount();f.tick()
+        check(f.mounts==2 and f.direct_preps==1 and not f.stepoffs and f.toggles==toggles,
+            "one new mount uses observed504 with no100 roundtrip or equipment pulse")
+        check(f.entry:status().phase=="riding","direct on-foot mount reaches the supplied following state")
+    end)
+    case("a direct on-foot mount refuses drift from the request point",function()
+        local f=fixture({two=true,playable=true,onfoot=true});first_return(f)
+        f.stock=504;check(f.entry:mount(),"on-foot intent starts")
+        f.position=vector.create(11,.5,0);f.tick()
+        check(f.entry:status().phase=="blocked" and f.mounts==1 and not f.direct_preps and not f.stepoffs,
+            "eleven metres of slope drift cannot silently move the mount to flat ground")
+        check(f.entry:help_line()=="Stand still while the bike gets ready. Hold LB and press A again.",
+            "drift asks for a fresh mount instead of claiming success at another point")
     end)
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false,gameplay=false}
 end

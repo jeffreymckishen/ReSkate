@@ -24,8 +24,10 @@ the bike can spawn; until then the mod says the bike's model is not loaded.
 
 Stand where you want to ride with a little room around you, hold LB, then press A, and let go of the
 controls while the bike gets ready. The BMX page in the Insert menu says the same and shows what the mod is doing.
-If there is no room or the ground is too steep, move and mount again. If the rider is on the skateboard, or moves
-while the bike gets ready, the HUD says to step off or stand still, and the next Mount tries again.
+The first ride starts on foot. After that, mounting on foot gets the bike ready where you stand without bringing
+out the skateboard. From the skateboard, the mod steps off before mounting. If there is no room or the ground is
+too steep, move and mount again. Stand still while the bike gets ready: a later on-foot mount stops if you move more
+than half a metre during preparation, so it cannot silently move the start down a hill.
 
 What the HUD says is one line at the top left of the screen, shown only while the mod needs something from you:
 standing still while the bike gets ready, letting go of the controls, pressing A to get up, or what to do before the
@@ -40,6 +42,8 @@ tricks show in the game's own score HUD at the bottom left instead (see The scor
 - Click the right stick to hop. A full hop rises about 0.6 m, a street bunny hop, with about three quarters of a
   second in the air. For a smaller hop, pull the right stick all the way back and flick it forward: the longer it
   was held back, the higher the hop, up to the full hop at a quarter of a second.
+- When both wheels rest on the same slope, a hop pushes away from that surface. Hop strength and charge stay the
+  same; uncertain contact keeps the usual vertical hop.
 - Pull the right stick part of the way back for a manual: the front wheel comes up and the bike rolls on its back
   wheel. A little back holds it low, about 20 degrees, further back holds it higher, up to about 36, just past where
   the rider balances. A little past the end of that, the manual stays at its highest. Let the stick go and the
@@ -83,7 +87,8 @@ tricks show in the game's own score HUD at the bottom left instead (see The scor
   hander or one footer can be held over for about 0.3 s and still come back before the wheels touch; held longer,
   the wheels touch with the hand or foot off.
 - F8, or hold LB + RB and click R3, goes back to the skateboard.
-- From the skateboard, hold LB, then press A to ride again. Stand still and let go while the rider steps off.
+- Hold LB, then press A to ride again, on foot or on the skateboard. Stand still and let go; on the skateboard the
+  rider steps off first.
 
 Mounting and going back to the skateboard can be changed in Binds. Pedal, brake, steering, hop and the manuals cannot.
 
@@ -95,21 +100,21 @@ the skateboard, press Y once and let go of the controls while the bike gets read
 skateboard.
 
 - The first ride of a launch starts on foot, so from the skateboard Y steps the rider off first, and the bike comes
-  once they stand still with the controls let go. Later rides start on the skateboard, so on foot Y brings the
-  skateboard out first. If the rider has not stood still there, with the controls let go, by 6 seconds after that Y,
+  once they stand still with the controls let go. Later rides start directly on foot, or step off the skateboard
+  first if that is where the rider is. If the rider has not stood still there, with the controls let go, by 6 seconds after that Y,
   the Y is dropped and the HUD says "The bike didn't come. Stand still, then press Y again." for 4 seconds. That word,
   and the two below that also ask for Y again, go sooner when another BMX control is pressed, a Mount starts or the
   rider goes down. A rider who goes down before the 6 seconds are up has the Y dropped at once, with no word. Either
   way, after a ride that did not finish, the HUD then says "Press A to get up." until they are up.
 - Where the next ride starts, the game does not see Y, so it does not step off or bring out the skateboard as well.
   That lasts while the rider skates there: after the first ride Y does not step off the skateboard, and a Y in the
-  air or on a grind does nothing. Y goes back to the game where the game's Y is needed, off the board after the first
-  ride and on it before, and while the rider is down after a bail. When no ride can start, Y does what it does in the
+  air or on a grind does nothing. Y goes back to the game where the game's Y is needed, on the board before the first
+  ride and while the rider is down after a bail. When no ride can start, Y does what it does in the
   game. Opening a menu or Insert, or leaving the game, gives Y back to the game at once.
 - Don't press Y again until you ride. From the press on, the HUD says what is under way. While the rider steps off
   the board for the bike, whether the game's Y does it before the first ride or the mod's own Y before a later one,
-  it says "Stepping off the board for the bike: stand still and don't press Y." While the game's Y brings the
-  skateboard out for a later ride it says "Getting your board out for the bike: stand still and don't press Y.", and
+  it says "Stepping off the board for the bike: stand still and don't press Y." A native controller retry that needs
+  the game's Y to bring the skateboard out says "Getting your board out for the bike: stand still and don't press Y.", and
   while the rider gets on the bike, "Getting on the bike: let go of the controls and don't press Y." The game can see
   Y in those, and a second one puts the rider back on the board, puts the board away or ends that try: a step-off the
   game made, or a skateboard it brought out, is not the mod's. When a second Y undoes the game's own step-off or
@@ -119,7 +124,8 @@ skateboard.
   second Y does nothing.
 - LB + A, F8 and LB + RB + R3 still work, and the HUD's lines say to press Y.
 - A PlayStation controller without Steam Input can still pass Y to the game. The HUD then says "The game got the Y,
-  as it can on some controllers. Press Y again." That Y waits for the game's own Y to finish, and then the bike comes.
+  as it can on some controllers. Press Y again." The retry keeps the original target, waits for the game's own Y to
+  finish, and then the bike comes.
 - While Y is kept from the game, other mods cannot press controller buttons for you or take the controller over.
 - Bike mode's Y is a bind of its own, `bmx_y`. Leave it on Y: it is Y that the mod keeps from the game, whichever
   button the bind is on.
@@ -237,8 +243,8 @@ offline the game does not keep it, so set it again each launch.
   Mount again when ready, either there or wherever you have moved. There is only one bike: a successful mount
   replaces the parked model, and a refused mount restores it. Changing levels or unloading the mod removes it.
   Banks and quarter pipes do not count as going over.
-- If something does not finish, the HUD says what to do next, usually "That didn't finish. Get on your skateboard,
-  then hold LB and press A." In bike mode it says "That didn't finish. Press Y to ride again." On the first ride
+- If something does not finish, the HUD says what to do next, usually "That didn't finish. Hold LB and press A to
+  ride again." In bike mode it says "That didn't finish. Press Y to ride again." On the first ride
   of a launch a few failures cannot be tried again, and the HUD then says "The bike is stuck: restart the game to
   ride again." The reason the mod stopped, in its own words, is in the ReSkate log and on the BMX page.
 - A slower bump into something just stops the bike, and it has no reverse. If it is stuck, go back to the skateboard.
@@ -266,6 +272,9 @@ offline the game does not keep it, so set it again each launch.
 ## Tests
 
 `Test/` holds the Lua suites and `Test/two_cycle_tests.json` lists them. See `Test/README.md`.
+
+The surface-aware hop is independently adapted from the standalone bike research, without a handling parity
+claim. It uses two fresh, agreeing supporting wheel normals; stale or conflicting support keeps the vertical hop.
 
 ## Rebuilding the bike
 

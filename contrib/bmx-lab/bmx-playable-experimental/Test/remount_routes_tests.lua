@@ -461,7 +461,7 @@ function T.run()
             local s=w.entry:status()
             check(rode and s.attempts_used==2,down.name.." 65 s, the rider still gets back on the bike: "..tostring(s.phase).." "..tostring(s.detail))
             check(stood and w.pulses[1] and w.pulses[1].at>=stood,down.name..": no Y while the rider was down")
-            check(shown["Press A to get up."] and not shown["That didn't finish. Get on your skateboard, then hold LB and press A."],
+            check(shown["Press A to get up."] and not shown["That didn't finish. Hold LB and press A to ride again."],
                 down.name..": the HUD said why it waited, and never that it gave up")
         end
     end)
@@ -522,7 +522,7 @@ function T.run()
         w.on_tick=nil;w.pad.left_x=0
         local s=w.entry:status()
         check(rode and s.attempts_used==2,"a stick held while down does not run out the Return: "..tostring(s.phase).." "..tostring(s.detail))
-        check(shown[WAITING] and not shown["That didn't finish. Get on your skateboard, then hold LB and press A."],
+        check(shown[WAITING] and not shown["That didn't finish. Hold LB and press A to ride again."],
             "the HUD said why it waited, and never that it gave up")
         check(stood and w.pulses[1] and w.pulses[1].at>=stood,"no Y while the rider was down")
     end)
@@ -538,7 +538,7 @@ function T.run()
         check(s.phase=="blocked" and s.detail:find("Return did not finish",1,true) and at>=43000 and at<=47000,
             "the Return ends at 45 s: "..tostring(at).." ms "..s.phase.." "..tostring(s.detail))
         check(not first[WAITING],"the HUD never says the rider is down")
-        check(w.entry:help_line()=="That didn't finish. Get on your skateboard, then hold LB and press A.",
+        check(w.entry:help_line()=="That didn't finish. Hold LB and press A to ride again.",
             "a ride whose Core was made keeps the general blocked line: "..tostring(w.entry:help_line()))
     end)
     case(function() -- The remount after a crash steps off and reads the rider standing on foot: the HUD asks for Y.

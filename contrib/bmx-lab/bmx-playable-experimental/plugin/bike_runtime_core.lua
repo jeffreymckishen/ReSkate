@@ -2204,7 +2204,7 @@ function object:unload()
 end
 -- These hooks stay inside one facade-owned experimental factory. They never
 -- expose or recycle native handles, and default Core.new has no such handoff.
-local function cycle_ready(expected,after_attempt)
+local function cycle_ready(expected,after_attempt,observed_onfoot)
     -- A mount refused before it reserved anything has no Follow, visual, pose or board to account for. That includes
     -- one whose captures the SDK only refused, as a refusal reserves nothing: in loop10 (2026-11-05 00:55) an
     -- authority_lost refusal at the fourth Mount stopped the ride, and every Mount after it said the bike was stuck.
@@ -2231,6 +2231,19 @@ local function cycle_ready(expected,after_attempt)
         or pose.issue~=nil or type(board)~="table" or board.state~="restored" or board.clear_result~="cleared"
         or board.issue~=nil) then return false,"Pose and board cleanup must be confirmed" end
     local e=status_of(equipment)
+    if observed_onfoot then
+        if not qualification_only or not session_renewable or expected~=504 or after_attempt~=nil
+            or not e or (e.phase~="idle" and e.phase~="done") or e.retained~=false or e.unloaded
+            or e.storage_fault or T.gear_unknown or T.gear_cancelled or not finite(e.attempt)
+            or e.attempt%1~=0 or e.attempt<0 then return false,"Clean observed-on-foot preparation required" end
+        -- This lane requests no equipment switch. Any earlier real request still
+        -- owes its own terminal debt and ACK; observing 504 cannot erase that.
+        local receipt=e.terminal_receipt
+        if receipt~=nil and (type(receipt)~="table" or receipt.terminal~=true or receipt.report_debt~=false
+            or receipt.claim_released~=true or receipt.quarantined~=false or receipt.orphaned~=false
+            or e.acknowledged~=true) then return false,"Prior equipment terminal debt remains" end
+        return true,"observed_onfoot"
+    end
     -- A rider who got back on the board themselves after a Return that could not finish has no target to wait
     -- for: the state read in cycle_checkpoint says they are on it. A first ride starts on foot, so a rider who boards
     -- before the mod's switch has made no equipment attempt at all.
@@ -2248,8 +2261,8 @@ local function cycle_ready(expected,after_attempt)
     end
     return true,e.attempt
 end
-local function cycle_checkpoint(expected,after_attempt,key,retire)
-    local ok,attempt=cycle_ready(expected,after_attempt)
+local function cycle_checkpoint(expected,after_attempt,key,retire,observed_onfoot)
+    local ok,attempt=cycle_ready(expected,after_attempt,observed_onfoot)
     if not ok then return false,attempt end
     -- Capture the already-clean detached record before the callback-exclusion
     -- latch: stock_blocked truthfully treats busy as blocked during callbacks.
@@ -2261,6 +2274,10 @@ local function cycle_checkpoint(expected,after_attempt,key,retire)
     local f=now and facts() or nil
     local valid=now and f and base_ready(f,true) and f.grounded and f.state==expected
         and T.cancel_version==version and not T.unloaded and not T.session_retired
+    if valid and observed_onfoot then
+        row.successor_admission={kind="observed_onfoot",state=504,level=f.level,observed_ms=now,
+            equipment_transition_claimed=false}
+    end
     if valid and key then
         local fits=BikeRuntime.ledger_bound(row)
         if not fits or fits>LEDGER_LIMIT then
@@ -2277,8 +2294,20 @@ local function cycle_checkpoint(expected,after_attempt,key,retire)
         and not T.storage_fault and not T.clock_unknown
     T.busy=false
     if not valid then return false,"Cycle archive/readiness changed or storage failed" end
-    local still,why=cycle_ready(expected,after_attempt)
+    local still,why=cycle_ready(expected,after_attempt,observed_onfoot)
     if not still then return false,why end
+    if observed_onfoot then
+        -- Storage callbacks can change the rider. Re-read after them before an
+        -- old owner becomes inert; a cached on-foot sample admits nothing.
+        T.busy=true
+        local again=clock() and facts() or nil
+        local fresh=again and base_ready(again,true) and again.grounded and again.state==504
+            and T.cancel_version==version and not T.unloaded and not T.session_retired
+        T.busy=false
+        if not fresh then return false,"Observed on-foot context changed during checkpoint" end
+        local clean,issue=cycle_ready(expected,after_attempt,true)
+        if not clean then return false,issue end
+    end
     if retire then
         -- No callback follows until this owner is irreversibly inert. Old
         -- step/stop/unload and all its SDK closures can no longer write.
@@ -2289,6 +2318,8 @@ end
 local hooks={
     checkpoint=cycle_checkpoint,
     can_return=function() return cycle_ready(100,nil) end,
+    can_onfoot=function() return cycle_checkpoint(504,nil,nil,false,true) end,
+    observed_onfoot=function(key,retire) return cycle_checkpoint(504,nil,key,retire,true) end,
     ready=function(after_attempt)
         if T.session_retired or T.unloaded or T.gear_unknown or T.gear_cancelled or T.storage_fault
             or T.clock_unknown or T.startup_closed then return false,"On-foot preparation failed or became uncertain" end
@@ -2320,12 +2351,24 @@ function BikeRuntime.experimental_two_cycle_owner()
     end
     function owner:can_archive_return()
         if failed or made<1 then return false,"Next intent unavailable" end
-        if return_attempt then return true end -- A retried step-off: that Return is already archived.
+        if type(return_attempt)=="number" then return true end -- A retried step-off is already archived.
         return hooks.can_return()
+    end
+    function owner:can_archive_onfoot()
+        if failed or made<1 then return false,"Next intent unavailable" end
+        return hooks.can_onfoot()
+    end
+    function owner:archive_onfoot()
+        if failed or made<1 then return false,"Next intent unavailable" end
+        local version=epoch
+        local ok,why=hooks.observed_onfoot("bmx_bike_cycle_observed_onfoot_v1",false)
+        if not ok or epoch~=version then return false,epoch~=version and "Preparation cancelled" or why end
+        return_attempt="observed_onfoot"
+        return true
     end
     function owner:archive_return()
         if failed or made<1 then return false,"Next intent already consumed or unavailable" end
-        if return_attempt then return true end -- A retried step-off: that Return is already archived.
+        if type(return_attempt)=="number" then return true end -- A retried step-off is already archived.
         -- A refused archive wrote nothing and started nothing; a refused write sets T.storage_fault, which stays refused.
         local version=epoch
         local ok,attempt=hooks.checkpoint(100,nil,"bmx_bike_cycle_1_stock100_v1",false)
@@ -2336,14 +2379,18 @@ function BikeRuntime.experimental_two_cycle_owner()
     function owner:ready()
         if failed or made<1 or not return_attempt then return false,"Next preparation is unavailable" end
         local version=epoch
-        local ok,why=hooks.ready(return_attempt)
+        local ok,why
+        if return_attempt=="observed_onfoot" then ok,why=hooks.observed_onfoot(nil,false)
+        else ok,why=hooks.ready(return_attempt) end
         if failed or epoch~=version then return false,"Preparation cancelled" end
         return ok,why
     end
     function owner:successor(services,options,state)
         if failed or made<1 or not return_attempt then return nil,"No private successor available" end
         local version=epoch
-        local ok,why=hooks.checkpoint(504,return_attempt,"bmx_bike_cycle_1_onfoot504_v1",true)
+        local ok,why
+        if return_attempt=="observed_onfoot" then ok,why=hooks.observed_onfoot("bmx_bike_cycle_observed_onfoot_v1",true)
+        else ok,why=hooks.checkpoint(504,return_attempt,"bmx_bike_cycle_1_onfoot504_v1",true) end
         if not ok then return nil,why end -- Refused before retiring: this owner is still clean and can ask again.
         failed=true;made+=1
         state.ledger_owned=true

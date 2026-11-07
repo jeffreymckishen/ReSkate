@@ -479,6 +479,112 @@ function T.run()
             check(not valid(bad),"a step is refused on "..name.."="..value)
         end
     end)
+    local function preview_hop(ground,speed,strength,change,kernel)
+        local body,wheels=place(ground,speed)
+        local samples=contacts(ground,body,0)
+        if change then change(body,wheels,samples) end
+        local out=(kernel or Forces.new()):preview(h,body,wheels,samples,Forces.controls({hop_event_id=1,hop_strength=strength or 1,
+            contact_compliance_available=true,landing_contact_compliance_selected=true}))
+        return out,body,wheels,samples
+    end
+    case(function() -- A pop from a plane clears that plane without adding a kick along an uphill, downhill or bank.
+        for _,rise in ipairs({{0,.3},{0,-.3},{.4,0},{-.4,0}}) do
+            local ground=Ground.plane(rise[1],rise[2])
+            local normal=M.unit({-rise[1],1,-rise[2]})
+            for _,strength in ipairs({1,.5,.25}) do
+                local out,body=preview_hop(ground,5,strength)
+                local magnitude=body.mass*Forces.tuning().hop_delta_speed*strength
+                local what=string.format("grade %.1f, bank %.1f, charge %.2f",rise[2],rise[1],strength)
+                check(out.valid and out.hop_applied,what..": the supported pop is admitted")
+                check(math.abs(M.length(out.hop_impulse)-magnitude)<1e-8,what..": the pop keeps its delta-speed")
+                check(M.length(M.sub(out.hop_impulse,M.mul(normal,magnitude)))<1e-8,what..": the impulse leaves the plane")
+                local tangent=M.sub(out.hop_impulse,M.mul(normal,M.dot(out.hop_impulse,normal)))
+                check(M.length(tangent)<1e-8,what..": the pop adds no speed along the plane")
+                local energy=M.dot(out.hop_impulse,out.hop_impulse)/(2*body.mass)
+                check(math.abs(energy-magnitude*magnitude/(2*body.mass))<1e-8,what..": the pop keeps its energy from rest")
+            end
+        end
+        local flat,body=preview_hop(Ground.plane(0,0),5)
+        check(flat.valid and flat.hop_impulse[1]==0 and flat.hop_impulse[3]==0
+            and flat.hop_impulse[2]==body.mass*Forces.tuning().hop_delta_speed,"flat ground keeps the exact vertical pop")
+    end)
+    case(function() -- One wheel, a distant floor and a sharp join do not establish a takeoff plane.
+        local ground=Ground.plane(.3,0)
+        local function vertical(change,why)
+            local out,body=preview_hop(ground,0,1,change)
+            check(out.valid and out.hop_applied,why..": the existing supported hop remains available")
+            check(M.length(M.sub(out.hop_impulse,{0,body.mass*Forces.tuning().hop_delta_speed,0}))<1e-8,why..": vertical fallback")
+            return out
+        end
+        vertical(function(body,wheels,samples) samples[2]={contact={status="clear"}} end,"one actual tyre")
+        local approach=vertical(function(body,wheels,samples)
+            local s=samples[2]
+            s.separation=.03
+            s.contact.point=M.sub(s.contact.point,M.mul(s.contact.normal,.03))
+        end,"one actual tyre and a landing ray")
+        check(bit32.band(approach.landing_approach_mask,2)~=0,"the distant rear ray really uses approach policy")
+        vertical(function(body,wheels,samples)
+            local s=samples[2]
+            local basis=M.basis(M.unit({.3,1,0}),s.contact.forward)
+            s.contact.normal=basis.normal s.contact.forward=basis.forward
+            s.contact.point=M.sub(s.wheel_center,M.mul(basis.normal,R)) s.separation=0
+        end,"opposing banks")
+        local trusted,body=preview_hop(ground,0,1,function(body,wheels,samples)
+            for _,s in ipairs(samples) do s.balance_normal_available=true s.balance_normal={0,1,0} end
+        end)
+        local normal=M.unit({-.3,1,0})
+        check(trusted.valid and M.length(M.sub(trusted.hop_impulse,M.mul(normal,body.mass*Forces.tuning().hop_delta_speed)))<1e-8,
+            "balance normals cannot substitute for the actual plane")
+        local unavailable=preview_hop(ground,0,1,function(body,wheels,samples) samples[2]={contact={status="unavailable"}} end)
+        check(not unavailable.valid and not unavailable.hop_applied,"unavailable contact still refuses the whole command")
+        local steep,steep_body=preview_hop(Ground.plane(math.tan(math.rad(65)),0),0)
+        check(steep.valid and steep.hop_applied,"a steep pair still admits its existing hop")
+        check(M.length(M.sub(steep.hop_impulse,{0,steep_body.mass*Forces.tuning().hop_delta_speed,0}))<1e-8,
+            "an agreed steep pair cannot turn the pop toward a wall")
+    end)
+    case(function() -- A wheel's short continuation can carry balance, but cannot aim a pop away from vertical.
+        local ground=Ground.plane(.3,0)
+        local body,wheels=place(ground,0)
+        local samples=contacts(ground,body,0)
+        local kernel=Forces.new()
+        local supported=kernel:step(h,body,wheels,samples,Forces.controls())
+        check(supported.valid and supported.normal_load[1]>0 and supported.normal_load[2]>0,"both tyres first carry load")
+        local normal=samples[1].contact.normal
+        body.angular_velocity=M.mul(M.turn(body.orientation,{1,0,0}),.1/Forces.tuning().wheelbase)
+        local front_velocity=M.cross(body.angular_velocity,M.sub(samples[1].contact.point,body.center_of_mass))
+        body.linear_velocity=M.mul(normal,-M.dot(front_velocity,normal))
+        check(Forces.eligible_support(body,samples[1],.005,.10) and not Forces.eligible_support(body,samples[2],.005,.10),
+            "the front is current support while the rear is opening")
+        local out=kernel:preview(h,body,wheels,samples,Forces.controls({hop_event_id=1,hop_strength=1}))
+        check(out.valid and out.hop_applied and out.balance_support_mask==3 and bit32.band(out.balance_continuation_mask,2)~=0,
+            "the rear continues balance without current support")
+        check(M.length(M.sub(out.hop_impulse,{0,body.mass*Forces.tuning().hop_delta_speed,0}))<1e-8,"continuation cannot aim the hop")
+    end)
+    case(function() -- The delayed physics path clears a bank or grade and returns to it on the same force budgets.
+        for _,rise in ipairs({{0,.3},{0,-.3},{.4,0},{-.4,0}}) do
+            local ground=Ground.plane(rise[1],rise[2])
+            local normal=M.unit({-rise[1],1,-rise[2]})
+            local measured,pop,start,highest,landed=nil,nil,nil,-math.huge,false
+            local ride=run({ground=ground,steps=180,speed=3,controls=function(step,body)
+                measured=body
+                return step==40 and {hop=true} or {}
+            end,each=function(step,body,out,wheels,samples)
+                if out.valid and out.hop_applied then pop=step start=M.dot(measured.center_of_mass,normal) end
+                if pop then
+                    highest=math.max(highest,M.dot(body.center_of_mass,normal))
+                    if step>pop+15 then
+                        for i=1,2 do
+                            if samples[i].contact.status=="hit" and Forces.eligible_support(measured,samples[i],.005,.10) then landed=true end
+                        end
+                    end
+                end
+            end})
+            local what=string.format("grade %.1f, bank %.1f",rise[2],rise[1])
+            check(ride.refused==0 and pop==40,what..": the pop stays inside the delayed force budgets")
+            check(start~=nil and highest-start>=.55 and highest-start<=.8,what..": finite clearance above the plane")
+            check(landed,what..": the bike returns to support")
+        end
+    end)
     case(function() -- Each air trick picked as the chop-tricks pad picks it finishes in a full hop, 2 or more steps clear.
         -- The pad picks 320 ms after R3, the 19th or 20th step depending on where the frames fall, with the stick over for
         -- 180 ms (11 steps) and then back in the middle. The channels are trick_adapter's own, stepped as its preview

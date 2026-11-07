@@ -380,6 +380,7 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     local body_up,body_forward,body_left=M.turn(q,{0,1,0}),M.turn(q,{0,0,1}),M.turn(q,{1,0,0})
     local steer=c.enabled and math.clamp(c.steer,-1,1) or 0
     local contacts,next_normals={},{{},{}} local support_sum,surface_sum={0,0,0},{0,0,0} local surface_count=0
+    local hop_normals={}
     for i=1,2 do
         local s=samples[i] if type(s)~="table" or type(s.contact)~="table" then return out end
         contacts[i]=M.copy(s.contact) local contact=contacts[i]
@@ -485,7 +486,8 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
             else
                 local balance=basis.normal if s.balance_normal_available then balance=M.unit(s.balance_normal) if not balance or M.dot(balance,basis.normal)<=0 then return out end end
                 surface_sum=M.add(surface_sum,contact.surface_velocity) surface_count+=1
-                local actual=F.eligible_support(measured,s,.005,t.maximum_penetration) if actual then out.grounded=true end
+                local actual=F.eligible_support(measured,s,.005,t.maximum_penetration)
+                if actual then out.grounded=true hop_normals[i]=basis.normal end
                 local continuation=not actual and bit32.band(recovery_mask,2^(i-1))~=0
                 if not actual and not continuation and c.enabled and prior_normals[i].valid and prior_normals[i].normal_load>0 and s.separation<=.005 then
                     local relative=M.sub(M.point_velocity(measured,contact.point),contact.surface_velocity)
@@ -974,7 +976,17 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     end
     local new_event=c.hop_event_id>self.last_hop_event
     if new_event and c.enabled and out.grounded and math.clamp(c.hop_strength,0,1)>0 then
-        out.hop_impulse=M.mul(world_up,measured.mass*t.hop_delta_speed*math.clamp(c.hop_strength,0,1))
+        -- A pop leaves an agreed plane, without the uphill or downhill kick a vertical impulse adds along it.
+        -- Only two current supporting tyres may choose that direction: balance normals, continuation and
+        -- distant landing rays cannot. At a sharp join or on a wall the existing vertical pop remains.
+        local hop_up=world_up
+        local front,rear=hop_normals[1],hop_normals[2]
+        if front and rear and M.dot(front,rear)>=math.cos(math.rad(10))
+            and M.dot(front,world_up)>=.5 and M.dot(rear,world_up)>=.5 then
+            hop_up=M.unit(M.add(front,rear)) or world_up
+        end
+        -- Normalizing changes direction only. The pop keeps its existing delta-speed and energy from rest.
+        out.hop_impulse=M.mul(hop_up,measured.mass*t.hop_delta_speed*math.clamp(c.hop_strength,0,1))
         prediction.linear_velocity=M.add(prediction.linear_velocity,M.mul(out.hop_impulse,1/measured.mass)) out.hop_applied=true out.hop_event_id=c.hop_event_id
     end
     out.wheels=M.copy(wheels)

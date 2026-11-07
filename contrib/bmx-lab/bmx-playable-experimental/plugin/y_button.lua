@@ -3,9 +3,9 @@
 -- rule (next_start_state in bmx_playable_entry.lua); this module decides only what one Y press means and when the game
 -- must not see it.
 --
--- In the game Y on foot brings out the skateboard and Y on the board steps off it. A ride after the first starts on
--- the board, and its step-off is the mod's own Y: a Y the game took as well would step the rider off first, and that
--- ride's step-off refuses a rider already on foot. So while the mod is idle with the rider in the state the next ride
+-- In the game Y on foot brings out the skateboard and Y on the board steps off it. Entry can accept a later ride
+-- directly on foot, or keep the guarded board step-off when the rider starts on the board. A Y the game took too
+-- would change that starting state. So while the mod is idle with the rider in the state the next ride
 -- starts from, Y is kept from the game (reskate.input.game_buttons) and a press asks for the bike. It stays kept while
 -- that Mount waits with nothing asked of the game's input (Entry's hold_state), so a second press, which players make
 -- when nothing seems to happen, does not undo it.
@@ -96,7 +96,7 @@ function Y.new(R,bike,key)
     -- ended without the bike. It goes once Entry is busy, once the rider goes down, and with any other BMX control or
     -- bike mode switched off: kept up once a Mount was under way another way, a word that asks for Y covered Entry's
     -- own line for the rest of its 4 s, and asked for Y while the mod's own step-off ran.
-    local pending=nil
+    local pending,retry_start=nil,nil
     local notice,notice_until=nil,0
     -- The log gets the first hide and the first give-back while Entry stays in one phase, and how many more there were
     -- at the first change after it leaves it (or at unload), so a rider bailing again and again between rides does not
@@ -178,8 +178,19 @@ function Y.new(R,bike,key)
     local function advance(now,s,read)
         local p=pending
         local limit=p.kind=="guard" and PRESS_LIMIT_MS or ARRIVE_MS
-        if not idle(s) or next_start()~=p.start or now<p.at then pending=nil;return end
+        if not idle(s) or now<p.at then pending=nil;return end
         local r=rider()
+        local next_state=next_start()
+        if next_state~=p.start and not (p.native_retry and p.kind=="arrive" and not p.arrived
+            and next_state==OTHER[p.start]) then
+            -- A direct on-foot start may follow a changed stock state. Keep
+            -- this press latched so a leaked Y is explained, never retargeted.
+            pending=nil
+            if p.kind=="guard" and r and not r.down and r.state==OTHER[p.start] then
+                retry_start=p.start;tell(LEAK,now)
+            end
+            return
+        end
         -- A rider the game has down cannot arrive or stand still. Kept waiting, the press's line hid Entry's "Press A to
         -- get up.", and at 6 s NO_BIKE asked a rider still lying there to stand still and press Y, which does nothing
         -- for them. Ended here with no word, the HUD is Entry's again.
@@ -195,7 +206,9 @@ function Y.new(R,bike,key)
             -- Y was kept from the game, so the rider stays where they were. In the state the game's own Y leads to,
             -- the game had the Y after all, from a pad the mask does not cover. Any other way out of the start state,
             -- a crouch, a jump, a grind or a bail, only ends the press, with no word.
-            if r and not r.down and r.state==OTHER[p.start] then pending=nil;tell(LEAK,now);return end
+            if r and not r.down and r.state==OTHER[p.start] then
+                pending=nil;retry_start=p.start;tell(LEAK,now);return
+            end
             if not r or not r.standing or r.state~=p.start or applied~=Y_BIT then pending=nil;return end
             if not held(p,now,read~=nil and read.buttons.y==false,GUARD_MS,GUARD_SAMPLES) then return end
             pending=nil
@@ -227,7 +240,10 @@ function Y.new(R,bike,key)
         if broken or s==nil then return 0 end
         if pending then return pending.kind=="guard" and applied or 0 end
         local where
-        if idle(s) then where=next_start() elseif s.hold_state==100 or s.hold_state==504 then where=s.hold_state end
+        if idle(s) then
+            where=next_start()
+            if where~=nil and retry_start then where=retry_start end
+        elseif s.hold_state==100 or s.hold_state==504 then where=s.hold_state end
         if where==nil then return 0 end
         local r=rider()
         if not r then return 0 end
@@ -245,7 +261,7 @@ function Y.new(R,bike,key)
         end
         enabled=on
         call(bike.set_controls,bike,on and "y" or "lb_a")
-        if not on then pending=nil;notice=nil;set_mask(0) end
+        if not on then pending=nil;retry_start=nil;notice=nil;set_mask(0) end
         return true
     end
     -- The bmx_y bind's press. It reaches here with or without the mask: a bind does not take the press from the game.
@@ -271,6 +287,11 @@ function Y.new(R,bike,key)
         if s.phase=="fallen" then return false end
         local r=rider()
         if not r or not r.standing then return false end
+        -- A pad outside the mask must get one native Y to finish. Keep the
+        -- leaked press's target for this retry, rather than alternating targets
+        -- as Entry follows the rider between the board and on foot.
+        local native_retry=retry_start~=nil
+        if retry_start then start=retry_start;retry_start=nil end
         -- A line told for an earlier press, such as the leak's "Press Y again.", is answered by this one, and kept up
         -- it would ask for Y while this press waits.
         if r.state==start then
@@ -282,7 +303,7 @@ function Y.new(R,bike,key)
         if applied==0 and r.state==OTHER[start] then
             -- The game takes this Y and brings the rider to the start state: off the board for the first ride of a
             -- launch, onto it for a later one. Then the bike is asked for.
-            pending={kind="arrive",start=start,at=now,samples=0};notice=nil
+            pending={kind="arrive",start=start,at=now,samples=0,native_retry=native_retry};notice=nil
             return true
         end
         return false
@@ -290,7 +311,7 @@ function Y.new(R,bike,key)
     -- Another BMX control was pressed: a Y press being carried out is dropped, so the two do not both ask Entry. The
     -- mask stays as it is, since Entry waits for Y to come back before it hands the game's input on. A word told for an
     -- earlier press goes too: it asked for Y, and Entry's own line answers this control.
-    function object:drop_press() pending=nil;notice=nil end
+    function object:drop_press() pending=nil;retry_start=nil;notice=nil end
     -- Each tick, after Entry's step.
     function object:step()
         if unloaded then return end
@@ -313,6 +334,7 @@ function Y.new(R,bike,key)
         end
         -- A word for a press that did not bring the bike is about the mod being idle. Once Entry is busy its own line
         -- says what is under way.
+        if not idle(s) then retry_start=nil end
         if notice and not idle(s) then notice=nil
         elseif notice then
             -- Each word asks the rider to stand still and press Y, which press() refuses for a rider not standing. One
@@ -320,7 +342,7 @@ function Y.new(R,bike,key)
             -- of its 4 s, over Entry's "Press A to get up.". By advance()'s rule for a waiting press, a rider who reads
             -- down ends it here, and one who cannot be read keeps it.
             local r=rider()
-            if r and r.down then notice=nil end
+            if r and r.down then notice=nil;retry_start=nil end
         end
         local mask=wanted(s)
         if mask==applied then return end

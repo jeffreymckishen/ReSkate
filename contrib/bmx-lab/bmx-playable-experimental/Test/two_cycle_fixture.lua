@@ -234,10 +234,11 @@ local function make(check,options)
     for _,n in {"create","read","release","reserve_follow","publish_follow","read_follow","stop_follow","acknowledge_follow",
         "probe_batch","submit","receipt","acknowledge"} do R.world.physics[n]=forbidden end
     f.R=R
-    f.owner=assert(Core.experimental_two_cycle_owner())
+    local active_core=options and options.core or Core
+    f.owner=assert(active_core.experimental_two_cycle_owner())
     f.T={phase="idle",generation=0,cancel_version=0,calls={},counts={},receipts={},omitted_calls=0,
         omitted_receipts=0,remove_attempted={},remove_accepted={}}
-    f.core=assert(f.owner:first(R,{qualification_only=true},f.T))
+    f.core=assert(f.owner:first(R,{qualification_only=true,session_renewable=options and options.session_renewable==true},f.T))
     check(f.core:prepare_backend(),"first real Core backend is inert and available")
     check(f.core:request_mount(f.user),"first actual Core request consumes VM/private attempt")
     for _=1,42 do f.now+=16;f.core:step(16) end

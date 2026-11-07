@@ -1,13 +1,33 @@
 local Fixture=require("./two_cycle_fixture")
+local BuildCore=require("./core_session_renewable_fixture")
 local Tests={}
 function Tests.run()
     local n=0
     local function check(v,why) n+=1;assert(v,why) end
-    local f=Fixture.new(check)
+    local f=Fixture.new(check,{session_renewable=true})
     check(Fixture.Core.experimental_two_cycle_owner()==nil,"another experimental manager cannot reset VM ownership")
     local legacy=Fixture.Core.new(f.R,{qualification_only=true})
     check(not legacy:request_mount(f.user),"a legacy Core cannot bypass the consumed VM attempt")
     local old_stop=f.T.stop_at
+    check(not f.owner:can_archive_onfoot(),"a board state is not a direct on-foot observation")
+    f.stock=504
+    local pulse_count=f.pulse_number
+    check(f.owner:archive_onfoot(),"clean later owner can archive an observed on-foot start")
+    local observed=f.records.bmx_bike_cycle_observed_onfoot_v1
+    check(observed.successor_admission.kind=="observed_onfoot" and observed.successor_admission.state==504
+        and observed.successor_admission.level=="constructed" and observed.successor_admission.equipment_transition_claimed==false,
+        "the archive describes fresh504 observation without claiming a new equipment transition")
+    check(observed.equipment.expected_state==100 and f.pulse_number==pulse_count,
+        "prior real100 equipment history is preserved and no board roundtrip is requested")
+    local ready,proof=f.owner:ready()
+    check(ready and proof=="observed_onfoot" and not f.T.session_retired,"observed proof is distinct and does not retire early")
+    f.T.completed_ack=false;check(not f.owner:ready(),"on-foot observation cannot bypass prior Follow ACK")
+    f.T.completed_ack=true
+    f.on_store=function(key)if key=="bmx_bike_cycle_observed_onfoot_v1" then f.stock=100 end end
+    check(not f.owner:archive_onfoot() and not f.T.session_retired,"a rider changed by an archive callback cannot retire the old owner")
+    f.on_store=nil;f.stock=504
+    check(f.owner:archive_onfoot(),"a new explicit clean on-foot preparation can be observed again")
+    f.stock=100
     f.prepare_504()
     local tests={
         {"Source pending",function(t)t.source_armed=true;t.source_record={cleanup_pending=true}end},
@@ -66,6 +86,22 @@ function Tests.run()
     for _=1,42 do f.now+=16;next_core:step(16) end
     check(f.count("lease")==2 and f.handle~=nil,"second Core obtains a NEW selected lease after prior ACK")
     check(next_core:status().experimental_attempt_limit=="entry","the successor leaves the mount limit to the Entry")
-    return {cases=1,assertions=n,native_authority=false,constructed=true}
+    local g=Fixture.new(check,{session_renewable=true,core=BuildCore(require)})
+    g.stock=504
+    local g_old=g.core
+    check(g.owner:archive_onfoot(),"independent renewable VM prepares current504 directly")
+    g.T.gear_unknown=true;check(not g.owner:ready(),"direct504 cannot clear unknown equipment ownership")
+    g.T.gear_unknown=false
+    local next_g=assert(g.owner:successor(g.R,{qualification_only=true,session_renewable=true},g.second_state()))
+    check(g.T.session_retired and g.records.bmx_bike_lifecycle_v1.experimental_session==2,
+        "observed504 retires the old owner before initializing a distinct successor")
+    local direct_row=g.records.bmx_bike_cycle_observed_onfoot_v1
+    check(direct_row.successor_admission.equipment_transition_claimed==false and direct_row.equipment.expected_state==100,
+        "retirement archive preserves the actual old100 ACK rather than fabricating a504 ACK")
+    local g_calls,g_saves=#g.calls,#g.saves
+    g_old:step(16);g_old:request_stop("late observed-onfoot callback");g_old:unload()
+    check(#g.calls==g_calls and #g.saves==g_saves,"direct-retired callbacks cannot issue SDK operations or overwrite ledgers")
+    check(next_g:prepare_backend() and next_g:request_mount(g.user),"successor mounts from actual504 after all old ownership is retired")
+    return {cases=2,assertions=n,native_authority=false,constructed=true}
 end
 return Tests

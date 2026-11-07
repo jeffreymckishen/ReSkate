@@ -75,6 +75,9 @@ function Entry.new(R,Runtime,Survey,options)
     assert(made[1] and made.n==2 and type(made[2])=="table","one inert lifecycle owner required")
     local owner=made[2] -- Constructed exactly once; never replaced or rearmed here.
     local admitted=type(options)=="table" and options.admitted==true
+    local direct_policy=call(owner.observed_onfoot_policy,owner)
+    local direct_onfoot=admitted and session_renewable and direct_policy[1] and direct_policy.n==2
+        and direct_policy[2]=="observed_onfoot_v1"
     local capability=call(owner.playable_grade_policy,owner)
     local gentle_grade=admitted and session_renewable and capability[1] and capability.n==2
         and capability[2]==Survey.PLAYABLE_GRADE_POLICY and type(Survey.playable_survey_judge)=="function"
@@ -154,6 +157,10 @@ function Entry.new(R,Runtime,Survey,options)
                 -- A remount's step-off that reads the rider standing on foot, for the second before help_line asks
                 -- them for Y: stepping_off is said only to a rider on the board.
                 remount_on_foot="Getting back on the bike."}}}
+    if direct_onfoot then
+        WORDS.lb_a.help.blocked="That didn't finish. Hold LB and press A to ride again."
+        WORDS.lb_a.help.spent=WORDS.lb_a.help.blocked
+    end
     local words=WORDS.lb_a
     local RIDE_RETURNING="The ride stopped. Going back to the skateboard."
     local stock_retries,stock_retry_at=0,nil
@@ -176,6 +183,8 @@ function Entry.new(R,Runtime,Survey,options)
     -- and second_recovering says the step-off now waiting is that Mount's. second_off_board says that step-off's last
     -- sample read the rider off the board.
     local auto_mount,second_recovering,second_off_board=false,false,false
+    local second_onfoot=false
+    local second_origin=nil
     -- Whether that last sample read the rider standing on foot (504, not ragdolled), who gets back on the board only
     -- with a Y, rather than one the game still has down; and since when the samples have read them standing.
     local second_off_standing,second_off_since=false,nil
@@ -230,13 +239,14 @@ function Entry.new(R,Runtime,Survey,options)
     end
     -- Where a button kept from the game costs the Mount under way nothing (y_button.lua): the stock state the rider
     -- waits in while nothing of the game's input is live or asked for, and nothing will be without asking the hold
-    -- first. 100 while a later ride waits for released controls before its step-off; 504 while a ride prepares,
+    -- first. A later ride waits at 100 before its step-off, or at 504 before observed-on-foot preparation;
+    -- 504 while a ride prepares,
     -- surveys and waits to ask for the bike. nil everywhere else (a step-off armed, a mount asked for, a ride, a
     -- Return), and while a hand-over waits for the hold, so that it is let go. A hand-over that then waits for a menu
     -- or a new quiet names its state again (hold_waiting).
     local function hold_state()
         if hold_waiting or cancelled or unloaded or mount_issued or return_pending or stock_attempted then return nil end
-        if phase=="stepping_off" then return second_prepare_pending and 100 or nil end
+        if phase=="stepping_off" then return second_prepare_pending and (second_onfoot and 504 or 100) or nil end
         if phase=="preparing" or phase=="surveying" or phase=="awaiting_mount" then return 504 end
         return nil
     end
@@ -252,11 +262,13 @@ function Entry.new(R,Runtime,Survey,options)
                 or not finite(second_admitted_at) then return false end
             local observed=call(owner.status,owner)
             if not observed[1] or observed.n~=2 or not clean(observed[2]) then return false end
-            -- The same old owner proves a NEW504 ACK and no successor request.
+            -- The old owner proves either its newer504 ACK or a fresh observed
+            -- on-foot504 admission, with no successor request in either lane.
             -- Its ledger is legitimately nonempty; do not reuse the cold proof.
             local ready=call(owner.second_preflight_ready,owner,second_admitted_at)
-            return ready[1] and ready.n==3 and ready[2]==true and finite(ready[3])
-                and ready[3]%1==0 and ready[3]>=2
+            local proof=second_onfoot and ready[3]=="observed_onfoot"
+                or not second_onfoot and finite(ready[3]) and ready[3]%1==0 and ready[3]>=2
+            return ready[1] and ready.n==3 and ready[2]==true and proof
         end
         if attempts_used~=1 or not used or mount_issued or return_pending or stock_attempted
             or stopped or cancel_sent or cancelled or unloaded or not known or not inert(latest) then return false end
@@ -440,7 +452,8 @@ function Entry.new(R,Runtime,Survey,options)
     -- On the first ride nothing is asked of the game before request_mount, and preflight_clear proves the owner still
     -- holds nothing, so a Mount undone only by where the rider is (on the board, or off the spot the survey checked)
     -- waits for their next Mount and a new survey, as a terrain refusal does, rather than ending the launch's rides.
-    -- A later cycle has its own step-off proof and keeps its rule.
+    -- A later cycle keeps its own proof: either the guarded step-off's ACK or
+    -- the direct lane's current on-foot observation with clean prior ownership.
     -- message is a key of words, kept so the HUD line follows a change of controls.
     local function first_ride_retry(why,message)
         if attempts_used~=1 then return false end
@@ -912,7 +925,8 @@ function Entry.new(R,Runtime,Survey,options)
             and p.right_x^2+p.right_y^2<=(8689/32767)^2
             and p.left_trigger<=30/255 and p.right_trigger<=30/255
         if expected==504 and (watch.state~=504 or watch.ragdoll) then
-            fail("Terrain retry lost its acknowledged on-foot504 baseline.");return false
+            fail(second_onfoot and "Observed on-foot preparation lost its504 baseline."
+                or "Terrain retry lost its acknowledged on-foot504 baseline.");return false
         elseif expected==100 and (watch.state==504 or watch.state==300 or watch.ragdoll) then
             local sample="state "..tostring(watch.state).." ragdoll "..tostring(watch.ragdoll)
             if second_recovering then
@@ -983,11 +997,12 @@ function Entry.new(R,Runtime,Survey,options)
             if not environment(false) then reset_second_quiet();hold_waiting=false;return end
             if generation~=version or cancelled or unloaded then return end
             if not known or not clean(latest) then fail("Previous Return is no longer fully clean.");return end
-            local quiet=second_quiet(now)
+            local quiet=second_quiet(now,second_onfoot and 504 or 100)
             if generation~=version or cancelled or unloaded then return end
             if not quiet then
                 hold_waiting=false
-                if phase~="blocked" then detail="Release controls and settle on stock100 before the single guarded step-off." end
+                if phase~="blocked" then detail=second_onfoot and "Let go of the controls to mount here on foot."
+                    or "Release controls and settle on stock100 before the single guarded step-off." end
                 return
             end
             -- The step-off's own Y would be refused under a hidden button. The controls have just read released, so
@@ -997,10 +1012,11 @@ function Entry.new(R,Runtime,Survey,options)
             -- Intent was spent at the Mount action. Release of that same chord
             -- must precede admission; preserve its original60s equipment arm.
             second_prepare_pending=false
-            local prepared=call(owner.prepare_next_mount,owner,slot,second_admitted_at)
+            local prepared=call(second_onfoot and owner.prepare_next_onfoot or owner.prepare_next_mount,owner,slot,second_admitted_at)
             if generation~=version or cancelled or unloaded then return end
             if not prepared[1] or prepared[2]~=true then fail(text(prepared[3],"Second preparation refused."));return end
-            detail="Step-off armed once. Keep menus closed and controls released for the504 ACK."
+            detail=second_onfoot and "On-foot position observed. Keep controls released while the bike gets ready."
+                or "Step-off armed once. Keep menus closed and controls released for the504 ACK."
             return
         end
         local out=call(owner.next_mount_ready,owner)
@@ -1011,11 +1027,15 @@ function Entry.new(R,Runtime,Survey,options)
             return
         end
         if state()~=504 or generation~=version or cancelled or unloaded then
-            if generation==version and not cancelled and not unloaded then fail("Fresh acknowledged on-foot target required.") end
+            if generation==version and not cancelled and not unloaded then
+                fail(second_onfoot and "Fresh observed on-foot target required."
+                    or "Fresh acknowledged on-foot target required.")
+            end
             return
         end
         prep_at=now;prep_last=nil;prep_calls=0;survey=nil
-        phase,detail="preparing","On-foot504 + ACK observed. Preparing a fresh survey for attempt two."
+        phase,detail="preparing",second_onfoot and "Fresh on-foot504 observed. Checking the room here."
+            or "On-foot504 + ACK observed. Preparing a fresh survey for attempt two."
     end
     -- What the player can do about cleanup that has not finished, or that nothing they do will help.
     local function waiting_text()
@@ -1031,18 +1051,21 @@ function Entry.new(R,Runtime,Survey,options)
     -- start state, or a refusal, "waiting" (cleanup has not finished), "stuck" (no clean successor), "spent" (no
     -- mount left) or "busy". The third answer says the phase is one a Mount reopens.
     local function mount_gate()
+        local start=attempts_used>=1 and 100 or 504
+        if attempts_used>=1 and direct_onfoot and state()==504 then start=504 end
         local reopen=(phase=="blocked" or phase=="spent" or phase=="fallen") and attempts_used>=1 and two_cycle
         if reopen then
             if not known or not clean(latest) then return "waiting" end
-            local ready=call(owner.can_prepare_next_mount,owner)
+            local ready=call(owner.can_prepare_next_mount,owner,start)
             if not ready[1] or ready[2]~=true then return "stuck" end
         end
         if not mount_left() then return "spent",nil,reopen end
         if unloaded or ticking or cancelled or not namespace_clear
             or used and (not two_cycle or not reopen and phase~="skateboard") then return "busy",nil,reopen end
-        -- The first ride of a launch starts on foot. Every later one starts on the skateboard: its step-off is the
-        -- mod's own Y, whose target and ACK prove the rider went from 100 to 504.
-        return nil,attempts_used>=1 and 100 or 504,reopen
+        -- The first ride starts on foot. A later ride can prove the current
+        -- on-foot state directly; starting on the board still needs the mod's
+        -- own step-off and its genuine target and ACK.
+        return nil,start,reopen
     end
     -- Whether a terrain retry can be asked for at all; mount() and next_start_state() share it.
     local function retry_open() return not (unloaded or ticking or cancelled or not namespace_clear) end
@@ -1085,6 +1108,10 @@ function Entry.new(R,Runtime,Survey,options)
             end
             -- Keep the reserved attempt; the deadline is this press's (above).
             -- Only a NEW survey/preparation is allowed; no old-owner Y repeats.
+            if second_onfoot then
+                local here=actor();if not here then return false,detail end
+                second_origin={here.position.x,here.position.z}
+            end
             generation+=1;prep_at=now;prep_last=nil;prep_calls=0;survey=nil;hold_waiting=false
             -- A notice still up said why an earlier Mount or retry did not start, and this one has (as below).
             notice=nil
@@ -1108,6 +1135,11 @@ function Entry.new(R,Runtime,Survey,options)
             if reopened=="blocked" or reopened=="spent" then phase=reopened end
             return tell(words.board)
         end
+        local origin
+        if attempts_used>=1 and direct_onfoot and start==504 then
+            local here=actor();if not here then return false,detail end
+            origin={here.position.x,here.position.z}
+        end
         attempts_used+=1;used=true;generation+=1;stop_told=nil;mount_refunded=false;hold_waiting=false
         -- A notice still up said why an earlier Mount did not start, or how the last ride ended, and often what to
         -- press: in bike mode "Press Y to ride again." This Mount has started, and its phase's own line says what is
@@ -1123,14 +1155,19 @@ function Entry.new(R,Runtime,Survey,options)
         local version=generation
         if attempts_used>=2 then
             -- Burn the second intent before ALL fallible callbacks. Return's
-            -- old stock100 history is archived by the private owner first.
-            phase,detail="stepping_off","Attempt two is spent. Close menus and release controls before the guarded stock100 to on-foot504 transition."
+            -- prior cleanup is archived by the private owner first. The direct
+            -- lane records an observation, never an equipment transition.
+            second_onfoot=direct_onfoot and start==504
+            second_origin=origin
+            phase,detail="stepping_off",second_onfoot and "Let go of the controls to mount here on foot."
+                or "Attempt two is spent. Close menus and release controls before the guarded stock100 to on-foot504 transition."
             mount_issued=false;return_pending=false;stock_attempted=false;stopped=false;cancel_sent=false
             if not known or not clean(latest) then fail("Previous Return is not fully clean.");return false,detail end
             local current=state()
             if generation~=version or cancelled or unloaded then return false,detail end
-            if current~=100 then
-                fail("Attempt two requires current stock100 after Return. Already on foot or unreadable state spends this intent.")
+            if current~=(second_onfoot and 504 or 100) then
+                fail(second_onfoot and "Current grounded on-foot504 changed before preparation."
+                    or "Attempt two requires current stock100 after Return. Already on foot or unreadable state spends this intent.")
                 return false,detail
             end
             local now=clock()
@@ -1145,8 +1182,9 @@ function Entry.new(R,Runtime,Survey,options)
         if not prep_at or cancelled or unloaded or phase~="preparing" then return false,detail end
         return true
     end
-    -- The state a Mount pressed now starts from: 504 on foot for the first ride of a launch and for a terrain retry,
-    -- 100 on the skateboard for every later ride. nil when mount() would refuse for a reason other than where the
+    -- The state a Mount pressed now starts from: 504 on foot for the first ride and terrain retries, and the current
+    -- stock state for a later ride with direct-on-foot support. Older callers need 100 for later rides.
+    -- nil when mount() would refuse for a reason other than where the
     -- rider is. It is mount()'s own rule (mount_gate, retry_open) and changes nothing, so y_button.lua asks it every
     -- tick; the proofs mount() runs once the rider is in that state stay mount()'s. A later cycle's terrain retry
     -- answers 504 though mount() also takes the board there, ending that step-off for a new one: 504 keeps it.
@@ -1314,6 +1352,14 @@ function Entry.new(R,Runtime,Survey,options)
             elseif phase=="stepping_off" or phase=="preparing" or phase=="surveying" or phase=="awaiting_mount" then
                 local now=clock()
                 if now then
+                    if second_onfoot and second_origin then
+                        local here=actor();if not here then return end
+                        local dx,dz=here.position.x-second_origin[1],here.position.z-second_origin[2]
+                        if dx*dx+dz*dz>.5*.5 then
+                            fail("Moved more than half a metre while preparing the on-foot mount.")
+                            blocked_help="moved";announce(words.moved);return
+                        end
+                    end
                     if attempts_used>=2 and (not second_admitted_at or now<second_admitted_at or now-second_admitted_at>=60000) then
                         second_expired("Second Mount admission deadline expired; no new survey or mount.");return
                     end
@@ -1407,6 +1453,7 @@ function Entry.new(R,Runtime,Survey,options)
         -- lying until a button is pressed: in crash1 (2026-11-04) the rider was still down after four minutes with the
         -- controller at rest, and in getup1 one A tap stood them up and the Return went on. So the line says to press A.
         if phase=="returning" and return_down then return "Press A to get up." end
+        if phase=="stepping_off" and second_onfoot then return "Getting the bike ready here: stand still and let go of the controls." end
         -- A remount after a crash whose step-off reads the rider off the board waits for them (second_quiet). One the
         -- game still has down is waited for. One standing on foot gets back on the board only with a Y, which is said
         -- once the standing reads have lasted 1 s, so that a single odd read does not ask a rider on the board for Y.

@@ -25,6 +25,8 @@ inline constexpr std::uintptr_t asset_list_type = 0x7492f90;
 // Read-only UI asset inspection uses the same reflected layouts as
 // native_menu_data. Keep their build-specific fields here as well.
 inline constexpr std::uint32_t type_metadata = 0;
+// ClassInfo's superclass TypeInfo (0x3dc4960), also mapped in named_settings.h.
+inline constexpr std::uint32_t type_super = 0x20;
 inline constexpr std::uint32_t metadata_fields_count = 0x2a;
 inline constexpr std::uint32_t metadata_asset_fields = 0x38, metadata_structure_fields = 0x60;
 inline constexpr std::uint32_t metadata_array_element = 0x30;

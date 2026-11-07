@@ -410,6 +410,292 @@ void asset_probe_text_has_a_separate_output_budget() {
     const probe::Limits limits;
     check(limits.parent_domains == 32 && limits.output == 65536, "native root and formatting budgets changed without their adapter contract");
 }
+
+probe::Node object_view(std::uintptr_t asset, std::uintptr_t view = 1, std::uintptr_t origin = 1) {
+    return {view, asset, true, origin};
+}
+struct TypedProbeReader {
+    struct Type {
+        unsigned kind{3};
+        std::uintptr_t superclass{};
+        std::vector<probe::Child> fields;
+        bool fail_kind{}, fail_super{};
+    };
+    struct Object {
+        std::uintptr_t actual{1};
+        bool scoped{true};
+        std::optional<probe::Candidate> candidate;
+    };
+    std::map<std::uintptr_t, Type> types;
+    std::map<std::uintptr_t, Object> objects;
+    std::function<void(probe::Node)> before_describe, before_child;
+    std::size_t lineage_limit{12};
+    unsigned scope_reads{}, header_reads{}, kind_reads{}, super_reads{}, describes{}, child_calls{}, writes{};
+    bool in_scope(std::uintptr_t asset) { ++scope_reads; return objects.at(asset).scoped; }
+    std::uintptr_t actual_type(std::uintptr_t asset) { ++header_reads; return objects.at(asset).actual; }
+    unsigned kind(std::uintptr_t type) {
+        ++kind_reads;
+        const auto& value = types.at(type);
+        if (value.fail_kind) throw std::runtime_error("unreadable type kind");
+        return value.kind;
+    }
+    std::uintptr_t super(std::uintptr_t type) {
+        ++super_reads;
+        const auto& value = types.at(type);
+        if (value.fail_super) throw std::runtime_error("unreadable superclass");
+        return value.superclass;
+    }
+    probe::ViewProof proof(probe::Node node) { return probe::inspect_object_view(*this, node, lineage_limit, 3); }
+    probe::Description describe(probe::Node node) {
+        ++describes;
+        if (before_describe) before_describe(node);
+        const auto view = proof(node);
+        if (view.status == probe::ViewStatus::foreign) return {probe::NodeKind::asset, 0, false, {}};
+        if (view.status != probe::ViewStatus::valid) throw probe::LineageError(view.status);
+        const auto& object = objects.at(node.value);
+        // A parent view must never turn a derived object into a record header.
+        if (node.origin_type == 20 && node.type == node.origin_type)
+            return {probe::NodeKind::record, 0, true, object.candidate};
+        probe::Description result{probe::NodeKind::asset, static_cast<std::uint64_t>(types.at(node.type).fields.size()), true, {}};
+        if (view.next_super) result.superclass = probe::Child{{view.next_super, node.value, true, node.origin_type}, "super"};
+        return result;
+    }
+    probe::Child child(probe::Node node, std::uint64_t index) {
+        ++child_calls;
+        if (before_child) before_child(node);
+        const auto view = proof(node);
+        if (view.status != probe::ViewStatus::valid) throw probe::LineageError(view.status);
+        return types.at(node.type).fields.at(static_cast<std::size_t>(index));
+    }
+    void create() { ++writes; }
+    void load() { ++writes; }
+    void copy() { ++writes; }
+    void publish() { ++writes; }
+    void dispatch() { ++writes; }
+};
+TypedProbeReader typed_probe_reader() {
+    TypedProbeReader reader;
+    reader.types[1].superclass = 2;
+    reader.types[2] = {};
+    reader.types[20] = {};
+    reader.objects[100] = {};
+    reader.objects[200] = {20, true, probe_candidate(200)};
+    return reader;
+}
+probe::Result typed_probe_walk(TypedProbeReader& reader, probe::Limits limits = {}) {
+    return probe::walk(reader, std::vector<probe::Child>{{object_view(100), "root"}}, probe_expected, limits, [] { return 0.; });
+}
+
+void object_lineage_checks_scope_and_header_before_metadata() {
+    auto foreign = typed_probe_reader();
+    foreign.objects[100].scoped = false;
+    foreign.types.clear();
+    const auto excluded = foreign.proof(object_view(100));
+    check(excluded.status == probe::ViewStatus::foreign && foreign.scope_reads == 1 &&
+          foreign.header_reads == 0 && foreign.kind_reads == 0 && foreign.super_reads == 0,
+          "foreign ownership read an asset header or TypeInfo metadata");
+    const auto result = typed_probe_walk(foreign);
+    check(result.complete() && result.counters.foreign_nodes == 1 && foreign.kind_reads == 0,
+          "a known foreign object became incomplete coverage or entered its metadata");
+    auto stale = typed_probe_reader();
+    stale.objects[100].actual = 9;
+    stale.types.clear();
+    check(stale.proof(object_view(100)).status == probe::ViewStatus::stale_origin && stale.header_reads == 1 &&
+          stale.kind_reads == 0 && stale.super_reads == 0, "a stale origin reached TypeInfo metadata");
+    for (const auto node : {probe::Node{1, 100, false, 1}, object_view(0), object_view(100, 0), object_view(100, 1, 0)}) {
+        const auto reads = stale.scope_reads;
+        check(stale.proof(node).status == probe::ViewStatus::invalid_node && stale.scope_reads == reads,
+              "an invalid object view began a native read");
+    }
+    check(foreign.writes == 0 && stale.writes == 0, "object provenance validation invoked a writer");
+}
+
+void object_lineage_proves_views_and_rejects_stale_or_incompatible_links() {
+    auto reader = typed_probe_reader();
+    auto proof = reader.proof(object_view(100));
+    check(proof.status == probe::ViewStatus::valid && proof.next_super == 2 && proof.hops == 0,
+          "an origin view lost its observed immediate superclass");
+    proof = reader.proof(object_view(100, 2));
+    check(proof.status == probe::ViewStatus::valid && proof.next_super == 0 && proof.hops == 1,
+          "a proven terminal superclass was not distinguished from an unavailable link");
+    reader.types[1].superclass = 3; reader.types[3].superclass = 2;
+    proof = reader.proof(object_view(100, 2));
+    check(proof.status == probe::ViewStatus::valid && proof.hops == 2,
+          "a currently reachable view incorrectly required an immutable superclass prefix");
+    check(reader.proof(object_view(100, 77)).status == probe::ViewStatus::unrelated_view,
+          "an unrelated declaring type was accepted");
+    reader.types[1].superclass = 0;
+    check(reader.proof(object_view(100, 2)).status == probe::ViewStatus::unrelated_view,
+          "a previously observed superclass was trusted after its link changed");
+    reader.types[1].kind = 2;
+    check(reader.proof(object_view(100)).status == probe::ViewStatus::invalid_kind,
+          "a nonclass origin was treated as an asset view");
+    reader.types[1].kind = 3; reader.types[1].superclass = 2; reader.types[2].kind = 2;
+    proof = reader.proof(object_view(100));
+    check(proof.status == probe::ViewStatus::invalid_kind && !proof.next_super,
+          "an incompatible immediate superclass escaped as a valid edge");
+    reader.types[2].kind = 3; reader.types[2].fail_kind = true;
+    check(reader.proof(object_view(100)).status == probe::ViewStatus::unreadable,
+          "unreadable superclass metadata looked like a terminal null link");
+    reader.types[2].fail_kind = false; reader.types[1].fail_super = true;
+    check(reader.proof(object_view(100)).status == probe::ViewStatus::unreadable,
+          "an unreadable superclass pointer was silently normalized to null");
+    check(reader.writes == 0, "lineage inspection created or published a model");
+}
+
+void object_lineage_bounds_cycles_and_reports_the_exact_link_limit() {
+    auto reader = typed_probe_reader();
+    reader.lineage_limit = 0;
+    auto proof = reader.proof(object_view(100));
+    check(proof.status == probe::ViewStatus::link_limit && !proof.next_super && proof.hops == 0 && reader.kind_reads == 1,
+          "a zero link budget read or exposed the superclass metadata");
+    reader.types[1].superclass = 0;
+    check(reader.proof(object_view(100)).status == probe::ViewStatus::valid,
+          "a terminal origin needed a nonexistent superclass budget");
+    reader.types[1].superclass = 2; reader.lineage_limit = 1;
+    proof = reader.proof(object_view(100, 2));
+    check(proof.status == probe::ViewStatus::valid && proof.hops == 1, "the last permitted terminal superclass was dropped");
+    reader.types[2].superclass = 3; reader.types[3] = {};
+    proof = reader.proof(object_view(100, 2));
+    check(proof.status == probe::ViewStatus::link_limit && proof.hops == 1 && !proof.next_super,
+          "a nonterminal view at the link cap claimed complete inheritance coverage");
+    reader.lineage_limit = 12; reader.types[2].superclass = 1;
+    check(reader.proof(object_view(100, 2)).status == probe::ViewStatus::cycle,
+          "a multitype superclass cycle did not terminate");
+    reader.types[1].superclass = 1;
+    check(reader.proof(object_view(100)).status == probe::ViewStatus::cycle,
+          "a self superclass cycle escaped as a valid edge");
+}
+
+void asset_probe_reaches_inherited_records_without_reinterpreting_parent_headers() {
+    auto reader = typed_probe_reader();
+    reader.types[2].fields = {{object_view(200, 20, 20), "inherited-record"}};
+    const auto result = typed_probe_walk(reader);
+    check(result.complete() && result.candidates.size() == 1 && result.candidates[0].accepted &&
+          result.candidates[0].path == "root/super/inherited-record", "an inherited-only asset record was not reached");
+    check(result.counters.superclass_edges == 1 && result.counters.child_reads == 1 && reader.writes == 0,
+          "a superclass consumed an own-field slot or invoked a writer");
+    auto derived = typed_probe_reader();
+    derived.types[1].superclass = 20;
+    derived.objects[100].candidate = probe_candidate(100);
+    const auto no_record = typed_probe_walk(derived);
+    check(no_record.complete() && no_record.candidates.empty(), "a parent record view reinterpreted a derived object header");
+}
+
+void asset_probe_keeps_superclass_and_own_field_budgets_independent() {
+    auto reader = typed_probe_reader();
+    reader.types[1].fields.assign(128, {object_view(200, 20, 20), "own-record"});
+    auto result = typed_probe_walk(reader);
+    check(result.complete() && !result.limits.fields && result.counters.superclass_edges == 1 && reader.child_calls == 128 &&
+          result.candidates.size() == 1, "128 own fields plus a superclass exceeded the field budget");
+    reader = typed_probe_reader();
+    reader.types[1].fields.assign(129, {object_view(200, 20, 20), "must-not-read"});
+    reader.types[2].fields = {{object_view(200, 20, 20), "inherited-record"}};
+    result = typed_probe_walk(reader);
+    check(result.limits.fields && result.truncated && !result.unreadable && reader.child_calls == 1 &&
+          result.candidates.size() == 1 && result.candidates[0].path == "root/super/inherited-record",
+          "an oversized own-field table suppressed its independently bounded superclass");
+    reader = typed_probe_reader();
+    reader.types[1].fields = {{object_view(200, 20, 20), "own-record"}};
+    probe::Limits limits; limits.inheritance = 0;
+    result = typed_probe_walk(reader, limits);
+    check(result.limits.inheritance && !result.limits.depth && !result.unreadable && result.counters.superclass_edges == 0 &&
+          result.candidates.size() == 1, "an inheritance edge cap suppressed readable own fields or claimed complete coverage");
+    limits.inheritance = 12; limits.depth = 0;
+    result = typed_probe_walk(reader, limits);
+    check(result.limits.depth && !result.limits.inheritance && result.candidates.empty(),
+          "the graph depth limit was confused with the inheritance link limit");
+    reader.lineage_limit = 0;
+    result = typed_probe_walk(reader);
+    check(result.limits.inheritance && result.counters.lineage_rejections == 1 && !result.unreadable,
+          "a production lineage limit became unreadability or silently complete coverage");
+}
+
+void asset_probe_reproves_lineage_before_deferred_views_and_own_children() {
+    auto reader = typed_probe_reader();
+    reader.types[1].fields = {{object_view(200, 20, 20), "own-record"}};
+    reader.before_describe = [&](probe::Node node) { if (node.type == 2) reader.types[1].superclass = 0; };
+    auto result = typed_probe_walk(reader);
+    check(result.unreadable && result.counters.lineage_rejections == 1 && result.candidates.size() == 1 &&
+          result.candidates[0].path == "root/own-record", "a stale inherited view was read or suppressed its valid own sibling");
+    reader = typed_probe_reader();
+    reader.types[2].fields = {{object_view(200, 20, 20), "inherited-record"}};
+    reader.types[3].superclass = 2;
+    reader.before_describe = [&](probe::Node node) { if (node.type == 2) reader.types[1].superclass = 3; };
+    result = typed_probe_walk(reader);
+    // The queued view is still reachable through the newly observed chain. The read probe does
+    // not promise that its borrowed graph path is an immutable snapshot of the superclass prefix.
+    check(result.complete() && result.candidates.size() == 1 && result.counters.superclass_edges == 1,
+          "a queued view that remained currently reachable was rejected as a stale snapshot");
+    reader = typed_probe_reader();
+    reader.types[1].superclass = 0;
+    reader.types[1].fields = {{object_view(200, 20, 20), "must-not-read"}};
+    reader.before_child = [&](probe::Node) { reader.objects[100].actual = 9; };
+    result = typed_probe_walk(reader);
+    check(result.unreadable && result.counters.lineage_rejections == 1 && result.candidates.empty() && reader.describes == 1,
+          "an own child retained authority after its actual asset type changed");
+    reader = typed_probe_reader(); reader.types[1].fail_super = true;
+    result = typed_probe_walk(reader);
+    check(result.unreadable && !result.truncated && result.counters.lineage_rejections == 1 && reader.writes == 0,
+          "an unreadable lineage was not reported or performed a write");
+}
+
+void asset_probe_applies_graph_budgets_to_superclass_edges() {
+    auto reader = typed_probe_reader();
+    reader.types[2].fields = {{object_view(200, 20, 20), "inherited-record"}};
+    probe::Limits limits; limits.nodes = 1;
+    auto result = typed_probe_walk(reader, limits);
+    check(result.limits.nodes && reader.describes == 1 && result.counters.superclass_edges == 0,
+          "a superclass edge began after the graph node budget was consumed");
+    reader = typed_probe_reader();
+    limits = {}; limits.path = 9;
+    result = typed_probe_walk(reader, limits);
+    check(result.limits.path && reader.describes == 1 && result.counters.superclass_edges == 1,
+          "a superclass edge bypassed the bounded graph path");
+    reader = typed_probe_reader();
+    reader.types[2].fields = {{object_view(200, 20, 20), "inherited-record"}};
+    limits = {}; limits.inheritance = 1;
+    result = typed_probe_walk(reader, limits);
+    check(result.complete() && result.candidates.size() == 1 && result.counters.superclass_edges == 1,
+          "the last permitted terminal superclass was excluded by graph policy");
+    reader.types[2].superclass = 3; reader.types[3] = {};
+    result = typed_probe_walk(reader, limits);
+    check(result.limits.inheritance && result.candidates.size() == 1 && result.counters.superclass_edges == 1,
+          "a nonterminal superclass at the inheritance cap was reported complete or lost its own field");
+    reader = typed_probe_reader();
+    reader.types[2].fields = {{object_view(200, 20, 20), "must-not-read"}};
+    double now = 0;
+    reader.before_describe = [&](probe::Node node) { if (node.type == 2) now = 21; };
+    result = probe::walk(reader, std::vector<probe::Child>{{object_view(100), "root"}}, probe_expected, probe::Limits{}, [&] { return now; });
+    check(result.limits.time && reader.describes == 2 && reader.child_calls == 0 && result.candidates.empty() && reader.writes == 0,
+          "a superclass read that exceeded the deadline started an own-field read or adopted a candidate");
+}
+
+void asset_probe_preserves_provenance_in_alias_keys_and_refuses_forged_superclasses() {
+    ProbeReader reader;
+    reader.add(1, probe::NodeKind::asset, {}, probe_candidate(1));
+    const auto first = object_view(1, 3, 10);
+    const auto second = object_view(1, 3, 20);
+    const auto aliases = probe::walk(reader, std::vector<probe::Child>{{first, "first"}, {second, "second"}, {first, "alias"}},
+                                     probe_expected, probe::Limits{}, [] { return 0.; });
+    check(aliases.complete() && reader.describes == 2 && aliases.counters.cycles == 1 &&
+          aliases.candidates.size() == 1 && aliases.counters.duplicate_candidates == 1,
+          "the visited identity lost origin provenance or duplicated an observed record");
+    for (const auto node : {object_view(2, 2), object_view(1, 2, 9), probe::Node{2, 1, false, 1}, object_view(1, 0), object_view(1)}) {
+        ProbeReader forged;
+        auto& root = forged.add(1, probe::NodeKind::asset);
+        root.description.superclass = probe::Child{node, "must-not-read"};
+        const auto result = probe::walk(forged, std::vector<probe::Child>{{object_view(1), "root"}},
+                                        probe_expected, probe::Limits{}, [] { return 0.; });
+        check(result.unreadable && forged.describes == 1 && result.counters.superclass_edges == 0,
+              "a forged superclass changed object base, provenance, object kind, or declaring view");
+    }
+    ProbeReader structure;
+    structure.add(1, probe::NodeKind::structure).description.superclass = probe::Child{object_view(1, 2), "must-not-read"};
+    const auto wrong_kind = probe::walk(structure, std::vector<probe::Child>{{object_view(1), "root"}},
+                                       probe_expected, probe::Limits{}, [] { return 0.; });
+    check(wrong_kind.unreadable && structure.describes == 1, "a value structure exposed an asset superclass edge");
+}
 } // namespace
 
 int main() {
@@ -433,6 +719,14 @@ int main() {
         asset_probe_reports_unreadable_edges_without_losing_readable_siblings();
         asset_probe_deadlines_bracket_reads_and_reject_bad_clocks();
         asset_probe_text_has_a_separate_output_budget();
+        object_lineage_checks_scope_and_header_before_metadata();
+        object_lineage_proves_views_and_rejects_stale_or_incompatible_links();
+        object_lineage_bounds_cycles_and_reports_the_exact_link_limit();
+        asset_probe_reaches_inherited_records_without_reinterpreting_parent_headers();
+        asset_probe_keeps_superclass_and_own_field_budgets_independent();
+        asset_probe_reproves_lineage_before_deferred_views_and_own_children();
+        asset_probe_applies_graph_budgets_to_superclass_edges();
+        asset_probe_preserves_provenance_in_alias_keys_and_refuses_forged_superclasses();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

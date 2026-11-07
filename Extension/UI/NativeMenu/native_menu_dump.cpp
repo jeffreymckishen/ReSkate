@@ -61,6 +61,16 @@ struct AssetProbeReader {
         const auto domain = read<std::uint16_t>(probe_at(asset, layout::asset_domain));
         return std::find(domains.begin(), domains.end(), domain) != domains.end();
     }
+    probe::ViewProof object_view(probe::Node node) const {
+        struct Reader {
+            const AssetProbeReader& assets;
+            bool in_scope(Address asset) const { return assets.allowed(asset); }
+            Address actual_type(Address asset) const { return read<Address>(probe_at(asset, references::asset_type)); }
+            unsigned kind(Address type) const { return menu_data::kind(type); }
+            Address super(Address type) const { return read<Address>(probe_at(type, layout::type_super)); }
+        } reader{*this};
+        return probe::inspect_object_view(reader, node, probe::Limits{}.inheritance, kind_reference);
+    }
     unsigned labels(Address type) const {
         unsigned mask{};
         constexpr std::array fields{score::row_name, score::row_landing, score::row_stance, score::row_damage};
@@ -79,15 +89,19 @@ struct AssetProbeReader {
         return mask;
     }
     probe::Description describe(probe::Node node) const {
-        // A known foreign owner is enough to exclude the branch. Its TypeInfo
-        // may already be gone, so do not read it to explain that exclusion.
-        if (node.object && !allowed(node.value)) return {probe::NodeKind::asset, 0, false, {}};
+        Address superclass{};
+        if (node.object) {
+            // The actual header stays the origin type even when a field was
+            // declared by an ancestor. Prove that view before reading metadata.
+            const auto proof = object_view(node);
+            if (proof.status == probe::ViewStatus::foreign) return {probe::NodeKind::asset, 0, false, {}};
+            if (proof.status != probe::ViewStatus::valid) throw probe::LineageError(proof.status);
+            superclass = proof.next_super;
+        }
         const auto meta = read<Address>(probe_at(node.type, layout::type_metadata));
         const auto k = kind(node.type);
         if (node.object) {
-            require(k == kind_reference && read<Address>(probe_at(node.value, references::asset_type)) == node.type,
-                "UI asset probe asset type differs.");
-            if (node.type == context.base + layout::asset_record_type) {
+            if (node.origin_type == context.base + layout::asset_record_type && node.type == node.origin_type) {
                 const auto type = read<Address>(probe_at(node.value, layout::record_data_type));
                 const auto data = read<Address>(probe_at(node.value, layout::record_data));
                 require(type && data, "UI asset probe record data is unavailable.");
@@ -104,7 +118,10 @@ struct AssetProbeReader {
                 return {probe::NodeKind::record, 1, true, std::move(candidate)};
             }
             const auto count = read<std::uint16_t>(probe_at(meta, layout::metadata_fields_count));
-            return {probe::NodeKind::asset, count, true, {}};
+            probe::Description description{probe::NodeKind::asset, count, true, {}};
+            if (superclass) description.superclass = probe::Child{
+                {superclass, node.value, true, node.origin_type}, "super:" + hex_number(superclass, 16)};
+            return description;
         }
         if (k == kind_reference) {
             const auto asset = read<Address>(node.value);
@@ -124,18 +141,20 @@ struct AssetProbeReader {
         return {};
     }
     probe::Child child(probe::Node node, std::uint64_t index) const {
-        if (node.object) require(allowed(node.value) &&
-            read<Address>(probe_at(node.value, references::asset_type)) == node.type,
-            "UI asset probe asset owner or type changed.");
+        if (node.object) {
+            const auto proof = object_view(node);
+            if (proof.status != probe::ViewStatus::valid) throw probe::LineageError(proof.status);
+        }
         const auto meta = read<Address>(probe_at(node.type, layout::type_metadata));
         const auto k = kind(node.type);
         if (k == kind_reference && !node.object) {
             require(index == 0, "UI asset probe reference index differs.");
             const auto asset = read<Address>(node.value);
             require(asset && allowed(asset), "UI asset probe reference owner changed.");
-            return {{read<Address>(probe_at(asset, references::asset_type)), asset, true}, "asset"};
+            const auto actual = read<Address>(probe_at(asset, references::asset_type));
+            return {{actual, asset, true, actual}, "asset"};
         }
-        if (node.object && node.type == context.base + layout::asset_record_type) {
+        if (node.object && node.origin_type == context.base + layout::asset_record_type && node.type == node.origin_type) {
             require(index == 0, "UI asset probe record index differs.");
             return {{read<Address>(probe_at(node.value, layout::record_data_type)),
                 read<Address>(probe_at(node.value, layout::record_data)), false}, "record-data"};
@@ -160,8 +179,8 @@ struct AssetProbeReader {
         const auto entry = probe_at(fields, static_cast<std::size_t>(index) * layout::reflected_field_stride);
         const auto type = read<Address>(probe_at(entry, layout::reflected_field_type));
         const auto offset = read<std::uint16_t>(probe_at(entry, layout::reflected_field_offset));
-        // Reference TypeInfo reports pointer size, not the size of its asset.
-        // Its reflected field table supplies the asset layout, as in the menu walker.
+        // Class field offsets apply to the original asset base, including fields
+        // declared by ancestors. Reference size() is only pointer width.
         if (!node.object) require(std::size_t{offset} + size(type) <= size(node.type), "UI asset probe field exceeds its structure.");
         return {{type, probe_at(node.value, offset), false},
             hex_number(read<std::uint32_t>(probe_at(entry, layout::reflected_field_hash)), 8)};
@@ -303,7 +322,8 @@ ScoreRowsProbe inspect_score_rows(const Context& context) {
             if (!report.scope_truncated) {
                 std::vector<probe::Child> roots;
                 const auto anchor = report.anchors.front().asset;
-                roots.push_back({{context.base + layout::widget_blueprint_type, anchor, true}, std::string(corner::dpad_widget)});
+                const auto widget_type = context.base + layout::widget_blueprint_type;
+                roots.push_back({{widget_type, anchor, true, widget_type}, std::string(corner::dpad_widget)});
                 report.roots.push_back(std::string(corner::dpad_widget) + " = " + hex_number(anchor, 16));
                 const auto find = game::native_data().find_asset;
                 require(find != nullptr, "UI asset probe loaded asset lookup is unavailable.");
@@ -319,7 +339,7 @@ ScoreRowsProbe inspect_score_rows(const Context& context) {
                         AssetProbeReader reader{context, report.domains};
                         require(reader.allowed(asset), "UI asset probe named widget is outside its anchor domains.");
                         found = asset;
-                        roots.push_back({{context.base + layout::widget_blueprint_type, asset, true}, std::string(name)});
+                        roots.push_back({{widget_type, asset, true, widget_type}, std::string(name)});
                         break;
                     }
                     report.roots.push_back(std::string(name) + " = " + (found ? hex_number(found, 16) : "not loaded in anchor domains"));
@@ -350,7 +370,8 @@ std::string score_rows_text(const ScoreRowsProbe& report) {
     // report cannot be mistaken for a complete absence of an authored record.
     probe::BoundedText text(limits.output - 512);
     text.append("score-rows: read-only current HUD loaded-asset inspection\n");
-    text.append("graph scope: reflected own-field links only; superclass fields are not traversed\n");
+    text.append("graph scope: reflected own fields, proved superclass views, and exact record payloads; each view is checked afresh\n");
+    text.append("observations are borrowed and non-atomic; lineage proof lasts only for this read scope, not a later descriptor use\n");
     text.append("registered row type: " + hex_number(report.registered_type, 16) + "\nContext::type exception: " +
         (report.type_error.empty() ? "none" : report.type_error) + "\n");
     text.append("type lookup ms (outside traversal budget): " + std::to_string(report.type_lookup_ms) +
@@ -376,17 +397,20 @@ std::string score_rows_text(const ScoreRowsProbe& report) {
     text.append("graph nodes " + std::to_string(count.nodes) + ", described " + std::to_string(count.described) +
         ", cycles " + std::to_string(count.cycles) + ", foreign scope exclusions " + std::to_string(count.foreign_nodes) +
         ", unreadable " + std::to_string(count.unreadable_nodes) + ", schema mismatches " + std::to_string(count.schema_mismatches) + "\n");
+    text.append("superclass edges " + std::to_string(count.superclass_edges) + ", lineage rejections " +
+        std::to_string(count.lineage_rejections) + "\n");
     text.append("limits: depth=" + std::to_string(limits.depth) + ", nodes=" + std::to_string(limits.nodes) +
         ", fields=" + std::to_string(limits.fields) + ", array_count=" + std::to_string(limits.array_count) +
         ", array_entries=" + std::to_string(limits.array_entries) + ", domains=" + std::to_string(limits.parent_domains) +
         ", candidates=" + std::to_string(limits.candidates) + ", path=" + std::to_string(limits.path) +
-        ", output=" + std::to_string(limits.output) + "\n");
+        ", output=" + std::to_string(limits.output) + ", inheritance=" + std::to_string(limits.inheritance) + "\n");
     text.append("registry shape limits: root_records=131072, type_entries=65536, HUD_items=16, HUD_anchors=16\n");
     const auto& hit = report.result.limits;
     text.append("graph limits hit: nodes=" + std::to_string(hit.nodes) + ", depth=" + std::to_string(hit.depth) +
         ", fields=" + std::to_string(hit.fields) + ", array_count=" + std::to_string(hit.array_count) +
         ", array_entries=" + std::to_string(hit.array_entries) + ", path=" + std::to_string(hit.path) +
-        ", candidates=" + std::to_string(hit.candidates) + ", time=" + std::to_string(hit.time) + "\n");
+        ", candidates=" + std::to_string(hit.candidates) + ", time=" + std::to_string(hit.time) +
+        ", inheritance=" + std::to_string(hit.inheritance) + "\n");
     const bool truncated = report.scope_truncated || report.result.truncated || text.truncated();
     const bool unreadable = report.scope_unreadable || report.result.unreadable;
     std::string out = text.str();

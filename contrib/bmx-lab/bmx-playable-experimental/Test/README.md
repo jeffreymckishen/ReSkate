@@ -1,5 +1,29 @@
 # Closed experimental entry checkpoint
 
+## Quiet landings near rest, 2026-11-07 UTC
+
+At a measured support-relative tangent speed of at most 0.1 m/s, travel alignment is explicitly inapplicable.
+The landing still needs the existing current-frame, application, actor, wheel-support, geometry, upright and
+closing-speed evidence. Both wheels must settle for at least four observations and 0.06 seconds within the
+original 0.5-second deadline. The entire near-rest stable window must stay at or below 0.25 rad/s angular speed;
+spinning resets that window without extending the deadline. These thresholds are mod policy, not measured
+BMX Streets parity. Above 0.1 m/s, the existing moving-heading rule remains.
+
+The score consumer requires the producer's complete v2 quality record, including measured tangent speed,
+explicit heading availability/source and the stable window's angular-speed peak. Missing, contradictory or
+legacy records refuse; the current measured spin cannot exceed the reported peak. Tests include speed/spin
+boundaries, quiet-window resets, the original timeout, changed measurements and strict consumer refusal.
+One integrated fixture runs the actual ride, input mapping, contact, force, trick, landing, score and HUD modules
+through seven stationary Barspins. Each catch contributes exactly one new modeled SDK row, including catches
+six and seven after an identical five-row list. It also verifies seven banks, LINE 140 and ring x1.5.
+
+A fresh full run passed **52 suites, 735 cases and 196,324 assertions**, with all 105 sealed inputs unchanged.
+This adds 41 cases and 1,537 assertions. The measured-landing suite passed 23 cases/196 assertions, the score
+runtime 44/256 and the integrated ride-score suite 17/1,800. These are constructed Luau checks; a native trial
+of this near-rest policy and seven rendered identical trick rows remains open. No SDK code or DLL changed.
+The prescribed repin refreshed source/count hashes. Strict preparation verified 101 flat files and 102 quota
+files with source admission unchanged and closed.
+
 ## Peg recovery and parked banks, 2026-11-07 UTC
 
 Measured peg approaches now invalidate interrupted authored-air history before force admission. Released hands

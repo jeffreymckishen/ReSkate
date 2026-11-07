@@ -3,6 +3,7 @@
 -- coherent applied successor and a separate measured landing is qualified.
 local Frame=require("./frame_identity")
 local Identity=require("./lease_identity")
+local M=require("./force_math")
 local Score={}
 local MAX_SCORE,MAX_EVENTS=999999999,16
 local channels=table.freeze({
@@ -18,6 +19,21 @@ local function finite(v) return type(v)=="number" and v==v and math.abs(v)<math.
 local function plain(v) return type(v)=="table" and getmetatable(v)==nil end
 local function bounded(v,lo,hi) return finite(v) and v>=lo and v<=hi end
 local function count(v,hi) return bounded(v,0,hi) and v%1==0 end
+local function measured_heading(quality,frame)
+    local speed,peak=quality.tangent_speed,quality.settled_peak_angular_speed
+    local angular=M.length(frame.body.angular_velocity)
+    if not finite(speed) or speed<0 or not finite(peak) or peak<0
+        or not finite(angular) or angular>peak then return false end
+    if quality.heading_available==true then
+        return quality.heading_source=="measured_support_relative_tangent" and speed>.1
+            and bounded(quality.heading_cos,-1,1) and math.abs(quality.heading_cos)>=math.cos(math.rad(35))
+    elseif quality.heading_available==false then
+        -- Explicit near-rest policy, never a fabricated measured direction.
+        return quality.heading_source=="not_applicable_low_tangent_speed" and speed<=.1
+            and rawget(quality,"heading_cos")==nil and peak<=.25
+    end
+    return false
+end
 local function sat(v) return math.floor(math.clamp(v,0,MAX_SCORE)) end
 local function dense(v,limit)
     if not plain(v) then return nil end
@@ -202,9 +218,10 @@ function Score.new()
             last_landing=f.serial
             return lose("landing_quality_unavailable",false)
         end
-        -- This record must come from an actual current measured landing producer.
-        -- The current ray adapter declares quality unavailable and cannot supply it.
-        if quality.scope~="measured_mod_landing_v1" or quality.serial~=f.serial
+        -- The producer supplies all measured support/settle facts. Near rest
+        -- its v2 record makes travel alignment explicitly inapplicable and
+        -- records the whole quiet stable window; missing v2 facts refuse.
+        if quality.scope~="measured_mod_landing_v2" or quality.serial~=f.serial
             or not rawequal(quality.physics_epoch,f.physics_epoch)
             or quality.source_observation_serial~=f.source.observation_serial
             or quality.grounded~=true or quality.support_known~=true
@@ -212,7 +229,7 @@ function Score.new()
             or quality.native_landing~=false
             or not bounded(quality.body_up_alignment,.5,1)
             or not bounded(quality.support_up_alignment,.15,1)
-            or not bounded(quality.heading_cos,-1,1) or math.abs(quality.heading_cos)<math.cos(math.rad(35))
+            or not measured_heading(quality,f)
             or not bounded(quality.closing_normal_speed,0,7)
             or not bounded(quality.settled_seconds,.06,.5)
             or not count(quality.settled_samples,31) or quality.settled_samples<4 then

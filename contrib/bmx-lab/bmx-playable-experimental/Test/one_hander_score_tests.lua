@@ -20,10 +20,11 @@ local function fixture()
     function landing:step(frame,contact,proof)
         assert(#proof.applied_successors<=3,"same bounded actual receipt projection")
         local landed=f.want_land and contact.grounded
-        local quality=landed and {available=true,qualified=true,scope="measured_mod_landing_v1",
+        local quality=landed and {available=true,qualified=true,scope="measured_mod_landing_v2",
             serial=frame.serial,physics_epoch=frame.physics_epoch,source_observation_serial=frame.source.observation_serial,
             grounded=true,support_known=true,observations_complete=true,owned_bodies_excluded=true,native_landing=false,
-            body_up_alignment=1,support_up_alignment=1,heading_cos=1,closing_normal_speed=0,
+            body_up_alignment=1,support_up_alignment=1,closing_normal_speed=0,
+            heading_available=false,heading_source="not_applicable_low_tangent_speed",tangent_speed=0,settled_peak_angular_speed=0,
             settled_seconds=.06666666666666667,settled_samples=4} or nil
         return {serial=frame.serial,phase=landed and "landed" or contact.grounded and "grounded" or "airborne",
             landed=landed==true,quality=quality,accepting_catches=not contact.grounded}

@@ -44,10 +44,11 @@ local function fixture()
             cleanup_disposition="none",successor=self:at(n+2).sample}
     end
     function f:quality(frame)
-        return {available=true,qualified=true,scope="measured_mod_landing_v1",serial=frame.serial,
+        return {available=true,qualified=true,scope="measured_mod_landing_v2",serial=frame.serial,
             physics_epoch=frame.physics_epoch,source_observation_serial=frame.source.observation_serial,
             grounded=true,support_known=true,observations_complete=true,owned_bodies_excluded=true,
-            native_landing=false,body_up_alignment=1,support_up_alignment=1,heading_cos=1,
+            native_landing=false,body_up_alignment=1,support_up_alignment=1,
+            heading_available=false,heading_source="not_applicable_low_tangent_speed",tangent_speed=0,settled_peak_angular_speed=0,
             closing_normal_speed=1,settled_seconds=.06666666666666667,settled_samples=4}
     end
     return f
@@ -59,6 +60,70 @@ function Tests.run()
         cases+=1;local ok,why=pcall(body)
         if not ok then error(name..": "..tostring(why),0) end
     end
+    local function moving(quality,cosine,speed)
+        quality.heading_available=true;quality.heading_source="measured_support_relative_tangent"
+        quality.heading_cos=cosine;quality.tangent_speed=speed
+    end
+    for _,bad in ipairs({
+        {"legacy scope",function(q) q.scope="measured_mod_landing_v1" end},
+        {"missing scope",function(q) q.scope=nil end},
+        {"missing heading availability",function(q) q.heading_available=nil end},
+        {"nonboolean heading availability",function(q) q.heading_available="false" end},
+        {"missing heading source",function(q) q.heading_source=nil end},
+        {"contradictory stationary source",function(q) q.heading_source="measured_support_relative_tangent" end},
+        {"fabricated stationary cosine",function(q) q.heading_cos=1 end},
+        {"false stationary cosine",function(q) q.heading_cos=false end},
+        {"missing tangent speed",function(q) q.tangent_speed=nil end},
+        {"negative tangent speed",function(q) q.tangent_speed=-.01 end},
+        {"nonfinite tangent speed",function(q) q.tangent_speed=0/0 end},
+        {"infinite tangent speed",function(q) q.tangent_speed=math.huge end},
+        {"stationary source above speed boundary",function(q) q.tangent_speed=.100001 end},
+        {"missing stable angular peak",function(q) q.settled_peak_angular_speed=nil end},
+        {"negative stable angular peak",function(q) q.settled_peak_angular_speed=-.01 end},
+        {"nonfinite stable angular peak",function(q) q.settled_peak_angular_speed=0/0 end},
+        {"infinite stable angular peak",function(q) q.settled_peak_angular_speed=math.huge end},
+        {"fast stationary spin",function(q,f)
+            f.body.angular_velocity={0,.250001,0};f.sample.angular_velocity={x=0,y=.250001,z=0}
+            q.settled_peak_angular_speed=.250001
+        end},
+        {"peak below final measured spin",function(q,f)
+            f.body.angular_velocity={0,.1,0};f.sample.angular_velocity={x=0,y=.1,z=0}
+        end},
+        {"moving source below speed boundary",function(q) moving(q,1,.1) end},
+        {"contradictory moving source",function(q)
+            moving(q,1,2);q.heading_source="not_applicable_low_tangent_speed"
+        end},
+        {"missing moving cosine",function(q) moving(q,nil,2) end},
+        {"nonfinite moving cosine",function(q) moving(q,0/0,2) end},
+        {"moving cosine outside unit range",function(q) moving(q,1.01,2) end},
+        {"moving sideways",function(q) moving(q,0,.100001) end},
+    }) do
+        case("v2 landing rejects "..bad[1],function()
+            local f=fixture();local frame=f:at(0)
+            check(f.score:queue(frame,f:presentation(frame,"1"))
+                and f.score:observe(f:at(2),f:receipt(0,"1")),"negative schema case starts with a confirmed pending catch")
+            local land=f:at(6);local quality=f:quality(land)
+            bad[2](quality,land)
+            local ok,why=f.score:land(land,quality)
+            check(not ok and why=="landing_quality_invalid" and f.score:view().banked_total==0
+                and not f.score:view().active,"a missing or contradictory v2 fact loses the pending catch")
+        end)
+    end
+    case("v2 moving alignment keeps forward and backward landings",function()
+        for _,cosine in ipairs({-1,1}) do
+            local f=fixture();local frame=f:at(0)
+            check(f.score:queue(frame,f:presentation(frame,"1"))
+                and f.score:observe(f:at(2),f:receipt(0,"1")),"moving branch starts with exact confirmed work")
+            local land=f:at(6);local quality=f:quality(land)
+            moving(quality,cosine,2)
+            -- Moving landings retain their old angular policy, including a
+            -- turn above the new quiet threshold used only near rest.
+            land.body.angular_velocity={0,.5,0};land.sample.angular_velocity={x=0,y=.5,z=0}
+            quality.settled_peak_angular_speed=.5
+            check(f.score:land(land,quality) and f.score:view().banked_total==300,
+                "the original absolute moving-heading gate and moving turn remain accepted")
+        end
+    end)
     case("queued catch is pending, not applied, landed or banked",function()
         local f=fixture();local frame=f:at(0);local p=f:presentation(frame,"1")
         local quiet=f:presentation(frame,"1");quiet.authored_events=nil

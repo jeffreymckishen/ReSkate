@@ -55,10 +55,11 @@ local function ledger()
         local frame=self:at(n)
         local quality={available=false}
         if qualified~=false then
-            quality={available=true,qualified=true,scope="measured_mod_landing_v1",serial=frame.serial,
+            quality={available=true,qualified=true,scope="measured_mod_landing_v2",serial=frame.serial,
                 physics_epoch=frame.physics_epoch,source_observation_serial=frame.source.observation_serial,
                 grounded=true,support_known=true,observations_complete=true,owned_bodies_excluded=true,
-                native_landing=false,body_up_alignment=1,support_up_alignment=1,heading_cos=1,
+                native_landing=false,body_up_alignment=1,support_up_alignment=1,
+                heading_available=false,heading_source="not_applicable_low_tangent_speed",tangent_speed=0,settled_peak_angular_speed=0,
                 closing_normal_speed=1,settled_seconds=.06666666666666667,settled_samples=4}
         end
         return self.score:land(frame,quality)

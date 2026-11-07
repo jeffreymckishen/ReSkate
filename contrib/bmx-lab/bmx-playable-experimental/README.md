@@ -166,6 +166,8 @@ game's own score readers never see it. What it shows is the mod's own scoring of
   points and shows LINE 20 x1.5; a Barspin and Tailwhip banks 1320 and shows LINE 55 x2.4. Chaining those hops shows
   LINE 75 x2.2: the exact scaled bank is 162, and rounding the ring makes the displayed product 165.
   Only the display is scaled; the mod's own scoring and totals are unchanged.
+- A hop can bank from a standstill once both wheels settle quietly on measured ground. Near rest there is no
+  useful direction of travel to compare with the bike; a spinning or unsettled landing still does not bank.
 - Hops chain into one line while the ring's timer runs. It fills at each banked hop and empties in about 10 s, as
   the game's does, and it waits while a hop with a trick caught is in the air. When it runs out, the line shows
   "LINE: N" with its banked base sum for 2 seconds and goes; the ring is hidden in that closed look.

@@ -4,8 +4,8 @@
   "flat_file_count": 101,
   "quota_file_count": 102,
   "expected_processes": 52,
-  "expected_cases": 694,
-  "expected_assertions": 194787,
+  "expected_cases": 735,
+  "expected_assertions": 196324,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -432,14 +432,14 @@
     {
       "source": "plugin/score_runtime.lua",
       "destination": "score_runtime.lua",
-      "bytes": 14170,
-      "sha256": "CB372D21E483EC1B067478108E0FBFF32DDAF2C3E4A4229CF1F348E2D6F1DA63"
+      "bytes": 15064,
+      "sha256": "D88564EF5D21AC80AA4FFF65663B8AB76407C4469E30511B21A982C36EB120E5"
     },
     {
       "source": "plugin/measured_landing.lua",
       "destination": "measured_landing.lua",
-      "bytes": 14229,
-      "sha256": "C7F273735F569CC60395E669D1A4B46C57868E5B707A5265166DED5649FFB0D6"
+      "bytes": 16042,
+      "sha256": "908147220721F5BF816A9FE9FEF35FBCEEEC15E90F9201C5C9FD08B00673399F"
     },
     {
       "source": "plugin/y_button.lua",
@@ -486,8 +486,8 @@
     {
       "source": "Test/score_runtime_tests.lua",
       "destination": "score_runtime_tests.lua",
-      "bytes": 30738,
-      "sha256": "52F8D80A2D8987B09C59CAC480FFDB8B841BFF27B397FAA4B8029A6582E11005"
+      "bytes": 34960,
+      "sha256": "F83D7FB5D754C2D86DEA18BEB409EA0E5B40635DBC95A424B58E4E74C4DA728F"
     },
     {
       "source": "plugin/score_line.lua",
@@ -498,20 +498,20 @@
     {
       "source": "Test/score_line_tests.lua",
       "destination": "score_line_tests.lua",
-      "bytes": 29443,
-      "sha256": "2356D0E0B60D2F15AAEA663C0B896868044713ACF857DD10E5875EC95250D1E3"
+      "bytes": 29565,
+      "sha256": "F9F044BBDF0A8B54EA3CA2C08D8B953F0EBDF914505E45B963387B3FD0533F9B"
     },
     {
       "source": "Test/measured_landing_tests.lua",
       "destination": "measured_landing_tests.lua",
-      "bytes": 14605,
-      "sha256": "56F3A698D7514A2733FFD57FB3B64925CE09D3D46F5B9AA29E5331732E92FB10"
+      "bytes": 24064,
+      "sha256": "3A3AD3A136D15C1F923CD9311AE14E0B8C9E15751615A4E635BF45067907AA8F"
     },
     {
       "source": "Test/ride_score_wiring_tests.lua",
       "destination": "ride_score_wiring_tests.lua",
-      "bytes": 35864,
-      "sha256": "3901FF47C846639963DDE9347FFCBCC1DBDBBEB1DD8B0952E9EA11476327BBF2"
+      "bytes": 48872,
+      "sha256": "108B432D2DEB9F9BEE4EC6D8CA96C918095236D4E3DE5376487EFFD9D341150B"
     },
     {
       "source": "Test/entry_score_view_tests.lua",
@@ -522,8 +522,8 @@
     {
       "source": "Test/one_hander_score_tests.lua",
       "destination": "one_hander_score_tests.lua",
-      "bytes": 9763,
-      "sha256": "C1B4901D4591C537676448C839369C212B8A6305A4286D702ACF84A634D798CE"
+      "bytes": 9881,
+      "sha256": "60BF2FB5EB6BE4CF00EAFB1A00F06F81933788532CB0A3B1F94BDCD9538F35E5"
     },
     {
       "source": "Test/mounted_board_hidden_tests.lua",
@@ -775,8 +775,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 28487,
-      "sha256": "CE1804657267826F118238D2535840357D2CA5151F105F942AE6478873310C33"
+      "bytes": 28704,
+      "sha256": "2E826688B3A759FA952EA473150646E66F180C813136F1FA6BE5B626F92A1427"
     },
     {
       "source": "reskate-plugin.json",
@@ -790,8 +790,8 @@
     },
     {
       "source": "plugin/score_runtime.lua",
-      "bytes": 14170,
-      "sha256": "CB372D21E483EC1B067478108E0FBFF32DDAF2C3E4A4229CF1F348E2D6F1DA63"
+      "bytes": 15064,
+      "sha256": "D88564EF5D21AC80AA4FFF65663B8AB76407C4469E30511B21A982C36EB120E5"
     },
     {
       "source": "plugin/score_line.lua",
@@ -800,8 +800,8 @@
     },
     {
       "source": "plugin/measured_landing.lua",
-      "bytes": 14229,
-      "sha256": "C7F273735F569CC60395E669D1A4B46C57868E5B707A5265166DED5649FFB0D6"
+      "bytes": 16042,
+      "sha256": "908147220721F5BF816A9FE9FEF35FBCEEEC15E90F9201C5C9FD08B00673399F"
     },
     {
       "source": "plugin/y_button.lua",
@@ -1134,8 +1134,8 @@
       "suite": "score_runtime_tests",
       "context": "flat",
       "invoked": "score_runtime_tests",
-      "expected_cases": 18,
-      "expected_assertions": 202
+      "expected_cases": 44,
+      "expected_assertions": 256
     },
     {
       "suite": "score_line_tests",
@@ -1148,15 +1148,15 @@
       "suite": "measured_landing_tests",
       "context": "flat",
       "invoked": "measured_landing_tests",
-      "expected_cases": 9,
-      "expected_assertions": 56
+      "expected_cases": 23,
+      "expected_assertions": 196
     },
     {
       "suite": "ride_score_wiring_tests",
       "context": "flat",
       "invoked": "ride_score_wiring_tests",
-      "expected_cases": 16,
-      "expected_assertions": 457
+      "expected_cases": 17,
+      "expected_assertions": 1800
     },
     {
       "suite": "entry_score_view_tests",

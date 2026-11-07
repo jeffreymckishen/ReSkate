@@ -28,10 +28,11 @@ local function fixture(options)
                 and p.receipt.outcome=="applied" and p.receipt.successor,"actual full validated receipt projection")
         end
         local land=f.want_land and contact.grounded
-        local quality=land and {available=true,qualified=true,scope="measured_mod_landing_v1",
+        local quality=land and {available=true,qualified=true,scope="measured_mod_landing_v2",
             serial=frame.serial,physics_epoch=frame.physics_epoch,source_observation_serial=frame.source.observation_serial,
             grounded=true,support_known=true,observations_complete=true,owned_bodies_excluded=true,native_landing=false,
-            body_up_alignment=1,support_up_alignment=1,heading_cos=1,closing_normal_speed=0,
+            body_up_alignment=1,support_up_alignment=1,closing_normal_speed=0,
+            heading_available=false,heading_source="not_applicable_low_tangent_speed",tangent_speed=0,settled_peak_angular_speed=0,
             settled_seconds=.06666666666666667,settled_samples=4} or nil
         return {serial=frame.serial,phase=land and "landed" or contact.grounded and "grounded" or "airborne",
             landed=land==true,quality=quality,accepting_catches=not contact.grounded}
@@ -129,6 +130,7 @@ local Forces=require("./forces")
 local Stage=require("./force_stage")
 local Landing=require("./measured_landing")
 local Line=require("./score_line")
+local World=require("./sim_world")
 local Tests={}
 local function copy(v)
     if type(v)~="table" then return v end
@@ -139,7 +141,39 @@ local function inc(v)
     for i=#v,1,-1 do local n=string.byte(v,i)-48+carry;out[i]=string.char(48+n%10);carry=n>=10 and 1 or 0 end
     return (carry==1 and "1" or "")..table.concat(out)
 end
-local function fixture()
+-- Test-only model of the SDK row-list rule, shared with score_line_tests.lua.
+-- This checks the emitted calls; it does not run the SDK or native HUD.
+local function sdk_rows()
+    local s={rows={},open=false,made=0,additions={}}
+    function s:step(row,frame)
+        if row==nil then self.open=false;return end
+        if not self.open and not row.closed then self.rows={} end
+        self.open=not row.closed
+        local wanted={}
+        for i=#row.tricks,1,-1 do wanted[#wanted+1]=row.tricks[i] end
+        local fresh=#wanted
+        for n=0,#wanted-1 do
+            local kept,matching=#wanted-n,true
+            if kept<=#self.rows then
+                for i=1,kept do
+                    if wanted[n+i]~=self.rows[i].name then matching=false;break end
+                end
+                if matching then fresh=n;break end
+            end
+        end
+        local rows={}
+        for i=1,fresh do
+            self.made+=1
+            rows[i]={name=wanted[i],id=self.made}
+            self.additions[#self.additions+1]={name=wanted[i],id=self.made,frame=frame}
+        end
+        for i=1,#wanted-fresh do rows[fresh+i]=self.rows[i] end
+        self.rows=rows
+    end
+    return s
+end
+local function fixture(options)
+    options=options or {}
     local f
     local actual_landing=Landing.new()
     local observer={}
@@ -154,13 +188,28 @@ local function fixture()
     f=Fixtures.fixture({actual_contact=true,models={tricks=false,force=stage,score_landing=observer}})
     f.force=stage
     assert(f.category_lane,"this suite must reach the actual named-category lane")
-    -- A measured landing needs a real direction of travel. A stationary
-    -- fixture correctly refuses heading qualification and cannot bank a catch.
+    if options.integrated_body then
+        -- Start at exact rest so the real producer must exercise its quiet
+        -- low-tangent-speed policy. Nothing here supplies forward power.
+        f.body_model=World.place(World.terrain.flat(),{speed=0})
+        f.integrating={force={0,0,0},torque={0,0,0},hop_impulse={0,0,0}}
+        f.integrated_impulses={};f.frames=0
+    end
+    -- Preserve the original moving fixture for existing actor-proof cases.
+    -- Only the opt-in integrated case starts at exact rest.
     local original_sample=f.sample
     function f.sample()
         local value=original_sample()
-        value.position=vector.create(0,.9,-.05+2*(f.time-1))
-        value.velocity=vector.create(0,0,2)
+        if f.body_model then
+            local b=f.body_model
+            value.position=vector.create(b.center_of_mass[1],b.center_of_mass[2],b.center_of_mass[3])
+            value.velocity=vector.create(b.linear_velocity[1],b.linear_velocity[2],b.linear_velocity[3])
+            value.angular_velocity=vector.create(b.angular_velocity[1],b.angular_velocity[2],b.angular_velocity[3])
+            value.rotation=copy(b.orientation)
+        else
+            value.position=vector.create(0,.9,-.05+2*(f.time-1))
+            value.velocity=vector.create(0,0,2)
+        end
         if f.fixed_epoch then value.epoch=f.fixed_epoch end
         return value
     end
@@ -176,6 +225,23 @@ local function fixture()
         assert(epoch==f.read.epoch and settings.require_contact==true and settings.query_preset=="camera"
             and settings.require_named_actor_categories_absent==true,"actual current contact query")
         local rows={}
+        if f.body_model then
+            -- Exact segment/plane intersections, for every requested lane.
+            -- No caller chooses ground/air or inserts a contact/support row.
+            for i,ray in ipairs(rays) do
+                local dy=ray.to.y-ray.from.y
+                local fraction=math.abs(dy)>1e-9 and -ray.from.y/dy or -1
+                if fraction>=0 and fraction<=1 then
+                    rows[i]={status="hit",fraction=fraction,position=ray.from+(ray.to-ray.from)*fraction,
+                        normal_available=true,normal=vector.create(0,1,0),surface_velocity_available=true,
+                        surface_velocity=vector.create(0,0,0),motion="measured"}
+                else rows[i]={status="clear"} end
+            end
+            if #rays==2 then f.wheel_probes+=1 elseif #rays==3 then f.tripwire_probes+=1
+            elseif #rays==20 then f.peg_probes+=1 elseif #rays==4 then f.ahead_probes+=1
+            else error("unexpected query count "..tostring(#rays)) end
+            return batch(epoch,rows)
+        end
         if #rays==2 then
             f.wheel_probes+=1
             for i,ray in ipairs(rays) do
@@ -227,6 +293,14 @@ local function fixture()
         f.next_sequence=inc(f.next_sequence)
         local row={sequence=f.next_sequence,requested=f.serial,produced=inc(f.serial),outcome="queued"}
         f.rows[row.sequence]=row;f.native[#f.native+1]=row;f.commands[#f.commands+1]=copy(command)
+        if f.body_model then
+            f.next_packet={force={command.force.x,command.force.y,command.force.z},
+                torque={command.torque.x,command.torque.y,command.torque.z},hop_impulse={0,0,0},
+                impulse_id=command.impulse_id,sequence=row.sequence,requested=row.requested}
+            if command.impulse then
+                f.next_packet.hop_impulse={command.impulse.x,command.impulse.y,command.impulse.z}
+            end
+        end
         return true,nil,row.sequence
     end
     function f.api.receipt(sequence)
@@ -240,14 +314,35 @@ local function fixture()
         refresh();assert(f.native[1] and f.native[1].sequence==sequence,"oldest-first acknowledgement")
         table.remove(f.native,1);return true
     end
-    f.hud_calls={}
+    f.hud_calls={};f.hud_frames={};f.sdk=options.integrated_body and sdk_rows() or nil
     local entry={}
     function entry:score_view() return f.ride:score_view() end
     function entry:status() return {phase="riding"} end -- Constructed lifecycle only.
     f.line=Line.new({log=function()end,hud={score_line=function(row)
-        f.hud_calls[#f.hud_calls+1]=row and copy(row) or "nil";return true
+        f.hud_calls[#f.hud_calls+1]=row and copy(row) or "nil"
+        if f.sdk then
+            f.hud_frames[#f.hud_frames+1]=f.frames
+            f.sdk:step(row,f.frames)
+        end
+        return true
     end}},entry)
-    function f.tick(grounded,selection)
+    function f.tick(grounded,selection,quick)
+        if f.body_model then
+            f.frames+=1
+            if f.started then
+                -- The N request acts between N+1 and N+2, matching the
+                -- existing delayed integrator in grind_ride_tests.lua.
+                local packet=f.integrating
+                f.body_model=World.integrate(f.body_model,packet,Forces.tuning().gravity,Forces.native_seconds)
+                if packet.impulse_id then
+                    f.integrated_impulses[#f.integrated_impulses+1]={id=packet.impulse_id,
+                        requested=packet.requested,sequence=packet.sequence,successor=inc(f.serial)}
+                end
+                f.integrating=f.next_packet or {force={0,0,0},torque={0,0,0},hop_impulse={0,0,0}}
+                f.next_packet=nil
+            end
+            f.pad.buttons.right_stick=quick==true
+        end
         if f.started then f.advance() end
         f.started=true;f.clear=not grounded
         f.pad.right_x=selection=="hand" and -1 or 0
@@ -287,10 +382,132 @@ local function no_release(row)
 end
 function Tests.run()
     local cases,assertions=0,0
+    local pipeline
     local function check(v,why) assertions+=1;assert(v,why) end
     local function case(name,fn)
         cases+=1;local ok,why=pcall(fn);if not ok then error(name..": "..tostring(why),0) end
     end
+    case("seven raw R3 barspins each reach the real ledger and a fresh HUD row",function()
+        local f=fixture({integrated_body=true})
+        local catches,banks,phases={},{},{}
+        local catch_sequences={}
+        local previous_phase
+        local FRAME_CEILING=900
+        local function tick(selection,quick)
+            check(f.frames<FRAME_CEILING,"integrated pipeline remains inside its fixed 900-frame ceiling")
+            local row=f.tick(nil,selection,quick)
+            check(not row.stop_requested,"ordinary integrated Ride continues: "..tostring(row.issue))
+            check(f.pad.buttons.a==false and f.pad.left_x==0 and f.pad.left_y==0,
+                "the raw pad supplies no forward power or steering")
+            local landing=f.last_landing
+            local key=tostring(f.last_contact.grounded)..":"..landing.phase
+            if key~=previous_phase then
+                phases[#phases+1]={frame=f.frames,serial=f.last_frame.serial,
+                    grounded=f.last_contact.grounded,landing_phase=landing.phase}
+                previous_phase=key
+            end
+            for _,event in ipairs(row.presentation_trick and row.presentation_trick.authored_events or {}) do
+                check(event.channel=="barspin" and event.catch_phase=="regrip_complete"
+                    and event.authored_completion==true,"only the adapter's actual barspin completion is counted")
+                check(not catch_sequences[event.accepted_sequence],"one completion per exact accepted command")
+                catch_sequences[event.accepted_sequence]=true
+                check(event.accepted_sequence==row.model_history.sequence and event.body_serial==f.last_frame.serial,
+                    "completion names this actual accepted command and measured frame")
+                check(not f.last_contact.grounded and landing.accepting_catches,
+                    "the accepted authored completion precedes measured recontact")
+                check(event.prediction_only==true and event.native_catch==false and event.native_landing==false,
+                    "the completion remains authored model evidence")
+                catches[#catches+1]=copy(event)
+            end
+            return row
+        end
+        for _=1,8 do tick() end
+        check(f.last_contact.grounded and f.last_landing.phase=="grounded",
+            "integrated body and current measured rays prime neutral ground")
+        for hop=1,7 do
+            local before_calls=#f.hud_calls
+            local row=tick(nil,true)
+            local command=f.commands[#f.commands]
+            check(command.impulse_id==hop and command.impulse and command.impulse.y>0,
+                "fresh raw R3 owns one actual admitted quick-hop impulse")
+            check(f.mapping:status().hop_counter==hop,"each fresh raw R3 mints exactly its next hop identity")
+            local neutral_air=0
+            for _=1,120 do
+                row=tick()
+                if not f.last_contact.grounded and f.last_landing.accepting_catches then neutral_air+=1
+                else neutral_air=0 end
+                if neutral_air==2 then break end
+            end
+            check(neutral_air==2,"two neutral measured airborne frames precede the trick selection")
+            local turned=false
+            for _=1,12 do
+                row=tick("bar") -- 12 fresh native-step observations, approximately .2 s held.
+                check(f.pad.buttons.lb and f.pad.right_y==-1,"the real mapper receives held LB and right_y=-1")
+                if row.presentation_pose.barspin<0 then turned=true end
+            end
+            check(turned and #catches==hop-1,"the mapped left barspin turns while the raw selection is held")
+            local banked,pending=false,false
+            for _=1,120 do
+                row=tick()
+                if row.mod_score.active and row.mod_score.tricks==1 then pending=true end
+                if row.mod_score.landed_combos==hop then banked=true;break end
+            end
+            check(banked and pending and #catches==hop,"one real authored catch becomes pending and then banks before the next R3")
+            local q=f.last_landing.quality
+            check(f.last_landing.landed and q and q.available and q.qualified
+                and q.settled_samples>=4 and q.settled_seconds>=.06,
+                "the actual measured landing producer supplies its original settle qualification")
+            check(q.scope=="measured_mod_landing_v2" and q.heading_available==false
+                and q.heading_source=="not_applicable_low_tangent_speed" and q.heading_cos==nil
+                and q.tangent_speed<=.1 and q.settled_peak_angular_speed<=.25,
+                "all seven stationary banks use explicit unavailable heading and a measured quiet stable window")
+            check(row.mod_score.banked_total==300*hop and row.mod_score.native_score==false,
+                "each separate one-barspin hop banks exactly the real local 200 x1.5")
+            local closed=row.mod_score.last_closed
+            check(closed.outcome=="landed" and closed.points==200 and closed.score==300 and closed.tricks==1
+                and closed.rows[1].accepted_sequence==catches[hop].accepted_sequence
+                and closed.rows[1].state=="force_applied_observed",
+                "the bank retains the exact caught command's applied-successor confirmation")
+            check(f.mapping:status().pending_hop==nil and row.hop_disposition
+                and row.hop_disposition.id==hop and row.hop_disposition.confirmed==true,
+                "the real receipt path retires each impulse before the next fresh press")
+            local hud=f.line:status()
+            check(f.sdk.made==hop and #f.sdk.rows==math.min(5,hop),"each catch makes exactly one fresh SDK-model row")
+            check(hud.shown and not hud.closed and not hud.hop_open and hud.points==20
+                and hud.line==20*hop and math.abs(hud.multiplier-1.5)<1e-9 and hud.timer==1,
+                "real ledger banks preserve the HUD base sum, ratio and timer")
+            if hop>=6 then
+                local pulse=false
+                for i=math.max(2,before_calls+1),#f.hud_calls-1 do
+                    local before,short,full=f.hud_calls[i-1],f.hud_calls[i],f.hud_calls[i+1]
+                    if type(before)=="table" and type(short)=="table" and type(full)=="table"
+                        and #before.tricks==5 and #short.tricks==4 and #full.tricks==5
+                        and f.hud_frames[i+1]==f.hud_frames[i]+1 then pulse=true end
+                end
+                check(pulse,"the saturated identical-name list emits a one-tick 5-to-4-to-5 pulse")
+            end
+            banks[#banks+1]={frame=f.frames,serial=f.last_frame.serial,total=row.mod_score.banked_total,
+                command=closed.rows[1].accepted_sequence,quality=copy(q),hud=copy(hud),fresh_rows=f.sdk.made}
+        end
+        for _=1,2 do tick() end
+        local accepted={}
+        for _,command in ipairs(f.commands) do
+            if command.impulse then accepted[#accepted+1]=command.impulse_id end
+        end
+        check(#accepted==7 and #f.integrated_impulses==7 and #catches==7 and #banks==7 and f.sdk.made==7,
+            "exactly seven admitted, delayed-integrated, caught, banked and newly displayed events")
+        for i=1,7 do
+            check(accepted[i]==i and f.integrated_impulses[i].id==i
+                and Identity.bounded_delta(f.integrated_impulses[i].successor,f.integrated_impulses[i].requested,2)==2,
+                "each exact quick-hop impulse acts once and appears only in its N+2 measured successor")
+            check(f.sdk.additions[i].name=="Barspin" and f.sdk.additions[i].id==i,
+                "all seven repeated names own distinct SDK-model row identities")
+        end
+        pipeline={scope="constructed_delayed_body_model_only",native_authority=false,game_evidence=false,
+            initial_coast_speed=0,frames=f.frames,accepted_impulses=accepted,
+            integrated_impulses=copy(f.integrated_impulses),measured_phases=phases,
+            authored_catches=catches,measured_banks=banks,hud_rows=copy(f.sdk.additions)}
+    end)
     case("only measured clear is cached exactly one epoch",function()
         local f=fixture()
         for i=1,8 do
@@ -411,7 +628,7 @@ function Tests.run()
             check(row.mod_score.banked_total==total and row.mod_score.landed_combos==1,"later clear ground cannot bank the discarded catch")
         end
     end)
-    return {cases=cases,assertions=assertions,constructed=true,native_authority=false}
+    return {cases=cases,assertions=assertions,constructed=true,native_authority=false,pipeline=pipeline}
 end
 return table.freeze(Tests)
 end)()
@@ -585,6 +802,7 @@ function Tests.run()
         end
     end)
     local actor=ActorProofTests.run()
-    return {cases=cases+actor.cases,assertions=assertions+actor.assertions,constructed=true,native_authority=false,qualification="SOURCE_FIXTURE_ONLY"}
+    return {cases=cases+actor.cases,assertions=assertions+actor.assertions,constructed=true,native_authority=false,
+        qualification="SOURCE_FIXTURE_ONLY",pipeline=actor.pipeline}
 end
 return Tests

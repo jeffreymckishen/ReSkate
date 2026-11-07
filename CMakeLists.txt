@@ -424,6 +424,15 @@ if(DINGOSDK_BUILD_ANIMATION_STUDIO_TESTS)
     target_include_directories(dingosdk_pose_offset_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     target_link_libraries(dingosdk_pose_offset_tests PRIVATE dingosdk_json)
     add_test(NAME pose_offset COMMAND dingosdk_pose_offset_tests)
+    if(DINGOSDK_DEV_TOOLS)
+        # Bounded selected-joint CPU observations, with readback and write/restore pairing.
+        add_executable(dingosdk_pose_selected_trace_tests Extension/Skater/Test/pose_selected_trace_tests.cpp
+            Extension/Skater/pose_replay.cpp Extension/Skater/pose_place.cpp Extension/Skater/pose_offset.cpp
+            Extension/AnimationStudio/anim_core.cpp)
+        target_include_directories(dingosdk_pose_selected_trace_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+        target_link_libraries(dingosdk_pose_selected_trace_tests PRIVATE dingosdk_json)
+        add_test(NAME pose_selected_trace COMMAND dingosdk_pose_selected_trace_tests)
+    endif()
 endif()
 option(DINGOSDK_BUILD_REPLAY_KEYFRAMES_TESTS "Build replay keyframe smoothing regression tests" OFF)
 if(DINGOSDK_BUILD_REPLAY_KEYFRAMES_TESTS)

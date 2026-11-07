@@ -8,6 +8,7 @@
 #include "Extension/Skater/pose_offset.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "Extension/Skater/pose_render_trace.h"
+#include "Extension/Skater/pose_selected_trace.h"
 #endif
 #include <Windows.h>
 #include <algorithm>
@@ -388,6 +389,8 @@ struct Pending {
     float replay_weight{};
 #if defined(DINGOSDK_DEV_TOOLS)
     pose_render_trace::Plan trace;
+    pose_selected_trace::Plan selected_trace;
+    pose_selected_trace::Ticket selected_write;
 #endif
     std::vector<std::pair<std::uint16_t, pose_offset::Written>> written; // the render thread's, a joint each
     std::uintptr_t written_buffer{};
@@ -412,6 +415,7 @@ struct Pending {
         written.clear();
 #if defined(DINGOSDK_DEV_TOOLS)
         trace.eligible = false;
+        selected_trace.eligible = false;
 #endif
     }
 };
@@ -419,6 +423,37 @@ Pending& pending() {
     static auto* p = new Pending;
     return *p;
 }
+#if defined(DINGOSDK_DEV_TOOLS)
+pose_selected_trace::Readback selected_readback(const pose_selected_trace::Ticket& ticket,
+                                               std::uintptr_t animation_interface) noexcept {
+    pose_selected_trace::Readback out;
+    out.began = now_seconds();
+    auto& l = live();
+    const auto base = l.base.load(std::memory_order_acquire);
+    const auto component = l.component.load(std::memory_order_acquire);
+    const auto offset = addr::native_skater::render_animation_interface_offset;
+    if (pose_selected_trace::reading(ticket) && base && component == ticket.identity.component &&
+        animation_interface == ticket.identity.interface && animation_interface > offset) {
+        // The saved buffer is not a lifetime guarantee. Recheck the current guarded layout before
+        // every diagnostic read, and retain the component/layout bookends as non-atomic evidence.
+        const auto layout = multiplayer::read_native_pose_layout(peek, base, animation_interface - offset, 512);
+        out.binding_before = layout.buffer == ticket.identity.buffer && layout.count == skeleton_joints ? 1u : 0u;
+        if (out.binding_before) {
+            std::array<NativeBone, skeleton_joints> native;
+            const bool read_ok = peek(layout.buffer, native.data(), sizeof(native));
+            const auto after = multiplayer::read_native_pose_layout(peek, base, animation_interface - offset, 512);
+            out.binding_after = l.component.load(std::memory_order_acquire) == component &&
+                l.base.load(std::memory_order_acquire) == base && after.buffer == layout.buffer && after.count == layout.count ? 1u : 0u;
+            if (read_ok) {
+                auto* state = pose_selected_trace::current.load(std::memory_order_acquire);
+                if (state && pose_selected_trace::snapshot(state->capture.selection, native, out.observed)) out.read = 1;
+            }
+        }
+    }
+    out.ended = now_seconds();
+    return out;
+}
+#endif
 // Where the board's mount goes in the world, and how much of that.
 struct PendingBoard {
     std::mutex mutex;
@@ -893,6 +928,8 @@ void on_animation(std::uintptr_t component) noexcept {
             p.at = at;
 #if defined(DINGOSDK_DEV_TOOLS)
             pose_render_trace::publish(p.trace, l.pose, p.replay, p.replay_weight, p.first, p.last, p.at);
+            if (!p.replay.empty()) pose_selected_trace::publish(p.selected_trace, l.pose, p.replay_weight, p.at);
+            else p.selected_trace.eligible = false;
 #endif
         } else if (last > first) {
             for (std::size_t i = first; i < last; ++i)
@@ -1070,6 +1107,9 @@ void on_render(std::uintptr_t animation_interface) noexcept {
         }
         auto& p = pending();
         std::lock_guard lock(p.mutex);
+#if defined(DINGOSDK_DEV_TOOLS)
+        pose_selected_trace::abandon(p.selected_write);
+#endif
         p.game.clear(); // only ever what this render wrote over
         const auto count = [](int Probe::*n) {
             auto& pr = probe();
@@ -1103,6 +1143,9 @@ void on_render(std::uintptr_t animation_interface) noexcept {
             const bool trace_wanted = pose_render_trace::wanted(p.trace);
             pose_render_trace::Bookends trace_times;
             if (trace_wanted) trace_times.pre_read_started = now_seconds();
+            const bool selected_wanted = pose_selected_trace::wanted(p.selected_trace);
+            const auto selected_component_before = l.component.load(std::memory_order_acquire);
+            const double selected_before_started = selected_wanted ? now_seconds() : 0;
 #endif
             if (!peek(layout.buffer, drawn.data(), drawn.size() * sizeof(NativeBone))) {
                 SetLastError(error);
@@ -1111,17 +1154,28 @@ void on_render(std::uintptr_t animation_interface) noexcept {
 #if defined(DINGOSDK_DEV_TOOLS)
             if (trace_wanted) trace_times.pre_read_done = now_seconds();
             const auto trace_before = pose_render_trace::before(p.trace, drawn, component, layout.buffer);
+            auto selected_ticket = selected_wanted ? pose_selected_trace::begin(p.selected_trace,
+                {component, layout.buffer, animation_interface, 0, 0}, drawn, selected_before_started, now_seconds(),
+                selected_component_before == component && l.component.load(std::memory_order_acquire) == component) : pose_selected_trace::Ticket{};
+            double selected_poke_started = 0, selected_poke_done = 0;
+            bool selected_attempted = false;
 #endif
             pose_replay::Range range;
             candidate = p.written;
             bool applied = pose_replay::draw(drawn, p.replay, p.replay_weight, candidate, p.game, range);
             if (applied) {
 #if defined(DINGOSDK_DEV_TOOLS)
+                if (selected_ticket.valid) {
+                    pose_selected_trace::prepare(selected_ticket, drawn, p.game, range);
+                    selected_attempted = true;
+                    selected_poke_started = now_seconds();
+                }
                 if (trace_before) trace_times.poke_started = now_seconds();
 #endif
                 applied = poke(layout.buffer + range.first * sizeof(NativeBone), drawn.data() + range.first, p.game.size() * sizeof(NativeBone));
 #if defined(DINGOSDK_DEV_TOOLS)
                 if (trace_before) trace_times.poke_done = now_seconds();
+                if (selected_ticket.valid) selected_poke_done = now_seconds();
 #endif
             }
             if (applied) {
@@ -1139,6 +1193,13 @@ void on_render(std::uintptr_t animation_interface) noexcept {
                 }
 #endif
             } else p.game.clear();
+#if defined(DINGOSDK_DEV_TOOLS)
+            if (selected_ticket.valid) {
+                const auto readback = applied ? selected_readback(selected_ticket, animation_interface) : pose_selected_trace::Readback{};
+                pose_selected_trace::written(selected_ticket, selected_attempted, applied, selected_poke_started, selected_poke_done, readback);
+                if (applied) p.selected_write = selected_ticket;
+            }
+#endif
             SetLastError(error);
             return;
         }
@@ -1189,9 +1250,28 @@ void on_drawn(std::uintptr_t animation_interface) noexcept {
     try {
         auto& p = pending();
         std::lock_guard lock(p.mutex);
+#if defined(DINGOSDK_DEV_TOOLS)
+        const bool restore_attempted = !p.game.empty() && animation_interface == p.game_interface;
+        bool restore_succeeded = false;
+#endif
         if (!p.game.empty() && animation_interface == p.game_interface &&
-            poke(p.game_buffer + p.game_first * sizeof(NativeBone), p.game.data(), p.game.size() * sizeof(NativeBone)))
+            poke(p.game_buffer + p.game_first * sizeof(NativeBone), p.game.data(), p.game.size() * sizeof(NativeBone))) {
             p.written.clear(); // A completed restore makes a later matching native value genuine, not an old overlay.
+#if defined(DINGOSDK_DEV_TOOLS)
+            restore_succeeded = true;
+#endif
+        }
+#if defined(DINGOSDK_DEV_TOOLS)
+        if (p.selected_write.valid) {
+            auto identity = p.selected_write.identity;
+            identity.component = live().component.load(std::memory_order_acquire);
+            identity.buffer = p.game_buffer;
+            identity.interface = animation_interface;
+            const auto readback = restore_succeeded && identity == p.selected_write.identity ?
+                selected_readback(p.selected_write, animation_interface) : pose_selected_trace::Readback{};
+            pose_selected_trace::finish(p.selected_write, identity, restore_attempted, restore_succeeded, readback);
+        }
+#endif
         p.game.clear();
     } catch (...) {
     }
@@ -1395,6 +1475,8 @@ void tick(std::uintptr_t base, std::uintptr_t component, bool allowed) {
 #if defined(DINGOSDK_DEV_TOOLS)
     if (const auto error = pose_render_trace::tick(now_seconds()))
         logging::log(Level::info, Channel::skater, "Private pose trace finished: error {}, render receipt false", *error);
+    if (const auto error = pose_selected_trace::tick(now_seconds()))
+        logging::log(Level::info, Channel::skater, "Selected pose trace finished: error {}, render receipt false", *error);
 #endif
     auto& l = live();
     if (component && base) {

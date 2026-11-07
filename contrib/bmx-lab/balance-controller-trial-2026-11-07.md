@@ -535,3 +535,76 @@ The archived log SHA-256 is
 The independent report is
 `E:\RESKATE DEV\score-line-validation\trial20-independent-audit-20261107\trial20-final-evidence.txt`,
 SHA-256 `750DC9CE44F3DC204BD73336F0FFCBBB343AB52A31E8419CB80AA5EFA84662EA`.
+
+## Trial 21: flat mounting, then a debug-control safeguard stop
+
+This preserved attempt used source `f5aca1be` and the same private `dd6e3650`
+runtime and DLL as Trial 20. Physical gains and the default 6 ms guard were
+unchanged. The D6 reader/native publisher replaced the earlier reader path.
+Actual package checks passed 28 cases/165 assertions, and the namespace-only
+Motion checks passed 24 cases/210 assertions. Final controller handoff
+`A0071054366224A53EC26960B6AC2E034DCE5CDF9966E090CE5EB1AC5406EF6A`
+binds 69 controller cases, 28 navigation cases, 24 actual filesystem cases and
+three PowerShell parses. It preserves an earlier
+junction-access failure and the separate successful 24-case filesystem rerun;
+these checks are not native riding evidence.
+
+The separate navigation session completed B, neutral, a one-second forward
+walk, neutral and STOP. Its 423 regular reports contain two B, nine walk and
+412 neutral requests, with no reader error. The operator saw the Hub close and
+the world view move. Post-STOP neutral/disconnect were confirmed in 31.785 ms.
+The main session then completed a fresh SDK/QPC nonce bridge, Y mount and a flat
+wheel-support survey: seven queries, zero-degree slope and 0.0000114441 m
+residual, explicitly without native collision-contact proof. Entry reached
+riding/Core following. A was published 2.2652–13.0283 ms after that observation
+and read 25.0418 ms after it; one A report reached controller readback. File-read
+and controller receipts do not prove native game input consumption.
+
+The earliest deferred native stop diagnostic records `origin=lease_guard`,
+`revocation=debug_control`, publicly reported as `focus_changed`. Owning source
+maps the no-noclip/no-free-camera guard to that revocation, and deliberately
+maps several revocations to the public reason. This is not proof of OS focus
+loss. A private camera/guard interaction is consistent with the source and
+sequence, but remains an inference without a separate live flag/application
+receipt. The diagnostic explicitly says capture-time relation and causal link
+are unknown. The accepted side-camera request also says native view was not
+observed; its later release responds to the already-latched Core stop.
+
+The route aborted during its first pedal phase. Its 550 regular HID reports
+contain 547 neutral, two Y and one A, with no reader error. STOP began at QPC
+225061.5637635; neutral was confirmed at 225061.5911883 and disconnect at
+225061.5912715. Safe cleanup was observed after 36.1185 ms, within the bound,
+and no scheduler lock remained. No coast, scheduled Return or hop ran.
+Core separately completed its drain, but later automatic stock switching did
+not qualify a target. The first `request_refused:source_unavailable` is logged
+at 08:20:15.361; neighboring SDK stamps bracket it about 1.598–2.099 seconds
+after the virtual device had disconnected. This is a recovery confound, not
+proof of a production physical-controller recovery bug or a successful Return.
+
+Motion saw four admissions, selected/emitted one row and intentionally skipped
+three at its rate limit; it finished on `core_stop_latched` with no pending,
+invalid, capacity-skipped or dump-failure rows. The first selected row has zero
+measured angular velocity, while measured-grounded is false and model-grounded
+is true. Its model balance demand and admitted total torque are not native
+application receipts, and it cannot be labeled a response to A. One row cannot
+fit roll oscillation, damping or camera cadence, or qualify riding feel, the
+right-pedal artifact, slopes, landings or a wobble fix. Later source/pose STATUS
+values are retained after stop, not repeated fresh body measurements.
+
+There are 61 sampled parked states with all eight separate visual entities
+ready over 60.516 seconds. The 62nd logical visible/settled flag occurs during
+shutdown with all entities absent; it is not another rendered-presence result.
+This supports sampled availability of the separate non-solid parked visual
+representation after source stop, not retention of the same dynamic body or
+fall/bail persistence. The operator saw a bicycle beside the standing skater;
+the two saved screen bookends contain metadata, without retained pixels.
+No HUD scan ran, and HUD calls and the plugin's local bank remained zero.
+
+After closure, the original DLL, cleaned mod selection and all 40 manifest
+hashes matched their backups. The trial package and owned plugin namespace
+were archived outside the Mods folders. These named-file checks do
+not prove unchanged profile storage. The archived log SHA-256 is
+`507536CF41E8C3E4A22C2A598796BF5DA401B04A6031A3DB79D1AE0E21093250`.
+The independent report is
+`E:\RESKATE DEV\score-line-validation\trial21-independent-audit-20261107\trial21-final-evidence.txt`,
+SHA-256 `82123B0E6CB861FD4C370DF31EBF501639C663EA770AB7C1A0407D479D9F5AC4`.

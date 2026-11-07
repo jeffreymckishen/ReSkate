@@ -106,3 +106,29 @@ obstacle from inheriting a previous impact or stationary hold.
 
 These are constructed Luau results. They do not qualify native rail geometry, live query cost, controller
 feel, moving-object collisions or in-game bank settling. Peg support grants no native grind or game points.
+
+### Controller trial of the tested checkpoint
+
+The private trial of commit `3de1a5d6` used the supported game build and the existing `06571DC1` runtime.
+It mounted across a measured 31.4474-degree bank, settled, then took an R3 hop with measured native lift.
+The hop landed on a lower, nearly flat ledge and then the plaza. It does not qualify landing back onto the
+bank. Three later hops had sampled rises of 0.6085 to 0.6126 m. The bike stopped at the observed stairs.
+The return from that position finished after a private test teleport, so unassisted return there remains
+unqualified. A later mount succeeded in the same session.
+
+A later powered approach reached a sampled 5.98 m/s before the bike tipped. The unsupported-body tilt
+cutoff ended the ride at a reported 63.3 degrees. Parked entities stayed ready, visible and settled for at
+least 115 seconds afterward, and a separate camera view showed the bike beside the bench. This establishes
+persistence after the tilt stop, not a native collision bail or a witnessed fall animation. The trace has
+no collider identity or native contact manifold.
+
+No sustained peg support or grind was observed. Real rail catches, braking and hopping off a rail,
+moving-object impacts, bank landings and walk-away/back recovery after a native fall remain unqualified.
+The private observer recorded some callbacks above 6 ms, with a 24.87 ms maximum; this is neither a whole
+frame measurement nor a qualified grind timing budget. No plugin stop or logging-limit warning was found.
+
+The controller ended neutral and disconnected. Both game and launcher closed, and the exact cleaned mod
+selection (only BMX enabled) and original runtime were restored. Original manifests and other builds were
+preserved; the private trial was archived outside Mods. No SDK change or rebuild was needed. Evidence is
+retained outside the repository in `score-line-validation/trial7-live-evidence-analysis.md` and the final
+trial log (SHA256 `2BBA34551753F8EA634669359DD982E4D7E4FDCEB2A618A16B0DC52A7F3D25EF`).

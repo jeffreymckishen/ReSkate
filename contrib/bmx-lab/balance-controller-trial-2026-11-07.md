@@ -1138,3 +1138,100 @@ SHA-256 `5B761715E1E67D2455D43C14356AA5FA426330BB1BE37D9C6C7736A77430C2DE`.
 The selected-foot audit is
 `E:\RESKATE DEV\score-line-validation\trial29-foot-artifact-analysis-20261107\REPORT.md`,
 SHA-256 `EA8D6981D5661A420B87C21B996BB7AD201E0B6446B022236BDEDDDEB7F353D0`.
+
+## Trial30: the foreground guard refuses before controller startup
+
+The first current-frame comparison stopped in the Hub. D6's game-foreground
+guard refused before the controller utility started. No navigation or riding
+input was sent, and neither later controller plan ran. The wrapper exited one;
+there is no riding or physics result from this attempt. Root closed that exact
+game, restored the original DLL and all 80 manifest records, and archived the
+attempt before preparing a separate run. The preserved run is
+`E:\RESKATE DEV\score-line-validation\reusable-runner-candidate-v4\trial26-run-20261107T212946Z-e2ee226b`.
+
+## Trial31: the current frame removes the recorded target offset
+
+This private comparison changed only the selected pose body in Core. It still
+records the old history, then supplies the current measured sample to the rider
+poser. The other 52 private package files, SDK `9c62c66b`, DLL `94463EE9` and all
+23 controller helpers stayed byte-exact. No force, balance gain, articulation or
+foot-contact policy changed. Production code remains `cb48c062`; this experiment
+has not been promoted to the normal mod.
+
+Four constructed behavior cases passed 33 assertions, and actual compilation of
+all 45 private modules passed another 45 assertions: five cases / 78 assertions.
+The new runner root passed 14 binding and eight path cases, and its actual false
+catalog refused preparation before Root approved only the fixed `one_barspin`
+comparison. An initial test invocation omitted the path helper's mandatory
+parameters; that failure is preserved separately, and the correct eight-case
+test entry point passed. The existing production result remains 52 suites,
+735 cases and 196,324 assertions. No SDK rebuild was needed.
+
+All three fixed plans and the concurrent image observer were sealed before
+launch. Root activated the fresh game window before controller startup. The
+quiet hop completed with one authored Barspin regrip at serial 158 / sequence
+73, and one mod bank of 300 points from zero. Its completion remains
+prediction-only, with native catch and native landing false. A normal-camera
+settle image shows points 20, LINE 20 and the x1.5 ring. These are the existing
+display scale; no real score or progression write is claimed. Native trick
+names remain unavailable in the cold row schema.
+
+Motion and Presentation both exported all 130 contiguous rows with final
+summaries. Motion spans 2.149999872 native seconds without invalid, duplicate,
+pending, dump-failure or native-gap rows. All 130 body quaternion,
+angular-velocity, position and velocity samples match Trial29 at recorded
+precision when aligned relative to capture and hop. Their absolute serials and
+native times are one step earlier throughout. All 130 requested pedal matrices
+also match at recorded precision. This comparison therefore supplies no
+evidence of improved physical balance or a changed landing response.
+
+All 130 presentation rows select the current body, and the recorded chosen-body
+position equals the same row's current-body position. Across the 114 full-weight
+joined rows, the requested ankle-to-pedal-plane proxy spans -0.819148 to about
+zero mm, RMS 0.302 mm. Trial29's corresponding range was -56.9027 to +46.6412 mm.
+The projected current-minus-chosen body translation is now zero. The same
+scaled pedal-face point, matrix-8 up axis and 90 mm ankle proxy are used in both
+analyses. This measures requested geometry, not the rendered shoe sole.
+
+The selected recorder sealed 20 records, with byte-exact writes and restores
+for joints 10/11/12, unit scales and no sampled selected stretch. In the 17
+full-weight samples, joint 10's placement-relative vertical span is 0.393 mm;
+Trial29's 18 full-weight samples span 85.073 mm. The largest sampled full-weight
+three-dimensional step falls from 48.342 to 0.432 mm. This comparison uses world
+transforms composed from the copied native CPU pose and does not depend on a
+private request identity join. The unequal sparse samples are not continuous
+motion or GPU evidence.
+
+The requested-frame and native CPU results justify a moving comparison. They
+do not establish a rendered pedal-artifact fix: native placed entities smooth
+their transforms, and the old body delay may compensate that rendered timing.
+The six normal-camera images have bounded publication brackets and do not
+clearly isolate the reported pedal-to-floor artifact. Moving turns, harder
+landings, steep slopes and a clearer pedal view are still required before
+promotion.
+
+The presentation byte guard fell back from 129 oversized pairs to single rows;
+all 130 rows reached the archived log, with no pending rows or log raises.
+Export continued after ordinary Return and controller disconnection. Main STOP,
+neutral readback and disconnection were confirmed in 39.928 ms. All three
+utilities and wrappers exited zero. The game closed, the original DLL and all
+80 manifest records matched, and the shared-process guard passed before the
+21:40:09 UTC restoration receipt and handoff. No slope mount, native ragdoll
+fall, grind or seven-catch native-row trial was attempted.
+
+The preserved run is
+`E:\RESKATE DEV\score-line-validation\reusable-runner-candidate-v4\trial26-run-20261107T213328Z-6c5b9125`.
+Its archived log SHA-256 is
+`3D2644B70335EC6B42AB6C7F3389036D08BC50B9D4557239D8594F5D0DA227AD`;
+`root-live-trial-summary.json` is
+`837BE8C420ACBE4238485F0F2E8E745087009EDD1ACE5F2CBE4B97F29B342B69`.
+The selected trace SHA-256 is
+`3EE4F60C12F33BC085044E408F42ABCEDB413124D4B3FA02699A651F9DF76C06`.
+The restoration receipt SHA-256 is
+`67147DB1B80A855B42B068C37A3F237ADA24D4A51DFBF61CB53540DB6420A8FA`.
+The selected-foot analysis is
+`E:\RESKATE DEV\score-line-validation\trial31-current-frame-foot-analysis-20261107\REPORT.md`,
+SHA-256 `2F6D0712B6BA434EDD1B453F7F788C529BD986DB2D44F7DC838D2D1F4C4A05F4`.
+The body and requested-plane comparison is
+`E:\RESKATE DEV\score-line-validation\current-frame-v4-audit-20261107-6c5b9125\REPORT.txt`,
+SHA-256 `A30943F1030EA954B693F98E6B01CA55DCF35E8AAF095350315D77FFF2181E80`.

@@ -608,3 +608,59 @@ not prove unchanged profile storage. The archived log SHA-256 is
 The independent report is
 `E:\RESKATE DEV\score-line-validation\trial21-independent-audit-20261107\trial21-final-evidence.txt`,
 SHA-256 `82123B0E6CB861FD4C370DF31EBF501639C663EA770AB7C1A0407D479D9F5AC4`.
+
+## Trial 22: normal camera, short riding and an observed skateboard Return
+
+This attempt used source `a6093fe9` and the same private `dd6e3650` runtime and
+physical gains as Trial 21. Its private camera helper was inert: no camera
+authority was requested, and all sampled states reported the normal camera.
+This removes the earlier observer intervention without weakening a safeguard.
+Actual-package checks passed 16 cases/134 assertions across four suites;
+Motion passed 24 cases/210 assertions. The final controller receipt
+`1E2640CD8978A230BC15EDAC54DDFA5841A79F39720A8CE747897A69E6E01384`
+binds 69 controller, 28 navigation and 24 filesystem cases plus three
+PowerShell parses. These remain separate from live evidence. The production
+mod is unchanged, with the earlier 52 suites/679 cases/193,405 assertions.
+
+After separate Hub navigation and controller cleanup, the route mounted once,
+requested one second of A and one second of neutral coasting, then requested
+Return. Seven publications received seven file-read acknowledgments; the
+423 regular HID reports contain nine A, three Y and 411 neutral requests,
+with no reader error. These receipts do not prove native input consumption.
+No earlier debug-control stop was recorded. The stop diagnostic instead
+records explicit cancellation after Return was requested.
+
+The stock target was observed at 08:55:46.757, followed by Entry skateboard/Core
+done at 08:55:47.422. The final witness had source complete, no pending or
+unknown cleanup, and gear `done/target_observed`. It satisfied the route's
+existing Return predicate before STOP. Neutral readback and disconnect were
+then confirmed within 25.5837 ms of the first STOP publication bookend.
+Unlike Trial 21, the successful target observation preceded device disconnect.
+
+Motion selected and emitted 18 of 124 admissions over 1.9833 native seconds,
+intentionally skipping 106 for its rate limit, with no invalid, pending,
+capacity-skipped or dump-failure rows. Sampled world-up tilt reached 11.9833
+degrees as model support changed; that is not isolated roll. The coarse fresh
+body snapshots moved 3.4243 m between endpoints over 1.55 native seconds.
+This short, decimated history does not fit damping, exclude faster wobble or
+qualify turning, slopes, landings, grinds or the right-pedal artifact. Model
+demand and admitted packet torque remain distinct from applied native torque.
+
+The operator saw a mounted rider and bike, then a rider bent toward the bars
+farther along the surface, and finally a skateboard rider beside the bike
+lying on its side. The three bookends retain descriptive metadata, not pixels
+or a continuous recording. Eighteen sampled parked states had all eight
+separate visual entities ready over 17.1503 seconds; the final logical flag
+at shutdown had no entities and is excluded. This supports the separate
+parked visual after explicit Return, not persistence after a real fall or
+retention of the original dynamic body. No hop, scoring action or HUD scan
+ran; HUD calls and the mod's local bank remained zero.
+
+Both controller wrappers exited successfully, the game closed, and the exact
+original DLL, cleaned selection and all 40 manifest hashes were restored.
+The trial package and owned control data were archived outside Mods; these
+named-file checks do not establish unchanged profile storage. The frozen log
+SHA-256 is `3793C731641039D599E2F56FF84959AC6E9FCBD97138AF57942D2C13E19176C1`.
+The independent audit is
+`E:\RESKATE DEV\score-line-validation\trial22-independent-audit-20261107\trial22-final-evidence.txt`,
+SHA-256 `A9FBDC92154106073C79B6252122326A840E47CB67E9F3E1AAF756C7ECF3316B`.

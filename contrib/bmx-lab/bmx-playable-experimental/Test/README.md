@@ -14,9 +14,16 @@ counts were refreshed with the prescribed repin tool.
 
 The controller trial of the preceding balance commit exercised flat riding, turns, a measured 31.45-degree
 bank and four hops. Settled body measurements did not show sustained alternating roll, but the user still
-reported visual jiggle. That observation remains unresolved until a fresh trial of the rider timing change.
+reported visual jiggle. Rendered alignment remains unqualified by the request-timing observations below.
 The trial also retained a failed stair route and a final stock-board return cut short by controller shutdown. See
 [`balance-controller-trial-2026-11-07.md`](../../balance-controller-trial-2026-11-07.md) for the evidence and limits.
+
+The follow-up trial of `d8d1e3af` captured 3,932 pose observations, including one initial target per mount and
+3,929 targets exactly one measured native step behind. Its normal cadence did not exercise skipped-read
+interpolation. Rendered alignment and the user's visual jiggle remain unqualified. All three Returns completed
+on stock skateboard 100 before controller disconnect, and the bike stayed parked between mounts. The complete
+report above separates those observations from the unqualified authored-catch/HUD attempts and the bank hop's
+landing on different, lower terrain.
 
 ## Balance response follow-up, 2026-11-07 UTC
 

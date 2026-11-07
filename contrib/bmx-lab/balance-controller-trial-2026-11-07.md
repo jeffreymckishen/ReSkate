@@ -75,3 +75,59 @@ The result and counts are retained outside the repository at
 `E:\RESKATE DEV\score-line-validation\pose-cadence-final-20261107.json`.
 The source-wrapping fixtures and count pins were refreshed with the prescribed
 isolated Python repin tool. No SDK source or build changed.
+
+## Rider timing trial 9
+
+The next private trial used the exact tested `d8d1e3af` source with the same
+runtime and native pack. Its read-only observer captured the chosen rider
+transform as well as the source body. The final capture has 13,332 trial records,
+7,244 body samples and 3,932 presentation observations, with no malformed JSON
+records or lost events.
+
+There was one initial current-body target per mount, followed by 3,929 sampled
+targets from exactly the previous native step (16.6 to 16.7 ms at the logged
+precision). No sampled missed-read interpolation occurred, so the live trial
+does not exercise that regression path. All sampled pose requests reported
+accepted and sent. Every observer row explicitly says `render_receipt=false`:
+it records a request and draw-callback timing, not the rendered rider's bones.
+The reported visual jiggle remains unqualified quantitatively.
+
+Excluding the retained last-pose rows flushed after Return, body-read to draw
+callback time had a 5.07 ms median, 6.54 ms 95th percentile and 9.55 ms maximum.
+The larger post-Return tails remain in the original evidence. They are not
+ordinary riding delay measurements. Callback time averaged 3.38 ms, reached
+22.36 ms and exceeded 6 ms on 3,617 callbacks; no universal timing budget is
+claimed.
+
+The trial included a direct mount at the spawn position, straight travel, a
+flat turn, seven repeated plain R3 hops, a bank mount, bank turning and a full
+bank hop. Bank turning reached 1.31 m/s forward speed and 4.27 degrees of tilt;
+all 77 sampled rows in that action window reported grounded. The bank hop rose
+0.437 m in the samples and spent 0.882 s without tyre support before landing on
+lower near-flat terrain. It is not a same-bank landing result.
+
+The seven plain R3 hops rose 0.6117 to 0.6125 m and returned to support. They do
+not score under the current policy: only completed authored trick catches open
+the mod's score line. Two later Barspin input attempts physically hopped and
+landed, but no score observer was installed and no HUD line was observed. Catch
+completion and seven-identical-catch HUD behavior remain unqualified in-game;
+the passing portable HUD tests remain separate evidence.
+
+All three explicit Returns completed with Entry on skateboard 100 and Core
+cleanup clear before remounting or disconnecting the controller. Parked parts
+remained published ready, visible and settled for 32.33, 182.77 and 28.25 seconds
+in those intervals. The final ride acknowledged all 12,020 submitted commands
+with none pending. Neutral input was read back before disconnect, followed by
+normal game shutdown and exact restoration of the original runtime and cleaned
+mod selection. Keeping the controller connected through the equipment switch
+resolved trial 8's final-return protocol limitation.
+
+A side view after Return showed the parked bike and the restored skateboard.
+It did not reproduce the reported mounted right-pedal artifact. No native
+collision bail, sustained peg grind, rendered-frame alignment or full Streets
+movement parity is qualified by this trial.
+
+The final frozen log is 11,313,753 bytes, SHA-256
+`5A5F5BDE3435F0E0CAE5E7AD8C388704BF483602F610119460D7F14E6F73CB63`.
+The complete local audit is
+`E:\RESKATE DEV\score-line-validation\trial9-evidence-20261107\trial9-complete-audit.md`.

@@ -890,3 +890,74 @@ SHA-256 `662493F6C1A9767DC71EFA72E6FDA6B560D2C4ADDCA00B20417FE95746D8C31A`.
 The selected-foot analysis is
 `E:\RESKATE DEV\score-line-validation\trial26-foot-artifact-analysis-20261107\REPORT.md`,
 SHA-256 `571875D6A7E17D9F9AEF6232625430002DEAB751AAE493F3E547531702488928`.
+
+## Trial27: a quiet Barspin and one local bank
+
+This run used the quiet-landing source `cb48c062`, the unchanged SDK `9c62c66b`
+and DLL `94463EE9`. The production check passed all 52 suites, 735 cases and
+196,324 assertions in one full run. The actual private package compiled all
+45 Lua modules. It replaced only README, measured_landing and score_runtime
+from the qualified Trial26 package; the other 50 private files stayed exact.
+
+The reusable controller interface retained 262 passing fixture cases across
+full-plus-focused runs, with the original batch default-path failure preserved.
+Its first real main-stage attempt then exposed a PowerShell naming collision:
+the typed string parameter `$Prepared` also constrained the lowercase data
+variable `$prepared`. That attempt installed and restored only; no game or HID
+started. V2 gives the data object a separate name. Three actual-prefix cases
+reproduce the old refusal, pass the correction and retain a foreign-namespace
+refusal. Complete NAV, manual and main staging then passed before this launch.
+
+The operator observed the current scene, completed the two bounded positioning
+sessions and checked the clear mounting area. The main route used no pedalling
+or steering: neutral 0.60 seconds, R3 0.10, neutral 0.05, LB plus right-stick-back
+0.20, then neutral 1.10 and ordinary Return. Four point-in-time images show the
+mounted bike, hop and a turned front assembly with released hands. They are
+publication bookends, not continuous video or proof of a complete rendered turn.
+
+One authored regrip completed at serial 161 / sequence 74, while the measured
+body was descending with model support zero. The event keeps
+`prediction_only=true`, `native_catch=false` and `native_landing=false`.
+The mod then banked one landed combo for 300 local points. The HUD request was
+accepted with Barspin, points 20, LINE 20 and ring 1.5. The SDK explicitly reported
+that native trick-list rows were not loaded, so it used its numeric fallback.
+No screenshot spans the banked HUD. This run does not qualify visible names,
+seven repeated rows, a physical catch, native score or progression changes.
+
+All 126 Motion rows exported with zero pending, invalid, dump or native-gap
+counts. Serial and sequence increments are one, with a native step of
+0.0166666657 seconds over 2.083333209 seconds. The sampled hop rise is 0.61287 m.
+Horizontal speed stays below 0.079132 m/s, final horizontal drift is 18.151 mm
+and body yaw varies by 0.003293 degrees. Around the bank event, the tangent-speed
+proxy from the mount plane is 0.065406 / 0.060780 m/s and angular speed is
+0.072987 / 0.067842 rad/s. Current per-row support normals and the producer's
+heading-quality branch were not logged, so this is near-rest context rather
+than a direct branch receipt. The landing has one broad roll rebound to
+0.783095 degrees, declining to 0.686010 before Return, without repeated rapid
+cycles. It does not establish a rider/render jiggle fix or justify new gains.
+
+The selected-foot recorder sealed successfully with zero records for idle
+reason 3, 5.053 seconds before riding began. Setup missed the operational timing
+aim; no retry or remount followed. Its 80-byte header is valid, but supplies no
+new foot, toe or pedal-artifact evidence.
+
+The route observed stock Return and complete bike/Source cleanup, then sent
+STOP immediately. Neutral readback and disconnection were confirmed within
+29.842 ms; all three controller utilities and wrappers exited zero. The parked
+bike was visible beside the returned skater. The game closed, the exact original
+DLL and selection were restored, all 80 manifest records matched and the global
+closed-process guard passed before the PC was released. No slope mount, native
+ragdoll fall, grind or seven-catch trial was attempted.
+
+The preserved run is
+`E:\RESKATE DEV\score-line-validation\reusable-runner-candidate-v2\trial26-run-20261107T192807Z-c5883261`.
+Its archived log SHA-256 is
+`30ABBE74F60296D2C0BBEA4DA5A631274914C54E372C72F3D07D7E9C0666B661`;
+`root-live-trial-summary.json` is
+`F41A7BDC57A78771D79CFBC82593340094A15E598F5814114C47EACAFB0594F5`.
+The body audit is
+`E:\RESKATE DEV\score-line-validation\quiet-barspin-motion-audit-20261107-c5883261\REPORT.txt`,
+SHA-256 `1F7173474C46ED2BDBBE6FD93816F61518177E1491BF354BC8357E2BCAC209F9`.
+The empty-foot outcome is
+`E:\RESKATE DEV\score-line-validation\empty-selected-trace-outcome-20261107T192807Z\OUTCOME.json`,
+SHA-256 `C7B6DB07D8ACCD9A505AFF1DA84760E212DE20AB4A08799DF469EF740EFD09ED`.

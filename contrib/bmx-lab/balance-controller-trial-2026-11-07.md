@@ -1203,8 +1203,11 @@ private request identity join. The unequal sparse samples are not continuous
 motion or GPU evidence.
 
 The requested-frame and native CPU results justify a moving comparison. They
-do not establish a rendered pedal-artifact fix: native placed entities smooth
-their transforms, and the old body delay may compensate that rendered timing.
+do not establish a rendered pedal-artifact fix. Entity requests are applied
+later in an eligible client tick, while rider pose uses animation/render
+callbacks; whether rendered timing requires the old body delay remains
+unverified. The earlier plugin comment assumes smoothing, but the current
+native flag meanings and rendered smoothing have not been established.
 The six normal-camera images have bounded publication brackets and do not
 clearly isolate the reported pedal-to-floor artifact. Moving turns, harder
 landings, steep slopes and a clearer pedal view are still required before
@@ -1235,3 +1238,12 @@ SHA-256 `2F6D0712B6BA434EDD1B453F7F788C529BD986DB2D44F7DC838D2D1F4C4A05F4`.
 The body and requested-plane comparison is
 `E:\RESKATE DEV\score-line-validation\current-frame-v4-audit-20261107-6c5b9125\REPORT.txt`,
 SHA-256 `A30943F1030EA954B693F98E6B01CA55DCF35E8AAF095350315D77FFF2181E80`.
+The subsequent source-order audit is
+`E:\RESKATE DEV\score-line-validation\placed-entity-transform-source-audit-20261107\FINDINGS.md`,
+SHA-256 `C7675F5412C5FB8273193DFD6851084BF5553AC5C86F619068B68DFDFD5381E5`.
+It finds no mandatory one-frame SDK delay from the client path alone: Lua tick
+and draw publish their requests before that outer tick's eligible native
+entity movement. It does not close the cross-thread order of animation/render
+callbacks. The existing entity API has no native transform readback; the
+separate internal static-prop reader samples one collection matrix and proves
+no previous/current pair or renderer use.

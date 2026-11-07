@@ -100,6 +100,9 @@ function Entry.new(R,Runtime,Survey,options)
     -- the switch is not used for it. Core gives the same refusal for a level change, and no switch is asked for while a
     -- control is held, so its last answer can be stale for a rider who has stood up since.
     local return_total,return_down=0,false
+    -- An unswitchable state pauses the Return's ordinary timeout, but a grind,
+    -- airtime or unreadable sample is not evidence that the rider must get up.
+    local return_get_up=false
     -- Whether the game has the rider ragdolled while Entry waits on the player outside a Return (DOWN_WAITS), read at
     -- most every 250 ms in step(). help_line runs every frame and reads nothing itself.
     local DOWN_WAITS={blocked=true,spent=true,fallen=true,stopped=true,preflight_refused=true}
@@ -363,15 +366,18 @@ function Entry.new(R,Runtime,Survey,options)
     end
     local function state()
         local out=call(R.skater and R.skater.telemetry)
+        local w=out[1] and out.n==2 and plain(out[2]) and out[2] or nil
+        local watch=w and plain(w.watch) and w.watch or nil
+        local get_up=w and w.skater==true and watch and watch.valid==true
+            and (watch.state==300 or watch.ragdoll_known==true and watch.ragdoll==true) or false
         if not out[1] or out.n~=2 or not plain(out[2]) or not plain(out[2].watch)
             or (out[2].watch.state~=100 and out[2].watch.state~=504) then
             -- Mid grind, mid fall, mid air: the stock switch waits for a state it can act on.
-            detail="Waiting for the rider to settle.";return nil
+            detail="Waiting for the rider to settle.";return nil,nil,get_up
         end
         -- The second answer: the game still has the rider down, ragdolled or in the air, which Core's switch refuses
         -- until it is over (bike_admission.lua upright, bike_runtime_core.lua request_stock_toggle).
-        local w=out[2]
-        return w.watch.state,w.watch.ragdoll==true or w.airborne==true
+        return w.watch.state,w.watch.ragdoll==true or w.airborne==true,get_up
     end
     local function fresh_namespace()
         local out=call(R.storage and R.storage.keys)
@@ -830,12 +836,13 @@ function Entry.new(R,Runtime,Survey,options)
         -- the board for a second ("settled"), or at the deadline once a fresh
         -- read says the game no longer has it pending ("unconfirmed"). The last
         -- two drop the plan.
-        local observed,down=state();if generation~=version or cancelled or unloaded then return end
-        -- Mid fall or mid air the rider is down; on the board or on foot only while the game still has them ragdolled
-        -- or in the air. A rider standing with a control held is not down: the line below tells them to let go, and
-        -- that time counts toward RETURN_LIMIT_MS.
+        local observed,down,get_up=state();if generation~=version or cancelled or unloaded then return end
+        -- Unswitchable states, ragdoll and airtime pause the ordinary Return
+        -- budget. The get-up prompt needs separate positive fall evidence.
+        -- Upright stock with a control held still counts toward RETURN_LIMIT_MS.
         local was_down=return_down
         return_down=observed==nil or down
+        return_get_up=get_up==true
         -- Logged once per spell down, so a trial can tell a crash's wait from an ordinary Return passing through.
         if return_down and not was_down then
             trace("Return waits for the rider: "..(observed==nil and "neither on the board nor on foot" or "ragdolled or in the air")..".")
@@ -1213,7 +1220,7 @@ function Entry.new(R,Runtime,Survey,options)
             return false,"Return is unavailable; Cancel may stop an unfinished preparation."
         end
         return_pending=true;return_plan=nil;return_position=nil;stock_retries=0;stock_retry_at=nil;return_used,return_seen,return_open=0,nil,false
-        return_total,return_down=0,false
+        return_total,return_down,return_get_up=0,false,false
         generation+=1;phase,detail="returning","Stopping the bike before returning to the skateboard."
         if type(owner.request_return)=="function" then
             stopped=true -- one capture/stop callback, even if it refuses or raises
@@ -1296,7 +1303,7 @@ function Entry.new(R,Runtime,Survey,options)
         if now>=c.stop_ms+20000 then return false end
         if watch.state==300 then
             detail="Fall recovery: waiting for known stock300 to settle within the original cleanup window."
-            return_down=true;return true
+            return_down=true;return_get_up=true;return true
         end
         -- Still ragdolled or in the air on the board or on foot: Core refuses the switch until the rider stands.
         return false -- Existing Return, stock target/ACK and successor checks decide.
@@ -1342,6 +1349,7 @@ function Entry.new(R,Runtime,Survey,options)
             elseif b and (b.body==true or b.follow_handed_off==true) then body_reuse=false end
             if not cancelled and phase~="blocked" then
             if return_pending then
+                return_get_up=false
                 if recover_pending and not stock_attempted and known and clean(latest) then
                     local version=generation
                     local waiting=recovery_stock_wait(version)
@@ -1452,7 +1460,9 @@ function Entry.new(R,Runtime,Survey,options)
         -- Letting go of the controls cannot help a rider the game has not stood up yet. The game leaves a crashed rider
         -- lying until a button is pressed: in crash1 (2026-11-04) the rider was still down after four minutes with the
         -- controller at rest, and in getup1 one A tap stood them up and the Return went on. So the line says to press A.
-        if phase=="returning" and return_down then return "Press A to get up." end
+        if phase=="returning" and return_down then
+            return return_get_up and "Press A to get up." or "Waiting for the rider to settle."
+        end
         if phase=="stepping_off" and second_onfoot then return "Getting the bike ready here: stand still and let go of the controls." end
         -- A remount after a crash whose step-off reads the rider off the board waits for them (second_quiet). One the
         -- game still has down is waited for. One standing on foot gets back on the board only with a Y, which is said

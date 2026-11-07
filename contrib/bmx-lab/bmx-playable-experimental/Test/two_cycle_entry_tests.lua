@@ -848,6 +848,41 @@ function Tests.run()
         check(g.entry:status().phase=="blocked" and g.entry:status().detail:find("Return did not finish",1,true),
             "45 s in the game ends it")
     end)
+    case("a Return only asks a positively observed fallen rider to get up",function()
+        local f=fixture({two=true});f.riding()
+        f.on_stock=function() return false,"constructed fresh readiness refusal" end
+        check(f.entry:return_to_skateboard(),"Return accepted")
+        f.latest=cleaned();f.ragdoll=true;f.tick()
+        check(f.entry:help_line()=="Press A to get up.","confirmed ragdoll asks to get up")
+        local asked=f.toggles
+        for _,sample in {403,701,200} do
+            f.stock=sample;f.ragdoll=false;f.tick()
+            check(f.entry:status().phase=="returning" and f.toggles==asked
+                and f.entry:help_line()=="Waiting for the rider to settle.",
+                "grind and air states wait without a false get-up instruction or stock request: "..sample)
+        end
+        f.stock=300;f.tick()
+        check(f.entry:help_line()=="Press A to get up." and f.toggles==asked,"known wipeout state asks to get up")
+        local read=f.R.skater.telemetry
+        function f.R.skater.telemetry() error("constructed unreadable telemetry") end
+        f.tick()
+        check(f.entry:help_line()=="Waiting for the rider to settle." and f.toggles==asked,
+            "an unreadable sample clears the prior fallen instruction")
+        f.R.skater.telemetry=function() local w=read();w.watch.valid=false;return w end
+        f.tick()
+        check(f.entry:help_line()=="Waiting for the rider to settle.","invalid watch cannot prove a wipeout")
+        f.stock=403;f.ragdoll=true
+        f.R.skater.telemetry=function() local w=read();w.watch.ragdoll_known=false;return w end
+        f.tick()
+        check(f.entry:help_line()=="Waiting for the rider to settle.","unknown ragdoll cannot prove the rider is down")
+        f.R.skater.telemetry=read;f.ragdoll=false
+        for _=1,400 do f.now+=184;f.tick() end
+        check(f.entry:status().phase=="returning" and f.toggles==asked,
+            "unsupported states still pause the ordinary45-second limit and admit no stock input")
+        for _=1,510 do f.now+=184;f.tick();if f.entry:status().phase=="blocked" then break end end
+        check(f.entry:status().phase=="blocked" and f.entry:status().detail:find("Return did not finish",1,true)
+            and f.toggles==asked,"the existing hard timeout still ends the unsupported-state wait")
+    end)
     -- Core's answer to a stock request while the rider is down (bike_runtime_core.lua request_stock_toggle).
     local DOWN="Stock request refused by fresh readiness or cancelled intent."
     local function refused_while_down(f)

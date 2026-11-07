@@ -170,6 +170,20 @@ function T.run()
   end
   check(old_horizontal_hits>0,"the fixture reaches the horizontal-ray ground collision regression")
  end)
+ case("steep surface advice remains useful whichever way the rider faces",function()
+  local slope=math.tan(math.rad(36))
+  for _,heading in ipairs({0,math.pi/2,math.pi})do
+   local floor={}
+   for _,ray in ipairs(Surface.survey_floor_rays({0,.5,0},heading))do
+    floor[#floor+1]={dx=ray.dx,dz=ray.dz,y=slope*ray.dz}
+   end
+   local verdict=Surface.playable_survey_judge(heading,floor,0,Surface.playable_survey_plane(floor),0)
+   check(not verdict.pass,"turning cannot make this same steep plane mountable")
+   check(math.abs(verdict.slope_deg-36)<1e-9,"the measured grade is independent of facing")
+   check(verdict.why=="This surface is too steep to get on. Move to gentler ground and try again.",
+    "the retry advice changes the ground rather than the heading")
+  end
+ end)
  case("following a bank still detects a real wall",function()
   local p={0,.5,0}
   for _,slope in ipairs({-34.5,0,34.5})do

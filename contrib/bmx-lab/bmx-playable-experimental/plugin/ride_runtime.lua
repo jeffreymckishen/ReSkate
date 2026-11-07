@@ -1859,6 +1859,41 @@ local function packet(model,companions,h,crash,push,peg_response)
     elseif M.length(impulse) ~= 0 then return nil end
     return freeze(command)
 end
+local function invalidate_actor_tricks(s,frame)
+    if not s.accepted_barspin then return true end
+    local adapter=s.accepted_barspin
+    local invalidated=invoke(s,adapter.invalidate_support,adapter,frame,"actor_support_continuity_lost")
+    if invalidated.current==false or s.stopped then return false end
+    local qualified=invalidated[1] and invalidated.n==3 and invalidated[2]==true and invalidated[3]=="support_invalidated"
+    local status=qualified and invoke(s,adapter.status,adapter) or nil
+    if status and (status.current==false or s.stopped) then return false end
+    if not status or not status[1] or status.n~=2 or type(status[2])~="table" then qualified=false end
+    if not qualified then
+        -- Authored proof is optional to riding. If its own chronology cannot
+        -- be reset, fence those channels until a new Ride instead of turning
+        -- a presentation refusal into a new force or fall stop.
+        local cancelled=invoke(s,adapter.cancel,adapter,"actor_support_history_unavailable")
+        if cancelled.current==false or s.stopped then return false end
+        status=invoke(s,adapter.status,adapter)
+        if status.current==false or s.stopped then return false end
+        s.accepted_barspin=nil
+        s.barspin_state=status[1] and status.n==2 and type(status[2])=="table" and status[2].stopped==true and status[2] or nil
+    else s.barspin_state=status[2] end
+    s.barspin_candidate,s.barspin_preview,s.barspin_presentation=nil,nil,nil
+    s.barspin_issue=qualified and "actor_support_continuity_lost" or "actor_support_history_unavailable"
+    -- Unknown support revokes the authored release even when no force command
+    -- can be admitted. It must not leave hands or feet frozen off the bike.
+    if s.pose then
+        local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0
+        for _,name in ipairs(TRICK_RELEASES) do changed=changed or s.pose[name]~=nil end
+        if changed then
+            local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0
+            for _,name in ipairs(TRICK_RELEASES) do pose[name]=nil end
+            s.pose=freeze(pose)
+        end
+    end
+    return true
+end
 local function observe(s,source_frame,raw,context)
     if not ACTIVATION_QUALIFIED or s.stopped then return end
     if type(context)~="table" or not clock(s,context.now_ms) then stop(s,"caller watchdog clock invalid");return end
@@ -1971,23 +2006,28 @@ local function observe(s,source_frame,raw,context)
     end
     if category_lane then
         -- The tripwire is cast on the first wheel batch and then every
-        -- TRIPWIRE_EVERY measured epochs (S1b in game: 0.34 ms a batch). A
-        -- refusal still stops Ride before any model or command; in between it
-        -- lags by one epoch (16.7 ms at 60 Hz, 5 cm at the S1 3 m/s cap), and
-        -- the support record says so.
+        -- TRIPWIRE_EVERY measured epochs. Only a clear query qualifies authored
+        -- catch and landing facts, including its one-epoch cache. A hit or an
+        -- unread query revokes that proof while the wheel lane may keep riding.
         local since=s.tripwire_serial and Identity.bounded_delta(sample.serial,s.tripwire_serial,TRIPWIRE_EVERY-1)
         if since and since>0 then
-            contact.support.actor_tripwire="authored_rider_crossings_clear_previous_epoch_v1"
+            contact.support.actor_tripwire=s.tripwire_clear and "authored_rider_crossings_clear_previous_epoch_v1"
+                or "authored_rider_crossings_not_clear_previous_epoch_v1"
         else
-            -- Something beside the rider is scenery to ride past. The wheel lane's own answer decides support.
-            rider_tripwire(s,frame,query_options)
-            s.tripwire_serial=sample.serial
-            contact.support.actor_tripwire="authored_rider_crossings_clear_v1"
+            -- Scenery need not stop the wheel force path, but only a complete
+            -- clear crossing may qualify this frame or the next frame's cache.
+            local clear,why=rider_tripwire(s,frame,query_options)
+            if s.stopped then return end
+            s.tripwire_serial,s.tripwire_clear=sample.serial,clear==true
+            contact.support.actor_tripwire=clear==true and "authored_rider_crossings_clear_v1"
+                or why=="rider tripwire hit" and "authored_rider_crossings_hit_v1"
+                or "authored_rider_crossings_unavailable_v1"
         end
+        if not s.tripwire_clear and not invalidate_actor_tricks(s,frame) then return end
     end
     s.ahead=nil
-    -- Contact diagnostics exist only after the complete wheel binding and,
-    -- where required, the independent rider tripwire have passed.
+    -- Wheel diagnostics follow the complete wheel binding. The independent
+    -- tripwire marker separately says whether authored actor proof is clear.
     s.metrics_step.contact={serial=sample.serial,body_height=body.center_of_mass[2],
         front_hit=contact.samples[1].contact.status=="hit",rear_hit=contact.samples[2].contact.status=="hit",
         front_separation=contact.samples[1].separation,rear_separation=contact.samples[2].separation,

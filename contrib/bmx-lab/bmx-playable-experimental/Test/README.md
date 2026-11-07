@@ -1,5 +1,27 @@
 # Closed experimental entry checkpoint
 
+## Rider-crossing proof, 2026-11-07 UTC
+
+Only a complete, clear rider-crossing query can now supply the current or one-step cached clear marker.
+A hit, unread result or mismatched binding leaves catch and landing evidence unqualified while the wheel
+force path can continue. Losing that evidence revokes unfinished trick candidates and clears stale hand/foot
+releases. With valid frame history, the adapter retains accepted-sequence and consumed-input high-water
+marks, then requires fresh neutral input on known ground before another air trick. If that private reset or
+status check fails, authored tricks remain disabled until a new Ride. The independent force, receipt and
+fall paths continue; optional trick proof cannot turn its own refusal into an early physical fall stop.
+
+The focused regressions add 15 cases and 535 assertions in the existing registered suites. They cover
+current/cached uncertainty, recovery, stale candidates, source/sequence replay, released hands, score loss
+and unchanged force/receipt duties, including thrown queries and strict authored-history refusal. The matched
+R3 fixture suppresses its hop forecast in both controls; its comparison proves matching packets and
+ownership, not an applied native hop. All **52 suites, 679 cases and 193,405 assertions** pass, including
+the unchanged 88-case fall suite. The prescribed repin refreshed source and count hashes; strict preparation
+verified 101 flat files and 102 quota files. Source admission remains closed.
+
+The steep-ground mounting refusal now advises moving to gentler ground. Turning on the same plane cannot
+change the measured grade or pass the 35-degree limit. The existing survey suite adds one case and nine
+assertions using a measured 36-degree plane at three headings; mounting limits and forces are unchanged.
+
 ## Immutable frame reuse, 2026-11-07 UTC
 
 `Frame.copy` now retains its own deeply frozen projections when the trick and landing models classify the

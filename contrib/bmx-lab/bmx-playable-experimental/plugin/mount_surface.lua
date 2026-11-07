@@ -28,7 +28,7 @@ function S.playable_survey_judge(heading,floor,misses,plane,blocked)
     elseif plane.residual>S.PLAYABLE_GRADE_RESIDUAL_M then
         out.why="The ground is too broken here. Move a little and try mounting again."
     elseif out.slope_deg>S.PLAYABLE_GRADE_SLOPE_DEG then
-        out.why="This surface is too steep to get on. Try facing along the slope."
+        out.why="This surface is too steep to get on. Move to gentler ground and try again."
     elseif blocked>0 then
         out.why="Something is too close to the bike. Step away from it and try again."
     else out.pass=true;out.why="Room checked; measuring wheel support." end

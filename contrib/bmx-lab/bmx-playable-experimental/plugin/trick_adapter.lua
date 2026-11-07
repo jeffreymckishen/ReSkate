@@ -290,6 +290,7 @@ function Runtime.new()
     local state,tail_state,hand_state,foot_state=Model.new(),Model.new(),OneHand.new(),OneFoot.new()
     local observed,accepted,action_seen,consumed,sequence,draft,air_started
     local revision,stopped,stop_reason=0,false,nil
+    local support_unknown,support_issue=false,nil
     local object={}
     local function result(frame,support,next_state,next_tail,next_hand,next_foot)
         local source={lease_handle=frame.source.lease_handle}
@@ -356,6 +357,29 @@ function Runtime.new()
         draft={token=candidate,revision=revision,frame=frame,action=action,state=next_state,tail_state=next_tail,hand_state=next_hand,foot_state=next_foot,result=out,air_started=next_air}
         return out,candidate
     end
+    function object:invalidate_support(raw,reason)
+        if stopped then return false,"stopped" end
+        local frame,why=Frame.copy(raw)
+        if not frame then return false,why end
+        if not frame.fresh or not frame.gates.focused or frame.gates.menu_open then return false,"owner_or_focus_gate" end
+        local continuity=Frame.classify(observed,frame)
+        if continuity.kind~="prime" and continuity.kind~="successor" and continuity.kind~="duplicate"
+            and continuity.kind~="gap" then
+            return false,continuity.reason
+        end
+        if accepted and Identity.compare(frame.serial,accepted.serial)<0 then return false,"body_step_regressed" end
+        -- Basic measured chronology still advances while actor proof is lost.
+        -- Retain accepted sequence and consumed-source high-water marks, but
+        -- revoke every unadopted token and require neutral known ground again.
+        observed=frame;draft=nil
+        if not support_unknown then
+            state,tail_state,hand_state,foot_state=Model.new(),Model.new(),OneHand.new(),OneFoot.new()
+            air_started=nil;revision+=1
+        end
+        support_unknown=true
+        support_issue=type(reason)=="string" and #reason>0 and #reason<=100 and reason or "actor_support_continuity_lost"
+        return true,"support_invalidated"
+    end
     function object:discard(candidate)
         if not draft or not rawequal(candidate,draft.token) then return false,"stale_candidate" end
         draft=nil;return true
@@ -371,6 +395,10 @@ function Runtime.new()
         local events=authored_events(state,tail_state,hand_state,foot_state,chosen,accepted_sequence)
         state,tail_state,hand_state,foot_state,accepted,consumed,sequence=chosen.state,chosen.tail_state,chosen.hand_state,chosen.foot_state,chosen.frame,chosen.action.observation_serial,accepted_sequence
         air_started=chosen.air_started;revision+=1;draft=nil
+        if support_unknown then
+            if chosen.state.primed then support_unknown,support_issue=false,nil
+            else support_issue="neutral_ground_prime_required" end
+        end
         local receipt={valid=true,scope="predictive_accepted_ray_barspin_only",realized=false,
             completion_qualified=false,serial=accepted.serial,accepted_sequence=sequence,
             visual_targets=chosen.result.visual_targets,requests=chosen.result.requests}
@@ -385,7 +413,7 @@ function Runtime.new()
     object.stop=object.cancel
     function object:status()
         return table.freeze({scope="accepted_step_ray_barspin_only",realized=false,completion_qualified=false,
-            stopped=stopped,issue=stop_reason or "none",revision=revision,
+            stopped=stopped,issue=stop_reason or support_issue or "none",revision=revision,
             accepted_sequence=sequence,serial=accepted and accepted.serial or nil,
             visual_targets=Model.target(state,tail_state,hand_state,foot_state),rotation_reserved=Model.reserved(state) or Model.reserved(tail_state)})
     end

@@ -160,8 +160,7 @@ inline std::string root_busy(const GameRoot& root) {
 
 // Whether a line's rows start again from an empty list. A line that opens after none was shown, or
 // after a closed one, is a new line: the game empties its own list about 150 ms after each line ends,
-// so the rows of a plugin's last line never carry into its next, even under the same names (a bike's
-// hops never chain, so each is a line of its own and its name often repeats).
+// so the rows of a plugin's last line never carry into its next, even under the same names.
 class LineStart {
 public:
     // Each tick a line is shown; true when its rows start again.

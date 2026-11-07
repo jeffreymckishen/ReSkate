@@ -3311,8 +3311,8 @@ void a_score_line_is_checked_before_the_game_sees_it() {
     auto& game = environment.fake;
     game.clock = &environment.now;
     Host host(environment, Side::client);
-    host.apply({script("bmx", R"(
-        assert(reskate.hud.score_line({tricks = {"Barspin", "Tailwhip"}, points = 549.9, line = 4200.7, multiplier = 2.4, timer = 0.5}))
+    host.apply({script("sample-line", R"(
+        assert(reskate.hud.score_line({tricks = {"First action", "Second action"}, points = 549.9, line = 4200.7, multiplier = 2.4, timer = 0.5}))
         assert(reskate.hud.score_line({}), "every key has a default")
         assert(reskate.hud.score_line({line = 937, closed = true}))
         assert(reskate.hud.score_line({tricks = {"B\195\188r", string.rep("x", 63), "3", "4", "5"}, points = 999999999, multiplier = 99, timer = 0}))
@@ -3321,19 +3321,19 @@ void a_score_line_is_checked_before_the_game_sees_it() {
             assert(not ok and err:find(part, 1, true), tostring(err))
         end
         refused(5, "takes a table")
-        refused("Barspin", "takes a table")
+        refused("First action", "takes a table")
         refused({banner = "Landed"}, "no key \"banner\"")
-        refused({[1] = "Barspin"}, "a line's keys are")
-        refused({tricks = "Barspin"}, "tricks is a list")
-        refused({tricks = {a = "Barspin"}}, "tricks is a list")
+        refused({[1] = "First action"}, "a line's keys are")
+        refused({tricks = "First action"}, "tricks is a list")
+        refused({tricks = {a = "First action"}}, "tricks is a list")
         refused({tricks = {"A", nil, "C"}}, "tricks is a list")
         refused({tricks = {1}}, "tricks is a list")
         refused({tricks = {"1", "2", "3", "4", "5", "6"}}, "at most 5 tricks")
         refused({tricks = {""}}, "1 to 63 bytes")
         refused({tricks = {string.rep("x", 64)}}, "1 to 63 bytes")
-        refused({tricks = {"Bar\nspin"}}, "no control characters")
-        refused({tricks = {"Bar\127spin"}}, "no control characters")
-        refused({tricks = {"Bar\255spin"}}, "UTF-8")
+        refused({tricks = {"First\naction"}}, "no control characters")
+        refused({tricks = {"First\127action"}}, "no control characters")
+        refused({tricks = {"First\255action"}}, "UTF-8")
         refused({points = 0 / 0}, "points is 0 to 999999999")
         refused({points = -1}, "points is 0 to 999999999")
         refused({points = 1e9}, "points is 0 to 999999999")
@@ -3349,15 +3349,15 @@ void a_score_line_is_checked_before_the_game_sees_it() {
         assert(reskate.hud.score_line())
         reskate.log("checked")
     )", R"("hud.score")")});
-    running(host, "bmx", environment);
-    check(environment.logged("[bmx] checked"), "The plugin's lines were taken or refused as they should be\n" + environment.all());
-    check(game.called("score_line bmx tricks=Barspin|Tailwhip points=549 line=4200 x2.40 timer=0.50 closed=0"),
+    running(host, "sample-line", environment);
+    check(environment.logged("[sample-line] checked"), "The plugin's lines were taken or refused as they should be\n" + environment.all());
+    check(game.called("score_line sample-line tricks=First action|Second action points=549 line=4200 x2.40 timer=0.50 closed=0"),
           "A line reaches the game, its points and total floored");
-    check(game.called("score_line bmx tricks= points=0 line=0 x1.00 timer=1.00 closed=0"), "and an empty one with every default");
-    check(game.called("score_line bmx tricks= points=0 line=937 x1.00 timer=1.00 closed=1"), "and a closed one");
+    check(game.called("score_line sample-line tricks= points=0 line=0 x1.00 timer=1.00 closed=0"), "and an empty one with every default");
+    check(game.called("score_line sample-line tricks= points=0 line=937 x1.00 timer=1.00 closed=1"), "and a closed one");
     check(game.called("points=999999999 line=0 x99.00 timer=0.00 closed=0"), "and one at the top of each range");
     const auto lines = std::count_if(game.calls.begin(), game.calls.end(), [](const auto& c) { return c.starts_with("score_line "); });
-    check(lines == 6 && game.called("score_line bmx clear"), "No refused line reached the game, and nil clears it");
+    check(lines == 6 && game.called("score_line sample-line clear"), "No refused line reached the game, and nil clears it");
 }
 
 // A refusal of the game's comes back to the plugin as false and why, and the plugin goes on.
@@ -3367,14 +3367,14 @@ void a_score_line_refusal_comes_back_to_the_plugin() {
     game.clock = &environment.now;
     game.score_refusal = "never during a throwdown or match";
     Host host(environment, Side::client);
-    host.apply({script("bmx", R"(
-        local ok, why = reskate.hud.score_line({tricks = {"Barspin"}, points = 5})
+    host.apply({script("sample-line", R"(
+        local ok, why = reskate.hud.score_line({tricks = {"First action"}, points = 5})
         assert(ok == false and why == "never during a throwdown or match", tostring(why))
         assert(reskate.hud.score_line(nil), "clearing is never refused")
         reskate.log("told why")
     )", R"("hud.score")")});
-    running(host, "bmx", environment);
-    check(environment.logged("[bmx] told why"), "The refusal reached the plugin\n" + environment.all());
+    running(host, "sample-line", environment);
+    check(environment.logged("[sample-line] told why"), "The refusal reached the plugin\n" + environment.all());
 }
 
 // One plugin's line at a time: another is told whose is up until that one's lease of 500 ms after its

@@ -15,9 +15,9 @@ namespace {
 void check(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
 }
-Line barspin() {
+Line sample_line() {
     Line line;
-    line.tricks = {"Barspin", "Tailwhip"};
+    line.tricks = {"First action", "Second action"};
     line.points = 550;
     line.line = 4200;
     line.multiplier = 2.4f;
@@ -26,19 +26,19 @@ Line barspin() {
 
 void one_plugin_shows_its_line_at_a_time() {
     LineOwner owner;
-    check(owner.ask("bmx", barspin(), 0).empty(), "the first plugin's line was refused");
-    check(owner.ask("other", barspin(), 100) == "bmx shows its line there", "a second plugin was not told whose line is up");
-    check(owner.owner() == "bmx" && owner.current(100) && owner.current(100)->tricks.size() == 2, "the first plugin's line was not kept");
+    check(owner.ask("sample-line", sample_line(), 0).empty(), "the first plugin's line was refused");
+    check(owner.ask("other", sample_line(), 100) == "sample-line shows its line there", "a second plugin was not told whose line is up");
+    check(owner.owner() == "sample-line" && owner.current(100) && owner.current(100)->tricks.size() == 2, "the first plugin's line was not kept");
     check(owner.ask("other", std::nullopt, 150).empty() && owner.current(150), "another plugin's nil cleared the line");
     // Once the first lets its lease run out, the second may show its own.
-    check(owner.ask("other", barspin(), 700).empty() && owner.owner() == "other", "a line past its lease still held the HUD");
+    check(owner.ask("other", sample_line(), 700).empty() && owner.owner() == "other", "a line past its lease still held the HUD");
 }
 
 void a_line_lasts_500_ms_after_its_last_call() {
     LineOwner owner;
-    owner.ask("bmx", barspin(), 1000);
+    owner.ask("sample-line", sample_line(), 1000);
     check(owner.current(1400) != nullptr, "the line went before its lease ran out");
-    owner.ask("bmx", barspin(), 1400);
+    owner.ask("sample-line", sample_line(), 1400);
     check(owner.current(1900) != nullptr, "setting the line again did not renew its lease");
     check(owner.current(1901) == nullptr && owner.owner().empty(), "the line stayed 500 ms after its last call");
     check(owner.current(1950) == nullptr, "a let-go line came back");
@@ -46,12 +46,12 @@ void a_line_lasts_500_ms_after_its_last_call() {
 
 void nil_and_release_clear_the_line() {
     LineOwner owner;
-    owner.ask("bmx", barspin(), 0);
-    check(owner.ask("bmx", std::nullopt, 10).empty() && !owner.current(10), "nil did not clear the plugin's line");
-    owner.ask("bmx", barspin(), 20);
+    owner.ask("sample-line", sample_line(), 0);
+    check(owner.ask("sample-line", std::nullopt, 10).empty() && !owner.current(10), "nil did not clear the plugin's line");
+    owner.ask("sample-line", sample_line(), 20);
     owner.release("other");
     check(owner.current(20) != nullptr, "another plugin's release took the line");
-    owner.release("bmx");
+    owner.release("sample-line");
     check(!owner.current(20) && owner.owner().empty(), "stopping the plugin did not take its line");
 }
 
@@ -112,13 +112,13 @@ void the_games_root_is_picked_over_ours() {
 
 void only_new_rows_come_in() {
     using Names = std::vector<std::string>;
-    check(fresh_rows({}, {"Barspin"}) == 1, "a first row was not new");
-    check(fresh_rows({"Barspin"}, {"Tailwhip", "Barspin"}) == 1, "a trick added to the line renewed the older row");
-    check(fresh_rows({"Barspin"}, {"Barspin", "Barspin"}) == 1, "a repeated trick was not one new row");
+    check(fresh_rows({}, {"First action"}) == 1, "a first row was not new");
+    check(fresh_rows({"First action"}, {"Second action", "First action"}) == 1, "a trick added to the line renewed the older row");
+    check(fresh_rows({"First action"}, {"First action", "First action"}) == 1, "a repeated trick was not one new row");
     check(fresh_rows({"C", "B", "A", "Z", "Y"}, {"D", "C", "B", "A", "Z"}) == 1, "the list at its cap did not keep the newest four");
-    check(fresh_rows({"Barspin", "Tailwhip"}, {"Barspin", "Tailwhip"}) == 0, "the same rows were made again");
-    check(fresh_rows({"Barspin"}, {"Tuck", "Nohander"}) == 2, "a new line kept an old row");
-    check(fresh_rows({"Barspin"}, Names{}) == 0, "no rows were counted as new");
+    check(fresh_rows({"First action", "Second action"}, {"First action", "Second action"}) == 0, "the same rows were made again");
+    check(fresh_rows({"First action"}, {"Third action", "Fourth action"}) == 2, "a new line kept an old row");
+    check(fresh_rows({"First action"}, Names{}) == 0, "no rows were counted as new");
 }
 
 // Ours is a copy of the game's root, so it is made only while nothing of the game's line is in it
@@ -148,12 +148,12 @@ void a_new_line_starts_its_rows_again() {
 }
 
 void a_line_looks_like_the_games() {
-    auto line = barspin();
+    auto line = sample_line();
     auto look = look_of(line, 400);
     check(look.hud_active && look.ring_on && look.line_on, "a running line did not show the ring and LINE");
     check(look.points == "550" && look.multiplier_text == "2.4" && look.line_score == 4200, "a line's numbers differ");
     check(look.fill == 1.f, "the ring's fill was not capped at full");
-    check(look.rows == std::vector<std::string>{"Tailwhip", "Barspin"}, "the rows are not newest first");
+    check(look.rows == std::vector<std::string>{"Second action", "First action"}, "the rows are not newest first");
     line.points = 100;
     line.multiplier = 2;
     check(look_of(line, 400).fill == 0.25f && look_of(line, 400).multiplier_text == "2", "the fill or a whole multiplier differs");

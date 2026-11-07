@@ -136,14 +136,15 @@ local function core_fixture(session,options)
         local proposed=f.now+500
         if not f.is_session then proposed=math.min(proposed,f.ceiling) end
         f.deadline=math.max(f.deadline,proposed);f.accepted+=1
-        f.last_renew_serial=tostring(f.body_reads+1)
+        f.last_renew_serial=f.body_serial or tostring(f.body_reads+1)
         return true,f.deadline-f.now
     end
     function P.read(body)
         assert(body==f.body)
         f.body_reads+=1;f.epoch=newproxy()
-        return {serial=tostring(f.body_reads+1),epoch=not f.omit_epoch and f.epoch or nil,
-            time=f.now/1000,seconds=.2,position=vector.create(f.body_x or 0,1,0),rotation={0,0,0,1},
+        return {serial=f.body_serial or tostring(f.body_reads+1),epoch=not f.omit_epoch and f.epoch or nil,
+            time=f.native_time or f.now/1000,seconds=f.body_seconds or .2,
+            position=vector.create(f.body_x or 0,1,0),rotation=f.body_rotation or {0,0,0,1},
             velocity=vector.create(0,0,0),angular_velocity=vector.create(0,0,0),mass=106,inertia=vector.create(26,32,10)}
     end
     function P.probe_batch(body,epoch)
@@ -378,6 +379,86 @@ function Tests.run()
         and target.native_collision_contact==false and target.landing_quality_available==false,
         "authored hands do not manufacture physical catch, completion or landing proof")
     c.core:request_stop("constructed receiver cleanup")
-    return {cases=1,assertions=assertions}
+    do
+        -- The rendering cadence can miss native observations. Constant motion still keeps the calibrated one-step
+        -- rider lag, without borrowing a longer delay from the last Lua read or changing the bike's own sample.
+        local cadence=core_fixture(true)
+        cadence.start()
+        local h=1/60
+        local function yaw(degrees)
+            local angle=math.rad(degrees)/2
+            return {0,math.sin(angle),0,math.cos(angle)}
+        end
+        local function present(serial,time,x,rotation,seconds,pose)
+            cadence.body_serial,cadence.native_time,cadence.body_x=serial,time,x
+            cadence.body_rotation,cadence.body_seconds=rotation,seconds or h
+            cadence.presented_pose=pose or cranked
+            cadence.pose_input=nil
+            local status=cadence.tick(17)
+            check(status.phase=="following" and cadence.pose_input~=nil,"constructed cadence reaches actual Core pose publication")
+            return cadence.pose_input
+        end
+        local q170,q174,q190=yaw(170),yaw(174),yaw(190)
+        local initial=present("9007199254740993",h,0,q170)
+        check(initial.bike.center_of_mass.x==0 and initial.bike.rotation==q170,"the first measured pose has no invented history")
+        local regular=present("9007199254740994",2*h,.01,q174)
+        check(regular.bike.center_of_mass.x==0 and regular.bike.rotation==q170,
+            "one native step preserves the exact previous measured transform")
+        local skipped=present("9007199254740999",6*h,.05,q190)
+        check(math.abs(skipped.bike.center_of_mass.x-.04)<1e-7,
+            "four elapsed steps keep one step of lag, rather than the last read's four-step gap")
+        local expected=yaw(186)
+        for i=1,4 do check(math.abs(skipped.bike.rotation[i]-expected[i])<1e-10,
+            "missed turns interpolate the short arc across 180 degrees, component "..i) end
+        check(cadence.T.pose_body.position.x==vector.create(.05,0,0).x,
+            "the newest measured body remains intact for the next bracket")
+        local current=table.clone(cranked);current.steer=-.3;current.crank_phase=.7
+        local repeated=present("9007199254740999",6*h,.05,q190,h,current)
+        check(repeated.bike.center_of_mass==skipped.bike.center_of_mass and repeated.bike.rotation==skipped.bike.rotation,
+            "a duplicate read with a new opaque epoch retains the same interpolated pose")
+        check(repeated.articulation.steer==-.3 and repeated.articulation.crank_phase==.7,
+            "current bars and cranks remain current even when the native body is repeated")
+        local q194=yaw(194)
+        local serial_gap=present("18446744073709551600",7*h,.06,q194)
+        check(math.abs(serial_gap.bike.center_of_mass.x-.05)<1e-7 and serial_gap.bike.rotation==q190,
+            "a large exact uint64 serial gap with one elapsed step still uses the exact prior sample")
+        local near=yaw(194.00001)
+        local near_parallel=present("18446744073709551601",11*h,.10,near)
+        local norm=0 for i=1,4 do norm+=near_parallel.bike.rotation[i]^2 end
+        check(math.abs(norm-1)<1e-12,"near-parallel interpolation returns a unit quaternion")
+        local opposite={} for i=1,4 do opposite[i]=-near[i] end
+        local equivalent=present("18446744073709551602",15*h,.14,opposite)
+        local dot=0 for i=1,4 do dot+=equivalent.bike.rotation[i]*near[i] end
+        check(math.abs(math.abs(dot)-1)<1e-12,"opposite quaternion signs retain the same rotation without a long turn")
+        local varied=present("18446744073709551603",16*h+5e-8,.15+3e-8,opposite,h+5e-8)
+        check(math.abs(varied.bike.center_of_mass.x-.14)<1e-7,
+            "an admitted tiny step-duration change retains the prior step instead of popping to the newest body")
+        local varied_gap=present("18446744073709551604",20*h,.19,opposite,h-5e-8)
+        check(math.abs(varied_gap.bike.center_of_mass.x-(.18+3e-8))<1e-7,
+            "missed reads with admitted step variation keep the newest measured step duration of lag")
+        local reset=present("18446744073709551605",h,.2,q170)
+        check(math.abs(reset.bike.center_of_mass.x-.2)<1e-7 and reset.bike.rotation==q170,
+            "a restarted native clock discards the previous lifetime's bracket")
+        local restarted=present("18446744073709551606",2*h,.21,q174)
+        check(math.abs(restarted.bike.center_of_mass.x-.2)<1e-7 and restarted.bike.rotation==q170,
+            "the first step after a clock restart has only the new history")
+        local invalid=present("18446744073709551607",3*h,.22,q190,0)
+        check(math.abs(invalid.bike.center_of_mass.x-.22)<1e-7,"an invalid native step uses no interpolation history")
+        local changed=present("18446744073709551608",4*h,.23,q194,h)
+        check(math.abs(changed.bike.center_of_mass.x-.23)<1e-7,"an invalid prior native step starts a new bracket")
+        local same_time=present("18446744073709551609",4*h,.24,q170)
+        check(math.abs(same_time.bike.center_of_mass.x-.24)<1e-7,"a new serial with no clock advance resets the bracket")
+        local gap=present("18446744073709551610",4*h+.5,.25,q174)
+        check(math.abs(gap.bike.center_of_mass.x-.25)<1e-7,"a gap beyond the accepted tick window does not blend stale history")
+        cadence.core:request_stop("constructed cadence cleanup")
+        local remount=core_fixture(true)
+        remount.start();remount.body_serial="1";remount.native_time=h;remount.body_seconds=h;remount.body_x=.3
+        remount.presented_pose=cranked
+        local mounted=remount.tick(17)
+        check(mounted.phase=="following" and math.abs(remount.pose_input.bike.center_of_mass.x-.3)<1e-7,
+            "a fresh Core mount begins from its own measured body without the earlier rider history")
+        remount.core:request_stop("constructed remount cleanup")
+    end
+    return {cases=2,assertions=assertions}
 end
 return table.freeze(Tests)

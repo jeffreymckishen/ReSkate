@@ -4,8 +4,8 @@
   "flat_file_count": 101,
   "quota_file_count": 102,
   "expected_processes": 52,
-  "expected_cases": 653,
-  "expected_assertions": 192719,
+  "expected_cases": 654,
+  "expected_assertions": 192756,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -179,8 +179,8 @@
     {
       "source": "plugin/bike_runtime_core.lua",
       "destination": "bike_runtime_core.lua",
-      "bytes": 150115,
-      "sha256": "A235B6D9268D28B11448DB662B8846BC41E15D8CEBEEAE96756E1DDEF1BC7887"
+      "bytes": 151965,
+      "sha256": "4DBF11F9ABD1EE65E64AB357EACEF51A3153EFC9A28C07EC4D3DC4837D5724AF"
     },
     {
       "source": "plugin/force_math.lua",
@@ -396,14 +396,14 @@
     {
       "source": "Test/barspin_rider_pose_integration_tests.lua",
       "destination": "barspin_rider_pose_integration_tests.lua",
-      "bytes": 22168,
-      "sha256": "845EF9246FEF1313FC72AD79233143208E3487845DB351695D15C985FDA3F9D0"
+      "bytes": 28131,
+      "sha256": "C2B99F0CBBD7327232574FABD620BFBD65B3C54D640CD86C28055675CDF3E1F7"
     },
     {
       "source": "Test/core_session_renewable_fixture.lua",
       "destination": "core_session_renewable_fixture.lua",
-      "bytes": 150145,
-      "sha256": "E43AF85AFC6E3DC3D903C6D3E1F6C7229F8B42AA3FAC5EBA03B47224236C0953"
+      "bytes": 151995,
+      "sha256": "4CFB5CBB1803B5016157CE5515356F288E00C2F152B8801C3FE5DE9733689D7A"
     },
     {
       "source": "Test/tailwhip_integration_tests.lua",
@@ -635,8 +635,8 @@
     },
     {
       "source": "plugin/bike_runtime_core.lua",
-      "bytes": 150115,
-      "sha256": "A235B6D9268D28B11448DB662B8846BC41E15D8CEBEEAE96756E1DDEF1BC7887"
+      "bytes": 151965,
+      "sha256": "4DBF11F9ABD1EE65E64AB357EACEF51A3153EFC9A28C07EC4D3DC4837D5724AF"
     },
     {
       "source": "plugin/bike_runtime.lua",
@@ -859,8 +859,8 @@
     {
       "source": "plugin/bike_runtime_core.lua",
       "fixture": "Test/core_session_renewable_fixture.lua",
-      "source_sha256": "A235B6D9268D28B11448DB662B8846BC41E15D8CEBEEAE96756E1DDEF1BC7887",
-      "fixture_sha256": "E43AF85AFC6E3DC3D903C6D3E1F6C7229F8B42AA3FAC5EBA03B47224236C0953",
+      "source_sha256": "4DBF11F9ABD1EE65E64AB357EACEF51A3153EFC9A28C07EC4D3DC4837D5724AF",
+      "fixture_sha256": "4CFB5CBB1803B5016157CE5515356F288E00C2F152B8801C3FE5DE9733689D7A",
       "prefix": "return function(require)\n",
       "suffix": "\nend\n"
     }
@@ -1057,8 +1057,8 @@
       "suite": "barspin_rider_pose_integration_tests",
       "invoked": "barspin_rider_pose_integration_tests",
       "context": "flat",
-      "expected_cases": 1,
-      "expected_assertions": 73
+      "expected_cases": 2,
+      "expected_assertions": 110
     },
     {
       "suite": "tailwhip_integration_tests",

@@ -944,10 +944,51 @@ local POSE_RELEASED={barspin=0,tailwhip=0,movement_bike_pitch=0,movement_bike_ro
 -- top speed, moving one against the other a step at a time: on the same step the hands sit ahead of the grips, one
 -- step late they close on them, and two steps late they fall behind. Only the body is late. Steer and crank stay
 -- current, because the hands and feet are solved against the bars and pedals being drawn now.
+-- A missed read must not turn that one step into several. The native time is simulation seconds; serials can skip
+-- even when that clock advances by only one step. Interpolate inside the measured interval, never beyond it.
+local function pose_rotation(a,b,t)
+    local dot,aa,bb=0,0,0
+    for i=1,4 do dot+=a[i]*b[i];aa+=a[i]*a[i];bb+=b[i]*b[i] end
+    aa,bb=math.sqrt(aa),math.sqrt(bb)
+    dot/=aa*bb
+    local sign=dot<0 and -1 or 1
+    dot=math.clamp(math.abs(dot),0,1)
+    local left,right=1-t,t
+    if dot<.9995 then
+        local angle=math.acos(dot)
+        local divisor=math.sin(angle)
+        left,right=math.sin((1-t)*angle)/divisor,math.sin(t*angle)/divisor
+    end
+    local q,n={},0
+    for i=1,4 do q[i]=left*a[i]/aa+right*sign*b[i]/bb;n+=q[i]*q[i] end
+    n=math.sqrt(n)
+    for i=1,4 do q[i]/=n end
+    return q
+end
 local function pose_body(sample)
-    if T.pose_body and T.pose_body.serial~=sample.serial then T.pose_body_before=T.pose_body end
+    local previous=T.pose_body
+    if previous and T.pose_body_owner==T.body and sample.serial==previous.serial
+        and sample.time==previous.time and sample.seconds==previous.seconds then
+        return T.pose_body_drawn or sample
+    end
+    local continuous=previous and T.pose_body_owner==T.body and sample.serial~=previous.serial
+        and finite(sample.time) and finite(previous.time) and sample.time>previous.time
+        and finite(sample.seconds) and sample.seconds>0 and finite(previous.seconds) and previous.seconds>0
     T.pose_body=sample
-    return T.pose_body_before or sample
+    T.pose_body_owner=T.body
+    local drawn=sample
+    -- Beyond one accepted tick, or across a clock reset, there is no recent bracket to draw from.
+    if continuous and sample.time-previous.time<=MAX_TICK_MS/1000 then
+        local elapsed=sample.time-previous.time
+        drawn=previous
+        if elapsed>sample.seconds+1e-7 then
+            local t=(elapsed-sample.seconds)/elapsed
+            drawn={position=previous.position+(sample.position-previous.position)*t,
+                rotation=pose_rotation(previous.rotation,sample.rotation,t)}
+        end
+    end
+    T.pose_body_drawn=drawn
+    return drawn
 end
 local function pose_step(sample,pose,now)
     T.pose_ticks=(T.pose_ticks or 0)+1

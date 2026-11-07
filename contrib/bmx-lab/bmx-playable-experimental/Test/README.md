@@ -1,5 +1,23 @@
 # Closed experimental entry checkpoint
 
+## Rider timing follow-up, 2026-11-07 UTC
+
+The rider's calibrated one-physics-step body delay now uses measured simulation time instead of the previous
+distinct read. When the plugin misses a body read, it interpolates only between observed transforms to keep
+that delay from growing across the skipped steps. Steering and crank articulation remain current. Rotation
+uses the short quaternion arc, and a fresh body or discontinuous clock discards the previous bracket.
+
+All **52 suites, 654 cases and 192,756 assertions** pass. The existing rider integration suite now has two
+cases and 110 assertions, including skipped observations, duplicate reads, large opaque serials, small admitted
+step-duration changes, quaternion sign/arc continuity, clock resets and fresh mounts. Source fixtures and
+counts were refreshed with the prescribed repin tool.
+
+The controller trial of the preceding balance commit exercised flat riding, turns, a measured 31.45-degree
+bank and four hops. Settled body measurements did not show sustained alternating roll, but the user still
+reported visual jiggle. That observation remains unresolved until a fresh trial of the rider timing change.
+The trial also retained a failed stair route and a final stock-board return cut short by controller shutdown. See
+[`balance-controller-trial-2026-11-07.md`](../../balance-controller-trial-2026-11-07.md) for the evidence and limits.
+
 ## Balance response follow-up, 2026-11-07 UTC
 
 The ordinary balance correction removes the bank normal's roll-rate feedforward only while the actual roll target

@@ -822,3 +822,71 @@ The archived log has SHA-256
 `403D28E5FEABFC6065B614BCEC8FCE7B05D6EC4C9A4A24BAE4DFCA5CBD5188E4`;
 Root's restoration receipt is
 `D785F31995ED785CD70960742933463FFED9FEA1EC4CC65392FB29E587C5DD81`.
+
+## Trial26: a complete fast body and selected-foot capture
+
+The same production mod at `d97f7945` and private SDK `9c62c66b` completed
+the normal-camera ride, gentle left turn, quick hop and Return. The fixed
+controller wrapper now uses the real shared filename validation before
+creating a device. Eight integration cases reproduce Trial25's bad names
+and accept the corrected names through the next authority check. Final
+bound validation passed 233 cases and five PowerShell parses. The package
+passed four suites, 16 cases and 134 assertions, with 45 modules compiled.
+Its 53 files match Trial25 after reversing only the private trial name;
+unchanged observer/camera qualification and the one peer review were reused
+with that explicit lineage. No SDK rebuild or production gain change occurred.
+
+Game PID 43724 used the exact qualified DLL. NAV and manual positioning
+completed, and the main route ran the same 4.15-second input schedule as
+Trial23. Each utility and retained controller process exited zero. Main
+STOP was followed by confirmed neutral and disconnect, with cleanup
+observed 25.014 ms after publication began. The final screen showed the
+skateboard rider beside the parked bicycle. Another screen observation
+84.4 seconds later still showed the bicycle. These are two screen bookends,
+not continuous video or a test of persistence after a fall.
+
+The fast observer retained all 259 accepted rows over 4.3 native seconds.
+The offline consumer verified contiguous export, native time, serials and
+command sequences, with no pending or dropped rows. Roll ranged from
+-2.394 to +1.734 degrees, pitch from +0.135 to +0.898 degrees, and heading
+changed about 8.287 degrees. Landing produced one broad roll peak near
++1.528 degrees, then settled to +0.707 degrees before Return. Reversal
+thresholds of 0.05, 0.10 and 0.25 degrees revealed no repeated rapid body
+roll; a small earlier reversal was only 0.0044 degrees. This short gentle
+route does not qualify harder turns, rough ground or the reported visual jiggle.
+
+One hop impulse of 376.3 N s was admitted at native serial 239. The measured
+vertical velocity changed little at serial 240, then rose by 3.38666 m/s at
+241. With the authored 106 kg mass and gravity, the expected change is
+3.3866618 m/s. That bounded observation agrees with the existing age-one
+forecast interval and does not support removing it. The configured mass is
+an assumption in this comparison, not a mass value retained in the fast
+stream; a setter receipt still is not a native integration barrier.
+
+The selected trace sealed by duration with 40 records for joints 10, 11 and
+12, no invalid or dropped records, and 219 rate-skipped writes. All selected
+CPU writes and restores matched expected native lanes; before/restored
+lanes also matched exactly. Child 11 stayed about 112.4 mm from foot 10,
+and child 12 remained coincident. No selected toe translation or scale
+stretch appeared. A large stock hop-animation foot shift was suppressed
+by the posed foot. This does not identify the affected mesh or prove what
+the GPU drew, so no foot/toe or balance change was made from this capture.
+
+The game closed normally. The original DLL and selection were restored,
+all 80 original named manifest records matched, and the closed-process
+guard passed before the shared game window was released. No slope mount,
+actual fall, grind or named trick was attempted. The preserved run is
+`E:\RESKATE DEV\score-line-validation\trial26-run-20261107T173910Z-ca7ab1a7`.
+The archived log SHA-256 is
+`53922F126CBFD80B42D18FE99C70A20228B54EE622CE7D43730377CDF34ADEA9`;
+the raw selected trace is
+`B4D96DE781D78E25E9C30EE7F717C2876283A0EED22660A408A5BFD316E43AD1`.
+Root's restoration receipt is
+`348CBD3809C1CC5D76AED09D72293E0C2D8A1677CEEF1D8A26065577A446641B`.
+
+The body analysis is
+`E:\RESKATE DEV\score-line-validation\trial26-body-motion-audit-20261107\REPORT.txt`,
+SHA-256 `662493F6C1A9767DC71EFA72E6FDA6B560D2C4ADDCA00B20417FE95746D8C31A`.
+The selected-foot analysis is
+`E:\RESKATE DEV\score-line-validation\trial26-foot-artifact-analysis-20261107\REPORT.md`,
+SHA-256 `571875D6A7E17D9F9AEF6232625430002DEAB751AAE493F3E547531702488928`.

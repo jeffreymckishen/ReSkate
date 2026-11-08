@@ -1562,3 +1562,24 @@ The direct file calculations used Node fs/Buffer operations. The equivalent
 `decoder-reproduction.mjs` was authored afterward and was not separately run.
 No process queries, providers, tests, builds or game/controller actions ran for
 this audit. It made no repository edits; its archived inputs stayed unchanged.
+
+
+## Normal source mounting and saved motion assists, 2026-11-08
+
+The normal43 source (`7E9725EF...C4D6871`) and rebuilt score-row runtime (`DB55E8EA...51E5F07`) were used in two bounded HID sessions. Both had the same bike code and DLL. Only the second session used a copied data root with seven Trainer motion values reset. The source admission constants and session permission are private trial changes; public admission remains closed. Neither session used the old scripted route, a motion observer, or a native selected-joint trace.
+
+The first session, game PID48632, made one LB+A mount request. The long-platform survey succeeded on a measured1.732467-degree grade: seven fresh wheel reads,16 floor rays with six required hits,144 clearance rays and15 closing rays. Its fitted residual was0.000036766m. This is a ray-derived support result, not native collision-contact proof.
+
+The SDK returned a cleanup-owned follow handle with an abandoned `motion_owned` receipt, zero final native epoch/revision and no known actor claim. Core stopped and acknowledged that handle, released the unpublished body and reached a clean stock Return. Nothing published a riding attachment in this session. The old generic malformed-reserve label hid a documented refusal; commit `b263e855` records the reason and shows restart advice only after validated terminal cleanup. Its authority checks are unchanged.
+
+Source review identified seven saved Trainer values that are sufficient to make the native duties-idle predicate false when effective: no-comply height1.5, boneless height1.5, grind push about1.8, revert boost1 and transition carry/unstick/plant1. The abandoned receipt does not retain which duties-idle or body-release-hold branch refused. No SDK ownership guard was weakened.
+
+The second session, game PID62404, used `E:\RESKATE DEV\profiles\bmx-normal43-stock-motion-20261108-root-01`. Its107 copied profile files were checked before changing only those seven numeric values to1/1/0/0/0/0/0; the other113 tuning values and two active preset tags stayed unchanged. The original Trainer file remained SHA256 `610744E932CA4150477E310FFE267EDA9D2394DA731BA0B26CA1323ECA3D70BF`. Ordinary loading does not reapply the tags, and no additional concrete speed-duty publisher was found in the preserved values.
+
+This second mount reached `entry=riding`, `core=following`, with the bike visibly attached. A0.8-second pedal command and0.7-second pedal/left-steer command were acknowledged by the HID driver and the bike visibly moved. The last saved receipt was following, claim-known, epoch2812/revision2727, no in-flight work. This comparison supports the saved motion-assist conflict as the first mount blocker; it does not identify a wobble cause or establish full riding quality.
+
+The150-second watcher ended the second game before a hop or explicit Return was verified. The HID ledger contains no accepted hop command. It ended with an exact-zero readback and disconnect, with exit1 because the owned game lost foreground around its bounded close. Do not report hop, landing, fall persistence, seven animated score rows, native retirement, or a pedal-artifact/wobble cure from this session. The saved following ledger is not a cleanup receipt. A fresh normal43 VM logs and resets lifecycle storage before mounting; failed removal remains a refusal.
+
+Both watcher outcomes reported restored with no watch/restore error. Root independently rehashed the complete original42-file BMX folder, all80 original mod manifests, the original BC7886F2 DLL and74345595 selection after each session. No game/HID/watcher remained at the fresh closed-window checks. The original Trainer settings were not edited. Evidence is retained under `E:\RESKATE DEV\score-line-validation\bmx-temporary-session-3528dcb60a1f45cfad2af91c4e1508e8` and `...\bmx-temporary-session-56453b65051b4bc09443d1919c49a539`; each contains raw logs, storage archives, controller ledger, immutable install record, restoration receipt and `TRIAL_RESULT.json`.
+
+The passive recovery-component derivative separately passed five constructed Luau suites,28 cases and561 assertions:42 uninvoked production closures, component/Stage/Ride parity, and actual-Main clock/finish wiring. This is not native capture evidence. Current public refusal/help changes passed all52 mod suites,770 cases and198502 assertions; strict repinned preparation also passed. Native help rendering remains unverified.

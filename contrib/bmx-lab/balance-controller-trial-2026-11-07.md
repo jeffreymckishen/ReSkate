@@ -1643,3 +1643,47 @@ Root recorded pilot and HID process exit 0 after a clean stock Return, then clos
 - `RESTORE_AUDIT.independent.json`: `2723D4319A2CAFA650975F1A8FCC00B9E489D6C1DF1EB8BDF754018EBF294AD0`.
 
 The unchanged observer summary is `score-watch-3ebe039b6e4b80eedb367b765038f94b\summary.json`, SHA256 `40368ECA527F10AEED259A886D05F1539D64F5F4A2BBAECBFC28E79DD6408659`. The typed-row audit is `E:\RESKATE DEV\score-line-validation\normal10-native-score-row-publication-audit-20261108-01\REPORT.json`, SHA256 `0670AA03114235084F705CC06E93421D0BF8E00CAD7ABC92CC2EAA3E486E54E5`.
+
+## Normal11: completed disk capture, missed timed screens, 2026-11-08
+
+The late-hold pilot and V5 observer recorded seven Barspin banks of 200 base/300 banked points, totaling 2,100. The saved summary has `capture_complete=true`, complete bank series, `issues=[]` and Return observed. Root polled actual pilot execution 47057 and HID execution 25789 to exit 0.
+
+All planned visual captures for catches five, six and seven were missed: the timed-screen helper failed because `bmxEleventhWatchNonce` was undefined across its cell binding. Root saw only the stock Return state after the route. This completed disk capture supplies no rendered capacity proof, new blank-name pixel observation or animation-fix claim.
+
+The watcher recorded `Process executable unknown`, with close attempted, then restored successfully with no restore error. The warning is preserved without assigning its cause. Independent file comparison matched the original 42 files, eight directories, all 80 manifests, BC7886F2 DLL and raw 74345595 selection. Root's separate 10:11 UTC closed-window guard was clear.
+
+Evidence is in `E:\RESKATE DEV\score-line-validation\bmx-temporary-session-bf8b92ba0d39049ca67f479fc2fd76a1`:
+
+- `ReSkate.normal11.archived.log`: `353C868B556B8AC0AF05D7B3026FDA655AAC6CC79E2B2B36B62D7CAB0744DCD8`.
+- `plugin-storage.normal11.archived.json`: `0142DA748F3F414CFC50F1CFACB496937E60A226B881B729276E4DEF15E30DE3`.
+- `RESTORE_AUDIT.independent.json`: `605A5A37F609B58DBE9CE6355A1A113A0A3FD24B3502F3B64A4EC17F6015B39F`.
+- `score-watch-4537513e2edbfe682713a28a184a2c7a\summary.json`: `A307E31440B4A6E9CD8984124AC674E18E8BA71C8EFC55FF801246875B230BEF`.
+
+## Offline normal-contact solver rejection, 2026-11-08
+
+The experimental solver `B881D767...86C4D9D` passed three focused analytic cases and 40 assertions, but only 50 of 52 full mod suites passed. It remains rejected. These later retained-data audits describe constructed model regressions, not a native riding result.
+
+Both executed hop traces contain 180 complete 134-field rows plus a 13-field summary. The original passes all four existing bounds and applies the hop at step 40. All 180 candidate Stage/model rows are valid, with zero refusals, but current grounded support is false at the one-shot request on step 40: measured and forecast eligibility are false, with forecast opening about 0.0019 m/s over its existing limits. Grounding returns at step 41 after the request has gone. Clearance and settling bookkeeping starts only after a pop, so the other three false summary flags are dependent on that missed pop, not three separate landing failures. Solver commands had already diverged at step 2; this is a local admission result, not an earliest-cause diagnosis.
+
+Both nose ledgers contain all nine paths and 45 fields per row. The original stops at k3, k4 and k8; the candidate adds only k5. At k5 the candidate reaches measured tilt 79.0491 degrees against the unchanged 65-degree Ride limit at main step 179. The original survives all 240 main steps with peak 38.9463 degrees. The stopped model and packet are one serial behind the final measured body, so their terminal torque is stale and cannot establish the stop's force cause.
+
+The active physics and pins remain unchanged; no repin or gain/cap adjustment was adopted. These audits establish neither a cause nor a cure for native wobble.
+
+- Hop audit: `E:\RESKATE DEV\score-line-validation\rigid-normal-bank-hop-audit-20261108-01\AUDIT.json`, SHA256 `45BE611EB48A1DA7BAA9B97985F5341BCA5322F12EC9BA4EC060F1E77FF4ACB2`.
+- Nose audit: `E:\RESKATE DEV\score-line-validation\rigid-normal-nose-ledger-audit-20261108-01\AUDIT.json`, SHA256 `E257B366ECEC0248F0D3C225AB48169D13CA81467E43E9C9BAEBA60C813D995D`.
+
+## Normal12: timed views show missing catch labels, 2026-11-08
+
+This trial retained the older normal43 plugin source (`7E9725EF...C4D6871`) and private SDK diagnostic DLL `103B1DBF...8EEFA4A` from `a46cf7c2`. The V5 observer recorded 24 raw snapshots, seven Barspin banks of 200 base/300 banked points, total 2,100, `capture_complete=true`, `issues=[]` and Return observed. Root polled actual pilot execution 25547 and HID execution 55034 to exit 0. An earlier driver start failed with exit 1 before creating a controller because its owner file was absent after a cell-binding error; Root then created and pinned the owner before the successful start.
+
+The passive capture helper passed eight fake groups and completed all five timed inline images. Root directly saw three Barspin labels at catch five with LINE 100; both catch-six images had no trick labels with LINE 120, and both catch-seven images had no labels with LINE 140. The large points display stayed 20 and the ring stayed 1.5. These views confirm the repeated-catch label failure remains present. They do not identify its native cause or establish an animation fix. Capture metadata is retained; no PNG or image payload was saved.
+
+After a visible stock Return, Root closed the game at 10:23:23.922 UTC and separately recorded a clear guard at 10:25:05.693 UTC. The watcher restored without a close attempt, warning or restore error. Independent file comparison matched all 42 original files, eight directories, 80 manifests, BC7886F2 DLL, raw 74345595 selection and supported Skate.exe. No physics, slope, fall-persistence, pedal-artifact or grind qualification follows from this score trial.
+
+Evidence is in `E:\RESKATE DEV\score-line-validation\bmx-temporary-session-f8cd4d9593ab05b5797dd8583bc30bfa`:
+
+- `ROOT_TRIAL_RESULT.json`: `6E8086B75E9C69851910ED5737461BD156F78BF8EAFC4F41DB70881D5099721B`, Root's observations and actual execution outcomes.
+- `timed-screen-captures.json`: `3D271B2700EF46DE3D32735332BA5D5B420B1087D9AFC57739FE6B86E21A408F`.
+- `ReSkate.normal12.archived.log`: `365C983984031481AB6F06B1B6C946EE05BF1E6A99618D13AE1B09F5EB7B645A`.
+- `plugin-storage.normal12.archived.json`: `83EA5ED2A8780CDF7B994D39533D71A2B0F6D58133F0B4FD83DF1097ED84A479`.
+- `RESTORE_AUDIT.independent.json`: `9B8A8965336B90B0C991836896DC5E8BCB5E69296A9EF193BC5B8F1D2E7A9C75`.

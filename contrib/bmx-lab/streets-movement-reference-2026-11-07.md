@@ -176,3 +176,80 @@ assertions. The final result and counts are retained at
 The existing force and input fixtures were repinned using the prescribed tool;
 no SDK change is part of this plugin checkpoint. Bank launch/retouch and
 controller feel still need its own live comparison.
+
+## Current-source balance caller follow-up, 2026-11-08
+
+This bounded static follow-up records our own findings, without including recovered game code or assets.
+It establishes caller instructions and scoped metadata bindings, not an executed landing policy.
+The current installed identity receipt binds GameAssembly.dll, 113,764,864 bytes,
+`CE09D8D744D7CFB40BF1F2101AB3768BDC973EA3CC95BA2D2FDFA66B5B2FD7EC`, and metadata, 33,210,100 bytes,
+`9333E379EE1B54EA64A26E85559D41E3D59731ABDD567AD5BB4C41798F4ABE24`.
+The older `streets-rider-landing-reference.md` uses a different installed binary; its findings are historical.
+
+The initial next-scope plan incorrectly attributed both caller bodies to lifecycle V4.
+That carrier has neither caller export nor any backing section intersecting either requested span.
+The error was corrected before provider work; it does not relabel earlier V4 conclusions.
+The existing V3 carrier `E:\RESKATE DEV\research\bmx-streets-20261029-01a15c21\native-analysis\current-contact-native-slice-v3.pebin` contains both exact bodies and bounded original/carrier byte matches.
+Its 23,696,384 bytes hash to `1B72F8E8DC981320FDAF135AEDFF383696BCF70A32C573BA6EBA4BFFA66BCA27`.
+The semantic scope was only Tick, `0x1808A8000–0x1808AA5A7` (9,640 bytes), and HandleStabilization,
+`0x180907F20–0x180909289` (4,970 bytes): 14,610 bytes total. No helper body expansion is implied.
+
+Tick evidence `ev_4a0009d108f5ed55c3d034d4b5a952761e5c1973d2dde7d33befcb0d3955ba33`
+confirms five instruction-start direct CALLs to `0x18092ABF0`, metadata-bound to VehicleBalancePID.RunPID.
+Each receiver is the Tick object’s `+0x48`, named `_vehicleBalancePid` by the scoped current metadata.
+The declaration names runForces, isManny, mult and singleBodyMult, with defaults true, false, 1 and 0.
+The following values are caller-register/stack correlation with that declaration, not inferred default arguments:
+
+| CALL address | Local processed-state route | isManny | mult source |
+| --- | --- | --- | --- |
+| `0x1808A85D0` | No pegs; back wheel only | true | Tick `+0x110`, `_upRightMult` |
+| `0x1808A8B69` | No pegs; front wheel only | true | `_upRightMult` |
+| `0x1808A9B68` | No pegs/wheels; additional teleport-time and local checks | false | XMM6; full reaching computation unclosed |
+| `0x1808A9C1E` | Both-wheel/fallback; also short post-teleport path | false | `_upRightMult` |
+| `0x1808AA2D0` | Peg-selected path | false | XMM8 from storage `0x18509BB60`; numeric contents not freshly bound |
+
+All five supply runForces=true and singleBodyMult=0 under the stated x64 ABI correlation.
+They are unconditional call instructions inside selected blocks, not five calls proven to execute in one Tick.
+Earlier instructions can clear the processed wheel/peg flags; the table is not a live contact ledger.
+The peg path is not an airborne path, and the fallback is not exclusively two-wheel contact.
+
+The nearby RunPID/Reset selector is real but its meaning is unresolved. At `0x1808A9B43` an unidentified
+storage-derived byte selects RunPID at `0x1808A9B68` when zero, or wrapper Reset at `0x1808A9B4A` when nonzero.
+The storage-root shape resembles class-static storage; its owner, writers and live value remain unknown.
+The separate initialization check is not that selector. This does not establish an ordinary-landing reset.
+
+Handle evidence `ev_c410167aa90c26d92e69bbceb3163bff8e1650ebc0d07a015cb5c0dbc9178d2e`
+confirms instruction-start CALL `0x1809091D4` to `0x18092B860`, metadata-bound to SetNormalLerpMult.
+The receiver load is VehicleController `+0x4C0`, `_vehicleBalancePid`; the preceding instruction copies XMM10 to XMM1.
+Retained procedure constant folding recovers 1.0f for that input; the register-copy/ABI correlation supports
+that conditional-path interpretation. The underlying constant bytes were not independently verified by this audit.
+The nested flag controls a separate `_xPIDMult` write; Grounded/flight-prediction checks after the call do not
+make the setter landing-only. Its live argument, effective setting, later overwrites and physical effect remain unknown.
+
+Both high-pcode exports are explicitly truncated at 3,000 retained operations; neither closes global value flow.
+Handle’s retained high-pcode stops before the late call, so the complete Listing and procedure inference remain distinct.
+Tick’s exact 9,640-byte extent matches metadata, but its automatic RunPID callee summary spans only 1,036 bytes
+against metadata’s 2,182 bytes. That mismatch is retained; only the callee entry/signature is used.
+There is no complete callee, transitive-effect, filter-rate, live-gain or movement-parity claim.
+
+The earlier paired private captures show one broad roughly 1.53-degree body rebound after model support
+returned. The later current-source Trial34 reaches +1.684 degrees after model support returns, with one
+sampled roll-rate sign change. These samples do not establish rapid growing body jitter or improved dynamics.
+The current-frame presentation correction addresses CPU requested target alignment;
+neither sampled body motion, CPU requests nor successful native writes establish the rendered pedal/artifact result.
+The proposed recovery-to-ordinary normal-contact roll-lever check is measurement-only, not a physics fix or Streets port.
+It must separate contact/balance demand and final packet caps before considering any change; no gains are selected here.
+
+Local evidence and original analysis notes (ignored files are not shipped in a clean checkout):
+
+- Identity: `E:\RESKATE DEV\score-line-validation\streets-current-identity-and-caller-scope-20261108\IDENTITY.json`; SHA-256 `1CAAA65A5B5D6FFD30B862DE47E5EAF664D2746478C694EBEE9E784D156F5FBF`.
+- V4 correction: `E:\RESKATE DEV\score-line-validation\streets-landing-lifecycle-next-scope-72f1de8b-source-only-20261107-session1\V4_CORRECTION.md`; SHA-256 `8B3C2DF33E294060B38F8F718DE95D2046B6DE69FC2A7B59B63C0D6215D8111E`.
+- Corrected scope: `E:\RESKATE DEV\score-line-validation\streets-landing-lifecycle-next-scope-72f1de8b-source-only-20261107-session1\FINDINGS_AND_PLAN.md`; SHA-256 `E99A26C19E4BC2579F87E0B4B3434E80EBCC79F8CB6E1A0D3826BEB5C0ABBF8D`.
+- Tick export: `E:\RESKATE DEV\score-line-validation\streets-landing-caller-v3-session-20261108-01\TICK_COMPLETE.json`; 5,001,551 bytes; SHA-256 `A76A5C4F909A14755D300746D1A0D5B6DB643A485CB8727EA3E79C505C85B376`.
+- Handle export: `E:\RESKATE DEV\score-line-validation\streets-landing-caller-v3-session-20261108-01\COMPLETE.json`; 9,075,293 bytes; SHA-256 `8F80D84CE4C404360D0A04A43362A097FABB04397DB8C02A4462FFB668FFBF32`.
+- Tick audit: `E:\RESKATE DEV\score-line-validation\streets-landing-tick-caller-audit-20261108-01\FINDINGS.md`; SHA-256 `187468214523E43E642E99B31AC2FF9C2F8072412C29B55FDA89D8F75D6EBA72`.
+- Handle audit: `E:\RESKATE DEV\score-line-validation\streets-handle-stabilization-call-audit-20261108\REPORT.md`; SHA-256 `7169541AD148C78315DE626D102679151A287DABF298CEE84AE6C5C54A52F6DF`.
+- Moving pair: `E:\RESKATE DEV\score-line-validation\moving-history-current-audit-20261107-e98f26b3-be4f7a08\REPORT.txt`; SHA-256 `6E637E59884A00487035178B1BD79692263DD2BC80E58428D68D8CAA55A31981`.
+- Measurement plan: `E:\RESKATE DEV\score-line-validation\recovery-roll-handoff-experiment-plan-20261108\NOTE.md`; SHA-256 `95375F11A173F95FE3BDE319C8E89EF6F35E402463104EDF5C83DC08BC3B268F`.
+
+No production physics, SDK API or movement behavior changes accompany this research note.

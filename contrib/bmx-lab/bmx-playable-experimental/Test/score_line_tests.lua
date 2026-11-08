@@ -1,7 +1,8 @@
 -- The bike's line in skate.'s score HUD (plugin/score_line.lua), from the mod's real ledger (score_runtime.lua).
 -- Catches, applications and landings are fed to the ledger with constructed frames, as score_runtime_tests does, and
--- the Entry around them answers only score_view and status. reskate.hud.score_line records each call and answers
--- as the case says. Nothing here is the plugin Host, the SDK's line, the game's HUD or a real landing.
+-- the Entry around them answers only score_view and status. The API stores its latest request; a separate HUD
+-- drain reconciles names plus catch identities. Cases can withhold that drain, as a native HUD frame can be missed.
+-- Nothing here is the plugin Host, the SDK's line, the game's HUD or a real landing.
 local Line=require("./score_line")
 local Score=require("./score_runtime")
 local T={}
@@ -71,39 +72,47 @@ local function same(a,b)
     for i=1,#a do if a[i]~=b[i] then return false end end
     return true
 end
--- skate.'s trick list as the SDK keeps it for a plugin's line, after Extension/UI/score_line_hud.cpp show_rows and
--- score_line.h fresh_rows and LineStart: rows newest first, each made once with an id of its own. A line shown after
--- none, or after a closed one, starts from an empty list; a list equal to the one shown changes nothing; otherwise
--- only the rows the shown list cannot account for are made, at the front, and those past the list's end go.
+-- The SDK's latest-value reconciliation, with rows newest first. API storage is separate from this drain.
+-- Identical names with different supplied identities are different catches. A native frame that cannot enter
+-- the HUD step leaves this cache unchanged; an explicit hidden/owner path ends the current open line.
 local function sdk_rows()
     local s={rows={},open=false,made=0}
+    local function equal(a,b) return a.name==b.name and a.catch_id==b.catch_id end
+    local function equal_rows(a,b)
+        if #a~=#b then return false end
+        for i=1,#a do if not equal(a[i],b[i]) then return false end end
+        return true
+    end
     local function fresh_rows(shown,wanted)
         for fresh=0,#wanted-1 do
             local kept=#wanted-fresh
             if kept<=#shown then
                 local eq=true
-                for i=1,kept do if wanted[fresh+i]~=shown[i] then eq=false;break end end
+                for i=1,kept do if not equal(wanted[fresh+i],shown[i]) then eq=false;break end end
                 if eq then return fresh end
             end
         end
         return #wanted
     end
-    -- One step of the SDK's with what the plugin last sent; shown false for a step that did not show it.
     function s.step(t,shown)
         if t==nil or not shown then s.open=false;return end
         if not s.open and not t.closed then s.rows={} end
         s.open=not t.closed
-        local wanted,names={},{}
-        for i=#t.tricks,1,-1 do wanted[#wanted+1]=t.tricks[i] end
-        for i,row in s.rows do names[i]=row.name end
-        if same(names,wanted) then return end
-        local fresh=fresh_rows(names,wanted)
+        local wanted={}
+        for i=#t.tricks,1,-1 do
+            wanted[#wanted+1]={name=t.tricks[i],catch_id=t.trick_ids and t.trick_ids[i] or nil}
+        end
+        if equal_rows(s.rows,wanted) then return end
+        local fresh=fresh_rows(s.rows,wanted)
         local rows={}
-        for i=1,fresh do s.made+=1;rows[i]={name=wanted[i],id=s.made} end
+        for i=1,fresh do
+            s.made+=1;rows[i]={name=wanted[i].name,catch_id=wanted[i].catch_id,id=s.made}
+        end
         for i=1,#wanted-fresh do rows[fresh+i]=s.rows[i] end
         s.rows=rows
     end
-    -- The rows the widget draws: the newest 3, as their ids.
+    -- A new plugin owner starts with no cached row identities; a missed nil request alone is not an owner reset.
+    function s.release_owner() s.rows={};s.open=false end
     function s.drawn()
         local ids={}
         for i=1,math.min(3,#s.rows) do ids[i]=s.rows[i].id end
@@ -113,7 +122,7 @@ local function sdk_rows()
 end
 -- A constructed Entry and reskate around one score line. w.ride is the ledger of the ride under way (nil: none),
 -- w.phase Entry's phase, w.answer what hud.score_line answers a line with ({true} or {false, why}, or a raise).
--- w.sdk is the SDK's trick list fed with every call.
+-- w.sdk is the SDK's separately drained trick list; manual_hud lets calls replace the latest request unread.
 local function world(options)
     options=options or {}
     local w={phase="riding",calls={},lines={},view_reads=0,status_reads=0,answer={true},ride=ledger(),sdk=sdk_rows()}
@@ -122,11 +131,13 @@ local function world(options)
     if options.no_hud then R.hud=nil
     else
         function R.hud.score_line(t)
-            if t==nil then w.calls[#w.calls+1]="nil";w.sdk.step(nil);return true end
+            if t==nil then w.calls[#w.calls+1]="nil";w.pending=nil;return true end
             local copy=table.clone(t);copy.tricks=table.clone(t.tricks)
+            copy.trick_ids=t.trick_ids and table.clone(t.trick_ids) or nil
             w.calls[#w.calls+1]=copy
             if w.raise then error(w.raise,0) end
-            w.sdk.step(copy,w.answer[1]==true)
+            -- The setter stores latest even when the returned HUD status describes the preceding frame.
+            w.pending=copy
             return table.unpack(w.answer)
         end
     end
@@ -139,7 +150,18 @@ local function world(options)
     function bike:status() w.status_reads+=1;return {phase=w.phase} end
     w.R,w.bike=R,bike
     w.line=Line.new(R,bike)
-    function w.tick(n,ms) for _=1,n or 1 do w.line:step(ms or TICK) end end
+    function w.drain(available,shown)
+        if available==false then return end
+        -- A lagged API status need not describe this drain; cases can supply its current visibility separately.
+        if shown==nil then shown=w.answer[1]==true end
+        w.sdk.step(w.pending,shown)
+    end
+    function w.tick(n,ms)
+        for _=1,n or 1 do
+            w.line:step(ms or TICK)
+            if not options.manual_hud then w.drain() end
+        end
+    end
     -- Ticks for this many seconds.
     function w.seconds(s) w.tick(math.round(s*60)) end
     function w.last() return w.calls[#w.calls] end
@@ -378,60 +400,111 @@ function T.run()
         check(w.sdk.made==7,"and each catch made one row in the SDK's list: "..w.sdk.made)
     end)
     case("each catch of a chained line makes one row, even a name all 5 rows already hold",function()
-        -- Seven Barspin hops 3.5 s apart, as in chop-scoreline1: from the sixth the full list is the one shown, which
-        -- the SDK would take as no new row.
         local w=world()
+        local snapshots={}
         for i=1,7 do
             w.seconds(3)
-            local before,made=w.sdk.drawn(),w.sdk.made
+            local made=w.sdk.made
             w.ride:catch({"barspin"});w.tick()
-            if i>=6 then
-                check(#w.last().tricks==4 and w.sdk.made==made,"catch "..i..": sent once without its name, no row made")
-                check(same(w.sdk.drawn(),before),"catch "..i..": which changes no drawn row")
-                w.tick()
-            end
             local t=w.last()
-            check(w.sdk.made==made+1 and w.sdk.drawn()[1]==w.sdk.made,"catch "..i..": one new row, at the front")
-            check(#t.tricks==math.min(i,5) and names(t)==table.concat(table.create(math.min(i,5),"Barspin"),","),"catch "..i..": all its rows sent")
+            check(w.sdk.made==made+1 and w.sdk.drawn()[1]==w.sdk.made,"catch "..i..": exactly one new row at the front")
+            check(#t.tricks==math.min(i,5) and names(t)==table.concat(table.create(math.min(i,5),"Barspin"),","),"catch "..i..": all names kept")
+            local hud_id=w.sdk.rows[1].catch_id
             w.tick(5);w.ride:land();w.tick(5)
-            check(w.sdk.made==made+1,"hop "..i..": no row in the air or at the landing")
+            check(w.sdk.made==made+1,"hop "..i..": refresh and landing make no extra rows")
+            snapshots[i]={caught=t,refreshed=w.last(),hud_id=hud_id}
+        end
+        local last_id=0
+        for i,snapshot in snapshots do
+            local t=snapshot.caught
+            check(type(t.trick_ids)=="table" and #t.trick_ids==#t.tricks,"catch "..i..": one identity per name")
+            local id=t.trick_ids[#t.trick_ids]
+            check(id>last_id and id%1==0 and id<=9007199254740991 and snapshot.hud_id==id,"catch "..i..": a new safe identity reaches the HUD")
+            check(same(snapshot.refreshed.trick_ids,t.trick_ids),"hop "..i..": refresh and landing preserve identities")
+            last_id=id
         end
         check(not w.last().closed and w.last().line==140 and w.last().multiplier==1.5
             and w.ride.score:view().landed_combos==7,"seven base 20 hops in one LINE 140 x1.5")
     end)
     case("two names caught in one step make two rows when the list repeats itself",function()
-        -- Barspin and Tailwhip caught together each hop: from the fourth hop the newest 5 (T,B,T,B,T) are the list
-        -- shown, and the SDK would take them as none new.
         local w=world()
         for i=1,5 do
             w.seconds(3)
             local made=w.sdk.made
             w.ride:catch({"barspin","tailwhip"});w.tick()
-            if i>=4 then
-                check(names(w.last())=="Tailwhip,Barspin,Tailwhip" and w.sdk.made==made,"hop "..i..": sent once without its two names")
-                w.tick()
-            end
-            check(w.sdk.made==made+2 and #w.last().tricks==math.min(2*i,5),"hop "..i..": two new rows: "..(w.sdk.made-made))
+            check(w.sdk.made==made+2 and #w.last().tricks==math.min(2*i,5),"hop "..i..": two new rows immediately")
+            check(w.sdk.rows[1].catch_id==w.last().trick_ids[#w.last().trick_ids]
+                and w.sdk.rows[2].catch_id==w.last().trick_ids[#w.last().trick_ids-1],"hop "..i..": identities follow the newest names")
             w.ride:land();w.tick(5)
+            check(w.sdk.made==made+2,"hop "..i..": no extra rows at landing or refresh")
         end
         check(names(w.last())=="Tailwhip,Barspin,Tailwhip,Barspin,Tailwhip","the newest 5, newest last")
-        -- A list that differs from the one shown is sent in full at once: a Barspin on its own after them.
         local made=w.sdk.made
         w.ride:catch({"barspin"});w.tick()
-        check(w.sdk.made==made+1 and names(w.last())=="Barspin,Tailwhip,Barspin,Tailwhip,Barspin","at once")
+        check(w.sdk.made==made+1 and names(w.last())=="Barspin,Tailwhip,Barspin,Tailwhip,Barspin","a different next name is also immediate")
     end)
-    case("a catch arriving during a repeated row refresh is kept for the next tick",function()
-        local w=world()
-        for _=1,5 do w.ride:catch({"barspin"});w.tick();w.ride:land();w.tick() end
+    case("latest unread requests preserve the sixth and seventh catches without extra rows",function()
+        local w=world({manual_hud=true})
+        for _=1,5 do
+            w.ride:catch({"barspin"});w.tick();w.drain()
+            w.ride:land();w.tick();w.drain()
+        end
         local made=w.sdk.made
         w.ride:catch({"barspin"});w.tick()
-        check(w.sdk.made==made and #w.last().tricks==4,"sixth catch prepares room")
+        local sixth=table.clone(w.last().trick_ids)
+        check(#w.last().tricks==5 and w.sdk.made==made,"sixth catch is stored in full but not yet drained")
+        w.tick(3)
+        check(same(w.last().trick_ids,sixth) and w.sdk.made==made,"unread refreshes preserve catch identities")
         w.ride:catch({"barspin"});w.tick()
-        check(w.sdk.made==made and #w.last().tricks==3,"seventh catch also prepares room without a false row")
-        w.tick()
-        check(w.sdk.made==made+2 and #w.last().tricks==5,"both catches arrive as new rows")
-        w.ride:land();w.tick(5)
-        check(w.sdk.made==made+2,"landing and idle ticks make no extra row")
+        local seventh=w.last().trick_ids
+        check(#seventh==5 and seventh[4]==sixth[5] and seventh[5]>sixth[5],"latest snapshot retains both unread catches")
+        check(w.sdk.made==made,"API calls alone never make HUD rows")
+        w.drain()
+        check(w.sdk.made==made+2 and w.sdk.rows[1].catch_id==seventh[5]
+            and w.sdk.rows[2].catch_id==sixth[5],"one later drain makes exactly the two new rows")
+        w.drain();w.tick(3);w.drain();w.ride:land();w.tick(5);w.drain()
+        check(w.sdk.made==made+2,"drains, refreshes and landing add no further rows")
+    end)
+    case("an unavailable HUD frame preserves cached identities and reconciles the latest request on recovery",function()
+        local w=world({manual_hud=true})
+        for _=1,5 do
+            w.ride:catch({"barspin"});w.tick();w.drain()
+            w.ride:land();w.tick();w.drain()
+        end
+        local made,before=w.sdk.made,w.sdk.drawn()
+        w.answer={false,"HUD not loaded"}
+        w.ride:catch({"barspin"});w.tick();w.drain(false)
+        local sixth=table.clone(w.last().trick_ids)
+        check(w.sdk.made==made and same(w.sdk.drawn(),before) and w.sdk.open,"a skipped native drain changes no cached row")
+        w.ride:catch({"barspin"});w.tick();w.drain(false)
+        local latest=table.clone(w.last().trick_ids)
+        check(w.sdk.made==made and latest[4]==sixth[5],"latest contains both catches while HUD remains unavailable")
+        -- The previous HUD pass can still be the API's false answer when the next native drain becomes usable.
+        w.drain(true,true)
+        check(w.sdk.made==made+2 and w.sdk.rows[1].catch_id==latest[5]
+            and w.sdk.rows[2].catch_id==latest[4],"recovery reconciles exactly the two retained new identities")
+        w.answer={true};w.tick(5);w.drain();w.drain()
+        check(w.sdk.made==made+2 and same(w.last().trick_ids,latest),"retry and repeated drain do not duplicate catches")
+    end)
+    case("a missed close does not reuse catch identities, and a released owner can start again",function()
+        local w=world({manual_hud=true})
+        w.ride:catch({"barspin"});w.tick();w.drain();w.ride:land();w.tick();w.drain()
+        local old_id=w.last().trick_ids[1]
+        w.seconds(12.5)
+        check(w.last()=="nil" and w.pending==nil and w.sdk.open and w.sdk.made==1,"the HUD has not drained the old close or nil")
+        w.ride:catch({"barspin"});w.tick()
+        check(w.last().trick_ids[1]>old_id,"a new line does not reuse the preceding line's catch identity")
+        w.drain()
+        check(w.sdk.made==2 and #w.sdk.rows==1,"the same name in the new line makes one row despite the missed close")
+        w.ride.score:cancel("return");w.phase="skateboard";w.tick();w.drain()
+        check(not w.sdk.open and w.pending==nil,"absence ends the visible line when drained")
+        w.line:unload()
+        -- Host owner release is an explicit fixture boundary, not an effect inferred from a missed Lua nil.
+        w.sdk.release_owner();w.pending=nil;w.ride=ledger();w.phase="riding";w.line=Line.new(w.R,w.bike)
+        w.ride:catch({"tailwhip"});w.tick();w.drain()
+        check(w.last().trick_ids[1]==1 and w.sdk.made==3 and w.sdk.rows[1].name=="Tailwhip","a new released owner can use its own identity space")
+        w.line:unload();w.drain();w.drain()
+        check(not w.sdk.open and w.sdk.made==3,"unload and repeated absence create no rows")
     end)
     case("a new line's rows start again, so a name repeated from the line before is a row of its own",function()
         local w=world()

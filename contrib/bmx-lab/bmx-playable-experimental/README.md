@@ -156,10 +156,10 @@ While you ride the bike, its tricks show in skate.'s own score HUD at the bottom
 board line. It is display only: it never counts toward the game's score, challenges, XP or progression, and the
 game's own score readers never see it. What it shows is the mod's own scoring of what the bike did:
 
-- A line starts when the first trick of a hop is caught. Its rows are the tricks caught in the line (Barspin,
-  Tailwhip, One Hander, One Footer), newest last; the HUD draws the newest three. Every catch brings in a new row,
-  including a sixth or seventh identical trick. To refresh an identical full list, one tick drops its oldest rows
-  before the next tick brings in the new catches; a single repeated catch keeps all three visible rows in place.
+- A line starts when the first trick of a hop is caught. It keeps the newest five catches (Barspin, Tailwhip,
+  One Hander, One Footer), oldest first; the HUD draws the newest three. Each catch keeps its own row identity,
+  so a sixth or seventh identical trick makes a new row without changing its name. Refreshes retain those identities.
+  The HUD reconciles the latest five retained catches when it can update; this is not an unlimited queue while hidden.
 - The big number is the current hop's base points, scaled to a tenth and rounded down. It stays after landing
   until the next catch. Pending tricks can change this number and the names, but add nothing to LINE or its ring.
 - LINE is the sum of each banked hop's scaled base points, without multipliers. The ring is one effective multiplier
@@ -180,6 +180,10 @@ game's own score readers never see it. What it shows is the mod's own scoring of
   is up, and it is not shown in multiplayer sessions, throwdowns, challenges and activities, the replay editor or a
   menu. Trick names show only once the game has shown a trick row of its own in the level, such as after a first board
   trick; until then the line shows its points, ring and LINE without them.
+
+Identical-name row identities require the updated score-line SDK field `trick_ids` and a rebuilt `ReSkate.dll`;
+a DLL with only the original score-line API does not provide this behavior. A native trial of seven identical
+catches and recovery after an unavailable HUD frame has not yet been completed.
 
 ## Smooth riding
 

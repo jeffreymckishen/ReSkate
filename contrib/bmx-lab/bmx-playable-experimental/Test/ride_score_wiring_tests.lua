@@ -141,8 +141,8 @@ local function inc(v)
     for i=#v,1,-1 do local n=string.byte(v,i)-48+carry;out[i]=string.char(48+n%10);carry=n>=10 and 1 or 0 end
     return (carry==1 and "1" or "")..table.concat(out)
 end
--- Test-only model of the SDK row-list rule, shared with score_line_tests.lua.
--- This checks the emitted calls; it does not run the SDK or native HUD.
+-- Test-only model of the SDK row-list rule, including the optional parallel catch identities.
+-- The setter stores latest; a separate drain at the test tick boundary updates rows. Neither is native HUD evidence.
 local function sdk_rows()
     local s={rows={},open=false,made=0,additions={}}
     function s:step(row,frame)
@@ -150,13 +150,16 @@ local function sdk_rows()
         if not self.open and not row.closed then self.rows={} end
         self.open=not row.closed
         local wanted={}
-        for i=#row.tricks,1,-1 do wanted[#wanted+1]=row.tricks[i] end
+        for i=#row.tricks,1,-1 do
+            wanted[#wanted+1]={name=row.tricks[i],catch_id=row.trick_ids and row.trick_ids[i] or nil}
+        end
         local fresh=#wanted
         for n=0,#wanted-1 do
             local kept,matching=#wanted-n,true
             if kept<=#self.rows then
                 for i=1,kept do
-                    if wanted[n+i]~=self.rows[i].name then matching=false;break end
+                    if wanted[n+i].name~=self.rows[i].name
+                        or wanted[n+i].catch_id~=self.rows[i].catch_id then matching=false;break end
                 end
                 if matching then fresh=n;break end
             end
@@ -164,8 +167,8 @@ local function sdk_rows()
         local rows={}
         for i=1,fresh do
             self.made+=1
-            rows[i]={name=wanted[i],id=self.made}
-            self.additions[#self.additions+1]={name=wanted[i],id=self.made,frame=frame}
+            rows[i]={name=wanted[i].name,catch_id=wanted[i].catch_id,id=self.made}
+            self.additions[#self.additions+1]={name=wanted[i].name,catch_id=wanted[i].catch_id,id=self.made,frame=frame}
         end
         for i=1,#wanted-fresh do rows[fresh+i]=self.rows[i] end
         self.rows=rows
@@ -320,12 +323,14 @@ local function fixture(options)
     function entry:status() return {phase="riding"} end -- Constructed lifecycle only.
     f.line=Line.new({log=function()end,hud={score_line=function(row)
         f.hud_calls[#f.hud_calls+1]=row and copy(row) or "nil"
-        if f.sdk then
-            f.hud_frames[#f.hud_frames+1]=f.frames
-            f.sdk:step(row,f.frames)
-        end
+        f.hud_latest=row and copy(row) or nil
+        if f.sdk then f.hud_frames[#f.hud_frames+1]=f.frames end
         return true
     end}},entry)
+    function f.drain_hud(available)
+        -- A frame unable to enter the HUD update leaves the cached rows unchanged.
+        if f.sdk and available~=false then f.sdk:step(f.hud_latest,f.frames) end
+    end
     function f.tick(grounded,selection,quick)
         if f.body_model then
             f.frames+=1
@@ -351,6 +356,7 @@ local function fixture(options)
         f.pad.left_trigger=0;f.pad.right_trigger=0
         local result=f.observe()
         f.line:step(1000/60)
+        f.drain_hud()
         return result
     end
     return f
@@ -477,14 +483,16 @@ function Tests.run()
                 and hud.line==20*hop and math.abs(hud.multiplier-1.5)<1e-9 and hud.timer==1,
                 "real ledger banks preserve the HUD base sum, ratio and timer")
             if hop>=6 then
-                local pulse=false
-                for i=math.max(2,before_calls+1),#f.hud_calls-1 do
-                    local before,short,full=f.hud_calls[i-1],f.hud_calls[i],f.hud_calls[i+1]
-                    if type(before)=="table" and type(short)=="table" and type(full)=="table"
-                        and #before.tricks==5 and #short.tricks==4 and #full.tricks==5
-                        and f.hud_frames[i+1]==f.hud_frames[i]+1 then pulse=true end
+                local full,saw_catch=true,false
+                for i=before_calls+1,#f.hud_calls do
+                    local request=f.hud_calls[i]
+                    if type(request)=="table" then
+                        if #request.tricks~=5 or type(request.trick_ids)~="table" or #request.trick_ids~=5 then full=false
+                        elseif request.trick_ids[5]==hop then saw_catch=true
+                        elseif request.trick_ids[5]~=hop-1 then full=false end
+                    end
                 end
-                check(pulse,"the saturated identical-name list emits a one-tick 5-to-4-to-5 pulse")
+                check(full and saw_catch,"the saturated list stays full and publishes this catch's identity without a shrink pulse")
             end
             banks[#banks+1]={frame=f.frames,serial=f.last_frame.serial,total=row.mod_score.banked_total,
                 command=closed.rows[1].accepted_sequence,quality=copy(q),hud=copy(hud),fresh_rows=f.sdk.made}
@@ -500,7 +508,7 @@ function Tests.run()
             check(accepted[i]==i and f.integrated_impulses[i].id==i
                 and Identity.bounded_delta(f.integrated_impulses[i].successor,f.integrated_impulses[i].requested,2)==2,
                 "each exact quick-hop impulse acts once and appears only in its N+2 measured successor")
-            check(f.sdk.additions[i].name=="Barspin" and f.sdk.additions[i].id==i,
+            check(f.sdk.additions[i].name=="Barspin" and f.sdk.additions[i].id==i and f.sdk.additions[i].catch_id==i,
                 "all seven repeated names own distinct SDK-model row identities")
         end
         pipeline={scope="constructed_delayed_body_model_only",native_authority=false,game_evidence=false,

@@ -23,11 +23,10 @@
 -- ends (fallen, stopped, returning), and in any other phase, on the board or on foot, the HUD is the game's and the
 -- line goes at once. While nothing is to be shown nothing is sent, and the mod draws no panel of its own in its place.
 --
--- Each catch brings in a row of its own. The SDK is given the list, not the catches: it makes new only the rows that
--- the list it last showed cannot account for (score_line.h fresh_rows), so in a chained line a name caught again once
--- all 5 rows hold it is the same list and makes no row (a sixth Barspin in a row would not show). When a list would
--- make fewer new rows than came in, it is sent for one tick without its new names, which only lets the oldest rows
--- go (the widget draws the newest 3, and those are kept), and on the next tick in full, so each new name is a row.
+-- Each catch keeps an identity alongside its name. The SDK reads the latest list on its own HUD tick, so an
+-- intermediate shortened list can be missed. Stable trick_ids let it recognize a new catch even when all five
+-- names repeat, without changing names or relying on an intermediate request being drawn. The optional SDK field
+-- is parallel to tricks, oldest first, with distinct positive safe integers retained with their rows.
 local Line={}
 -- Points on screen are the mod's points times this, so bike numbers read like skate.'s. The mod's authored bases
 -- (Barspin 200, Tailwhip 350, C0 uncalibrated) are about a hundred times skate.'s own: its board tricks scored Ollie 2,
@@ -43,6 +42,7 @@ local CLOSED_MS=2000
 -- The API's limits: 5 rows (the widget draws the newest 3), names of 1 to 63 bytes, points to 999,999,999, the
 -- ring's number 1 to 99.
 local MOST_TRICKS,MOST_NAME_BYTES,MOST_POINTS=5,63,999999999
+local MOST_ROW_ID=9007199254740991
 local LEAST_RING,MOST_RING=1,99
 -- A tick longer than this is taken as this long, so a hitch drains the timer by at most a tenth.
 local LONGEST_TICK_MS=1000
@@ -74,22 +74,6 @@ local function name_of(row)
     if type(name)~="string" or #name<1 or #name>MOST_NAME_BYTES or string.find(name,"[^ -~]") then return nil end
     return name
 end
--- How many of `rows` the SDK makes as new rows when it shows `shown` (score_line.h fresh_rows; both oldest first
--- here, newest first there): the fewest that leave the rest equal to the newest of `shown`, or all of them.
-local function made_new(shown,rows)
-    local s,w=#shown,#rows
-    for fresh=0,w-1 do
-        local kept=w-fresh
-        if kept<=s then
-            local same=true
-            for i=1,kept do
-                if rows[w-fresh-i+1]~=shown[s-i+1] then same=false;break end
-            end
-            if same then return fresh end
-        end
-    end
-    return w
-end
 -- The parts of a score view (score_runtime.lua view, as Ride's score_snapshot copies it) this module reads, or nil.
 local function readable(v)
     if type(v)~="table" or type(v.active)~="boolean" or type(v.stopped)~="boolean" then return nil end
@@ -106,13 +90,12 @@ function Line.new(R,bike)
     -- raised, and is never made again.
     local asked,broken,unloaded=false,false,false
     local said,reasons=0,{}
-    -- shown_rows: the rows the SDK shows, as far as this module can tell: the open line's rows it last sent. The SDK
-    -- starts a line's rows again from none after a closed line or none, so sending either empties it.
-    local shown_rows={}
+    -- The HUD can miss a close between requests, so a new line must not reuse the last line's catch identities.
+    -- If safe integer identities ever run out, this display stops rather than silently reusing a catch.
+    local next_row_id,row_ids_exhausted=0,false
     local object={}
-    -- unsent: names added to rows since they were last sent in full.
     local function new_line()
-        return {rows={},unsent=0,banked=0,base=0,points=0,multiplier=1,timer=1,hop=nil,closed=false,closed_ms=0}
+        return {rows={},row_ids={},banked=0,base=0,points=0,multiplier=1,timer=1,hop=nil,closed=false,closed_ms=0}
     end
     local function add_names(rows,n)
         if type(rows)~="table" or n<=0 then return end
@@ -120,22 +103,16 @@ function Line.new(R,bike)
         for i=math.max(1,last-n+1),last do
             local name=name_of(rows[i])
             if name then
+                if next_row_id==MOST_ROW_ID then
+                    if not row_ids_exhausted then trace("The bike's score line is off: catch identities exhausted.") end
+                    row_ids_exhausted=true;return
+                end
+                next_row_id+=1
                 line.rows[#line.rows+1]=name
-                line.unsent+=1
-                if #line.rows>MOST_TRICKS then table.remove(line.rows,1) end
+                line.row_ids[#line.row_ids+1]=next_row_id
+                if #line.rows>MOST_TRICKS then table.remove(line.rows,1);table.remove(line.row_ids,1) end
             end
         end
-    end
-    -- The rows to send this tick: in full, or without their unsent names when in full they would make fewer new rows
-    -- than came in. Sent without them, the SDK keeps the newest of what it shows and lets the oldest go, and the full
-    -- list on the next tick then makes exactly the unsent names new.
-    local function rows_now()
-        local rows=table.clone(line.rows)
-        local unsent=math.min(line.unsent,#rows)
-        if unsent>0 and made_new(shown_rows,rows)<unsent then
-            for _=1,unsent do table.remove(rows) end
-        else line.unsent=0 end
-        return rows
     end
     -- The line ends without its hop in the air: what was banked stays up, closed, for CLOSED_MS, or the line goes.
     local function close()
@@ -214,16 +191,14 @@ function Line.new(R,bike)
         end
     end
     local function publish()
+        if row_ids_exhausted then line=nil end
         if line then
             asked=true
-            local rows
-            if line.closed then rows,shown_rows=table.clone(line.rows),{}
-            else rows=rows_now();shown_rows=table.clone(rows) end
-            send({tricks=rows,points=on_screen(line.points),line=line.base,
+            send({tricks=table.clone(line.rows),trick_ids=table.clone(line.row_ids),
+                points=on_screen(line.points),line=line.base,
                 multiplier=line.multiplier,timer=math.clamp(line.timer,0,1),closed=line.closed})
         elseif asked then
             asked=false
-            shown_rows={}
             send(nil)
         end
     end

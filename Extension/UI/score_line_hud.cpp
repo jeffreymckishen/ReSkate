@@ -69,7 +69,8 @@ struct RowTrace {
     std::vector<std::uint64_t> ids;
     std::uint64_t model{}, generation{};
     std::size_t fresh{}, kept{};
-    unsigned changes{}, later{}, later_at{};
+    unsigned changes{}, later{}, later_at{}, timed{};
+    double changed_at{};
     bool seen{}, active{}, planned{};
     const char* operation{"none"};
     bool requested_closed{}, requested_hud_active{}, backing_known{};
@@ -402,7 +403,7 @@ std::string trace_text(std::string_view value, std::size_t limit = most_trick_by
     }
     return out + '"';
 }
-void trace_rows(Hud& h, const Context& c, const char* phase, std::span<const Row> next = {}, std::string_view error = {}) noexcept {
+void trace_rows(Hud& h, const Context& c, const char* phase, double now, std::span<const Row> next = {}, std::string_view error = {}) noexcept {
     try {
         auto& t = h.row_trace;
         const auto active_of = [&](Value item) {
@@ -426,7 +427,7 @@ void trace_rows(Hud& h, const Context& c, const char* phase, std::span<const Row
             if (std::string_view{phase} == "before") { t.backing_before = backing; t.backing_known = true; }
             if (t.backing_known) backing_same = backing == t.backing_before;
         } catch (...) {}
-        std::string out = std::string(phase) + " event=" + std::to_string(t.changes) + " op=" + t.operation +
+        std::string out = std::string(phase) + " event=" + std::to_string(t.changes) + " age_ms=" + std::to_string(now - t.changed_at) + " op=" + t.operation +
             " model=" + std::to_string(h.model.handle) + " generation=" + std::to_string(t.generation) +
             " shown_generation=" + std::to_string(h.rows_generation) + " rows_restart=" + std::to_string(h.rows_restart) +
             " rows_off=" + std::to_string(h.rows_off) + " fresh=" + (t.planned ? std::to_string(t.fresh) : "na") +
@@ -524,27 +525,38 @@ void trace_rows(Hud& h, const Context& c, const char* phase, std::span<const Row
     } catch (...) {}
 }
 void trace_rows_begin(Hud& h, const Context& c, const std::vector<std::string>& wanted,
-    const std::vector<std::uint64_t>& ids, bool closed, bool hud_active) noexcept {
+    const std::vector<std::uint64_t>& ids, bool closed, bool hud_active, double now) noexcept {
     auto& t = h.row_trace; t.active = false;
     t.requested_closed = closed; t.requested_hud_active = hud_active; t.pre_hud_active = -1;
     try {
         const auto generation = owner().generation();
         const bool changed = !t.seen || t.model != h.model.handle || t.generation != generation || t.wanted != wanted || t.ids != ids;
-        // Read before the ordinary write only on passes which can produce one of the bounded snapshots.
-        if (t.later || (changed && t.changes < 16)) {
+        if (changed || !(now >= t.changed_at)) t.later = t.timed = 0;
+        const bool timed_due = t.timed && now - t.changed_at >= (t.timed == 1 ? 1100 : 2500);
+        // Read only when this pass can produce one of the bounded snapshots.
+        if (t.later || timed_due || (changed && t.changes < 16)) {
             try { t.pre_hud_active = read<std::uint8_t>(c.address(h.fields.hud_active)); } catch (...) {}
         }
         if (!changed) return;
-        if (t.changes == 16) { t.later = 0; return; }
+        if (t.changes == 16) return;
         t.wanted = wanted; t.ids = ids; t.generation = generation; t.model = h.model.handle;
         t.seen = t.active = true; t.planned = false; t.operation = "plan"; t.backing_known = false;
-        ++t.changes; t.later = 2; t.later_at = 0;
-    } catch (...) { t.active = false; t.later = 0; }
+        ++t.changes; t.later = 2; t.later_at = 0; t.timed = 1; t.changed_at = now;
+    } catch (...) { t.active = false; t.later = t.timed = 0; }
 }
-void trace_rows_end(Hud& h, const Context& c) noexcept {
+void trace_rows_end(Hud& h, const Context& c, double now) noexcept {
     auto& t = h.row_trace;
-    if (t.active) { t.active = false; return; }
-    if (t.later) { --t.later; ++t.later_at; trace_rows(h, c, t.later_at == 1 ? "later_1" : "later_2"); }
+    if (!t.active && !t.later && !t.timed) return;
+    try {
+        if (t.model != h.model.handle || t.generation != owner().generation() || !(now >= t.changed_at)) {
+            t.active = false; t.later = t.timed = 0; return;
+        }
+        if (t.active) { t.active = false; return; }
+        if (t.later) { --t.later; ++t.later_at; trace_rows(h, c, t.later_at == 1 ? "later_1" : "later_2", now); }
+        // A newer event cancels these reads. A delayed UI pass logs its actual sampled age.
+        if (t.timed == 1 && now - t.changed_at >= 1100) { t.timed = 2; trace_rows(h, c, "timed_1100", now); }
+        if (t.timed == 2 && now - t.changed_at >= 2500) { t.timed = 0; trace_rows(h, c, "timed_2500", now); }
+    } catch (...) { t.active = false; t.later = t.timed = 0; }
 }
 #endif
 
@@ -591,7 +603,7 @@ void show_rows(Hud& h, const Context& c, const std::vector<std::string>& wanted,
 #if defined(DINGOSDK_DEV_TOOLS)
     h.row_trace.operation = "plan";
     h.row_trace.fresh = fresh; h.row_trace.kept = wanted.size() - fresh; h.row_trace.planned = true;
-    if (h.row_trace.active) trace_rows(h, c, "before");
+    if (h.row_trace.active) trace_rows(h, c, "before", now);
 #endif
     if (!fresh && shown.size() == wanted.size() && h.rows_generation == generation && !h.rows_restart) return;
     const auto type = fresh ? row_type_now(h, c, now) : h.row_type;
@@ -630,7 +642,7 @@ void show_rows(Hud& h, const Context& c, const std::vector<std::string>& wanted,
         }
         c.array(h.fields.rows, bytes, static_cast<unsigned>(next.size()));
 #if defined(DINGOSDK_DEV_TOOLS)
-        if (h.row_trace.active) trace_rows(h, c, "after_publish", next);
+        if (h.row_trace.active) trace_rows(h, c, "after_publish", now, next);
 #endif
     } catch (...) {
         for (std::size_t index = 0; index < made; ++index) {
@@ -647,7 +659,7 @@ void show_rows(Hud& h, const Context& c, const std::vector<std::string>& wanted,
         destroy_quietly(c, h.rows[index].model);
     }
 #if defined(DINGOSDK_DEV_TOOLS)
-    if (h.row_trace.active) trace_rows(h, c, "after_retire", next);
+    if (h.row_trace.active) trace_rows(h, c, "after_retire", now, next);
 #endif
     h.rows = std::move(next);
     // Only a successful native list write advances the cache. An unavailable UI pass retries the
@@ -679,8 +691,8 @@ void show_rows_or_none(Hud& h, const Context& c, const std::vector<std::string>&
     const std::vector<std::uint64_t>& wanted_ids, double now) {
 #if defined(DINGOSDK_DEV_TOOLS)
     if (h.rows_off) {
-        if (h.row_trace.active) trace_rows(h, c, "rows_off_skip");
-        trace_rows_end(h, c);
+        if (h.row_trace.active) trace_rows(h, c, "rows_off_skip", now);
+        trace_rows_end(h, c, now);
     }
 #endif
     if (h.rows_off) return;
@@ -688,7 +700,7 @@ void show_rows_or_none(Hud& h, const Context& c, const std::vector<std::string>&
     try {
         show_rows(h, c, wanted, wanted_ids, now);
 #if defined(DINGOSDK_DEV_TOOLS)
-        trace_rows_end(h, c);
+        trace_rows_end(h, c, now);
 #endif
         return;
     } catch (const std::exception& error) {
@@ -697,8 +709,8 @@ void show_rows_or_none(Hud& h, const Context& c, const std::vector<std::string>&
         why = "unknown";
     }
 #if defined(DINGOSDK_DEV_TOOLS)
-    if (h.row_trace.active) trace_rows(h, c, "exception", {}, why);
-    trace_rows_end(h, c);
+    if (h.row_trace.active) trace_rows(h, c, "exception", now, {}, why);
+    trace_rows_end(h, c, now);
 #endif
     h.rows_off = true;
     h.row_type = 0;
@@ -739,7 +751,7 @@ void show(Hud& h, const Context& c, const Line& line, bool ours_in, double now) 
     }
     const auto look = look_of(line, score::action_fill_points);
 #if defined(DINGOSDK_DEV_TOOLS)
-    trace_rows_begin(h, c, look.rows, look.trick_ids, line.closed, look.hud_active);
+    trace_rows_begin(h, c, look.rows, look.trick_ids, line.closed, look.hud_active, now);
 #endif
     publish(h, c, look);
     show_rows_or_none(h, c, look.rows, look.trick_ids, now);

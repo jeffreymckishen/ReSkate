@@ -61,10 +61,12 @@
 #include "Extension/Throwdowns/throwdown_relay.h"
 #include "Extension/Throwdowns/throwdown_debug_text.h"
 #include "Extension/Trainer/trainer.h"
+#include "Extension/Trainer/trainer_gamestate.h"
 #include "Extension/Travel/local_location_travel.h"
 #include "Extension/World/world_entities.h"
 #include "Extension/World/owned_bodies.h"
 #include "Extension/Skater/native_body_follow_service.h"
+#include "Extension/World/traffic_vehicles.h"
 #include "Extension/Skater/bone_cam.h"
 #include "Extension/Skater/pad_flight.h"
 #include "Extension/Skater/trick_feed.h"
@@ -503,9 +505,22 @@ public:
         } catch (...) { out.pick.reset(); }
         return out;
     }
+    std::string vehicle_take(std::uint64_t owner, std::uint64_t entity, std::uint64_t root, std::uint64_t& handle) override {
+        return traffic_vehicles::take(base_, owner, entity, root, handle);
+    }
+    traffic_vehicles::Sample vehicle_read(std::uint64_t owner, std::uint64_t handle) override {
+        return traffic_vehicles::read(owner, handle);
+    }
+    std::string vehicle_set_pose(std::uint64_t owner, std::uint64_t handle, const traffic_vehicles::Pose& pose) override {
+        return traffic_vehicles::set_pose(owner, handle, pose);
+    }
+    bool vehicle_release(std::uint64_t owner, std::uint64_t handle) override { return traffic_vehicles::release(owner, handle); }
+    void vehicle_release_all(std::uint64_t owner) override { traffic_vehicles::release_all(owner); }
     static std::optional<WorldPick> convert_pick(const std::optional<dingosdk::WorldPick>& pick) {
         if (!pick) return std::nullopt;
         WorldPick out{pick->at, pick->entity != 0 || !pick->blueprint.empty(), std::nullopt, pick->blueprint};
+        out.vehicle_owner = pick->ecs_owner;
+        out.vehicle_root = pick->entity;
         if (pick->pose) {
             // The pose: scale xyz, -, rotation xyzw, position xyz. Rows: the rotated x, y and z axes
             // times their scale (the same rotation objects.list's heading reads), then position.
@@ -1241,6 +1256,22 @@ public:
         if (owner != source) { owner = source; ++serial; }
         result.serial = serial; result.backwards = backwards != 0; result.mirrored = flags[2] != 0; result.fakie = flags[4] != 0; result.basis = flags[0] != 0;
         return result;
+    }
+    std::optional<FlipState> flip_state() override {
+        NoBailSkater skater{}, after{};
+        if (!no_bail_skater(skater)) return std::nullopt;
+        const auto state = trainer::read_flip_state(skater.base, skater.entity);
+        // Reject a despawn or local rider change during the read. No addresses leave the runtime.
+        if (!state || !no_bail_skater(after) || skater.base != after.base ||
+            skater.core != after.core || skater.entity != after.entity || skater.context != after.context)
+            return std::nullopt;
+        const auto flag = [](std::int8_t value) -> std::optional<bool> {
+            if (value == 0) return false;
+            if (value == 1) return true;
+            return std::nullopt;
+        };
+        return FlipState{state.trick, flag(state.underflip_anim), flag(state.underflip_state),
+                         flag(state.underflip_window)};
     }
     std::vector<AnimationValue> animation_values() override {
         NoBailSkater skater;
@@ -2211,21 +2242,20 @@ private:
         if (multiplayer::native_pause_menu_open()) return "not while a menu is open";
         return {};
     }
-    // A challenge attempt open, or the local player in an activity: read at most every 250 ms (the
-    // activity's getter is the game's) while a line is wanted. An unknown is logged once.
+    // Challenges are checked on every call. Only the game's activity getter waits 250 ms between
+    // reads while a line is wanted; an unknown holds the display back and is logged once.
     bool challenge_or_activity() {
-        const auto now = GetTickCount64();
-        if (now - activity_read_at_ < 250 && activity_read_at_) return activity_now_;
-        activity_read_at_ = now;
-        const char* why{};
-        activity_now_ = profile_runtime::local_challenge_attempt_open() || multiplayer::local_player_in_activity(&why);
-        if (why && !std::exchange(activity_unknown_said_, true))
-            logging::log(logging::Level::warning, logging::Channel::plugins,
-                "Plugins' score lines stay down: whether the player is in an activity cannot be told ({}).", why);
-        return activity_now_;
+        return activity_.running(profile_runtime::local_challenge_attempt_open(), GetTickCount64(), [&] {
+            const char* why{};
+            const bool active = multiplayer::local_player_in_activity(&why);
+            if (why && !std::exchange(activity_unknown_said_, true))
+                logging::log(logging::Level::warning, logging::Channel::plugins,
+                    "Plugins' score lines stay down: whether the player is in an activity cannot be told ({}).", why);
+            return active;
+        });
     }
-    std::uint64_t activity_read_at_{};
-    bool activity_now_{}, activity_unknown_said_{};
+    score_line::ActivityCheck activity_;
+    bool activity_unknown_said_{};
     void publish_replacements() {
         std::vector<skater_animation::Replacement> list;
         for (const auto& [key, value] : replacements_) list.push_back(value.second);

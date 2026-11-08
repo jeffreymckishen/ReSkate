@@ -2,6 +2,7 @@
 // music writes to the name's field never goes out as a trick, while a trick's name does once the score
 // HUD reader has seen its row model in the game's trick list, also when the name comes first.
 #include "Extension/Skater/trick_feed_gate.h"
+#include "Extension/Skater/trick_feed_songs.h"
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -83,6 +84,24 @@ void a_known_model_survives_while_newer_ones_come() {
     check(out.empty(), "clearing the gate kept what it knew");
 }
 
+// Row identity wins over text: a real trick can share a song's title without admitting the music model.
+void a_verified_row_can_share_a_song_title() {
+    SongTitles songs;
+    songs.add("A performer", "Kickflip");
+    Gate gate;
+    Notes out;
+    gate.add("Kickflip", music, false, 1000, out);
+    gate.add("Kickflip", heelflip_row, false, 1001, out);
+    check(out.empty(), "neither matching title is admitted without an actual row");
+    gate.know(heelflip_row, 1012, out);
+    check(out == Notes{"Kickflip"} && songs.is_song(out.front()), "the verified real trick is preserved despite the title collision");
+    out.clear();
+    gate.add("Kickflip", heelflip_row, false, 1013, out);
+    check(out == Notes{"Kickflip"}, "a known real row continues immediately while its name matches a song");
+    gate.expire(4000);
+    check(gate.take_left_out() == Notes{"Kickflip"}, "the same title from the unknown music model remains excluded");
+}
+
 void only_so_many_wait() {
     Gate gate;
     Notes out;
@@ -108,6 +127,7 @@ int main() {
         a_known_row_model_passes_names_without_a_landing();
         a_sure_note_goes_out_but_admits_nothing();
         a_known_model_survives_while_newer_ones_come();
+        a_verified_row_can_share_a_song_title();
         only_so_many_wait();
         left_out_says_each_model_and_text_once();
     } catch (const std::exception& e) {

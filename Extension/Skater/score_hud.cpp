@@ -175,7 +175,7 @@ bool bind_model(Hud& h, const menu_data::Context& context) {
         h.row = {};
         h.icons.clear();
     }
-    if (h.model.handle && context.type_of(h.model.handle) == h.model.type) return true;
+    if (h.model.handle && h.model.handle != score_line::own_model() && context.type_of(h.model.handle) == h.model.type) return true;
     h.model = {};
     h.rows.clear();
     const auto now = Clock::now();

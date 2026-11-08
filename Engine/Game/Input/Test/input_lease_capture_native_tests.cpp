@@ -803,6 +803,51 @@ void publication_atomic() {
         handoff(handle);
     };
     dingosdk::input_publication_atomic_test::run_publication_atomic_cases(check, arm_case, conclude);
+    {
+        // State::item_filters_visible is asserted to this exact lightweight type in overlay_internal.h.
+        // Opening and closing it before the report returns must still invalidate that staged report.
+        using ItemFiltersVisible = service::PublicationAtomic<bool>;
+        ItemFiltersVisible item_filters_visible{false};
+        arm_case();
+        const auto before = state(handle);
+        fixture::time(base + 30);
+        const auto input = physical();
+        std::uint64_t staged{}, after_filters{};
+        {
+            service::Poll poll;
+            service::begin(true, 0, poll);
+            staged = revision();
+            service::prepare_finish(poll);
+            check(poll.prepared && !service::publication_held(), "filter ABA stages the actual report before visibility changes");
+            item_filters_visible.store(false, std::memory_order_release);
+            item_filters_visible.store(true, std::memory_order_release);
+            item_filters_visible.store(false, std::memory_order_release);
+            after_filters = revision();
+            Buffer output = original_buffer(input);
+            const auto tail = output.tail;
+            check(finish(poll, input, staged, &output, true) == ERROR_SUCCESS,
+                "filter ABA preserves original transport through the actual staged finalizer");
+            const auto stopped = state(handle);
+            check(stopped.key == before.key && stopped.phase == capture::Phase::releasing && stopped.debt,
+                "closed-again filters cannot authorize the stale report or retire its same-key capture debt");
+            check(stopped.neutral_releases == before.neutral_releases && stopped.neutral_releases == 0,
+                "stale filter-stage publication is never a neutral handback witness");
+            const XINPUT_GAMEPAD neutral{};
+            check(std::memcmp(&output.value.Gamepad, &neutral, sizeof(neutral)) == 0 && output.tail == tail,
+                "actual stale finalizer publishes only bounded neutral and preserves trailing fields");
+            check(!service::capture_acknowledge(21, handle), "in-flight filter ABA retains the capture key without acknowledgement");
+        }
+        check(!item_filters_visible.load(std::memory_order_acquire) && after_filters > staged,
+            "equal final filter visibility still carries a newer native publication revision");
+        no_lease_read(handle);
+        check(!service::capture_acknowledge(21, handle), "draining the stale poll alone cannot acknowledge filter capture debt");
+        const auto fresh = frame(base + 40);
+        const auto done = state(handle);
+        check(fresh.returned == ERROR_SUCCESS && reported(fresh, {}) && done.key == before.key &&
+            done.phase == capture::Phase::complete && !done.debt && done.neutral_releases == 1 && !done.quarantined,
+            "only a fresh clean selected-source neutral completes the same-key filter handoff");
+        handoff(handle);
+    }
     no_actor_calls();
 }
 }

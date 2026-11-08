@@ -20,8 +20,13 @@ TrickEvent TrickWatch::update(const TrickSignals& in) {
         start_score_ = in.line_score;
     }
     const bool line_was = last_.multiplier > line_on, line_is = in.multiplier > line_on;
-    // A wipeout ends the trick going on, or the one whose points are awaited: it scores nothing.
-    if (in.wipeout && (action_ || waiting())) {
+    // A count pulse, wipeout and ragdoll can be separated by quiet ticks in one fall.
+    if (in.wipeout) calm_ = 0;
+    else if (down_ && (in.action || ++calm_ >= calm_ticks)) down_ = false;
+    // A fall also breaks an idle line that already banked points. Separate signals from that
+    // fall share the latch, and the line ending later must not repeat the break.
+    if (in.wipeout && !std::exchange(down_, true) &&
+        (action_ || waiting() || in.line_score > banked || last_.line_score > banked)) {
         tell({.kind = Kind::broken, .why = Why::wipeout});
         broken_said_ = true;
     }

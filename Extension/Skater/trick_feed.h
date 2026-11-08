@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // skate.'s score HUD lists each trick as it is done, one entry of ScoringHUDViewModel's trick list
@@ -25,9 +26,12 @@ void tap(std::uintptr_t manager, std::uint64_t handle, std::uintptr_t type, cons
 // models it has just seen in the game's own trick list, whose names and spins may go out
 // (trick_feed_gate.h).
 void know(const std::vector<std::uint64_t>& entries) noexcept;
-// The SDK's own models of the trick list's types (a plugin's score line, Extension/UI/score_line_hud.h),
-// by entry: no write to them is ever a trick's, whoever writes it. At most most_owned; each call
-// replaces the last set. Client thread.
+// Entry ids of the SDK's own display models, never the game's trick list. The widget can write them
+// outside OwnUiWrites; the score line publishes the root and its rows before showing them.
 inline constexpr std::size_t most_owned = 8;
 void own(const std::vector<std::uint64_t>& entries) noexcept;
+// A song begun or shown by the game's music or a Spotify station (spotify_rows.cpp, spotify_station.cpp).
+// Titles explain names rejected for lacking actual trick-row proof; a title match never discards
+// a verified row whose real trick has the same name. Any thread.
+void song_playing(std::string_view artist, std::string_view title) noexcept;
 } // namespace dingosdk::tricks::feed

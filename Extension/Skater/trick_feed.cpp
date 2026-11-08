@@ -1,5 +1,6 @@
 #include "trick_feed.h"
 #include "trick_feed_gate.h"
+#include "trick_feed_songs.h"
 #include "Extension/UI/own_ui_writes.h"
 #include "Engine/Core/Log/logging.h"
 #include "Engine/Core/Platform/memory.h"
@@ -26,18 +27,13 @@ struct Feed {
     std::set<std::string> owners;
     EntryGate<Note> gate; // which models' writes are the trick list's rows' (trick_feed_gate.h)
     LeftOutLog left_out_log;
+    SongTitles songs; // A title match explains a rejected write; actual row proof still decides admission.
 };
 Feed& feed() {
     static auto* value = new Feed;
     return *value;
 }
-// The SDK's own models (own): read by tap on the game's threads, so atomics rather than a lock.
-std::array<std::atomic<std::uint64_t>, most_owned> owned_entries{};
-bool owned(std::uint64_t entry) noexcept {
-    for (const auto& slot : owned_entries)
-        if (entry && slot.load(std::memory_order_acquire) == entry) return true;
-    return false;
-}
+ui::OwnUiEntries<most_owned> owned_entries;
 // Readable text at `address`: ASCII, or UTF-16 with every other byte zero; empty when not.
 std::string text_at(std::uintptr_t address) noexcept {
     std::array<unsigned char, 96> raw{};
@@ -75,10 +71,22 @@ void pass_on(Feed& f, std::vector<Note>& out, std::vector<Note>& said) {
         if (f.left_out_log.say(note.entry, note.text)) said.push_back(std::move(note));
 }
 void say_left_out(const std::vector<Note>& said) {
-    for (const auto& note : said)
-        logging::log(logging::Level::info, logging::Channel::plugins,
-            "Trick feed: left out \"{}\" from model entry 0x{:x}: the score HUD's trick list was not seen to hold that model.", note.text,
-            note.entry);
+    for (const auto& note : said) {
+        bool song{};
+        {
+            auto& f = feed();
+            std::lock_guard lock(f.mutex);
+            song = note.kind == 'n' && f.songs.is_song(note.text);
+        }
+        if (song)
+            logging::log(logging::Level::info, logging::Channel::plugins,
+                "Trick feed: left out \"{}\" from model entry 0x{:x}: it is a song's title and its model was not seen in the trick list.",
+                note.text, note.entry);
+        else
+            logging::log(logging::Level::info, logging::Channel::plugins,
+                "Trick feed: left out \"{}\" from model entry 0x{:x}: the score HUD's trick list was not seen to hold that model.",
+                note.text, note.entry);
+    }
 }
 } // namespace
 
@@ -95,6 +103,15 @@ void ask(const std::string& owner, bool on) {
     }
 }
 bool wanted() noexcept { return feed().on.load(std::memory_order_acquire); }
+// Retain titles across subscriptions: a song can already be playing when a plugin asks for notes.
+void song_playing(std::string_view artist, std::string_view title) noexcept {
+    try {
+        auto& f = feed();
+        std::lock_guard lock(f.mutex);
+        f.songs.add(artist, title);
+    } catch (...) {}
+}
+void own(const std::vector<std::uint64_t>& entries) noexcept { owned_entries.set(entries); }
 std::vector<Note> take() {
     auto& f = feed();
     std::lock_guard lock(f.mutex);
@@ -109,7 +126,7 @@ void tap(std::uintptr_t, std::uint64_t handle, std::uintptr_t type, const void* 
         member != trick_board_spin_member && member != trick_stance_member && member != trick_late_member && member != trick_darkflip_member &&
         member != trick_darkcatch_member)
         return;
-    if (owned(handle >> 16)) return; // a model of the SDK's own, such as a plugin's score line row
+    if (owned_entries.contains(handle >> 16)) return;
     static const auto string_type = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr)) + addr::engine::string_type; // the UI model's string type
     if (member == trick_name_member && type != string_type) return;
     try {
@@ -164,11 +181,6 @@ void tap(std::uintptr_t, std::uint64_t handle, std::uintptr_t type, const void* 
         }
         say_left_out(said);
     } catch (...) {}
-}
-
-void own(const std::vector<std::uint64_t>& entries) noexcept {
-    for (std::size_t slot = 0; slot < owned_entries.size(); ++slot)
-        owned_entries[slot].store(slot < entries.size() ? entries[slot] : 0, std::memory_order_release);
 }
 
 void know(const std::vector<std::uint64_t>& entries) noexcept {

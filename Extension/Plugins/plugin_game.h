@@ -4,6 +4,7 @@
 #include "plugin_wave.h"
 #include "plugin_object_physics.h"
 #include "plugin_skater_movement.h"
+#include "Extension/World/traffic_vehicles.h"
 #include "Engine/Core/Json/json.h"
 #include "Engine/Game/World/body_query.h"
 #include "Engine/Game/World/sync_probe.h"
@@ -508,10 +509,17 @@ public:
         bool object{};
         std::optional<std::array<float, 16>> matrix;
         std::string blueprint;
+        std::uint64_t vehicle_owner{};
+        std::uint64_t vehicle_root{};
     };
     virtual std::optional<WorldPick> world_pick(const Vec3& /*from*/, const Vec3& /*to*/) { return std::nullopt; }
     struct CountedPick { std::optional<WorldPick> pick; unsigned native_casts{}; };
     virtual CountedPick world_pick_bounded(const Vec3&, const Vec3&, unsigned) { return {}; }
+    virtual std::string vehicle_take(std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t&) { return unavailable; }
+    virtual traffic_vehicles::Sample vehicle_read(std::uint64_t, std::uint64_t) { return {}; }
+    virtual std::string vehicle_set_pose(std::uint64_t, std::uint64_t, const traffic_vehicles::Pose&) { return unavailable; }
+    virtual bool vehicle_release(std::uint64_t, std::uint64_t) { return false; }
+    virtual void vehicle_release_all(std::uint64_t) {}
     // kind "tod" (key: morning, noon, afternoon, evening, night, weatherday, weathernight, default),
     // "control" (key: fog, fog_distance, sky_brightness, clouds, wind_strength, wind_direction,
     // traffic, pedestrians; value a number, -1 the default) or "park" (key: a lot, value a layout).
@@ -1218,6 +1226,12 @@ public:
     virtual std::string select_rail_target(std::string_view, std::optional<int>, bool) { return unavailable; }
     struct SkaterFrame { Vec3 position{}, forward{}; bool backwards{}, mirrored{}, fakie{}, basis{}; std::uint64_t serial{}; };
     virtual std::optional<SkaterFrame> skater_frame() { return std::nullopt; }
+    // A read-only snapshot. Missing flags are unknown, not false; the trick remains the base flip.
+    struct FlipState {
+        std::uint32_t trick{};
+        std::optional<bool> underflip_anim, underflip_state, underflip_window;
+    };
+    virtual std::optional<FlipState> flip_state() { return std::nullopt; }
     struct AnimationValue { std::string name; double value{}; bool boolean{}, output{}; };
     virtual std::vector<AnimationValue> animation_values() { return {}; }
     virtual std::string set_animation_value(std::string_view, double) { return unavailable; }

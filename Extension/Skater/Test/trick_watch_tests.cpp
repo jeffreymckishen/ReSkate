@@ -244,6 +244,55 @@ void broken_and_a_start_on_one_tick() {
     check(g.kind == K::landed && near(g.points, 65), "That trick counts from the new line's 0");
 }
 
+void a_fall_breaks_a_line_that_has_points() {
+    TrickWatch w;
+    feed(w, idle(), 2);
+    feed(w, trick(), 10);
+    w.update(idle());
+    check(w.update(idle(300, 1.5f, 1)).kind == K::landed, "The trick banks before the fall");
+    feed(w, idle(300, 1.5f, .8f), 5);
+    check(!w.in_trick() && !w.waiting(), "Nothing is going on once the trick landed");
+    const auto broken = w.update(down(idle(300, 1.5f, .8f)));
+    check(broken.kind == K::broken && broken.why == Why::wipeout, "A fall still breaks the idle banked line");
+    check(all(w, down(idle(300, 1.5f, .7f)), 5).empty(), "A held fall does not repeat the banked-line break");
+    check(all(w, down(idle()), 30).empty(), "The later line end does not repeat the fall's break");
+    feed(w, idle(), 5);
+    check(w.update(trick()).kind == K::started, "Recovery permits a new actual action");
+    const auto next = w.update(down(trick()));
+    check(next.kind == K::broken && next.why == Why::wipeout, "The next fall breaks again");
+    check(all(w, down(trick()), 5).empty(), "The second held fall also says nothing more");
+}
+
+void one_fall_with_gaps_breaks_the_line_once() {
+    TrickWatch w;
+    feed(w, idle(), 2);
+    feed(w, trick(), 10);
+    w.update(idle());
+    check(w.update(idle(300, 1.5f, 1)).kind == K::landed, "The action banks before the flickering fall");
+    const auto first = w.update(down(idle(300, 1.5f, .9f)));
+    check(first.kind == K::broken && first.why == Why::wipeout, "The native count pulse breaks the idle banked line");
+    check(w.update(idle(300, 1.5f, .89f)).kind == K::none, "One quiet tick invents no action or break");
+    check(w.update(down(idle(300, 1.5f, .88f))).kind == K::none, "A later ragdoll signal is still the same fall");
+    check(all(w, idle(300, 1.5f, .87f), 2).empty(), "Two quiet ticks still invent no action");
+    check(w.update(down(idle(300, 1.5f, .86f))).kind == K::none, "The next pulse does not repeat that fall");
+    check(all(w, idle(300, 1.5f, .85f), 7).empty(), "Seven quiet ticks do not publish any event");
+    check(w.update(down(idle(300, 1.5f, .84f))).kind == K::none, "The latch survives fewer than eight quiet ticks");
+    check(w.update(down(idle())).kind == K::none, "The same fall's later line end does not repeat the break");
+    check(all(w, idle(), 2).empty(), "Brief recovery alone invents no trick");
+    check(w.update(trick()).kind == K::started, "A new actual action retires the old fall latch");
+    const auto next = w.update(down(trick()));
+    check(next.kind == K::broken && next.why == Why::wipeout, "A distinct next fall breaks the new action");
+    check(all(w, down(trick()), 3).empty(), "The new held fall also says nothing more");
+    TrickWatch quiet;
+    feed(quiet, idle(), 2);
+    feed(quiet, trick(), 5);
+    quiet.update(idle());
+    check(quiet.update(idle(30, 1.5f, 1)).kind == K::landed, "The quiet-boundary fixture banks a real action");
+    check(quiet.update(down(idle(30, 1.5f, .8f))).kind == K::broken, "Its first fall breaks the banked line");
+    check(all(quiet, idle(30, 1.5f, .7f), 8).empty(), "Eight quiet ticks retire only the latch and publish no action");
+    check(quiet.update(down(idle(30, 1.5f, .6f))).kind == K::broken, "A new fall after the full quiet interval can break again");
+}
+
 void a_trick_whose_points_never_come_is_skipped() {
     TrickWatch w(5);
     feed(w, idle(50, 1), 2);
@@ -406,6 +455,8 @@ int main() {
         nothing_starts_or_lands_during_a_wipeout();
         a_line_cut_short_is_broken_once();
         broken_and_a_start_on_one_tick();
+        a_fall_breaks_a_line_that_has_points();
+        one_fall_with_gaps_breaks_the_line_once();
         a_trick_whose_points_never_come_is_skipped();
         the_line_ending_is_not_a_trick();
         one_row_per_board_trick();

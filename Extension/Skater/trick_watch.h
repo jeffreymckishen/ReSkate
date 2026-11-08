@@ -26,8 +26,8 @@
 //   the line. The rows tell it apart (TrickRow::slam).
 // - IsSlam is not a slam signal (the build header's score_hud.h says what it did) and is not read.
 namespace dingosdk::tricks {
-// The score HUD's values (ScoringHUDViewModel), and whether the skater is in a wipeout (physics
-// states 300-399).
+// The score HUD's values (ScoringHUDViewModel), and whether the skater is falling (a wipeout, a
+// ragdoll or a runout).
 struct TrickSignals {
     bool action{};
     float line_score{}, multiplier{}, line_timer{};
@@ -37,7 +37,7 @@ struct TrickEvent {
     enum class Kind { none, started, landed, broken } kind{Kind::none};
     float points{};     // landed: LineScore at the bank less LineScore at the trick's start
     float multiplier{}; // landed: the Multiplier after the bank
-    // broken: a wipeout ended the trick going on, or the game's line ended with time left on it.
+    // broken: a fall ended a trick or a banked line, or the game's line ended with time left on it.
     enum class Why { none, wipeout, ended } why{Why::none};
     int late{};         // ticks between it happening and it being told (a start on a tick with a break or landing)
     bool score_moved{}; // landed: LineScore changed while the trick went on, which was never seen in play
@@ -62,6 +62,9 @@ private:
     int wait_ticks_;
     std::uint64_t tick_{};
     bool seen_{}, action_{};
+    bool down_{}; // One fall may produce separated count, wipeout and ragdoll signals.
+    int calm_{};
+    static constexpr int calm_ticks = 8; // Quiet ticks, or a new actual action, retire the fall latch.
     int waiting_{}, grace_{};
     bool broken_said_{}; // a wipeout broke the trick, and no trick has started since: the line's end says nothing more
     bool moved_{};

@@ -51,6 +51,7 @@ namespace body_query = dingosdk::body_query;
 namespace game_input_pulse = dingosdk::game_input_pulse;
 namespace board_material = dingosdk::board_material;
 namespace mods = dingosdk::mods;
+namespace traffic_vehicles = dingosdk::traffic_vehicles;
 namespace {
 void check(bool value, const std::string& message) { if (!value) throw std::runtime_error(message); }
 
@@ -880,6 +881,7 @@ struct FakeGame final : Game {
     std::string score_line(std::string_view plugin, const std::optional<ScoreLine>& line) override {
         if (!line) calls.push_back(std::format("score_line {} clear", plugin));
         else {
+            score_line_requests.push_back(*line);
             std::string tricks;
             for (const auto& trick : line->tricks) tricks += (tricks.empty() ? "" : "|") + trick;
             calls.push_back(std::format("score_line {} tricks={} points={} line={} x{:.2f} timer={:.2f} closed={}", plugin, tricks, line->points,
@@ -889,6 +891,7 @@ struct FakeGame final : Game {
         return score_lines.ask(plugin, line, clock ? *clock : 0);
     }
     dingosdk::score_line::LineOwner score_lines;
+    std::vector<ScoreLine> score_line_requests;
     std::string score_refusal;
     const double* clock{};
     std::string game_speed(std::string_view plugin, float speed) override {
@@ -1116,6 +1119,12 @@ struct FakeGame final : Game {
     }
     WorldProbe probe_result;
     unsigned probes{}, world_picks{};
+    std::uint64_t vehicle_pick_owner{};
+    std::uint64_t next_vehicle{};
+    unsigned vehicle_takes{}, vehicle_releases{}, vehicle_release_alls{};
+    std::string vehicle_take_refusal;
+    std::map<std::uint64_t, traffic_vehicles::Sample> vehicles;
+    std::map<std::uint64_t, std::uint64_t> vehicle_owners;
     Vec3 probe_from{}, probe_to{};
     WorldProbe world_probe(const Vec3& from, const Vec3& to) override {
         ++probes;
@@ -1133,6 +1142,7 @@ struct FakeGame final : Game {
         ++world_picks;
         if (from[1] > 50) return std::nullopt; // the sky: nothing met
         WorldPick pick{{1, 0, 2}, true, std::array<float, 16>{0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 3, 1}, "World/Props/TrashCan_01"};
+        pick.vehicle_owner = vehicle_pick_owner;
         return pick;
     }
     CountedPick world_pick_bounded(const Vec3& from, const Vec3& to, unsigned allowed) override {
@@ -1140,6 +1150,40 @@ struct FakeGame final : Game {
         const auto cast_count = std::min(allowed, query_cast_cost); native_casts += cast_count;
         const auto pick = world_pick(from, to);
         return {cast_count && cast_count == query_cast_cost ? pick : std::nullopt, cast_count};
+    }
+    std::string vehicle_take(std::uint64_t owner, std::uint64_t entity, std::uint64_t, std::uint64_t& handle) override {
+        ++vehicle_takes;
+        if (!vehicle_take_refusal.empty()) return vehicle_take_refusal;
+        if (!entity) return "not a vehicle";
+        unsigned active{};
+        for (const auto& [id, sample] : vehicles) if (vehicle_owners[id] == owner &&
+            (sample.state == traffic_vehicles::State::finding || sample.state == traffic_vehicles::State::held)) ++active;
+        if (active >= 4) return "too many vehicles";
+        handle = ++next_vehicle;
+        vehicle_owners[handle] = owner;
+        vehicles[handle] = {traffic_vehicles::State::finding, {{1, 0, 2}, {0, 0, 0, 1}}, {}};
+        return {};
+    }
+    traffic_vehicles::Sample vehicle_read(std::uint64_t owner, std::uint64_t handle) override {
+        if (vehicle_owners[handle] != owner) return {};
+        auto sample = vehicles.at(handle);
+        if (sample.state == traffic_vehicles::State::finding) vehicles[handle].state = traffic_vehicles::State::held;
+        return sample;
+    }
+    std::string vehicle_set_pose(std::uint64_t owner, std::uint64_t handle, const traffic_vehicles::Pose& pose) override {
+        if (vehicle_owners[handle] != owner || vehicles[handle].state != traffic_vehicles::State::held) return "vehicle is not held";
+        vehicles[handle].pose = pose;
+        return {};
+    }
+    bool vehicle_release(std::uint64_t owner, std::uint64_t handle) override {
+        if (vehicle_owners[handle] != owner) return false;
+        ++vehicle_releases;
+        vehicles[handle].state = traffic_vehicles::State::released;
+        return true;
+    }
+    void vehicle_release_all(std::uint64_t owner) override {
+        ++vehicle_release_alls;
+        for (auto& [id, sample] : vehicles) if (vehicle_owners[id] == owner) sample.state = traffic_vehicles::State::released;
     }
     void entity_clear(std::string_view plugin) override {
         std::erase_if(entities, [&](const auto& e) { return e.first.first == plugin; });
@@ -1287,6 +1331,9 @@ struct FakeGame final : Game {
     std::string hold_gameplay_option(std::string_view, std::string_view name, std::optional<bool>) override { return name == "example" ? "" : "unknown option"; }
     std::optional<RailTarget> rail_target() override { return RailTarget{true, true, {0, 0, 1}}; }
     std::string select_rail_target(std::string_view, std::optional<int>, bool) override { return {}; }
+    std::optional<FlipState> flip_state_result;
+    unsigned flip_state_reads{};
+    std::optional<FlipState> flip_state() override { ++flip_state_reads; return flip_state_result; }
     std::optional<SkaterFrame> skater_frame() override { return SkaterFrame{{1, 2, 3}, {0, 0, 1}, false, true, false, false, 42}; }
     std::vector<AnimationValue> animation_values() override { return {{"Animation/Dingo/Bool.Anim.DoingTrick", 1, true, false}, {"Animation/Dingo/Float.Physics.Example", 0.5, false, true}}; }
     std::string set_animation_value(std::string_view name, double) override { return name == "Animation/Dingo/Float.Physics.Example" ? "" : "not a live numeric physics output"; }
@@ -1752,6 +1799,79 @@ Candidate package(const std::string& id, const std::map<std::string, std::string
 }
 Candidate script(const std::string& id, const std::string& main, const std::string& permissions = "") {
     return package(id, {{manifest_file, manifest(permissions)}, {"plugin/main.lua", main}});
+}
+
+void running(const Host& host, std::string_view id, const TestEnvironment& environment);
+
+void traffic_vehicles_are_permissioned_bounded_and_released() {
+    using traffic_vehicles::Quaternion;
+    Quaternion zero{};
+    check(!traffic_vehicles::normalize(zero), "a zero quaternion was accepted");
+    Quaternion double_identity{0, 0, 0, 2};
+    check(traffic_vehicles::normalize(double_identity) && double_identity[3] == 1,
+          "a finite quaternion was not normalized");
+    check(traffic_vehicles::parent_candidate(11, 12, {0, 0, 0}, {0, 0, 9}, 1) &&
+          !traffic_vehicles::parent_candidate(11, 12, {0, 0, 0}, {0, 0, 11}, 1) &&
+          !traffic_vehicles::parent_candidate(11, 12, {0, 0, 0}, {0, 0, 1}, 4),
+          "parent climb exceeded its distance or depth bounds");
+    check(traffic_vehicles::agent_candidate(0x310000000100, 0x930200000100, {0, 0, 0}, {0.2f, 0, 0}) &&
+          !traffic_vehicles::agent_candidate(0x310000000100, 0x310000000200, {0, 0, 0}, {0.2f, 0, 0}) &&
+          !traffic_vehicles::agent_candidate(0x310000000100, 0x930200000100, {0, 0, 0}, {2, 0, 0}),
+          "agent choice ignored its id range or proximity");
+
+    TestEnvironment denied_environment; Host denied(denied_environment, Side::client);
+    denied_environment.fake.vehicle_pick_owner = 0x310000000100;
+    denied.apply({script("vehicle-denied", R"(
+        local v=vector.create
+        local ok,why=pcall(reskate.world.vehicles.take,v(0,0,0),v(0,0,2))
+        assert(not ok and why:find('world.vehicles',1,true),tostring(why))
+    )")});
+    running(denied, "vehicle-denied", denied_environment);
+    check(!denied_environment.fake.vehicle_takes && !denied_environment.fake.world_picks,
+          "a plugin without world.vehicles reached the world query");
+
+    TestEnvironment environment; Host host(environment, Side::client);
+    auto& game = environment.fake;
+    game.vehicle_pick_owner = 0x310000000100;
+    host.apply({script("vehicle-holder", R"(
+        local v=vector.create
+        local V=reskate.world.vehicles
+        assert(not pcall(V.take,v(0,0,0),v(1001,0,0)),"long ray")
+        assert(not pcall(V.take,v(math.huge,0,0),v(0,0,0)),"nonfinite ray")
+        local none,why=V.take(v(0,51,0),v(0,52,0))
+        assert(none==nil and why=="nothing hit",tostring(why))
+        local car=assert(V.take(v(0,0,0),v(0,0,2)))
+        assert(car:state()=="finding" and car:state()=="held")
+        local position,rotation=car:pose()
+        assert(position and rotation[4]==1)
+        assert(not pcall(car.set_pose,car,v(1,2,3),{0,0,0,0}),"zero rotation")
+        assert(not pcall(car.set_pose,car,v(1,2,3),{0,0,0,math.huge}),"nonfinite rotation")
+        assert(car:set_pose(v(4,5,6),{0,0,0,2}))
+        position,rotation=car:pose()
+        assert(position.x==4 and rotation[4]==1,"pose reached game normalized")
+        assert(car:release() and car:state()=="released")
+        for i=1,4 do assert(V.take(v(0,0,0),v(0,0,2))) end
+        none,why=V.take(v(0,0,0),v(0,0,2))
+        assert(none==nil and why=="too many vehicles",tostring(why))
+    )", R"("world.vehicles")")});
+    running(host, "vehicle-holder", environment);
+    check(game.vehicle_takes == 6 && game.vehicle_releases == 1 && game.vehicles.size() == 5 &&
+          game.vehicles.at(1).pose.position == Vec3{4, 5, 6},
+          "vehicle pose, release or four-vehicle limit did not reach the fake game");
+    host.apply({});
+    check(game.vehicle_release_alls >= 1 && std::ranges::all_of(game.vehicles, [](const auto& item) {
+              return item.second.state == traffic_vehicles::State::released;
+          }), "unloading the plugin left vehicles held");
+
+    TestEnvironment failed_environment; Host failed(failed_environment, Side::client);
+    failed_environment.fake.vehicle_pick_owner = 0x310000000100;
+    failed_environment.fake.vehicle_take_refusal = "layout differs";
+    failed.apply({script("vehicle-refused", R"(
+        local v=vector.create
+        local car,why=reskate.world.vehicles.take(v(0,0,0),v(0,0,2))
+        assert(car==nil and why=="layout differs",tostring(why))
+    )", R"("world.vehicles")")});
+    running(failed, "vehicle-refused", failed_environment);
 }
 
 Status status_of(const Host& host, std::string_view id) {
@@ -5392,6 +5512,10 @@ void a_score_line_needs_its_own_permission() {
         assert(reskate.hud.corner(false))
         local ok, err = pcall(reskate.hud.score_line, {points = 5})
         assert(not ok and err:find("needs the \"hud.score\" permission"), err)
+        ok, err = pcall(reskate.hud.score_line, {tricks = {"Action"}, trick_ids = {1}})
+        assert(not ok and err:find("needs the \"hud.score\" permission"), err)
+        ok, err = pcall(reskate.hud.score_line, {tricks = {"Action"}, trick_ids = false})
+        assert(not ok and err:find("needs the \"hud.score\" permission"), err)
         reskate.log("hud alone is refused")
     )", R"("hud")")});
     running(host, "corner", environment);
@@ -5406,8 +5530,8 @@ void a_score_line_is_checked_before_the_game_sees_it() {
     auto& game = environment.fake;
     game.clock = &environment.now;
     Host host(environment, Side::client);
-    host.apply({script("bmx", R"(
-        assert(reskate.hud.score_line({tricks = {"Barspin", "Tailwhip"}, points = 549.9, line = 4200.7, multiplier = 2.4, timer = 0.5}))
+    host.apply({script("sample-line", R"(
+        assert(reskate.hud.score_line({tricks = {"First action", "Second action"}, points = 549.9, line = 4200.7, multiplier = 2.4, timer = 0.5}))
         assert(reskate.hud.score_line({}), "every key has a default")
         assert(reskate.hud.score_line({line = 937, closed = true}))
         assert(reskate.hud.score_line({tricks = {"B\195\188r", string.rep("x", 63), "3", "4", "5"}, points = 999999999, multiplier = 99, timer = 0}))
@@ -5416,19 +5540,19 @@ void a_score_line_is_checked_before_the_game_sees_it() {
             assert(not ok and err:find(part, 1, true), tostring(err))
         end
         refused(5, "takes a table")
-        refused("Barspin", "takes a table")
+        refused("First action", "takes a table")
         refused({banner = "Landed"}, "no key \"banner\"")
-        refused({[1] = "Barspin"}, "a line's keys are")
-        refused({tricks = "Barspin"}, "tricks is a list")
-        refused({tricks = {a = "Barspin"}}, "tricks is a list")
+        refused({[1] = "First action"}, "a line's keys are")
+        refused({tricks = "First action"}, "tricks is a list")
+        refused({tricks = {a = "First action"}}, "tricks is a list")
         refused({tricks = {"A", nil, "C"}}, "tricks is a list")
         refused({tricks = {1}}, "tricks is a list")
         refused({tricks = {"1", "2", "3", "4", "5", "6"}}, "at most 5 tricks")
         refused({tricks = {""}}, "1 to 63 bytes")
         refused({tricks = {string.rep("x", 64)}}, "1 to 63 bytes")
-        refused({tricks = {"Bar\nspin"}}, "no control characters")
-        refused({tricks = {"Bar\127spin"}}, "no control characters")
-        refused({tricks = {"Bar\255spin"}}, "UTF-8")
+        refused({tricks = {"First\naction"}}, "no control characters")
+        refused({tricks = {"First\127action"}}, "no control characters")
+        refused({tricks = {"First\255action"}}, "UTF-8")
         refused({points = 0 / 0}, "points is 0 to 999999999")
         refused({points = -1}, "points is 0 to 999999999")
         refused({points = 1e9}, "points is 0 to 999999999")
@@ -5444,15 +5568,101 @@ void a_score_line_is_checked_before_the_game_sees_it() {
         assert(reskate.hud.score_line())
         reskate.log("checked")
     )", R"("hud.score")")});
-    running(host, "bmx", environment);
-    check(environment.logged("[bmx] checked"), "The plugin's lines were taken or refused as they should be\n" + environment.all());
-    check(game.called("score_line bmx tricks=Barspin|Tailwhip points=549 line=4200 x2.40 timer=0.50 closed=0"),
+    running(host, "sample-line", environment);
+    check(environment.logged("[sample-line] checked"), "The plugin's lines were taken or refused as they should be\n" + environment.all());
+    check(game.called("score_line sample-line tricks=First action|Second action points=549 line=4200 x2.40 timer=0.50 closed=0"),
           "A line reaches the game, its points and total floored");
-    check(game.called("score_line bmx tricks= points=0 line=0 x1.00 timer=1.00 closed=0"), "and an empty one with every default");
-    check(game.called("score_line bmx tricks= points=0 line=937 x1.00 timer=1.00 closed=1"), "and a closed one");
+    check(game.called("score_line sample-line tricks= points=0 line=0 x1.00 timer=1.00 closed=0"), "and an empty one with every default");
+    check(game.called("score_line sample-line tricks= points=0 line=937 x1.00 timer=1.00 closed=1"), "and a closed one");
     check(game.called("points=999999999 line=0 x99.00 timer=0.00 closed=0"), "and one at the top of each range");
     const auto lines = std::count_if(game.calls.begin(), game.calls.end(), [](const auto& c) { return c.starts_with("score_line "); });
-    check(lines == 6 && game.called("score_line bmx clear"), "No refused line reached the game, and nil clears it");
+    check(lines == 6 && game.called("score_line sample-line clear"), "No refused line reached the game, and nil clears it");
+}
+
+void a_score_line_checks_parallel_row_ids() {
+    TestEnvironment environment;
+    auto& game = environment.fake;
+    game.clock = &environment.now;
+    Host host(environment, Side::client);
+    host.apply({script("row-ids", R"(
+        assert(reskate.hud.score_line({tricks = {"Same action", "Same action"}, trick_ids = {1, 9007199254740991}}))
+        assert(reskate.hud.score_line({trick_ids = {}}), "an empty id list matches no tricks")
+        assert(reskate.hud.score_line({tricks = {"Legacy"}, trick_ids = nil}))
+        assert(reskate.hud.score_line({tricks = {"Legacy"}}))
+        local function refused(ids, tricks, part)
+            local ok, err = pcall(reskate.hud.score_line, {tricks = tricks, trick_ids = ids})
+            assert(not ok and err:find(part, 1, true), tostring(err))
+        end
+        for _, ids in ipairs({false, true, 1, "1"}) do
+            refused(ids, {"Action"}, "trick_ids is a dense list")
+        end
+        refused({}, {"Action"}, "trick_ids is a dense list")
+        refused({1}, {}, "trick_ids is a dense list")
+        refused({1, 2}, {"Action"}, "trick_ids is a dense list")
+        refused({[2] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({[1] = 1, [3] = 2}, {"A", "B"}, "trick_ids is a dense list")
+        refused({[0] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({[-1] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({[1.5] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({["1"] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({[false] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({1, extra = 2}, {"Action"}, "trick_ids is a dense list")
+        refused({1, 2, 3, 4, 5, 6}, {"1", "2", "3", "4", "5"}, "trick_ids is a dense list")
+        for _, id in ipairs({false, true, "1", {}}) do
+            refused({id}, {"Action"}, "trick_ids holds whole numbers")
+        end
+        for _, id in ipairs({0, -1, 0.5, 1.5, 0 / 0, math.huge, -math.huge, 9007199254740992}) do
+            refused({id}, {"Action"}, "trick_ids holds whole numbers")
+        end
+        refused({4, 4}, {"A", "B"}, "trick_ids holds no duplicate ids")
+        reskate.log("ids checked")
+    )", R"("hud.score")")});
+    running(host, "row-ids", environment);
+    check(environment.logged("[row-ids] ids checked"), "The API checks row id shape, type, bounds and uniqueness\n" + environment.all());
+    check(game.score_line_requests.size() == 4, "Only valid row id snapshots reach the game");
+    check(game.score_line_requests[0].trick_ids == std::vector<std::uint64_t>{1, 9007199254740991ULL},
+          "The API forwards the exact first and largest supported ids without narrowing them");
+    check(game.score_line_requests[1].tricks.empty() && game.score_line_requests[1].trick_ids.empty(),
+          "An empty id list is accepted for an empty trick list");
+    check(game.score_line_requests[2].tricks == std::vector<std::string>{"Legacy"} && game.score_line_requests[2].trick_ids.empty() &&
+              game.score_line_requests[3].tricks == std::vector<std::string>{"Legacy"} && game.score_line_requests[3].trick_ids.empty(),
+          "Omitted and nil ids keep the legacy name-only request");
+}
+
+// The host forwards snapshots; it does not flush native HUD rows from inside the API call.
+void a_score_line_keeps_row_ids_across_host_ticks() {
+    TestEnvironment environment;
+    auto& game = environment.fake;
+    game.clock = &environment.now;
+    Host host(environment, Side::client);
+    host.apply({script("repeated-rows", R"(
+        local newest = 0
+        reskate.on("tick", function()
+            newest += 1
+            local names, ids = {}, {}
+            for id = math.max(1, newest - 4), newest do
+                table.insert(names, "Same action")
+                table.insert(ids, id)
+            end
+            assert(reskate.hud.score_line({tricks = names, trick_ids = ids}))
+        end)
+    )", R"("hud.score")")});
+    running(host, "repeated-rows", environment);
+    check(game.score_line_requests.empty(), "Registering a tick handler does not publish a score line");
+    for (std::uint64_t newest = 1; newest <= 7; ++newest) {
+        environment.now += 16;
+        host.tick(16);
+        running(host, "repeated-rows", environment);
+        check(game.score_line_requests.size() == static_cast<std::size_t>(newest), "Each host tick forwards exactly one snapshot");
+        std::vector<std::uint64_t> expected;
+        for (auto id = newest > 4 ? newest - 4 : 1; id <= newest; ++id) expected.push_back(id);
+        const auto& line = game.score_line_requests.back();
+        check(line.trick_ids == expected && line.tricks.size() == expected.size() &&
+                  std::all_of(line.tricks.begin(), line.tricks.end(), [](const auto& name) { return name == "Same action"; }),
+              "Seven identical actions keep one distinct id each while the newest five remain in order");
+        const auto* held = game.score_lines.current(environment.now);
+        check(held && held->trick_ids == expected, "The latest owner snapshot retains the forwarded ids");
+    }
 }
 
 // A refusal of the game's comes back to the plugin as false and why, and the plugin goes on.
@@ -5462,14 +5672,14 @@ void a_score_line_refusal_comes_back_to_the_plugin() {
     game.clock = &environment.now;
     game.score_refusal = "never during a throwdown or match";
     Host host(environment, Side::client);
-    host.apply({script("bmx", R"(
-        local ok, why = reskate.hud.score_line({tricks = {"Barspin"}, points = 5})
+    host.apply({script("sample-line", R"(
+        local ok, why = reskate.hud.score_line({tricks = {"First action"}, points = 5})
         assert(ok == false and why == "never during a throwdown or match", tostring(why))
         assert(reskate.hud.score_line(nil), "clearing is never refused")
         reskate.log("told why")
     )", R"("hud.score")")});
-    running(host, "bmx", environment);
-    check(environment.logged("[bmx] told why"), "The refusal reached the plugin\n" + environment.all());
+    running(host, "sample-line", environment);
+    check(environment.logged("[sample-line] told why"), "The refusal reached the plugin\n" + environment.all());
 }
 
 // One plugin's line at a time: another is told whose is up until that one's lease of 500 ms after its
@@ -6569,6 +6779,51 @@ void animation_values_require_occupied_typed_local_pages() {
     check(av::read(base, address(core)).empty(), "wrong descriptor types are refused");
 }
 #endif
+
+void plugins_read_flip_state() {
+    TestEnvironment environment;
+    Host host(environment, Side::client);
+    host.apply({script("missing_flip", R"(
+        assert(reskate.skater.flip_state() == nil, "no local state is not a false underflip")
+    )", R"("skater.read")")});
+    running(host, "missing_flip", environment);
+
+    environment.fake.flip_state_result = Game::FlipState{2, false, true, std::nullopt};
+    host.apply({script("known_flip", R"(
+        local f = reskate.skater.flip_state()
+        assert(f.trick == 2 and f.underflip_anim == false and f.underflip_state == true)
+        assert(f.underflip_window == nil, "an unavailable flag is not false")
+        local count = 0
+        for key in pairs(f) do
+            assert(key == "trick" or key == "underflip_anim" or key == "underflip_state")
+            count = count + 1
+        end
+        assert(count == 3, "only public values, never native addresses")
+    )", R"("skater.read")")});
+    running(host, "known_flip", environment);
+
+    environment.fake.flip_state_result = Game::FlipState{0, true, false, false};
+    host.apply({script("idle_flip", R"(
+        local f = reskate.skater.flip_state()
+        assert(f.trick == 0 and f.underflip_anim == true)
+        assert(f.underflip_state == false and f.underflip_window == false)
+    )", R"("skater.read")")});
+    running(host, "idle_flip", environment);
+
+    environment.fake.flip_state_result = Game::FlipState{2, std::nullopt, std::nullopt, std::nullopt};
+    host.apply({script("unknown_flags", R"(
+        local f = reskate.skater.flip_state()
+        assert(f.trick == 2 and f.underflip_anim == nil and f.underflip_state == nil and f.underflip_window == nil)
+    )", R"("skater.read")")});
+    running(host, "unknown_flags", environment);
+
+    const auto reads = environment.fake.flip_state_reads;
+    host.apply({script("denied_flip", R"(
+        assert(not pcall(reskate.skater.flip_state), "skater.read is required")
+    )")});
+    running(host, "denied_flip", environment);
+    check(environment.fake.flip_state_reads == reads, "permission denial happens before reading native state");
+}
 
 void plugins_read_frames_and_hold_gameplay_options() {
     TestEnvironment environment;
@@ -10617,6 +10872,7 @@ int main() {
         run(plugins_publish_only_their_own_ui_values);
         run(plugin_approval_follows_the_plugins_own_files);
         run(an_approved_plugin_runs_only_the_source_snapshot_it_was_shown);
+        run(traffic_vehicles_are_permissioned_bounded_and_released);
         run(measured_contact_host_fixture_v1);
         run(plugins_own_typed_bodies_and_acknowledge_measured_results);
         run(plugins_pipeline_native_steps_and_select_owned_receipts);
@@ -10675,6 +10931,8 @@ int main() {
         run(a_permission_must_be_declared);
         run(a_score_line_needs_its_own_permission);
         run(a_score_line_is_checked_before_the_game_sees_it);
+        run(a_score_line_checks_parallel_row_ids);
+        run(a_score_line_keeps_row_ids_across_host_ticks);
         run(a_score_line_refusal_comes_back_to_the_plugin);
         run(one_plugins_score_line_shows_at_a_time);
         run(plugins_choose_stand_ins);
@@ -10704,6 +10962,7 @@ int main() {
         run(plugins_have_what_a_prop_hunt_needs);
         run(plugins_write_normalized_controllers);
         run(controller_reports_preserve_non_controls);
+        run(plugins_read_flip_state);
         run(plugins_read_frames_and_hold_gameplay_options);
 #ifdef _WIN32
         run(animation_values_require_occupied_typed_local_pages);

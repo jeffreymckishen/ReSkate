@@ -21,6 +21,7 @@
 #include "Extension/Console/commands.h"
 #include "Extension/Profile/local_profile_runtime.h"
 #include "Extension/Skater/launches.h"
+#include "Extension/Skater/no_bail.h"
 #include "Extension/Skater/score_hud.h"
 #include "Extension/Skater/trick_watch.h"
 #include "Extension/UI/score_line_hud.h"
@@ -265,10 +266,20 @@ void read_tricks(const std::optional<tricks::ScoreHud>& hud) {
         return;
     }
     const auto skater = trainer::telemetry();
-    // A wipeout is physics states 300-399.
+    // A fall: a wipeout (physics states 300-399, often for a single tick, so its count too), a ragdoll,
+    // or a runout (a failed landing on foot, which never leaves 504). Stepping off is none of them.
+    const auto watch = watched_physics_state();
+    static std::uint64_t falls = watch.wipeouts + watch.runouts;
+    // The counts go on while no plugin wants tricks (this is not called then): after a gap, what
+    // they counted meanwhile is not a fall now.
+    static auto read_at = std::chrono::steady_clock::time_point{};
+    if (const auto at = std::chrono::steady_clock::now(); at - std::exchange(read_at, at) > std::chrono::milliseconds(500))
+        falls = watch.wipeouts + watch.runouts;
+    const bool fell = watch.wipeouts + watch.runouts != falls;
+    falls = watch.wipeouts + watch.runouts;
+    const bool falling = (skater.skater && skater.physics_state >= 300 && skater.physics_state < 400) || fell || (watch.valid && watch.ragdoll);
     const tricks::TrickSignals signals{.action = hud->action, .line_score = hud->line_score, .multiplier = hud->multiplier,
-                                       .line_timer = hud->line_timer,
-                                       .wipeout = skater.skater && skater.physics_state >= 300 && skater.physics_state < 400};
+                                       .line_timer = hud->line_timer, .wipeout = falling};
     trick_rows.observe(hud->rows, hud->rows_read);
     const auto event = trick_watch.update(signals);
     environment->score_now = ScoreState{hud->line_score, hud->multiplier, trick_watch.in_trick(), hud->header, hud->descriptor,

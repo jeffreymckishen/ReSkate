@@ -7,6 +7,9 @@ namespace dingosdk::game::build::v20260929::native_menu {
 // holds at +0x40.
 inline constexpr std::uintptr_t action_prototype = 0x7f72df0;
 inline constexpr std::uintptr_t action_invoker = 0x9769a0;
+// The pause menu's checked 1424-byte StackItemViewModel stores its tab key here. This is the
+// existing restore_last_tab lookup, shared with selection requested by the new front page.
+inline constexpr std::uint32_t stack_item_key = 0x568;
 
 // The data model's record loader: Handle (manager, record, bool). It assumes DataModelObject at
 // +18/+20 (Extension/UI/NativeMenu/native_menu_data.h; hook target).

@@ -26,5 +26,6 @@ inline constexpr std::uint32_t asset_references = 0x28;
 inline constexpr std::uint32_t asset_type = 0x08; // the Asset's type (a widget blueprint's is native_menu.h's widget_blueprint_type)
 inline constexpr std::uint32_t asset_name = 0x18; // Asset.Name, a char*
 inline constexpr std::uintptr_t pointer_flag = 4;
+inline constexpr std::uint32_t array_count_before = 4; // the count's dword immediately before an array
 inline constexpr std::uint32_t array_count_flag = 0x80000000;
 }

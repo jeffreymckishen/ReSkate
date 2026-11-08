@@ -72,6 +72,9 @@ struct RowTrace {
     unsigned changes{}, later{}, later_at{};
     bool seen{}, active{}, planned{};
     const char* operation{"none"};
+    bool requested_closed{}, requested_hud_active{}, backing_known{};
+    int pre_hud_active{-1};
+    Address backing_before{}; // Private comparison only; never printed.
 };
 #endif
 // Client thread only.
@@ -401,16 +404,55 @@ std::string trace_text(std::string_view value, std::size_t limit = most_trick_by
 }
 void trace_rows(Hud& h, const Context& c, const char* phase, std::span<const Row> next = {}, std::string_view error = {}) noexcept {
     try {
-        const auto& t = h.row_trace;
+        auto& t = h.row_trace;
+        const auto active_of = [&](Value item) {
+            const auto field = c.field(item, corner::item_active);
+            require(menu_data::size(field.type) == sizeof(std::uint8_t), "trace Active type differs");
+            return read<std::uint8_t>(c.address(field));
+        };
+        const auto transition_of = [&](Value item) {
+            const auto field = c.field(item, corner::item_transition);
+            require(menu_data::size(field.type) == transition_size, "trace Transition type differs");
+            std::array<std::byte, transition_size> bytes{};
+            require(memory::read_bytes(c.address(field), bytes.data(), bytes.size()), "trace Transition unavailable");
+            return bytes;
+        };
+        std::optional<std::uint8_t> actual_hud;
+        try { actual_hud = read<std::uint8_t>(c.address(h.fields.hud_active)); } catch (...) {}
+        std::optional<bool> backing_same;
+        try {
+            require(menu_data::kind(h.fields.rows.type) == 4, "trace rows type differs");
+            const auto backing = read<Address>(c.address(h.fields.rows));
+            if (std::string_view{phase} == "before") { t.backing_before = backing; t.backing_known = true; }
+            if (t.backing_known) backing_same = backing == t.backing_before;
+        } catch (...) {}
         std::string out = std::string(phase) + " event=" + std::to_string(t.changes) + " op=" + t.operation +
             " model=" + std::to_string(h.model.handle) + " generation=" + std::to_string(t.generation) +
             " shown_generation=" + std::to_string(h.rows_generation) + " rows_restart=" + std::to_string(h.rows_restart) +
             " rows_off=" + std::to_string(h.rows_off) + " fresh=" + (t.planned ? std::to_string(t.fresh) : "na") +
-            " kept=" + (t.planned ? std::to_string(t.kept) : "na") + " wanted=[";
+            " kept=" + (t.planned ? std::to_string(t.kept) : "na") +
+            " requested_closed=" + std::to_string(t.requested_closed) + " requested_hud_active=" + std::to_string(t.requested_hud_active) +
+            " pre_hud_active=" + (t.pre_hud_active >= 0 ? std::to_string(t.pre_hud_active) : "na") +
+            " actual_hud_active=" + (actual_hud ? std::to_string(*actual_hud) : "na") +
+            " rows_backing_same_before=" + (backing_same ? std::to_string(*backing_same) : "na") + " wanted=[";
         for (std::size_t i = 0; i < t.wanted.size(); ++i)
             out += "{" + std::to_string(trick_id_at(t.ids, i)) + "," + trace_text(t.wanted[i]) + "},";
         out += "] shown_ids=[";
         for (const auto& row : h.rows) out += std::to_string(row.trick_id) + ",";
+        out += "] stack=[";
+        try {
+            const auto index = hud_stack::find_key(c, h.stack, score_key);
+            out += "key_found=" + std::to_string(index.has_value());
+            if (index) {
+                const auto item = c.element(hud_stack::items_of(c, h.stack), *index);
+                const auto field = c.field(item, corner::item_content);
+                require(menu_data::size(field.type) == sizeof(Widget), "trace Content type differs");
+                const auto widget = read<Widget>(c.address(field));
+                out += ",active=" + std::to_string(active_of(item)) + ",blueprint_match=" + std::to_string(widget.blueprint == h.score_blueprint) +
+                    ",ref_handle=" + std::to_string(widget.data.handle) + ",ref_record_present=" + std::to_string(widget.data.record != 0) +
+                    ",ref_matches_own=" + std::to_string(widget.data.handle == h.model.handle);
+            }
+        } catch (...) { out += ",read_error=1"; }
         out += "] owned=[";
         std::array<std::uint64_t, 2 * most_tricks> seen{};
         std::size_t used{};
@@ -448,6 +490,28 @@ void trace_rows(Hud& h, const Context& c, const char* phase, std::span<const Row
                     out += ",model_alive=" + std::to_string(live);
                     if (live) out += ",text=" + trace_text(c.text(label_text(c, model, score::row_name), most_trick_bytes));
                 } catch (...) { out += ",read_error=1"; }
+                const Row* owner_row{};
+                const auto match = [&](std::span<const Row> rows) {
+                    for (const auto& row : rows) if (row.model.handle && row.model.handle == widget.data.handle) return &row;
+                    return static_cast<const Row*>(nullptr);
+                };
+                owner_row = match(h.rows); if (!owner_row) owner_row = match(next);
+                out += ",owned_match=" + std::to_string(owner_row != nullptr);
+                std::optional<std::array<std::byte, transition_size>> inline_transition;
+                try {
+                    const auto item = c.element(h.fields.rows, i);
+                    out += ",inline_active=" + std::to_string(active_of(item));
+                    inline_transition = transition_of(item);
+                    out += ",transition_seed_equal=" + std::to_string(*inline_transition == h.transition);
+                } catch (...) { out += ",inline_visibility_read_error=1"; }
+                if (owner_row) {
+                    try {
+                        out += ",owned_active=" + std::to_string(active_of(owner_row->item));
+                        const auto owned_transition = transition_of(owner_row->item);
+                        out += ",transition_owned_equal=" + (inline_transition ? std::to_string(*inline_transition == owned_transition) : "na") +
+                            ",owned_transition_seed_equal=" + std::to_string(owned_transition == h.transition);
+                    } catch (...) { out += ",owned_visibility_read_error=1"; }
+                } else out += ",owned_active=na,transition_owned_equal=na";
                 out += "},";
             }
         } catch (...) {
@@ -459,14 +523,21 @@ void trace_rows(Hud& h, const Context& c, const char* phase, std::span<const Row
         logging::log(logging::Level::info, logging::Channel::ui, "Score row trace: {}", out);
     } catch (...) {}
 }
-void trace_rows_begin(Hud& h, const std::vector<std::string>& wanted, const std::vector<std::uint64_t>& ids) noexcept {
+void trace_rows_begin(Hud& h, const Context& c, const std::vector<std::string>& wanted,
+    const std::vector<std::uint64_t>& ids, bool closed, bool hud_active) noexcept {
     auto& t = h.row_trace; t.active = false;
+    t.requested_closed = closed; t.requested_hud_active = hud_active; t.pre_hud_active = -1;
     try {
         const auto generation = owner().generation();
-        if (t.seen && t.model == h.model.handle && t.generation == generation && t.wanted == wanted && t.ids == ids) return;
+        const bool changed = !t.seen || t.model != h.model.handle || t.generation != generation || t.wanted != wanted || t.ids != ids;
+        // Read before the ordinary write only on passes which can produce one of the bounded snapshots.
+        if (t.later || (changed && t.changes < 16)) {
+            try { t.pre_hud_active = read<std::uint8_t>(c.address(h.fields.hud_active)); } catch (...) {}
+        }
+        if (!changed) return;
         if (t.changes == 16) { t.later = 0; return; }
         t.wanted = wanted; t.ids = ids; t.generation = generation; t.model = h.model.handle;
-        t.seen = t.active = true; t.planned = false; t.operation = "plan";
+        t.seen = t.active = true; t.planned = false; t.operation = "plan"; t.backing_known = false;
         ++t.changes; t.later = 2; t.later_at = 0;
     } catch (...) { t.active = false; t.later = 0; }
 }
@@ -607,7 +678,6 @@ void clear_rows(Hud& h, const Context& c) noexcept {
 void show_rows_or_none(Hud& h, const Context& c, const std::vector<std::string>& wanted,
     const std::vector<std::uint64_t>& wanted_ids, double now) {
 #if defined(DINGOSDK_DEV_TOOLS)
-    trace_rows_begin(h, wanted, wanted_ids);
     if (h.rows_off) {
         if (h.row_trace.active) trace_rows(h, c, "rows_off_skip");
         trace_rows_end(h, c);
@@ -668,6 +738,9 @@ void show(Hud& h, const Context& c, const Line& line, bool ours_in, double now) 
         clear_rows(h, c);
     }
     const auto look = look_of(line, score::action_fill_points);
+#if defined(DINGOSDK_DEV_TOOLS)
+    trace_rows_begin(h, c, look.rows, look.trick_ids, line.closed, look.hud_active);
+#endif
     publish(h, c, look);
     show_rows_or_none(h, c, look.rows, look.trick_ids, now);
     // No write to our models is ever a trick's, whoever makes it (the widget writes ours too).

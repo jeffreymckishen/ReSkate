@@ -1805,7 +1805,8 @@ function object:prepare_backend()
         -- Core's call ledger and cancellation boundary, with one attempt only.
         local floor_query_count=0
         spawn_api.world.raycast=function(...)
-            local limit=T.spawn_grade and (T.spawn_grade.surface=="wheel_support_v2" and 7 or 3) or 1
+            local limit=T.spawn_grade and ((T.spawn_grade.surface=="wheel_support_v2"
+                or T.spawn_grade.surface=="long_platform_support_v3") and 7 or 3) or 1
             if T.stop_latched or T.unloaded or floor_query_count>=limit then
                 error("spawn floor ray cancelled or already consumed",0)
             end

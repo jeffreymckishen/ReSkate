@@ -41,6 +41,12 @@ local function fixture(session,options)
     function R.storage.get() return nil end
     function R.storage.set() end
     function R.entities.remove() end
+    if options.floor_spawn then
+        function R.world.raycast()
+            f.floor_queries=(f.floor_queries or 0)+1
+            return vector.create(0,0,0)
+        end
+    end
     local P=R.world.physics
     function P.reserve_follow(body,attachment)
         assert(body==f.body,"same handed-off body")
@@ -196,7 +202,8 @@ local function fixture(session,options)
                 "Source watchdogs remain exact")
             return source
         end},
-        ["./bike_spawn"]={new=function()return spawn end,floor_spawn_qualified=function()return false end},
+        ["./bike_spawn"]={new=function(api)if options.floor_spawn then f.spawn_api=api end;return spawn end,
+            floor_spawn_qualified=function()return options.floor_spawn==true end},
         ["./ride_runtime"]=FakeRide,["./mounted_pose"]=options.real_pose and MP or FakePose,["./board_drop"]=FakeBoard,
     }
     f.R=R
@@ -651,6 +658,28 @@ function Tests.run()
             f.core:unload();f.core:unload();f.tick(50)
             check(f.pose_clears==1 and f.board_restores==1 and f.pose_sends==sends and f.body_reads==reads,
                 "repeated teardown cannot resend, reread, remount or clear the pose twice")
+        end
+    end)
+    case("actual Core keeps seven floor queries only for its two explicit wheel-support surfaces",function()
+        for _,row in ipairs({
+            {grade={surface="wheel_support_v2"},limit=7},
+            {grade={surface="long_platform_support_v3"},limit=7},
+            {grade={surface="unknown_support"},limit=3},
+            {grade={},limit=3},
+            {limit=1},
+        }) do
+            local f=fixture(true,{floor_spawn=true})
+            -- Constructed internal state tests the defensive budget, not grade admission.
+            -- Actual Spawn's strict packet tests independently prove v3 admission.
+            f.T.spawn_grade=row.grade
+            local from,to=vector.create(0,1,0),vector.create(0,-1,0)
+            for _=1,row.limit do
+                local ok,hit=pcall(f.spawn_api.world.raycast,from,to)
+                check(ok and typeof(hit)=="vector","recognized floor budget permits this actual proxy query")
+            end
+            check(f.floor_queries==row.limit,"proxy forwards exactly its selected bounded query count")
+            local ok=pcall(f.spawn_api.world.raycast,from,to)
+            check(not ok and f.floor_queries==row.limit,"the next query is refused before reaching the SDK-shaped callback")
         end
     end)
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false}

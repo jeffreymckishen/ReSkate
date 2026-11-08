@@ -22,12 +22,15 @@ Put this folder in `Mods`, start the game and turn the plugin on when it asks. T
 game's data, so a mod turned on while the game runs needs APPLY TO LOAD in the modding menu, or a restart, before
 the bike can spawn; until then the mod says the bike's model is not loaded.
 
-Stand where you want to ride with a little room around you, hold LB, then press A, and let go of the
-controls while the bike gets ready. The BMX page in the Insert menu says the same and shows what the mod is doing.
+Stand where you want to ride and face the direction the bike should point. On a long, narrow platform, face along
+its length and leave ground under both wheels. Hold LB, press A, then let go of the controls while the bike gets
+ready. The BMX page in the Insert menu shows what the mod is doing.
+
 The first ride starts on foot. After that, mounting on foot gets the bike ready where you stand without bringing
-out the skateboard. From the skateboard, the mod steps off before mounting. If there is no room or the ground is
-too steep, move and mount again. Stand still while the bike gets ready: a later on-foot mount stops if you move more
-than half a metre during preparation, so it cannot silently move the start down a hill.
+out the skateboard. From the skateboard, the mod steps off before mounting. The ground can slope, up to the
+35-degree mounting limit, but the wheels and rider still need room. If the HUD asks you to move or try again, move
+a little, stand still and mount again; the bike does not move the start to find a better spot for you. A later
+on-foot mount stops if you move more than half a metre during preparation, so it cannot silently move down a hill.
 
 What the HUD says is one line at the top left of the screen, shown only while the mod needs something from you:
 standing still while the bike gets ready, letting go of the controls, pressing A to get up, or what to do before the
@@ -302,12 +305,16 @@ offline the game does not keep it, so set it again each launch.
   rocking across changing banks while retaining road pitch and the tyre camber limit. The spring and damping
   strength are unchanged. The correction has constructed settling checks and still needs an in-game feel trial.
 - Mounting checks the current spot, including slopes up to 35 degrees and uneven ground such as curb edges.
-  A short surrounding survey follows the measured slope while checking room; seven fresh measurements fit the two wheels
-  before a body is created. The old requirement for a clearing flat within 3 mm no longer applies to play.
-  Missing wheel support, a large drop, a solid obstruction or supports that cannot settle still refuse the mount
-  with a retry prompt. Walls, empty air and every possible stair or ledge are not valid mounting surfaces.
-  The survey uses 161 probes rather than 1,295, within the same per-frame budget. Terrain checks and parked
-  placement have constructed regression coverage; the expanded terrain range still needs in-game trials.
+  A long, narrow platform can be considered when its length supports both wheels; a measured drop beside it alone
+  no longer requires a broad clearing of level ground. The mod still checks support across the bike and clear space
+  around it, then takes seven fresh measurements to settle both wheels before creating the body. The checked
+  collision shapes for the tilted bike and rider, plus both full wheels, must fit within a 1.25 m horizontal
+  radius around the original mount spot.
+  Missing or unreadable support, raised ground too close to the bike, a solid obstruction, a large drop under a
+  wheel or supports that cannot settle still refuse the mount. Follow the HUD before trying again. Walls, empty
+  air and every possible stair or ledge are not mounting surfaces. These are finite measurements of support and room,
+  not a complete collision-volume sweep. Long/narrow-platform mounts and the expanded slope range still need
+  in-game controller trials; this does not qualify mounting anywhere.
 - The mod draws no score of its own. The bike's tricks show in the game's score HUD, display only: they never count
   toward the game's points (see The score HUD).
 

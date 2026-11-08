@@ -4,8 +4,8 @@
   "flat_file_count": 101,
   "quota_file_count": 102,
   "expected_processes": 52,
-  "expected_cases": 748,
-  "expected_assertions": 197319,
+  "expected_cases": 764,
+  "expected_assertions": 197919,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -137,8 +137,8 @@
     {
       "source": "plugin/bmx_playable_entry.lua",
       "destination": "bmx_playable_entry.lua",
-      "bytes": 109268,
-      "sha256": "B816F6FB674839E76430DA1C59EF325C10165B7585B468F6F6ABB7FFCB8B5FDE"
+      "bytes": 111361,
+      "sha256": "6D32F4EAD239CDFF8031D317FFB4545DCC14A88C01D063BBE0FF47EC80CD6050"
     },
     {
       "source": "plugin/ride_r1_record.lua",
@@ -179,8 +179,8 @@
     {
       "source": "plugin/bike_runtime_core.lua",
       "destination": "bike_runtime_core.lua",
-      "bytes": 149649,
-      "sha256": "EB57D155410686ADAF1F963D8E8D26EA975A7A5D3F4480616987A12F35B46170"
+      "bytes": 149720,
+      "sha256": "F9D1D826A9C76E34ECC87D3BB33B1E7F55592762F0A89A006AC5B5528FB23A6E"
     },
     {
       "source": "plugin/force_math.lua",
@@ -221,8 +221,8 @@
     {
       "source": "plugin/bike_spawn.lua",
       "destination": "bike_spawn.lua",
-      "bytes": 38452,
-      "sha256": "9658202EDFA6D21EA8012D653DE7880B6C6828EE06C8DA178B5F043BBE196A33"
+      "bytes": 41154,
+      "sha256": "956B9C4650F8B8E8F1F9DA99F66130FFEE5A22E0B6D9C3C2012C24E39EE808C2"
     },
     {
       "source": "plugin/ride_runtime.lua",
@@ -360,8 +360,8 @@
     {
       "source": "Test/playable_spawn_survey_tests.lua",
       "destination": "playable_spawn_survey_tests.lua",
-      "bytes": 11592,
-      "sha256": "3607AAFFFCA217F96E1B7B213F7CB32C7A43F2FFEEFBCBA614081F43BA266D02"
+      "bytes": 23487,
+      "sha256": "14404BC4AB61F36AA3A5807E2C6DACE20EA6B510D19D07F2B5DD482A2ABD4F4F"
     },
     {
       "source": "Test/session_spawn_travel_tests.lua",
@@ -402,8 +402,8 @@
     {
       "source": "Test/core_session_renewable_fixture.lua",
       "destination": "core_session_renewable_fixture.lua",
-      "bytes": 149679,
-      "sha256": "632F68428437E2D198B565397A757E84CD785CD7D90C2A8A5E86464D79DF496F"
+      "bytes": 149750,
+      "sha256": "4E9F0AFAEFB8695EB5B3909E0B7FF7595240BF7F832CA87261C27EEA3354E8E5"
     },
     {
       "source": "Test/tailwhip_integration_tests.lua",
@@ -420,14 +420,14 @@
     {
       "source": "Test/playable_grade_spawn_tests.lua",
       "destination": "playable_grade_spawn_tests.lua",
-      "bytes": 51832,
-      "sha256": "CA1575833D317E8C34A3B6DE0442E354BC64740D61948A41256C1EF07EA157EF"
+      "bytes": 69536,
+      "sha256": "C06A834657CCFDC27D2F1A0CC0008319B54AE67D8F1663DCCC123A0B85371165"
     },
     {
       "source": "Test/core_session_renewable_tests.lua",
       "destination": "core_session_renewable_tests.lua",
-      "bytes": 42368,
-      "sha256": "37EE5914FA957E9F50E3D03D628BB7E9A827B351DA308728A3365C85B8C3C860"
+      "bytes": 43897,
+      "sha256": "C358D14A90E062E7989D52B7145EF9B6CFA63720C3F516D4D53102E9EF9EFD90"
     },
     {
       "source": "plugin/score_runtime.lua",
@@ -564,8 +564,8 @@
     {
       "source": "plugin/mount_surface.lua",
       "destination": "mount_surface.lua",
-      "bytes": 2748,
-      "sha256": "653461A1D26B63F8D152F684D74582C0A0C41FFF8937E48BC27BF0BBB8F10D26"
+      "bytes": 12191,
+      "sha256": "FD7351533762DB9E355AADB3412A46F9BD059AF1B3CCFE6086342CAD87EC1C23"
     },
     {
       "source": "plugin/parked_bike.lua",
@@ -635,8 +635,8 @@
     },
     {
       "source": "plugin/bike_runtime_core.lua",
-      "bytes": 149649,
-      "sha256": "EB57D155410686ADAF1F963D8E8D26EA975A7A5D3F4480616987A12F35B46170"
+      "bytes": 149720,
+      "sha256": "F9D1D826A9C76E34ECC87D3BB33B1E7F55592762F0A89A006AC5B5528FB23A6E"
     },
     {
       "source": "plugin/bike_runtime.lua",
@@ -645,8 +645,8 @@
     },
     {
       "source": "plugin/bike_spawn.lua",
-      "bytes": 38452,
-      "sha256": "9658202EDFA6D21EA8012D653DE7880B6C6828EE06C8DA178B5F043BBE196A33"
+      "bytes": 41154,
+      "sha256": "956B9C4650F8B8E8F1F9DA99F66130FFEE5A22E0B6D9C3C2012C24E39EE808C2"
     },
     {
       "source": "plugin/bike_visual.lua",
@@ -655,8 +655,8 @@
     },
     {
       "source": "plugin/bmx_playable_entry.lua",
-      "bytes": 109268,
-      "sha256": "B816F6FB674839E76430DA1C59EF325C10165B7585B468F6F6ABB7FFCB8B5FDE"
+      "bytes": 111361,
+      "sha256": "6D32F4EAD239CDFF8031D317FFB4545DCC14A88C01D063BBE0FF47EC80CD6050"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -775,8 +775,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 29727,
-      "sha256": "179B9CCA9436FAB1FD65BC3D4B706928AE6ACCA5F089E567A7E3CED9322F8841"
+      "bytes": 30287,
+      "sha256": "232D7F14FD3A22863EF5110B316CBF967514725F3B05F96125E35850AB0436A2"
     },
     {
       "source": "reskate-plugin.json",
@@ -810,8 +810,8 @@
     },
     {
       "source": "plugin/mount_surface.lua",
-      "bytes": 2748,
-      "sha256": "653461A1D26B63F8D152F684D74582C0A0C41FFF8937E48BC27BF0BBB8F10D26"
+      "bytes": 12191,
+      "sha256": "FD7351533762DB9E355AADB3412A46F9BD059AF1B3CCFE6086342CAD87EC1C23"
     },
     {
       "source": "plugin/parked_bike.lua",
@@ -859,8 +859,8 @@
     {
       "source": "plugin/bike_runtime_core.lua",
       "fixture": "Test/core_session_renewable_fixture.lua",
-      "source_sha256": "EB57D155410686ADAF1F963D8E8D26EA975A7A5D3F4480616987A12F35B46170",
-      "fixture_sha256": "632F68428437E2D198B565397A757E84CD785CD7D90C2A8A5E86464D79DF496F",
+      "source_sha256": "F9D1D826A9C76E34ECC87D3BB33B1E7F55592762F0A89A006AC5B5528FB23A6E",
+      "fixture_sha256": "4E9F0AFAEFB8695EB5B3909E0B7FF7595240BF7F832CA87261C27EEA3354E8E5",
       "prefix": "return function(require)\n",
       "suffix": "\nend\n"
     }
@@ -1036,8 +1036,8 @@
       "suite": "playable_spawn_survey_tests",
       "invoked": "playable_spawn_survey_tests",
       "context": "flat",
-      "expected_cases": 10,
-      "expected_assertions": 1550
+      "expected_cases": 18,
+      "expected_assertions": 1888
     },
     {
       "suite": "session_spawn_travel_tests",
@@ -1078,15 +1078,15 @@
       "suite": "playable_grade_spawn_tests",
       "invoked": "playable_grade_spawn_tests",
       "context": "flat",
-      "expected_cases": 27,
-      "expected_assertions": 2232
+      "expected_cases": 34,
+      "expected_assertions": 2463
     },
     {
       "suite": "core_session_renewable_tests",
       "invoked": "core_session_renewable_tests",
       "context": "flat",
-      "expected_cases": 19,
-      "expected_assertions": 195
+      "expected_cases": 20,
+      "expected_assertions": 226
     },
     {
       "suite": "pedal_brake_priority_tests",

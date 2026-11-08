@@ -102,6 +102,9 @@ function Entry.new(R,Runtime,Survey,options)
     local gentle_grade=admitted and session_renewable and capability[1] and capability.n==2
         and capability[2]==Survey.PLAYABLE_GRADE_POLICY and type(Survey.playable_survey_judge)=="function"
         and type(Survey.playable_survey_plane)=="function" and type(Survey.playable_survey_on_plane)=="function"
+    -- A closed/non-session caller keeps the old survey, rather than inheriting the new packet shape.
+    if not gentle_grade and type(Survey.legacy_v2)=="table" then Survey=Survey.legacy_v2 end
+    local long_platform=gentle_grade and Survey.PLAYABLE_SURFACE_POLICY=="long_platform_support_v3"
     local function judge(...)
         if gentle_grade then return Survey.playable_survey_judge(...) end
         return Survey.survey_judge(...)
@@ -430,6 +433,7 @@ function Entry.new(R,Runtime,Survey,options)
         local p={a.position.x,a.position.y,a.position.z}
         survey={state="running",phase="floor",p=p,heading=a.heading,next=1,ticks=0,floor={},misses=0,hits=0,unavailable=0,
             rays=Survey.survey_floor_rays(p,a.heading)}
+        if long_platform then survey.closing={};survey.obstacle_ticks=0;survey.clearance_count=0 end
         phase,detail="surveying","Checking the full clear area; stay still."
     end
     local function terrain_only(verdict,displayed)
@@ -445,7 +449,8 @@ function Entry.new(R,Runtime,Survey,options)
             or not finite(verdict.residual_mm) or verdict.residual_mm<0 then return false end
         if verdict.pass then return not gentle_grade and displayed~=nil and displayed>.05 end
         if gentle_grade then
-            return survey.plane.residual>Survey.PLAYABLE_GRADE_RESIDUAL_M
+            return long_platform and verdict.optional_terrain_raised==true
+                or survey.plane.residual>Survey.PLAYABLE_GRADE_RESIDUAL_M
                 or verdict.slope_deg>Survey.PLAYABLE_GRADE_SLOPE_DEG
                 or finite(verdict.outer_residual_mm) and verdict.outer_residual_mm>Survey.SURVEY_RESIDUAL_M*1000
         end
@@ -510,7 +515,7 @@ function Entry.new(R,Runtime,Survey,options)
     local function cast(ray)
         local out=call(R.world and R.world.probe,vector.create(ray.from[1],ray.from[2],ray.from[3]),vector.create(ray.to[1],ray.to[2],ray.to[3]))
         if not out[1] or out.n~=2 or not plain(out[2]) then return "unavailable" end
-        return out[2].status,out[2].status=="hit" and out[2].position or nil
+        return out[2].status,out[2].status=="hit" and out[2].position or nil,out[2]
     end
     local function survey_step(now)
         local version=generation
@@ -519,35 +524,58 @@ function Entry.new(R,Runtime,Survey,options)
         if survey.phase=="floor" then
             local last=math.min(#survey.rays,survey.next+cap-1)
             for i=survey.next,last do
-                local ray=survey.rays[i];local status,at=cast(ray)
+                local ray=survey.rays[i];local status,at,raw=cast(ray)
                 if generation~=version or cancelled or unloaded then return end
-                local v=status=="hit" and Survey.survey_floor_hit(ray,at) or nil
-                if v then survey.floor[#survey.floor+1]={dx=ray.dx,dz=ray.dz,y=v[2]} else survey.misses+=1 end
+                if long_platform then
+                    local row=Survey.floor_observation(ray,raw);survey.floor[i]=row
+                    if row.status=="unavailable" or ray.required and row.status~="hit" then survey.misses+=1 end
+                else
+                    local v=status=="hit" and Survey.survey_floor_hit(ray,at) or nil
+                    if v then survey.floor[#survey.floor+1]={dx=ray.dx,dz=ray.dz,y=v[2]} else survey.misses+=1 end
+                end
             end
             survey.next=last+1;if survey.next<=#survey.rays then return end
-            if gentle_grade then survey.plane=Survey.playable_survey_plane(survey.floor)
+            if gentle_grade then survey.plane=Survey.playable_survey_plane(survey.floor,survey.p,survey.heading)
             else survey.plane=Survey.survey_plane(survey.floor) end
-            local floor=judge(survey.heading,survey.floor,survey.misses,survey.plane,0)
+            local floor=judge(survey.heading,survey.floor,survey.misses,survey.plane,0,survey.p)
             if floor.pass~=true then survey_finish(floor,now);return end
             survey.phase="obstacles";survey.rays=Survey.survey_obstacle_rays(survey.p,survey.heading,survey.plane);survey.next=1
             return
         end
-        local last=math.min(#survey.rays,survey.next+cap-2)
+        local closing_count=long_platform and 3 or 1
+        local last=math.min(#survey.rays,survey.next+cap-closing_count-1)
         for i=survey.next,last do
-            local status=cast(survey.rays[i])
+            local status,_,raw=cast(survey.rays[i])
             if generation~=version or cancelled or unloaded then return end
+            if long_platform and status=="clear" then
+                if Survey.clear_result(raw) then survey.clearance_count+=1 else status="unavailable" end
+            end
             if status=="hit" then survey.hits+=1 elseif status~="clear" then survey.unavailable+=1 end
         end
         survey.next=last+1
-        local ray=Survey.survey_check_ray(survey.p,survey.heading);local status,at=cast(ray)
-        if generation~=version or cancelled or unloaded then return end
-        local checked=status=="hit" and Survey.survey_floor_hit(ray,at) or nil
-        local on_plane=gentle_grade and Survey.playable_survey_on_plane or Survey.survey_on_plane
-        if not on_plane(survey.plane,ray,checked) then
-            fail("Survey floor changed; attempt ended.");return
+        if long_platform then
+            survey.obstacle_ticks+=1
+            local rows={}
+            for i,ray in ipairs(Survey.survey_check_rays(survey.p,survey.heading,survey.obstacle_ticks)) do
+                local _,_,raw=cast(ray)
+                if generation~=version or cancelled or unloaded then return end
+                rows[i]=Survey.floor_observation(ray,raw)
+            end
+            if not Survey.check_closing(survey.plane,rows,survey.p,survey.heading,survey.obstacle_ticks) then
+                fail("Survey floor changed; attempt ended.");return
+            end
+            survey.closing[survey.obstacle_ticks]=rows
+        else
+            local ray=Survey.survey_check_ray(survey.p,survey.heading);local status,at=cast(ray)
+            if generation~=version or cancelled or unloaded then return end
+            local checked=status=="hit" and Survey.survey_floor_hit(ray,at) or nil
+            local on_plane=gentle_grade and Survey.playable_survey_on_plane or Survey.survey_on_plane
+            if not on_plane(survey.plane,ray,checked) then
+                fail("Survey floor changed; attempt ended.");return
+            end
         end
         if survey.next>#survey.rays then
-            survey_finish(judge(survey.heading,survey.floor,survey.misses,survey.plane,survey.hits+survey.unavailable),now)
+            survey_finish(judge(survey.heading,survey.floor,survey.misses,survey.plane,survey.hits+survey.unavailable,survey.p),now)
         end
     end
     local function prep_step(now)
@@ -599,6 +627,11 @@ function Entry.new(R,Runtime,Survey,options)
         -- y_button.lua does once Y is up. The survey's own age limit still applies.
         if held_input() then hold_waiting=true;return end
         hold_waiting=false
+        local support
+        if long_platform then
+            support=Survey.support_packet(survey.floor,survey.closing,survey.p,survey.heading,survey.plane,survey.clearance_count)
+            if not support then fail("The support could not be checked before mounting. Try again.");return end
+        end
         mount_issued=true -- Burn before callback, even if the owner refuses or raises.
         mount_charged=false
         local grade
@@ -608,6 +641,7 @@ function Entry.new(R,Runtime,Survey,options)
                 actor_position=table.freeze({survey.p[1],survey.p[2],survey.p[3]}),
                 b=survey.plane.b,c=survey.plane.c,residual=survey.plane.residual,heading=survey.heading,
                 surface=Survey.PLAYABLE_SURFACE_POLICY,
+                support=support,
                 at_ms=survey.at,expires_ms=survey.at+Survey.SURVEY_MAX_AGE_MS})
         end
         local out

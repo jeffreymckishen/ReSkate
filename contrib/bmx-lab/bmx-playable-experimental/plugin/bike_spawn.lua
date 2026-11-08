@@ -4,6 +4,7 @@
 local M=require("./force_math")
 local G=require("./bike_geometry")
 local Visual=require("./bike_visual")
+local MountSurface=require("./mount_surface")
 local S={} local Runtime={} Runtime.__index=Runtime
 -- Legacy and unmounted visuals stay within 512 m of the original spawn COM.
 -- Explicit session Follow visuals bound each step from the last accepted sample.
@@ -116,6 +117,7 @@ end
 local GRADE_POLICY="measured_plane_grade_v1"
 local GRADE_EDGE_M=.003
 local SURFACE_POLICY="wheel_support_v2"
+local LONG_PLATFORM_POLICY="long_platform_support_v3"
 local SURFACE_EDGE_M=.30
 local SURFACE_SLOPE_DEG=35
 local function plain(v) return type(v)=="table" and getmetatable(v)==nil end
@@ -133,9 +135,11 @@ function Runtime:set_playable_grade(raw)
         return false,"Unused closed playable floor owner required"
     end
     if not plain(raw) then return false,"Measured grade packet required" end
-    local allowed={policy=true,surface=true,origin=true,actor_position=true,b=true,c=true,residual=true,heading=true,at_ms=true,expires_ms=true}
+    local long_platform=raw.surface==LONG_PLATFORM_POLICY
+    local allowed={policy=true,surface=true,origin=true,actor_position=true,b=true,c=true,residual=true,heading=true,at_ms=true,expires_ms=true,
+        support=long_platform or nil}
     for name in pairs(raw) do if not allowed[name] then return false,"Unknown grade field" end end
-    local surface=raw.surface==SURFACE_POLICY
+    local surface=raw.surface==SURFACE_POLICY or long_platform
     if raw.surface~=nil and not surface then return false,"Unknown wheel support policy" end
     if raw.policy~=GRADE_POLICY or not M.vec(raw.origin,99900) or not M.vec(raw.actor_position,99900)
         or not M.finite(raw.b) or not M.finite(raw.c) or not M.finite(raw.residual) or raw.residual<0
@@ -145,13 +149,35 @@ function Runtime:set_playable_grade(raw)
         return false,"Malformed or unqualified measured grade"
     end
     local slope=math.deg(math.atan(math.sqrt(raw.b*raw.b+raw.c*raw.c)))
+    local support
+    if long_platform then
+        local function evidence_vector(v)
+            if not plain(v) or #v~=3 or not M.vec(v,99900) then return false end
+            for key in pairs(v) do if key~=1 and key~=2 and key~=3 then return false end end
+            return true
+        end
+        if not evidence_vector(raw.origin) or not evidence_vector(raw.actor_position) then
+            return false,"Long-platform origin and actor position must be plain measured vectors"
+        end
+        if raw.origin[1]~=raw.actor_position[1] or raw.origin[3]~=raw.actor_position[3] then
+            return false,"Long-platform origin does not match the surveyed actor position"
+        end
+        local plane={a=raw.origin[2],b=raw.b,c=raw.c,residual=raw.residual}
+        if not MountSurface.validate_support(raw.support,raw.actor_position,raw.heading,plane) then
+            return false,"Long-platform support observations are missing or inconsistent"
+        end
+        -- Keep our own frozen copy: later caller changes cannot rewrite the accepted survey.
+        support=MountSurface.support_packet(raw.support.floor,raw.support.closing,raw.actor_position,raw.heading,
+            plane,raw.support.clearance_count)
+        if not support then return false,"Long-platform support snapshot unavailable" end
+    end
     local now=grade_clock(self)
     if not now or now<raw.at_ms or now>raw.expires_ms or slope>(surface and SURFACE_SLOPE_DEG or GRADE_SLOPE_DEG) or self.phase~="idle" then
         return false,"Grade slope, clock or owner unavailable"
     end
     self.grade=table.freeze({policy=GRADE_POLICY,origin=table.freeze(M.copy(raw.origin)),
         actor_position=table.freeze(M.copy(raw.actor_position)),b=raw.b,c=raw.c,residual=raw.residual,
-        heading=raw.heading,at_ms=raw.at_ms,expires_ms=raw.expires_ms,slope_deg=slope,surface=raw.surface})
+        heading=raw.heading,at_ms=raw.at_ms,expires_ms=raw.expires_ms,slope_deg=slope,surface=raw.surface,support=support})
     return true
 end
 local function grade_actor(self,actor)
@@ -222,9 +248,28 @@ local function surface_place(self,floor_y)
     if turn_error>.005 or gaps[1]>.04 or gaps[2]>.04 then
         return nil,"The wheels cannot settle here. Move a little and try again."
     end
-    self.grade_receipt=table.freeze({policy=SURFACE_POLICY,normal=table.freeze(normal),clearances=table.freeze(gaps),
+    if g.surface==LONG_PLATFORM_POLICY then
+        -- The narrow patch supplies ground, not a larger clear area. Keep the final
+        -- tilted frame/rider and both full wheels inside the existing checked radius.
+        local function inside(point,radius)
+            local at=M.add(root,M.turn(rotation,point))
+            local dx,dz=at[1]-g.origin[1],at[3]-g.origin[3]
+            return M.finite(radius) and radius>=0 and M.vec(at,99900) and math.sqrt(dx*dx+dz*dz)+radius<=1.25
+        end
+        for _,capsule in ipairs(G.capsules) do
+            if not inside(capsule.a,capsule.radius) or not inside(capsule.b,capsule.radius) then
+                return nil,"Tilted capsule leaves the checked mounting area"
+            end
+        end
+        for _,axle in ipairs({G.front_axle,G.rear_axle}) do
+            if not inside(axle,G.wheel_radius) then return nil,"Tilted wheel leaves the checked mounting area" end
+        end
+    end
+    self.grade_receipt=table.freeze({policy=g.surface,normal=table.freeze(normal),clearances=table.freeze(gaps),
         center_hit_y=floor_y,queries=7,residual_m=g.residual,
-        slope_deg=math.deg(math.acos(normal[2])),native_collision_contact=false})
+        slope_deg=math.deg(math.acos(normal[2])),native_collision_contact=false,
+        support=g.support and table.freeze({version=3,known_floor_queries=16,required_hits=6,closing_queries=15,
+            clearance_count=g.support.clearance_count}) or nil})
     return root,nil,floor_y,rotation
 end
 local function grade_place(self)
@@ -236,7 +281,7 @@ local function grade_place(self)
     if self.phase~="loading_assets" then return nil,"Grade cancelled during center query" end
     if not center then return nil,why end
     local g=self.grade
-    if g.surface==SURFACE_POLICY then return surface_place(self,floor_y) end
+    if g.surface==SURFACE_POLICY or g.surface==LONG_PLATFORM_POLICY then return surface_place(self,floor_y) end
     if not on_grade(g,vector.create(self.root[1],floor_y,self.root[3])) then return nil,"Center hit disagrees with measured plane by over 3 mm" end
     local normal=M.unit({-g.b,1,-g.c})
     local tilt=M.normalized({normal[3],0,-normal[1],1+normal[2]})

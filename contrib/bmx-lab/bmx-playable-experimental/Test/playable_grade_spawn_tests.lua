@@ -4,7 +4,8 @@ local Entry=require("./bmx_playable_entry")
 local Spawn=require("./bike_spawn")
 local M=require("./force_math")
 local G=require("./bike_geometry")
-local Surface=require("./mount_surface")
+local LongSurface=require("./mount_surface")
+local Surface=LongSurface.legacy_v2
 local Parked=require("./parked_bike")
 local ActualRuntime=require("./bike_runtime")
 local Tests={}
@@ -22,7 +23,7 @@ local function entry_fixture(check,options)
             position=vector.create(0,.5,0),heading=0,slope=0,new_calls=0,steps=0,mounts=0,stops=0,toggles=0,
             unloads=0,prepares=0,probes=0,probe_tick=0,probe_peak=0,events={},keys=options.keys or {},latest=cleaned()}
         f.latest.phase="idle";f.latest.stop_latched=false
-        if options.surface then f.latest=ActualRuntime.new({},{qualification_only=true}):status() end
+        if options.surface or options.long_platform then f.latest=ActualRuntime.new({},{qualification_only=true}):status() end
         local R={time={},input={},menu={},skater={},storage={},world={physics={}}}
         function R.time.now() return f.now end
         function R.input.focus()
@@ -47,6 +48,23 @@ local function entry_fixture(check,options)
         function R.world.probe(from,to)
             f.probes+=1;f.probe_tick+=1;f.probe_peak=math.max(f.probe_peak,f.probe_tick)
             if f.on_probe then f.on_probe(from,to) end
+            if options.long_platform then
+                local packet
+                if from.y-to.y>1 then
+                    local y=0
+                    if f.long_ground then y=f.long_ground(from.x,from.z,f.probes) end
+                    if y==nil then packet={status="clear"}
+                    else
+                        local at=vector.create(from.x,y,from.z)
+                        packet={status="hit",position=at,fraction=(from.y-at.y)/(from.y-to.y)}
+                    end
+                elseif f.obstacle=="hit" then
+                    packet={status="hit",position=to,fraction=1}
+                elseif f.obstacle then packet={status=f.obstacle}
+                else packet={status="clear"} end
+                if f.long_packet then return f.long_packet(packet,from,to,f.probes) end
+                return packet
+            end
             if from.y-to.y>1 then
                 local radius=math.sqrt(from.x*from.x+from.z*from.z)
                 local y=math.tan(math.rad(f.slope))*from.x
@@ -96,7 +114,7 @@ local function entry_fixture(check,options)
         end
         if options.gentle then function owner:playable_grade_policy() return Survey.PLAYABLE_GRADE_POLICY end end
         f.R=R;f.owner=owner
-        f.entry=Entry.new(R,Runtime,options.surface and Surface or Survey,{admitted=options.admitted~=false,slot=0,session_renewable=options.gentle==true})
+        f.entry=Entry.new(R,Runtime,options.long_platform and LongSurface or options.surface and Surface or Survey,{admitted=options.admitted~=false,slot=0,session_renewable=options.gentle==true})
         function f.tick(count)
             for _=1,count or 1 do f.now+=16;f.probe_tick=0;f.entry:step(16) end
         end
@@ -121,11 +139,16 @@ local function spawn_fixture(grade,options)
     function api.skater.get() return f.actor end
     function api.world.raycast(from,to)
         f.rays+=1
+        if options.long_platform then
+            f.long_queries=f.long_queries or {}
+            f.long_queries[#f.long_queries+1]={x=from.x,z=from.z}
+        end
         if options.cancel_at==f.rays then f.owner:stop("constructed ray cancellation") end
         if options.missing_at==f.rays then return nil end
         local g=grade
         local y=g and g.origin[2]+g.b*(from.x-g.origin[1])+g.c*(from.z-g.origin[3]) or 0
         if options.ground then y=options.ground(from.x,from.z,f.rays) end
+        if options.long_platform and y==nil then return nil end
         if options.cross_at==f.rays then y+=.0031 end
         return vector.create(from.x,y,from.z)
     end
@@ -793,6 +816,244 @@ function Tests.run()
             "later stop/resume cannot resurrect the model replaced by a successful mount")
         replaced.owner:unload()
     end
-    return {cases=7+parked_slope_cases+parked_persistence_cases,assertions=assertions,constructed=true,native_qualified=false}
+    local long_platform_cases=0
+    local function long_case(name,fn)
+        long_platform_cases+=1
+        local ok,why=pcall(fn);assert(ok,name..": "..tostring(why))
+    end
+    local function strip_ground(terrain)
+        local heading=terrain.heading or 0
+        return function(x,z)
+            local cross=x*math.cos(heading)-z*math.sin(heading)
+            local along=x*math.sin(heading)+z*math.cos(heading)
+            local y=(terrain.b or 0)*x+(terrain.c or 0)*z
+            if math.abs(cross)>(terrain.width or .25)/2 or math.abs(along)>(terrain.length or 1.6)/2 then
+                if terrain.lower then return y-.7 end
+                return nil
+            end
+            return y
+        end
+    end
+    local function long_entry(terrain,attach_spawn)
+        local f=entry_fixture(check,{gentle=true,long_platform=true})
+        f.heading=terrain.heading or 0;f.overlay=false
+        f.long_ground=strip_ground(terrain)
+        if attach_spawn~=false then
+            function f.on_mount()
+                f.spawn=spawn_fixture(f.grade,{long_platform=true,ground=f.long_ground})
+                local accepted,why=f.spawn.owner:set_playable_grade(f.grade)
+                check(accepted,"actual Spawn consumes the actual Entry packet: "..tostring(why))
+                f.spawn_status=f.spawn.drive()
+                return f.spawn_status.phase=="spawned"
+            end
+        end
+        return f
+    end
+    local function long_request(f)
+        check(f.entry:mount(),"one explicit current-position long-platform mount intent")
+        f.await_mount()
+    end
+    local long_reference
+    long_case("actual Entry and Spawn retain measured long-strip support across headings and banks",function()
+        for _,terrain in ipairs({
+            {b=0,c=0},{b=0,c=0,lower=true},
+            {b=0,c=math.tan(math.rad(25))},
+            {b=math.tan(math.rad(25)),c=0,heading=math.pi/2},
+            {b=math.tan(math.rad(30)),c=0,width=.40},
+            {b=.15,c=.20,heading=math.pi/3,width=.40},
+        })do
+            local f=long_entry(terrain);long_request(f)
+            check(f.mounts==1 and f.spawn~=nil and f.spawn_status.phase=="spawned" and f.spawn.creates==1,
+                "flat clear/lower edges, along banks and wider side/compound banks reach exactly one actual create")
+            check(f.probes==175 and f.probe_peak<=32,"actual Entry retains16floor144clearance15closing queries and the32-ray tick cap")
+            check(f.grade.policy=="measured_plane_grade_v1" and f.grade.surface==LongSurface.PLAYABLE_SURFACE_POLICY,
+                "the grade policy stays distinct from version3 support")
+            check(table.isfrozen(f.grade) and table.isfrozen(f.grade.support)
+                and f.grade.support.version==3 and #f.grade.support.floor==16 and #f.grade.support.closing==5
+                and f.grade.support.clearance_count==144,"actual Entry supplies immutable complete version3 evidence")
+            local placed=f.spawn_status
+            check(f.spawn.rays==7 and placed.grade.policy=="long_platform_support_v3" and placed.grade.queries==7
+                and placed.grade.native_collision_contact==false,"actual wheel support retains seven measurements and truthful receipt scope")
+            check(placed.grade.support.known_floor_queries==16 and placed.grade.support.required_hits==6
+                and placed.grade.support.closing_queries==15 and placed.grade.support.clearance_count==144,
+                "the consumer receipt preserves the measured support and clearance counts")
+            for _,gap in ipairs(placed.grade.clearances)do check(gap>=0 and gap<=.04,"both final wheel gaps remain bounded")end
+            local root=M.sub({f.spawn.definition.position.x,f.spawn.definition.position.y,f.spawn.definition.position.z},
+                M.turn(f.spawn.definition.rotation,G.com))
+            check(math.abs(root[1])<1e-6 and math.abs(root[3])<1e-6,"placement never moves the bike sideways or forward to find support")
+            if not long_reference then long_reference=f.grade end
+            local rays=f.spawn.rays;f.spawn.owner:update(16)
+            check(f.spawn.rays==rays,"accepted support is not queried again after creation")
+            f.spawn.owner:stop("constructed long-platform cleanup")
+            check(f.spawn.releases==1 and f.spawn.removes==8,"new support policy retains actual body and visual cleanup")
+        end
+    end)
+    long_case("actual Entry refuses incomplete unknown changing and cancelled long-platform surveys",function()
+        for _,fault in ipairs({"required_clear","optional_unknown","missing_fraction","inconsistent_fraction",
+            "extra_raw_field","obstacle_unknown","closing_clear","cancel"})do
+            local f=long_entry({})
+            function f.long_packet(packet,from,to,index)
+                if index==1 then
+                    if fault=="required_clear"then return {status="clear"}end
+                    if fault=="missing_fraction"or fault=="inconsistent_fraction"then
+                        check(packet.status=="hit" and type(packet.fraction)=="number","fraction faults amend an actual required hit")
+                        if fault=="missing_fraction"then packet.fraction=nil else packet.fraction+=.1 end
+                    end
+                end
+                if index==2 then
+                    if fault=="optional_unknown"then return {status="unavailable"}end
+                    if fault=="extra_raw_field"then packet.guessed=true end
+                end
+                if index==17 and fault=="obstacle_unknown"then return {status="unavailable"}end
+                if index==46 and fault=="closing_clear"then return {status="clear"}end
+                return packet
+            end
+            if fault=="cancel"then function f.on_probe()if f.probes==46 then f.entry:cancel()end end end
+            check(f.entry:mount(),"negative fixture begins with one explicit intent")
+            f.tick(200)
+            check(f.mounts==0 and f.grade==nil and f.spawn==nil,"unsafe observation stops before any lifecycle mount or native create: "..fault)
+            check(f.probe_peak<=32,"a refused observation never expands the query budget")
+        end
+    end)
+    long_case("actual Entry retries a measured raised optional edge without charging another mount",function()
+        local f=long_entry({})
+        function f.long_packet(packet,from,to,index)
+            if index==2 then
+                check(packet.status=="clear","fixture replaces a genuinely optional off-strip ray")
+                local at=vector.create(from.x,.31,from.z)
+                return {status="hit",position=at,fraction=(from.y-at.y)/(from.y-to.y)}
+            end
+            return packet
+        end
+        check(f.entry:mount(),"one explicit intent starts the raised-edge survey")
+        f.tick(200)
+        local refused=f.entry:status()
+        check(refused.phase=="preflight_refused" and refused.preflight_retry_available and refused.terrain_refusal_count==1,
+            "a validated raised optional edge returns to terrain retry")
+        check(f.mounts==0 and f.spawn==nil and f.grade==nil and not refused.mount_requested
+            and not refused.bike_authority and not refused.cleanup_pending and not refused.cleanup_unknown,
+            "raised terrain requests no lifecycle mount, native allocation or ownership")
+        check(f.stops==0 and f.toggles==0 and refused.attempts_used==1,
+            "the original intent remains reserved without a stop, toggle or extra charged attempt")
+        local blocked=long_entry({});blocked.long_packet=f.long_packet
+        function blocked.on_probe()
+            if blocked.probes==16 then blocked.latest.bike_authority=true end
+        end
+        check(blocked.entry:mount(),"ownership counterexample starts before the last floor callback")
+        blocked.tick(200)
+        check(blocked.entry:status().phase=="blocked" and not blocked.entry:status().preflight_retry_available
+            and blocked.mounts==0 and blocked.spawn==nil,
+            "the raised-edge marker cannot bypass a fresh preflight ownership refusal")
+        local clean_strip=strip_ground({})
+        f.position=vector.create(3,.5,0);f.long_packet=nil
+        function f.long_ground(x,z)return clean_strip(x-3,z)end
+        function f.on_mount()
+            f.spawn=spawn_fixture(f.grade,{long_platform=true,ground=f.long_ground})
+            f.spawn.actor.position=f.position
+            check(f.spawn.owner:set_playable_grade(f.grade),"retry hands actual fresh Entry evidence to actual Spawn")
+            f.spawn_status=f.spawn.drive()
+            return f.spawn_status.phase=="spawned"
+        end
+        check(f.entry:mount(),"a new explicit Mount at the moved clear spot is accepted")
+        f.await_mount()
+        local retried=f.entry:status()
+        check(f.mounts==1 and f.spawn_status.phase=="spawned" and f.spawn.creates==1 and f.spawn.rays==7,
+            "only the successful fresh survey reaches one actual Spawn allocation")
+        check(retried.attempts_used==refused.attempts_used and retried.terrain_refusal_count==1,
+            "terrain retry reuses the same reserved intent and retains its refusal history")
+        check(f.grade.origin[1]==3 and f.probes==16+175 and f.probe_peak<=32,
+            "the retry surveys the moved origin rather than replaying prior evidence")
+        f.spawn.owner:stop("constructed raised-terrain retry cleanup")
+    end)
+    long_case("actual Spawn requires strict version3 support without a legacy fallback",function()
+        local bad_packets={
+            {"missing support",function(p)p.support=nil end},
+            {"wrong version",function(p)p.support.version=2 end},
+            {"missing clearance",function(p)p.support.clearance_count=nil end},
+            {"short clearance",function(p)p.support.clearance_count=143 end},
+            {"missing floor",function(p)p.support.floor[16]=nil end},
+            {"missing closing",function(p)p.support.closing[5]=nil end},
+            {"unknown support field",function(p)p.support.guessed=true end},
+            {"unknown row field",function(p)p.support.floor[2].guessed=true end},
+            {"unavailable optional observation",function(p)p.support.floor[2].status="unavailable"end},
+            {"tampered fraction",function(p)p.support.floor[13].fraction+=.1 end},
+            {"tampered position",function(p)p.support.floor[13].position[1]+=.05 end},
+            {"duplicated closing",function(p)p.support.closing[2]=copy(p.support.closing[1])end},
+            {"nested row metatable",function(p)setmetatable(p.support.floor[1],{})end},
+            {"support metatable",function(p)setmetatable(p.support,{})end},
+            {"nonsequential floor key",function(p)p.support.floor.extra=true end},
+            {"origin extra field",function(p)p.origin.extra=true end},
+            {"origin metatable",function(p)setmetatable(p.origin,{})end},
+            {"origin hole",function(p)p.origin={[1]=0,[3]=0}end},
+            {"actor extra field",function(p)p.actor_position.extra=true end},
+            {"actor metatable",function(p)setmetatable(p.actor_position,{})end},
+            {"actor hole",function(p)p.actor_position={[1]=0,[3]=0}end},
+            {"different grade policy",function(p)p.policy="long_platform_support_v3"end},
+            {"unknown surface",function(p)p.surface="long_platform_support_v4"end},
+            {"unknown grade field",function(p)p.guessed=true end},
+            {"support on legacy packet",function(p)p.surface=Surface.PLAYABLE_SURFACE_POLICY end},
+        }
+        for _,bad in ipairs(bad_packets)do
+            local packet=copy(long_reference);bad[2](packet)
+            local denied=spawn_fixture(packet,{long_platform=true})
+            check(not denied.owner:set_playable_grade(packet),"strict consumer refuses "..bad[1])
+            denied.owner:update(16)
+            check(denied.rays==0 and denied.creates==0,"malformed v3 evidence never falls back to a floor-only placement")
+        end
+        local legacy=copy(long_reference);legacy.surface=Surface.PLAYABLE_SURFACE_POLICY;legacy.support=nil;legacy.guessed=true
+        local denied=spawn_fixture(legacy)
+        check(not denied.owner:set_playable_grade(legacy),"legacy packets still refuse their own unknown fields")
+    end)
+    long_case("actual Spawn freezes its accepted snapshot and never replays failed wheel transactions",function()
+        local packet=copy(long_reference)
+        local accepted=spawn_fixture(packet,{long_platform=true,ground=function()return 0 end})
+        check(accepted.owner:set_playable_grade(packet),"mutable caller input is admitted only after strict validation")
+        check(accepted.owner.grade~=packet and table.isfrozen(accepted.owner.grade)
+            and accepted.owner.grade.support~=packet.support and table.isfrozen(accepted.owner.grade.support.floor[1].position),
+            "consumer keeps a detached deeply frozen support snapshot")
+        packet.origin[1]=77;packet.actor_position[1]=77;packet.b=99;packet.support.floor[1].status="unavailable"
+        check(accepted.drive().phase=="spawned" and accepted.rays==7 and accepted.creates==1,
+            "caller mutations cannot rewrite admitted geometry or support")
+        accepted.owner:stop("constructed immutable-snapshot cleanup")
+        for _,options in ipairs({{missing_at=2},{missing_at=7},{cancel_at=4},{expire_during_status=true},
+            {ground=function(_,z)return z>0 and 1 or 0 end}})do
+            options.long_platform=true
+            local denied=spawn_fixture(long_reference,options)
+            check(denied.owner:set_playable_grade(long_reference),"negative wheel case starts with exact accepted survey evidence")
+            local stopped=denied.drive()
+            check(stopped.phase=="closed" and denied.creates==0 and denied.rays<=7,
+                "missing2/missing7/cancel/expiry/excessive step stops before allocation")
+            if options.missing_at then check(denied.rays==options.missing_at,"the missing measurement terminates its actual bounded pass")end
+            local rays=denied.rays;denied.owner:update(16)
+            check(denied.rays==rays and not denied.owner:retry_after_clock_warmup(),"failed version3 wheel observations are consumed without replay")
+        end
+    end)
+    long_case("actual tilted wheel can refuse a narrow sidebank that passed its support survey",function()
+        local f=long_entry({b=math.tan(math.rad(30)),width=.25});long_request(f)
+        check(f.mounts==1 and f.grade~=nil and f.grade.support.version==3,"the measured six-point sidebank preflight genuinely passes")
+        check(f.probes==175 and f.spawn~=nil and f.spawn_status.phase=="closed" and f.spawn.creates==0,
+            "actual wheel placement still refuses instead of treating survey points as wheel contact")
+        check(f.spawn.rays>=2 and f.spawn.rays<=7 and math.abs(f.spawn.long_queries[2].x)>.125,
+            "the rotated hub reaches the unsupported side beyond the .25m strip")
+        check(f.spawn.long_queries[1].x==0 and f.spawn.long_queries[1].z==0
+            and f.spawn_status.detail:find("No ground under both wheels",1,true),
+            "a missing wheel is reported without relocating the actor or bike to rescue the mount")
+    end)
+    long_case("actual tilted geometry remains inside the surveyed radius despite allowed actor drift",function()
+        local b=math.tan(math.rad(34.5))
+        local f=long_entry({b=b,width=10,length=10});long_request(f)
+        check(f.spawn_status.phase=="spawned" and f.spawn.rays==7 and f.spawn.creates==1,
+            "the original broad measured bank admits the real unchanged geometry without drift")
+        f.spawn.owner:stop("constructed broad-bank cleanup")
+        local drift=spawn_fixture(f.grade,{long_platform=true,ground=function(x)return b*x end})
+        check(drift.owner:set_playable_grade(f.grade),"same broad-bank evidence admits the consumer before actor drift")
+        drift.actor.position=vector.create(-.25,.5,0)
+        local stopped=drift.drive()
+        check(stopped.phase=="closed" and drift.rays==7 and drift.creates==0,
+            "actual seven wheel hits cannot waive the rotated frame/rider envelope relative to the survey origin")
+        check(stopped.detail:find("checked mounting area",1,true) and drift.long_queries[1].x==-.25,
+            "allowed25cm drift plus actual head-capsule tilt refuses at the checked-area boundary without new geometry")
+    end)
+    return {cases=7+parked_slope_cases+parked_persistence_cases+long_platform_cases,assertions=assertions,constructed=true,native_qualified=false}
 end
 return table.freeze(Tests)

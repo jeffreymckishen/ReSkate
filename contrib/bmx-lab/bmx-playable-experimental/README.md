@@ -191,11 +191,12 @@ game's own score readers never see it. What it shows is the mod's own scoring of
   trick; until then the line shows its points, ring and LINE without them.
 
 The count workaround requires the updated score-line SDK field `trick_ids` and a rebuilt `ReSkate.dll`; a DLL
-with only the original score-line API cannot distinguish identical catches. A native seven-Barspin trial with a
-constant five-row list banked all seven and showed LINE rising from 20 to 140 at x1.5, but the trick names disappeared
-on catches six and seven. The persistent four/five-row workaround still needs an in-game seven-catch trial, including
-an unavailable HUD frame and recovery. If the HUD misses an entire catch interval, it can also miss that count change;
-retained catch identities do not guarantee every offscreen row animation or a rendered label.
+with only the original score-line API cannot distinguish identical catches. An in-game seven-Barspin trial of this
+workaround banked all seven. Captures at catch five and twice each at catches six and seven kept all three drawn
+Barspin names visible, with LINE 100, 120 and 140 at x1.5. The SDK trace recorded published counts of 1, 2, 3, 4, 5,
+4 and 5, each adding exactly one fresh row. These captures do not prove every row animation; an unavailable HUD
+frame and recovery still need a live trial. If the HUD misses an entire catch interval, it can also miss that count
+change; retained catch identities do not guarantee every offscreen row animation or a rendered label.
 
 ## Smooth riding
 

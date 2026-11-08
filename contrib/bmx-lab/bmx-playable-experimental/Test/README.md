@@ -13,9 +13,13 @@ SDK row per catch through counts 1,2,3,4,5,4,5. All **52 suites, 793 cases and 1
 This adds three cases and 51 assertions without weakening the fresh-row or bank requirements.
 
 The prior typed-element SDK experiment still lost labels at catches six/seven during a complete controller
-trial and was reverted. The mod workaround needs its own native trial. Missing an entire catch interval can
-coalesce its count change; stable IDs preserve bounded history but do not prove offscreen animation or labels.
-Unavailable-HUD recovery remains a separate live check. No new SDK API, force or progression behavior is added.
+trial and was reverted. A later native trial of the current mod workaround banked all seven Barspins for
+2,100 authored points. Its SDK trace published counts 1,2,3,4,5,4,5 with exactly one fresh row per catch.
+Five captures at catch five and twice each at catches six and seven kept three Barspin labels visible,
+with LINE 100/120/140 and ring x1.5. Return, post-STOP neutral/disconnect and both actual controller-process
+exits succeeded. The original installation was restored; the watcher warning remains in the trial journal.
+These sampled labels do not prove every GPU animation or an unavailable-HUD recovery. Missing an entire
+catch interval can coalesce its count change. No new SDK API, force or progression behavior is added.
 
 
 ## Held nose-manual target, 2026-11-08 UTC

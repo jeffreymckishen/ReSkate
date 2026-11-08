@@ -1,5 +1,4 @@
 #include "score_line_hud.h"
-#include "score_line_rows.h"
 #include "hud_corner.h"
 #include "hud_stack.h"
 #include "own_ui_writes.h"
@@ -95,9 +94,7 @@ struct Hud {
     // Ours.
     Value model, item;
     Fields fields;
-    std::vector<Row> rows; // newest first; views of the roots tracked below
-    RowPublication<Value, 4 * most_tricks> row_sources;
-    bool cleanup_pending{};
+    std::vector<Row> rows; // newest first
     std::uint64_t rows_generation{};
     bool rows_restart{};
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -150,8 +147,6 @@ void forget(Hud& h, Address manager) noexcept {
     h.model = h.item = {};
     h.fields = {};
     h.rows.clear();
-    h.row_sources.manager_replaced();
-    h.cleanup_pending = false;
     h.rows_generation = 0;
     h.rows_restart = false;
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -166,18 +161,17 @@ void forget(Hud& h, Address manager) noexcept {
     tricks::feed::own({});
 }
 
-bool destroy_ours(Hud& h, const Context& c) noexcept;
+void destroy_ours(Hud& h, const Context& c) noexcept;
 
 // ---- The game's side: the d-pad's stack (kept while it lives, so a take-out always has it), its root
 // and the widgets. Looked for at most once a second while any is missing.
 void find_game(Hud& h, const Context& c, double now) {
-    if (h.cleanup_pending && !destroy_ours(h, c)) return;
     if (h.stack.handle && !alive(c, h.stack)) {
         h.stack = {};
         h.presence.scanned(false); // our item went with that stack
         // Our item and rows show that HUD's widgets, which the next HUD may not keep: ours are made
         // again with the next one's, never put back as they were.
-        if (!destroy_ours(h, c)) return;
+        destroy_ours(h, c);
         h.score_blueprint = h.row_blueprint = 0;
     }
     if (h.game_root.handle && !alive(c, h.game_root)) h.game_root = {};
@@ -374,34 +368,25 @@ bool make_model(Hud& h, const Context& c) {
     return true;
 }
 
-bool destroy_ours(Hud& h, const Context& c) noexcept {
-    h.cleanup_pending = true;
-    try {
-        // Destroying the parent proves its inline references are detached. A
-        // failed destroy keeps both the parent handle and every row source.
-        h.row_sources.clear([&] {
-            c.destroy(h.model);
-            h.model = {};
-            own_root.store(0, std::memory_order_release);
-            tricks::feed::own({});
-            h.fields = {};
-            h.rows.clear();
-            h.rows_generation = 0;
-            h.rows_restart = false;
-            return true;
-        }, [&](Value root) { c.destroy(root); });
-        c.destroy(h.item);
-        h.item = {};
-        h.line_start.out();
-        h.texts_set = false;
-        h.out_since = 0;
-        h.cleanup_pending = false;
-        return true;
-    } catch (...) {
-        h.rows_off = true;
-        return false;
+void destroy_ours(Hud& h, const Context& c) noexcept {
+    own_root.store(0, std::memory_order_release);
+    tricks::feed::own({});
+    // The model first (its trick list holds the rows' items), then its item and the rows.
+    destroy_quietly(c, h.model);
+    destroy_quietly(c, h.item);
+    for (auto& row : h.rows) {
+        destroy_quietly(c, row.item);
+        destroy_quietly(c, row.model);
     }
+    h.rows.clear();
+    h.rows_generation = 0;
+    h.rows_restart = false;
+    h.line_start.out();
+    h.fields = {};
+    h.texts_set = false;
+    h.out_since = 0;
 }
+
 #if defined(DINGOSDK_DEV_TOOLS)
 // This observes our typed models only. A diagnostic read or log failure never changes publication.
 std::string trace_text(std::string_view value, std::size_t limit = most_trick_bytes) {
@@ -630,107 +615,75 @@ void show_rows(Hud& h, const Context& c, const std::vector<std::string>& wanted,
         return;
     }
     std::vector<Row> next;
-    next.reserve(wanted.size());
-    h.row_sources.require_room(2 * fresh);
 #if defined(DINGOSDK_DEV_TOOLS)
     h.row_trace.operation = "make";
 #endif
-    for (std::size_t index = 0; index < fresh; ++index) {
-        auto row = make_row(h, c, type, wanted[index], trick_id_at(wanted_ids, index));
-        h.row_sources.track(row.model);
-        h.row_sources.track(row.item);
-        next.push_back(std::move(row));
+    try {
+        for (std::size_t index = 0; index < fresh; ++index)
+            next.push_back(make_row(h, c, type, wanted[index], trick_id_at(wanted_ids, index)));
+    } catch (...) {
+        for (auto& row : next) {
+            destroy_quietly(c, row.item);
+            destroy_quietly(c, row.model);
+        }
+        throw;
     }
+    const auto made = next.size();
     const auto kept = wanted.size() - fresh;
     for (std::size_t index = 0; index < kept; ++index) next.push_back(h.rows[index]);
     std::vector<std::byte> bytes;
-    bytes.reserve(next.size() * menu_data::stack_item.size);
-    for (const auto& row : next) {
-        const auto item = bytes_of(c, row.item);
-        require(item.size() == menu_data::stack_item.size, "a row item's type differs");
-        bytes.insert(bytes.end(), item.begin(), item.end());
-    }
-    const auto actual = count_of(c, h.fields.rows);
-    std::vector<Value> targets;
-    if (actual == next.size() && actual == h.rows.size()) {
-        targets.reserve(next.size());
-        for (unsigned index = 0; index < actual; ++index) {
-            const auto target = c.element(h.fields.rows, index);
-            require(target.type == next[index].item.type, "a live row item's type differs");
-            targets.push_back(target);
+#if defined(DINGOSDK_DEV_TOOLS)
+    h.row_trace.operation = "publish";
+#endif
+    try {
+        for (const auto& row : next) {
+            const auto item = bytes_of(c, row.item);
+            bytes.insert(bytes.end(), item.begin(), item.end());
         }
+        c.array(h.fields.rows, bytes, static_cast<unsigned>(next.size()));
+#if defined(DINGOSDK_DEV_TOOLS)
+        if (h.row_trace.active) trace_rows(h, c, "after_publish", now, next);
+#endif
+    } catch (...) {
+        for (std::size_t index = 0; index < made; ++index) {
+            destroy_quietly(c, next[index].item);
+            destroy_quietly(c, next[index].model);
+        }
+        throw;
     }
-    h.row_sources.publish(actual, h.rows.size(), next.size(),
-        [&](bool elements) {
-#if defined(DINGOSDK_DEV_TOOLS)
-            h.row_trace.operation = elements ? "publish_elements" : "publish_array";
-#endif
-            if (elements) {
-                // Publish through the existing typed child handles when the
-                // slots stay put. Source roots remain independent and owned.
-                for (std::size_t index = 0; index < next.size(); ++index)
-                    if (h.rows[index].item.handle != next[index].item.handle)
-                        c.publish(targets[index], bytes.data() + index * menu_data::stack_item.size);
-            } else c.array(h.fields.rows, bytes, static_cast<unsigned>(next.size()));
-#if defined(DINGOSDK_DEV_TOOLS)
-            if (h.row_trace.active) trace_rows(h, c, "after_publish", now, next);
-#endif
-        },
-        [&] {
-            unsigned count{}, stride{};
-            const auto published = c.array(h.fields.rows, static_cast<unsigned>(most_tricks), count, stride);
-            if (count != next.size() || (count && stride != menu_data::stack_item.size)) return false;
-            for (std::size_t index = 0; index < next.size(); ++index) {
-                const auto* expected = bytes.data() + index * menu_data::stack_item.size;
-                const auto* observed = published.data() + index * stride;
-                std::uint32_t expected_key{}, observed_key{}; Widget expected_widget{}, observed_widget{};
-                std::memcpy(&expected_key, expected + h.key_at, sizeof expected_key);
-                std::memcpy(&observed_key, observed + h.key_at, sizeof observed_key);
-                std::memcpy(&expected_widget, expected + h.content_at, sizeof expected_widget);
-                std::memcpy(&observed_widget, observed + h.content_at, sizeof observed_widget);
-                if (expected_key != observed_key || expected_widget.blueprint != observed_widget.blueprint ||
-                    expected_widget.data.handle != observed_widget.data.handle) return false;
-            }
-            return true;
-        },
-        [&]() noexcept {
-            // Only verified publication advances the logical cache. Failed
-            // writes keep every old and fresh source available for detachment.
-            h.rows = std::move(next);
-            h.rows_generation = generation;
-            h.rows_restart = false;
-        },
-        [&](Value root) {
-            return std::any_of(h.rows.begin(), h.rows.end(), [&](const Row& row) {
-                return (row.model.handle == root.handle && row.model.type == root.type) ||
-                    (row.item.handle == root.handle && row.item.type == root.type);
-            });
-        },
-        [&](Value root) { c.destroy(root); });
 #if defined(DINGOSDK_DEV_TOOLS)
     h.row_trace.operation = "retire";
-    if (h.row_trace.active) trace_rows(h, c, "after_retire", now);
 #endif
+    for (std::size_t index = kept; index < h.rows.size(); ++index) {
+        destroy_quietly(c, h.rows[index].item);
+        destroy_quietly(c, h.rows[index].model);
+    }
+#if defined(DINGOSDK_DEV_TOOLS)
+    if (h.row_trace.active) trace_rows(h, c, "after_retire", now, next);
+#endif
+    h.rows = std::move(next);
+    // Only a successful native list write advances the cache. An unavailable UI pass retries the
+    // latest identities against the rows that actually remained in the model.
+    h.rows_generation = generation;
+    h.rows_restart = false;
 }
 
 // Our trick list emptied, then its rows destroyed. Rows the list still holds are not destroyed (they
 // go with the model) when it could not be emptied.
-bool clear_rows(Hud& h, const Context& c) noexcept {
-    if (h.rows.empty() && h.row_sources.empty() && !h.row_sources.blocked()) return true;
+void clear_rows(Hud& h, const Context& c) noexcept {
+    if (h.rows.empty()) return;
     try {
-        h.row_sources.clear([&] {
-            if (count_of(c, h.fields.rows)) c.array(h.fields.rows, std::span<const std::byte>{}, 0);
-            if (count_of(c, h.fields.rows)) return false;
-            h.rows.clear();
-            h.rows_generation = 0;
-            return true;
-        }, [&](Value root) { c.destroy(root); });
-        return true;
+        if (count_of(c, h.fields.rows)) c.array(h.fields.rows, std::span<const std::byte>{}, 0);
     } catch (...) {
-        return false;
+        return;
     }
+    for (auto& row : h.rows) {
+        destroy_quietly(c, row.item);
+        destroy_quietly(c, row.model);
+    }
+    h.rows.clear();
+    h.rows_generation = 0;
 }
-
 // The rows are the line's least part: one that cannot be made (none has been made from this build's
 // row type outside the scorep2 launch) leaves this registry's lines without their names, and never
 // takes the points, ring or LINE down with it.
@@ -785,20 +738,16 @@ void publish(Hud& h, const Context& c, const Look& look) {
     c.set_if_changed(f.hud_active, look.hud_active);
 }
 void show(Hud& h, const Context& c, const Line& line, bool ours_in, double now) {
-    if (h.cleanup_pending && !destroy_ours(h, c)) return;
     if (h.model.handle && (!alive(c, h.model) || !alive(c, h.item))) {
         // Gone under us: an item of ours still in the stack is bound to the old model, so it goes too.
         if (ours_in) ours_in = !hud_stack::remove_key(c, h.stack, score_key);
-        if (!destroy_ours(h, c)) return;
+        destroy_ours(h, c);
     }
     if (!h.model.handle && !make_model(h, c)) return;
     // A new line's rows come in as the game's do, into an empty list.
-    if (h.line_start.shown(line.closed)) h.rows_restart = true;
-    if (h.rows_restart && !clear_rows(h, c)) {
-        h.rows_off = true;
-        if (!std::exchange(h.said_rows_off, true))
-            logging::write(logging::Level::warning, logging::Channel::ui,
-                "Score line: the old trick list could not be detached; its sources remain owned.");
+    if (h.line_start.shown(line.closed)) {
+        h.rows_restart = true;
+        clear_rows(h, c);
     }
     const auto look = look_of(line, score::action_fill_points);
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -808,7 +757,7 @@ void show(Hud& h, const Context& c, const Line& line, bool ours_in, double now) 
     show_rows_or_none(h, c, look.rows, look.trick_ids, now);
     // No write to our models is ever a trick's, whoever makes it (the widget writes ours too).
     std::vector<std::uint64_t> entries{h.model.handle >> 16};
-    h.row_sources.each([&](Value root) { entries.push_back(root.handle >> 16); });
+    for (const auto& row : h.rows) entries.push_back(row.model.handle >> 16);
     tricks::feed::own(entries);
     if (!ours_in) {
         h.presence.inserting(); // from the try: the take-out looks whatever happens
@@ -882,7 +831,7 @@ void step(Hud& h, const Context& c, const Line* line, std::string why, double no
         if (h.stack.handle && (ours_in || h.presence.must_scan())) take_out(h, c, ours_in, now);
         if (!h.presence.must_scan() && !h.out_since) h.out_since = now;
         if (!wait) h.status = line ? why : std::string{};
-        if ((h.model.handle || h.cleanup_pending) && !h.presence.must_scan() && now - h.out_since >= destroy_after_ms) destroy_ours(h, c);
+        if (h.model.handle && !h.presence.must_scan() && now - h.out_since >= destroy_after_ms) destroy_ours(h, c);
         return;
     }
     try {
@@ -906,7 +855,7 @@ void release(std::string_view who) { owner().release(who); }
 
 bool wanted() noexcept {
     const auto& h = hud();
-    return !owner().owner().empty() || h.model.handle || h.cleanup_pending || h.presence.must_scan();
+    return !owner().owner().empty() || h.model.handle || h.presence.must_scan();
 }
 
 void observe(const std::optional<tricks::ScoreHud>& reading) noexcept {
@@ -926,7 +875,7 @@ void tick(std::uintptr_t base, std::string_view refusal) noexcept {
         if (hud_corner::hidden_by_plugin()) why = "skate.'s HUD corner is hidden";
         else if (!refusal.empty()) why = std::string(refusal);
         else if (h.unsupported) why = "skate.'s score HUD cannot be shown on this game build";
-        if (!line && !h.model.handle && !h.cleanup_pending && !h.presence.must_scan()) {
+        if (!line && !h.model.handle && !h.presence.must_scan()) {
             h.status.clear();
             return;
         }
@@ -946,7 +895,7 @@ void tick(std::uintptr_t base, std::string_view refusal) noexcept {
 void before_level_load(std::uintptr_t base) noexcept {
     auto& h = hud();
     bool gone = true; // nothing of ours is left in the game's UI
-    if (h.model.handle || h.cleanup_pending || h.presence.must_scan()) {
+    if (h.model.handle || h.presence.must_scan()) {
         gone = false;
         try {
             const ui::OwnUiWrites own_writes;
@@ -959,11 +908,10 @@ void before_level_load(std::uintptr_t base) noexcept {
                     (void)hud_stack::remove_key(c, h.stack, score_key);
                     h.presence.scanned(hud_stack::find_key(c, h.stack, score_key).has_value());
                 } else h.presence.scanned(false); // the stack went, and our item with it
-                const bool retired = destroy_ours(h, c);
-                gone = retired && !h.presence.must_scan();
+                destroy_ours(h, c);
+                gone = !h.presence.must_scan();
             });
-            // An unavailable registry does not prove an interrupted load retired it.
-            if (!registry) gone = false;
+            if (!registry) gone = true; // no registry, and ours with it
         } catch (const std::exception& error) {
             logging::log(logging::Level::warning, logging::Channel::ui, "Score line: a plugin's line could not be taken out before a level load: {}.",
                 error.what());

@@ -3,6 +3,7 @@
 // never dropped, the game's root picked over ours and copied only while idle, a new line's rows, and
 // what a line writes.
 #include "Extension/UI/score_line.h"
+#include "Extension/UI/score_line_rows.h"
 #include "Extension/UI/NativeMenu/ui_asset_probe.h"
 #include <cstdint>
 #include <functional>
@@ -841,6 +842,242 @@ void asset_probe_preserves_provenance_in_alias_keys_and_refuses_forged_superclas
                                        probe_expected, probe::Limits{}, [] { return 0.; });
     check(wrong_kind.unreadable && structure.describes == 1, "a value structure exposed an asset superclass edge");
 }
+// Source-only ownership fixtures: the fake list models references, not native notifications/rendering.
+template<class Action> void row_policy_throws(Action&& action, const char* why) {
+    bool threw = false;
+    try { action(); } catch (const std::exception&) { threw = true; }
+    check(threw, why);
+}
+struct RowsPolicyRoot {
+    int id{};
+    bool operator==(const RowsPolicyRoot&) const = default;
+};
+struct RowsPolicyFixture {
+    RowPublication<RowsPolicyRoot, 10> roots;
+    std::set<int> models, items;
+    std::vector<int> live, cached;
+    std::vector<bool> live_active;
+    unsigned made{}, writes{}, bulk{}, elements{}, commits{}, destroys{}, verifies{};
+    int mutate_then_throw{-1};
+    int destroy_throws_for{};
+    bool verify_ok{true};
+
+    bool references_valid() const {
+        return std::all_of(live.begin(), live.end(), [&](int id) { return models.contains(id) && items.contains(id); });
+    }
+    void make(int id) {
+        roots.require_room(1); // Refusal must precede the simulated native allocation.
+        check(!models.contains(id), "a fixture root was allocated twice");
+        roots.track(RowsPolicyRoot{id});
+        models.insert(id); items.insert(id); ++made;
+    }
+    void destroy(RowsPolicyRoot root) {
+        ++destroys;
+        check(std::find(live.begin(), live.end(), root.id) == live.end(), "a still-referenced root was destroyed");
+        if (destroy_throws_for == root.id) throw std::runtime_error("destroy refused");
+        models.erase(root.id); items.erase(root.id);
+    }
+    void reset_counts() { writes = bulk = elements = commits = destroys = verifies = 0; }
+    void publish_prepared(const std::vector<int>& wanted) {
+        auto next_cache = wanted; // Allocate the commit's storage before a write.
+        roots.publish(live.size(), cached.size(), wanted.size(),
+            [&](bool use_elements) {
+                ++writes;
+                if (use_elements) {
+                    ++elements;
+                    for (std::size_t i = 0; i < wanted.size(); ++i) {
+                        live[i] = wanted[i]; live_active[i] = true;
+                        if (mutate_then_throw == static_cast<int>(i))
+                            throw std::runtime_error("write changed target before throwing");
+                    }
+                } else {
+                    ++bulk; live = wanted; live_active.assign(wanted.size(), true);
+                }
+            },
+            [&] { ++verifies; return verify_ok && live == wanted && references_valid(); },
+            [&]() noexcept { cached.swap(next_cache); ++commits; },
+            [&](RowsPolicyRoot root) { return std::find(cached.begin(), cached.end(), root.id) != cached.end(); },
+            [&](RowsPolicyRoot root) { destroy(root); });
+    }
+    void show(const std::vector<int>& wanted) {
+        const std::vector<std::string> names(cached.size(), "Barspin"), next_names(wanted.size(), "Barspin");
+        const std::vector<std::uint64_t> ids(cached.begin(), cached.end()), next_ids(wanted.begin(), wanted.end());
+        const auto fresh = fresh_rows(names, next_names, ids, next_ids, 1, 1);
+        // This is the caller's existing fresh_rows no-op gate; RowPublication itself always attempts a batch.
+        if (!fresh && cached.size() == wanted.size() && !roots.blocked()) return;
+        std::size_t needed{};
+        for (const int id : wanted) if (!models.contains(id)) ++needed;
+        roots.require_room(needed);
+        for (const int id : wanted) if (!models.contains(id)) make(id);
+        publish_prepared(wanted);
+    }
+    void seed_five() {
+        for (int id = 1; id <= 5; ++id) {
+            std::vector<int> wanted;
+            for (int old = id; old >= 1; --old) wanted.push_back(old);
+            show(wanted);
+        }
+        reset_counts();
+    }
+    void clear(bool detached) {
+        roots.clear([&] {
+            if (!detached) return false;
+            live.clear(); live_active.clear(); return true;
+        }, [&](RowsPolicyRoot root) { destroy(root); });
+        if (detached) cached.clear();
+    }
+};
+
+void row_policy_seven_equal_names_use_growth_then_live_elements() {
+    RowsPolicyFixture f;
+    for (int id = 1; id <= 7; ++id) {
+        std::vector<int> wanted;
+        for (int old = id; old >= 1 && wanted.size() < most_tricks; --old) wanted.push_back(old);
+        f.show(wanted);
+        check(f.cached == wanted && f.live == wanted && f.references_valid(), "a repeated name lost an identity or live owner");
+        check(!f.roots.blocked() && f.roots.size() == wanted.size(), "a completed batch left incorrect ownership");
+    }
+    check(f.bulk == 5 && f.elements == 2 && f.writes == 7 && f.commits == 7, "growth and count-preserving slides used the wrong publication route");
+    check(f.made == 7 && f.destroys == 2 && !f.models.contains(1) && !f.models.contains(2), "successful slides did not retire only evicted roots");
+    check(f.models == std::set<int>({3,4,5,6,7}) && f.items == f.models, "a kept or new root was retired");
+    f.live_active[0] = false; // Arbitrary consumer state; no native behavior is asserted.
+    f.reset_counts();
+    f.show({7,6,5,4,3});
+    check(f.writes == 0 && f.commits == 0 && f.destroys == 0 && f.made == 7 && !f.live_active[0],
+          "unchanged identities rewrote the list or consumer state");
+}
+
+void row_policy_each_partial_element_write_preserves_all_referenced_roots() {
+    for (int failed_slot = 0; failed_slot < 5; ++failed_slot) {
+        RowsPolicyFixture f; f.seed_five(); f.make(6); f.mutate_then_throw = failed_slot;
+        row_policy_throws([&] { f.publish_prepared({6,5,4,3,2}); }, "a mutate-then-throw write was accepted");
+        check(f.roots.blocked() && f.roots.size() == 6 && f.commits == 0 && f.verifies == 0 && f.destroys == 0,
+              "an ambiguous write committed or retired ownership");
+        check(f.cached == std::vector<int>({5,4,3,2,1}) && f.references_valid() && f.models.size() == 6 && f.items == f.models,
+              "partial publication lost old cache or a referenced root");
+        check(f.live[static_cast<std::size_t>(failed_slot)] == 6 - failed_slot, "the fixture did not mutate the failing slot before throwing");
+        row_policy_throws([&] { f.clear(false); }, "failed detach was accepted");
+        check(f.destroys == 0 && f.roots.size() == 6 && f.references_valid(), "failed detach destroyed a possible owner");
+        const auto made_before = f.made, writes_before = f.writes;
+        row_policy_throws([&] { f.show({7,6,5,4,3}); }, "a blocked batch admitted another row update");
+        check(f.made == made_before && f.writes == writes_before && !f.models.contains(7), "blocked retry allocated or wrote a new batch");
+    }
+}
+
+void row_policy_false_verification_keeps_cache_and_roots() {
+    RowsPolicyFixture f; f.seed_five(); f.make(6); f.verify_ok = false;
+    row_policy_throws([&] { f.publish_prepared({6,5,4,3,2}); }, "false verification was accepted");
+    check(f.roots.blocked() && f.live == std::vector<int>({6,5,4,3,2}) && f.cached == std::vector<int>({5,4,3,2,1}),
+          "false verification advanced the cache or lost completed fake writes");
+    check(f.verifies == 1 && f.commits == 0 && f.destroys == 0 && f.roots.size() == 6 && f.references_valid(),
+          "false verification retired ambiguous owners");
+    f.clear(true);
+    check(f.roots.empty() && !f.roots.blocked() && f.models.empty() && f.items.empty() && f.cached.empty(), "verified detach did not release preserved roots");
+}
+
+void row_policy_actual_count_mismatch_stops_before_write() {
+    RowsPolicyFixture f; f.seed_five(); f.make(99); f.live.push_back(99); f.live_active.push_back(true);
+    row_policy_throws([&] { f.publish_prepared({5,4,3,2,1}); }, "an unexpected extra native slot was ignored");
+    check(f.roots.blocked() && f.writes == 0 && f.commits == 0 && f.destroys == 0 && f.references_valid(),
+          "count mismatch wrote or released owners");
+}
+
+void row_policy_room_failure_precedes_new_roots_and_writes() {
+    RowPublication<RowsPolicyRoot, 2> roots;
+    roots.track(RowsPolicyRoot{1});
+    unsigned allocations{}, writes{};
+    row_policy_throws([&] {
+        roots.require_room(2);
+        ++allocations;
+        roots.track(RowsPolicyRoot{2});
+        ++writes;
+    }, "a batch exceeded fixed ownership capacity");
+    check(allocations == 0 && writes == 0 && roots.size() == 1, "failed preparation allocated or wrote before admission");
+}
+
+void row_policy_clear_that_empties_then_throws_retains_ownership() {
+    RowsPolicyFixture f; f.seed_five();
+    row_policy_throws([&] {
+        f.roots.clear([&]() -> bool {
+            f.live.clear(); f.live_active.clear();
+            throw std::runtime_error("detach changed target before throwing");
+        }, [&](RowsPolicyRoot root) { f.destroy(root); });
+    }, "an unverified detach exception was accepted");
+    check(f.live.empty() && f.roots.blocked() && f.roots.size() == 5 && f.destroys == 0 && f.models.size() == 5,
+          "an empty-but-unverified target released roots");
+    f.clear(true);
+    check(f.roots.empty() && !f.roots.blocked() && f.destroys == 5 && f.models.empty() && f.items.empty(),
+          "a later verified detach did not release the retained roots once");
+}
+
+void row_policy_destroy_failure_after_commit_keeps_unreleased_owner() {
+    RowsPolicyFixture f; f.seed_five(); f.make(6); f.destroy_throws_for = 1;
+    row_policy_throws([&] { f.publish_prepared({6,5,4,3,2}); }, "failed old-root destruction was ignored");
+    check(f.cached == std::vector<int>({6,5,4,3,2}) && f.live == f.cached && f.commits == 1 && f.references_valid(),
+          "post-commit cleanup failure undid cache or live ownership");
+    check(f.roots.blocked() && f.roots.size() == 6 && f.models.contains(1), "failed destruction untracked the unreleased root");
+    f.destroy_throws_for = 0;
+    f.clear(true);
+    check(f.roots.empty() && f.models.empty() && f.items.empty() && !f.roots.blocked(), "post-commit cleanup could not finish after detach");
+}
+
+void row_policy_partial_cleanup_untracks_only_successful_destroys() {
+    RowPublication<RowsPolicyRoot, 3> roots;
+    roots.track(RowsPolicyRoot{1}); roots.track(RowsPolicyRoot{2}); roots.track(RowsPolicyRoot{3});
+    std::vector<int> released;
+    row_policy_throws([&] {
+        roots.clear([] { return true; }, [&](RowsPolicyRoot root) {
+            if (!released.empty()) throw std::runtime_error("later cleanup refused");
+            released.push_back(root.id);
+        });
+    }, "partial cleanup failure was ignored");
+    check(roots.blocked() && roots.size() == 2 && released.size() == 1, "cleanup forgot a failed root or retained a successfully destroyed one");
+    const int first = released.front();
+    roots.clear([] { return true; }, [&](RowsPolicyRoot root) {
+        check(root.id != first, "retry destroyed an already released root");
+        released.push_back(root.id);
+    });
+    check(roots.empty() && !roots.blocked() && released.size() == 3, "retry did not finish only remaining ownership");
+}
+
+void row_policy_failed_parent_detach_preserves_children() {
+    RowsPolicyFixture f; f.seed_five();
+    bool parent_attached = true;
+    row_policy_throws([&] {
+        f.roots.clear([&] { return !parent_attached; }, [&](RowsPolicyRoot root) { f.destroy(root); });
+    }, "a live parent was treated as detached");
+    check(f.roots.blocked() && f.models.size() == 5 && f.destroys == 0 && f.references_valid(), "failed parent detach released child roots");
+    parent_attached = false; f.live.clear(); f.live_active.clear();
+    f.roots.clear([&] { return !parent_attached; }, [&](RowsPolicyRoot root) { f.destroy(root); });
+    check(f.roots.empty() && f.models.empty() && f.items.empty(), "verified parent death did not permit child cleanup");
+}
+
+void row_policy_registry_replacement_forgets_without_destroying() {
+    RowsPolicyFixture f; f.seed_five(); f.make(6); f.mutate_then_throw = 0;
+    row_policy_throws([&] { f.publish_prepared({6,5,4,3,2}); }, "fixture did not enter ambiguous ownership");
+    const auto old_models = f.models;
+    f.roots.manager_replaced();
+    check(f.roots.empty() && !f.roots.blocked() && f.destroys == 0 && f.models == old_models,
+          "registry replacement destroyed through another manager or kept blocked bookkeeping");
+    f.roots.require_room(10);
+}
+
+void row_policy_failed_restart_clear_stays_blocked_after_opening_edge() {
+    RowsPolicyFixture f; f.seed_five();
+    LineStart line;
+    bool restart_pending = line.shown(false);
+    check(restart_pending, "a new line did not request its initial clear");
+    row_policy_throws([&] { f.clear(false); }, "restart accepted an unverified clear");
+    check(!line.shown(false) && restart_pending && f.roots.blocked(), "consuming the opening edge dropped pending cleanup");
+    const auto made = f.made;
+    row_policy_throws([&] { f.show({6}); }, "a consumed opening edge bypassed failed restart cleanup");
+    check(f.made == made && f.writes == 0 && f.references_valid(), "restart failure admitted new roots or writes");
+    f.clear(true); restart_pending = false;
+    f.show({6});
+    check(!restart_pending && !f.roots.blocked() && f.live == std::vector<int>({6}) && f.cached == f.live,
+          "a verified restart could not resume publication");
+}
+
 } // namespace
 
 int main() {
@@ -857,6 +1094,17 @@ int main() {
         missed_ui_drains_keep_each_retained_identity();
         owner_and_closed_boundaries_survive_a_missed_drain();
         a_deferred_row_update_keeps_its_pending_generation();
+        row_policy_seven_equal_names_use_growth_then_live_elements();
+        row_policy_each_partial_element_write_preserves_all_referenced_roots();
+        row_policy_false_verification_keeps_cache_and_roots();
+        row_policy_actual_count_mismatch_stops_before_write();
+        row_policy_room_failure_precedes_new_roots_and_writes();
+        row_policy_clear_that_empties_then_throws_retains_ownership();
+        row_policy_destroy_failure_after_commit_keeps_unreleased_owner();
+        row_policy_partial_cleanup_untracks_only_successful_destroys();
+        row_policy_failed_parent_detach_preserves_children();
+        row_policy_registry_replacement_forgets_without_destroying();
+        row_policy_failed_restart_clear_stays_blocked_after_opening_edge();
         the_games_root_is_copied_only_while_idle();
         a_new_line_starts_its_rows_again();
         a_line_looks_like_the_games();

@@ -163,10 +163,12 @@ While you ride the bike, its tricks show in skate.'s own score HUD at the bottom
 board line. It is display only: it never counts toward the game's score, challenges, XP or progression, and the
 game's own score readers never see it. What it shows is the mod's own scoring of what the bike did:
 
-- A line starts when the first trick of a hop is caught. It keeps the newest five catches (Barspin, Tailwhip,
-  One Hander, One Footer), oldest first; the HUD draws the newest three. Each catch keeps its own row identity,
-  so a sixth or seventh identical trick makes a new row without changing its name. Refreshes retain those identities.
-  The HUD reconciles the latest five retained catches when it can update; this is not an unlimited queue while hidden.
+- A line starts when the first trick of a hop is caught. Its history keeps the newest five catches (Barspin, Tailwhip,
+  One Hander, One Footer), oldest first; the HUD draws the newest three. The published list grows from one to five,
+  then alternates between the newest four and five with each new catch: catch six sends four, catch seven sends five.
+  Each catch keeps its own row identity and original name. Refreshes and landing keep that catch's count and identities;
+  they do not restore a dropped tail. This persistent count change is a workaround for repeated names after the list fills.
+  The SDK reconciles the latest published list when it can update; this is not an unlimited queue while hidden.
 - The big number is the current hop's base points, scaled to a tenth and rounded down. It stays after landing
   until the next catch. Pending tricks can change this number and the names, but add nothing to LINE or its ring.
 - LINE is the sum of each banked hop's scaled base points, without multipliers. The ring is one effective multiplier
@@ -188,11 +190,12 @@ game's own score readers never see it. What it shows is the mod's own scoring of
   menu. Trick names show only once the game has shown a trick row of its own in the level, such as after a first board
   trick; until then the line shows its points, ring and LINE without them.
 
-Identical-name row identities require the updated score-line SDK field `trick_ids` and a rebuilt `ReSkate.dll`;
-a DLL with only the original score-line API does not provide this behavior. A native seven-Barspin trial banked
-all seven and showed LINE rising from 20 to 140 at x1.5, but the trick names disappeared on catches six and seven.
-Repeated-catch row animation remains under investigation. Recovery after an unavailable HUD frame still needs
-an in-game trial.
+The count workaround requires the updated score-line SDK field `trick_ids` and a rebuilt `ReSkate.dll`; a DLL
+with only the original score-line API cannot distinguish identical catches. A native seven-Barspin trial with a
+constant five-row list banked all seven and showed LINE rising from 20 to 140 at x1.5, but the trick names disappeared
+on catches six and seven. The persistent four/five-row workaround still needs an in-game seven-catch trial, including
+an unavailable HUD frame and recovery. If the HUD misses an entire catch interval, it can also miss that count change;
+retained catch identities do not guarantee every offscreen row animation or a rendered label.
 
 ## Smooth riding
 

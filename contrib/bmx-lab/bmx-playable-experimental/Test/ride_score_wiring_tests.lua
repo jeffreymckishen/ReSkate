@@ -397,6 +397,12 @@ function Tests.run()
         local f=fixture({integrated_body=true})
         local catches,banks,phases={},{},{}
         local catch_sequences={}
+        local visible_counts={1,2,3,4,5,4,5}
+        local function same_ids(a,b)
+            if type(a)~="table" or type(b)~="table" or #a~=#b then return false end
+            for i=1,#a do if a[i]~=b[i] then return false end end
+            return true
+        end
         local previous_phase
         local FRAME_CEILING=900
         local function tick(selection,quick)
@@ -432,6 +438,8 @@ function Tests.run()
             "integrated body and current measured rays prime neutral ground")
         for hop=1,7 do
             local before_calls=#f.hud_calls
+            local before_visible=#f.sdk.rows
+            local before_request=f.hud_latest and copy(f.hud_latest) or nil
             local row=tick(nil,true)
             local command=f.commands[#f.commands]
             check(command.impulse_id==hop and command.impulse and command.impulse.y>0,
@@ -478,22 +486,41 @@ function Tests.run()
                 and row.hop_disposition.id==hop and row.hop_disposition.confirmed==true,
                 "the real receipt path retires each impulse before the next fresh press")
             local hud=f.line:status()
-            check(f.sdk.made==hop and #f.sdk.rows==math.min(5,hop),"each catch makes exactly one fresh SDK-model row")
+            check(f.sdk.made==hop and #f.sdk.rows==visible_counts[hop],"each catch makes exactly one fresh SDK-model row")
             check(hud.shown and not hud.closed and not hud.hop_open and hud.points==20
                 and hud.line==20*hop and math.abs(hud.multiplier-1.5)<1e-9 and hud.timer==1,
                 "real ledger banks preserve the HUD base sum, ratio and timer")
-            if hop>=6 then
-                local full,saw_catch=true,false
-                for i=before_calls+1,#f.hud_calls do
-                    local request=f.hud_calls[i]
-                    if type(request)=="table" then
-                        if #request.tricks~=5 or type(request.trick_ids)~="table" or #request.trick_ids~=5 then full=false
-                        elseif request.trick_ids[5]==hop then saw_catch=true
-                        elseif request.trick_ids[5]~=hop-1 then full=false end
-                    end
+            check(#hud.rows==math.min(5,hop),"visible count changes retain the logical five-catch history")
+            local phase_valid,catch_ids=true,nil
+            for i=before_calls+1,#f.hud_calls do
+                local request=f.hud_calls[i]
+                if type(request)~="table" or type(request.tricks)~="table" or type(request.trick_ids)~="table"
+                    or #request.tricks~=#request.trick_ids then phase_valid=false
+                else
+                    local count=#request.trick_ids
+                    local newest=request.trick_ids[count]
+                    if newest==hop then
+                        if count~=visible_counts[hop] then phase_valid=false end
+                        if catch_ids==nil then catch_ids=copy(request.trick_ids)
+                        elseif not same_ids(request.trick_ids,catch_ids) then phase_valid=false end
+                    elseif newest==hop-1 and catch_ids==nil and before_request then
+                        if count~=visible_counts[hop-1] or not same_ids(request.trick_ids,before_request.trick_ids) then phase_valid=false end
+                    elseif hop==1 and count==0 and catch_ids==nil then
+                        -- Before the first catch there is no previous visible identity.
+                    else phase_valid=false end
                 end
-                check(full and saw_catch,"the saturated list stays full and publishes this catch's identity without a shrink pulse")
             end
+            check(phase_valid and catch_ids~=nil and #f.sdk.rows~=before_visible,
+                "each new catch changes visible count once; pending requests retain the preceding catch's count and IDs")
+            -- Refresh only the real display reader. The integrated Ride/receipt/body
+            -- schedule stays unchanged, and banking cannot restore a dropped tail.
+            local bank_request=copy(f.hud_latest)
+            f.line:step(0);f.drain_hud()
+            local refreshed=f.hud_latest
+            check(type(refreshed)=="table" and #refreshed.tricks==visible_counts[hop]
+                and same_ids(refreshed.trick_ids,bank_request.trick_ids)
+                and same_ids(refreshed.trick_ids,catch_ids) and #f.sdk.rows==visible_counts[hop] and f.sdk.made==hop,
+                "bank and refresh preserve this catch's complete visible ID list and count without an extra row")
             banks[#banks+1]={frame=f.frames,serial=f.last_frame.serial,total=row.mod_score.banked_total,
                 command=closed.rows[1].accepted_sequence,quality=copy(q),hud=copy(hud),fresh_rows=f.sdk.made}
         end

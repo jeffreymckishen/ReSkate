@@ -8,7 +8,8 @@
 -- banked (landed_combos and banked_total go up, last_closed holds it) or lost (last_closed says so and its points
 -- are gone). In scoremap4 a hop was open only 0.15 to 0.30 s, from the catch to the landing, so shown as it is it
 -- would flash. This line chains hops the way skate.'s own line chains tricks:
--- - A line opens at a hop's first catch. Its rows are the names caught in the line, newest last, at most 5.
+-- - A line opens at a hop's first catch. Its history keeps the newest 5 catches; the published list alternates
+--   between 4 and 5 after it first fills, so each further catch changes the native list's count.
 -- - The big number is the current hop's scaled base points, kept after landing until the next catch.
 -- - LINE sums the scaled base points of banked hops, without their multipliers. The ring is the whole line's scaled
 --   bank divided by that sum, rounded to a tenth (1 before the first bank). Pending or lost hops change neither.
@@ -23,10 +24,12 @@
 -- ends (fallen, stopped, returning), and in any other phase, on the board or on foot, the HUD is the game's and the
 -- line goes at once. While nothing is to be shown nothing is sent, and the mod draws no panel of its own in its place.
 --
--- Each catch keeps an identity alongside its name. The SDK reads the latest list on its own HUD tick, so an
--- intermediate shortened list can be missed. Stable trick_ids let it recognize a new catch even when all five
--- names repeat, without changing names or relying on an intermediate request being drawn. The optional SDK field
--- is parallel to tricks, oldest first, with distinct positive safe integers retained with their rows.
+-- Each catch keeps an identity alongside its name. The SDK reads the latest list on its own HUD tick.
+-- Keeping a full list changed its model but lost native labels after five identical catches, so each new catch
+-- after the fifth alternates a persistent count of 4 or 5. Refresh and landing keep that catch's count and IDs;
+-- restoring a dropped tail without a catch would manufacture rows. This is a bounded latest list, not an event
+-- queue: a HUD pass that misses an entire catch can also miss that count change. The required SDK trick_ids
+-- field is parallel to tricks, oldest first, with distinct positive safe integers retained with their rows.
 local Line={}
 -- Points on screen are the mod's points times this, so bike numbers read like skate.'s. The mod's authored bases
 -- (Barspin 200, Tailwhip 350, C0 uncalibrated) are about a hundred times skate.'s own: its board tricks scored Ollie 2,
@@ -95,7 +98,7 @@ function Line.new(R,bike)
     local next_row_id,row_ids_exhausted=0,false
     local object={}
     local function new_line()
-        return {rows={},row_ids={},banked=0,base=0,points=0,multiplier=1,timer=1,hop=nil,closed=false,closed_ms=0}
+        return {rows={},row_ids={},visible_limit=MOST_TRICKS,banked=0,base=0,points=0,multiplier=1,timer=1,hop=nil,closed=false,closed_ms=0}
     end
     local function add_names(rows,n)
         if type(rows)~="table" or n<=0 then return end
@@ -106,6 +109,10 @@ function Line.new(R,bike)
                 if next_row_id==MOST_ROW_ID then
                     if not row_ids_exhausted then trace("The bike's score line is off: catch identities exhausted.") end
                     row_ids_exhausted=true;return
+                end
+                -- Only a new valid catch changes this phase. Banking or retrying it must keep the same list.
+                if #line.rows==MOST_TRICKS then
+                    line.visible_limit=line.visible_limit==MOST_TRICKS and MOST_TRICKS-1 or MOST_TRICKS
                 end
                 next_row_id+=1
                 line.rows[#line.rows+1]=name
@@ -194,7 +201,11 @@ function Line.new(R,bike)
         if row_ids_exhausted then line=nil end
         if line then
             asked=true
-            send({tricks=table.clone(line.rows),trick_ids=table.clone(line.row_ids),
+            local rows,row_ids={},{}
+            for i=math.max(1,#line.rows-line.visible_limit+1),#line.rows do
+                rows[#rows+1]=line.rows[i];row_ids[#row_ids+1]=line.row_ids[i]
+            end
+            send({tricks=rows,trick_ids=row_ids,
                 points=on_screen(line.points),line=line.base,
                 multiplier=line.multiplier,timer=math.clamp(line.timer,0,1),closed=line.closed})
         elseif asked then

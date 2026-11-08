@@ -8,6 +8,8 @@ local Score=require("./score_runtime")
 local T={}
 local H=1/60
 local TICK=1000/60
+-- The first five grow normally; every later new catch persists at the other visible count.
+local VISIBLE_COUNTS={1,2,3,4,5,4,5,4,5,4}
 -- The constructed ledger: frames, catches, receipts and qualified landings, after score_runtime_tests' fixture.
 local function ledger()
     local f={body=newproxy(),lease=newproxy(),score=Score.new(),n=0,sequence=0}
@@ -391,10 +393,14 @@ function T.run()
         y.phase="fallen";y.tick()
         check(y.last()=="nil","nothing banked: cleared at once")
     end)
-    case("rows keep the newest 5, newest last",function()
+    case("logical history keeps the newest five while the published count alternates",function()
         local w=world()
         local kinds={"barspin","tailwhip","barspin","tailwhip","barspin","tailwhip","barspin"}
-        for i,kind in kinds do w.ride:catch({kind});w.tick();w.ride:land();w.tick();check(#w.last().tricks==math.min(i,5),"rows "..i) end
+        for i,kind in kinds do
+            w.ride:catch({kind});w.tick();w.ride:land();w.tick()
+            check(#w.last().tricks==VISIBLE_COUNTS[i],"visible rows "..i)
+            check(#w.line:status().rows==math.min(i,5),"logical history "..i)
+        end
         check(names(w.last())=="Barspin,Tailwhip,Barspin,Tailwhip,Barspin","the last five catches")
         check(not w.last().closed and w.last().timer==1,"one line across seven hops")
         check(w.sdk.made==7,"and each catch made one row in the SDK's list: "..w.sdk.made)
@@ -408,7 +414,9 @@ function T.run()
             w.ride:catch({"barspin"});w.tick()
             local t=w.last()
             check(w.sdk.made==made+1 and w.sdk.drawn()[1]==w.sdk.made,"catch "..i..": exactly one new row at the front")
-            check(#t.tricks==math.min(i,5) and names(t)==table.concat(table.create(math.min(i,5),"Barspin"),","),"catch "..i..": all names kept")
+            check(#t.tricks==VISIBLE_COUNTS[i] and names(t)==table.concat(table.create(VISIBLE_COUNTS[i],"Barspin"),","),"catch "..i..": the persistent visible count keeps the newest names")
+            check(#w.line:status().rows==math.min(i,5) and (i<=5 or #t.tricks~=#snapshots[i-1].caught.tricks),
+                "catch "..i..": full logical history survives while each later catch changes the visible count")
             local hud_id=w.sdk.rows[1].catch_id
             w.tick(5);w.ride:land();w.tick(5)
             check(w.sdk.made==made+1,"hop "..i..": refresh and landing make no extra rows")
@@ -432,13 +440,15 @@ function T.run()
             w.seconds(3)
             local made=w.sdk.made
             w.ride:catch({"barspin","tailwhip"});w.tick()
-            check(w.sdk.made==made+2 and #w.last().tricks==math.min(2*i,5),"hop "..i..": two new rows immediately")
+            check(w.sdk.made==made+2 and #w.last().tricks==VISIBLE_COUNTS[2*i],"hop "..i..": the latest count retains two new rows immediately")
             check(w.sdk.rows[1].catch_id==w.last().trick_ids[#w.last().trick_ids]
                 and w.sdk.rows[2].catch_id==w.last().trick_ids[#w.last().trick_ids-1],"hop "..i..": identities follow the newest names")
             w.ride:land();w.tick(5)
             check(w.sdk.made==made+2,"hop "..i..": no extra rows at landing or refresh")
         end
-        check(names(w.last())=="Tailwhip,Barspin,Tailwhip,Barspin,Tailwhip","the newest 5, newest last")
+        check(names(w.last())=="Barspin,Tailwhip,Barspin,Tailwhip"
+            and table.concat(w.line:status().rows,",")=="Tailwhip,Barspin,Tailwhip,Barspin,Tailwhip",
+            "the visible newest four and logical newest five both retain their original order")
         local made=w.sdk.made
         w.ride:catch({"barspin"});w.tick()
         check(w.sdk.made==made+1 and names(w.last())=="Barspin,Tailwhip,Barspin,Tailwhip,Barspin","a different next name is also immediate")
@@ -452,16 +462,19 @@ function T.run()
         local made=w.sdk.made
         w.ride:catch({"barspin"});w.tick()
         local sixth=table.clone(w.last().trick_ids)
-        check(#w.last().tricks==5 and w.sdk.made==made,"sixth catch is stored in full but not yet drained")
+        check(#w.last().tricks==4 and w.sdk.made==made and #w.line:status().rows==5,
+            "sixth catch persists at four visible rows without losing the five-row logical history")
         w.tick(3)
         check(same(w.last().trick_ids,sixth) and w.sdk.made==made,"unread refreshes preserve catch identities")
         w.ride:catch({"barspin"});w.tick()
         local seventh=w.last().trick_ids
-        check(#seventh==5 and seventh[4]==sixth[5] and seventh[5]>sixth[5],"latest snapshot retains both unread catches")
+        check(#seventh==5 and seventh[4]==sixth[4] and seventh[5]>sixth[4],"latest snapshot retains both unread catches")
         check(w.sdk.made==made,"API calls alone never make HUD rows")
+        -- Both unread catches return to count five. This proves bounded SDK identity reconciliation,
+        -- not native publication of each skipped count change.
         w.drain()
         check(w.sdk.made==made+2 and w.sdk.rows[1].catch_id==seventh[5]
-            and w.sdk.rows[2].catch_id==sixth[5],"one later drain makes exactly the two new rows")
+            and w.sdk.rows[2].catch_id==sixth[4],"one later drain makes exactly the two new model rows")
         w.drain();w.tick(3);w.drain();w.ride:land();w.tick(5);w.drain()
         check(w.sdk.made==made+2,"drains, refreshes and landing add no further rows")
     end)
@@ -478,13 +491,85 @@ function T.run()
         check(w.sdk.made==made and same(w.sdk.drawn(),before) and w.sdk.open,"a skipped native drain changes no cached row")
         w.ride:catch({"barspin"});w.tick();w.drain(false)
         local latest=table.clone(w.last().trick_ids)
-        check(w.sdk.made==made and latest[4]==sixth[5],"latest contains both catches while HUD remains unavailable")
+        check(w.sdk.made==made and #sixth==4 and #latest==5 and latest[4]==sixth[4],
+            "latest contains both catches while HUD remains unavailable")
         -- The previous HUD pass can still be the API's false answer when the next native drain becomes usable.
         w.drain(true,true)
         check(w.sdk.made==made+2 and w.sdk.rows[1].catch_id==latest[5]
             and w.sdk.rows[2].catch_id==latest[4],"recovery reconciles exactly the two retained new identities")
         w.answer={true};w.tick(5);w.drain();w.drain()
         check(w.sdk.made==made+2 and same(w.last().trick_ids,latest),"retry and repeated drain do not duplicate catches")
+    end)
+    case("a sixth catch keeps four rows through retries, landing and preemption",function()
+        local w=world({manual_hud=true})
+        for _=1,5 do
+            w.ride:catch({"barspin"});w.tick();w.drain();w.ride:land();w.tick();w.drain()
+        end
+        w.answer={false,"HUD not loaded"}
+        w.ride:catch({"barspin"});w.tick();w.drain(false)
+        local sixth=table.clone(w.last().trick_ids)
+        check(#sixth==4 and sixth[4]==6 and w.sdk.made==5,"a deferred sixth catch stores its persistent four-row request")
+        w.tick(5);w.drain(false)
+        check(same(w.last().trick_ids,sixth) and w.sdk.made==5,"retries neither restore a tail nor mint another row")
+        w.drain(true,true)
+        check(w.sdk.made==6 and #w.sdk.rows==4 and w.sdk.rows[1].catch_id==6,"one usable drain adds exactly catch six")
+        w.ride:land();w.tick(5);w.drain(true,true)
+        check(same(w.last().trick_ids,sixth) and w.sdk.made==6 and w.last().line==120
+            and w.last().multiplier==1.5,"the same catch's bank changes only the base sum and aggregate ring")
+        w.answer={false,"skate.'s own line is showing"};w.tick(3);w.drain(true,false)
+        check(not w.sdk.open and same(w.last().trick_ids,sixth),"preemption hides the line without changing its persistent list")
+        w.answer={true};w.tick();w.drain()
+        check(#w.sdk.rows==4 and w.sdk.made==10 and same(w.last().trick_ids,sixth),
+            "reopening rehydrates four retained identities rather than inventing a new catch")
+        w.tick(5);w.drain()
+        check(w.sdk.made==10 and same(w.last().trick_ids,sixth),"reopened refreshes make no extra rows")
+        w.ride:catch({"barspin"});w.tick();w.drain()
+        check(w.sdk.made==11 and #w.sdk.rows==5 and w.sdk.rows[1].catch_id==7,
+            "catch seven alone changes back to five and makes one new row")
+        w.ride:land();w.tick(5);w.drain()
+        check(w.sdk.made==11 and #w.last().tricks==5 and w.last().line==140,"landing seven preserves the new phase and real base total")
+    end)
+    case("a catch first seen banked keeps its phase through close and resets only with its line",function()
+        local w=world()
+        for _=1,5 do w.ride:catch({"barspin"});w.tick();w.ride:land();w.tick() end
+        w.ride:catch({"barspin"});w.ride:land();w.tick()
+        local sixth=table.clone(w.last().trick_ids)
+        check(#sixth==4 and sixth[4]==6 and w.sdk.made==6 and w.last().line==120,
+            "a catch and bank between reads still create exactly one row and one count change")
+        w.phase="returning";w.tick(5)
+        check(w.last().closed and same(w.last().trick_ids,sixth) and w.sdk.made==6,
+            "closing publishes the same catch identities and count")
+        w.phase="skateboard";w.tick()
+        check(w.last()=="nil" and not w.sdk.open,"absence ends that visible line")
+        w.ride=ledger();w.phase="riding";w.ride:catch({"barspin"});w.tick()
+        check(#w.last().tricks==1 and w.last().trick_ids[1]==7 and w.sdk.made==7,
+            "the next line starts at one while lifetime catch identities remain monotonic")
+        w.ride:land();w.tick()
+        for _=1,4 do w.ride:catch({"barspin"});w.tick();w.ride:land();w.tick() end
+        check(#w.last().tricks==5 and #w.line:status().rows==5 and w.sdk.made==11,
+            "the next line grows to five independently of lifetime identity parity")
+        w.ride:catch({"barspin"});w.tick()
+        check(#w.last().tricks==4 and w.last().trick_ids[4]==12 and w.sdk.made==12,
+            "only that line's sixth catch starts its four-row phase")
+    end)
+    case("invalid names cannot advance the visible count phase",function()
+        local w=world()
+        for _=1,5 do w.ride:catch({"barspin"});w.tick();w.ride:land();w.tick() end
+        local rows={{name="Bad\nname"}}
+        local tricks=1
+        function w.bike:score_view()
+            return {active=true,stopped=false,tricks=tricks,landed_combos=5,banked_total=1500,
+                pending_points=200,rows=rows}
+        end
+        w.tick(5)
+        check(#w.last().tricks==5 and w.last().trick_ids[5]==5 and w.sdk.made==5,
+            "a malformed new name creates no identity or count change")
+        rows[2]={name="Barspin"};tricks=2;w.tick()
+        check(#w.last().tricks==4 and w.last().trick_ids[4]==6 and w.sdk.made==6,
+            "the next valid caught name alone creates identity six and changes count")
+        w.tick(5)
+        check(#w.last().tricks==4 and w.sdk.made==6 and #w.line:status().rows==5,
+            "repeated mixed-name payloads keep the chosen count and logical history")
     end)
     case("a missed close does not reuse catch identities, and a released owner can start again",function()
         local w=world({manual_hud=true})

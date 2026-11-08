@@ -4,8 +4,8 @@
   "flat_file_count": 101,
   "quota_file_count": 102,
   "expected_processes": 52,
-  "expected_cases": 790,
-  "expected_assertions": 198634,
+  "expected_cases": 793,
+  "expected_assertions": 198685,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -492,14 +492,14 @@
     {
       "source": "plugin/score_line.lua",
       "destination": "score_line.lua",
-      "bytes": 14427,
-      "sha256": "E682C98E4E61EAA96C198CD98454A17DDB807DC07E9C98E30DCE67369DA25B27"
+      "bytes": 15229,
+      "sha256": "4111F595B3FA904E61091C8EE5752E98547C226B9B645123F62CC083EB504F50"
     },
     {
       "source": "Test/score_line_tests.lua",
       "destination": "score_line_tests.lua",
-      "bytes": 33925,
-      "sha256": "4A9768D69A8BD70EC66DD91CA97FA2788DDD2FB816A95E15D370D921C0CAA39E"
+      "bytes": 39589,
+      "sha256": "FB7C8C3EB9FB668966008EA307905DE777F247211C5D9856BE34B410EBCC8ABB"
     },
     {
       "source": "Test/measured_landing_tests.lua",
@@ -510,8 +510,8 @@
     {
       "source": "Test/ride_score_wiring_tests.lua",
       "destination": "ride_score_wiring_tests.lua",
-      "bytes": 49485,
-      "sha256": "EE04A705B07B789A96E8CAE90F8DDE809C0D32DB2136EFF496E0BFF361A7D802"
+      "bytes": 51421,
+      "sha256": "B37DB1C78BFDDB3A9BD7BDA021C38BB7C743CAC37237385037C1BACC19D965CA"
     },
     {
       "source": "Test/entry_score_view_tests.lua",
@@ -775,8 +775,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 30805,
-      "sha256": "E946F48C88BF27333BA3E607EFB563108CB381035F8D59B0281A770BEE4C6D82"
+      "bytes": 31261,
+      "sha256": "559E641F522003BDE00911090D69503C426D2D8B6B71B1BD59362251F0A5E9C3"
     },
     {
       "source": "reskate-plugin.json",
@@ -795,8 +795,8 @@
     },
     {
       "source": "plugin/score_line.lua",
-      "bytes": 14427,
-      "sha256": "E682C98E4E61EAA96C198CD98454A17DDB807DC07E9C98E30DCE67369DA25B27"
+      "bytes": 15229,
+      "sha256": "4111F595B3FA904E61091C8EE5752E98547C226B9B645123F62CC083EB504F50"
     },
     {
       "source": "plugin/measured_landing.lua",
@@ -1141,8 +1141,8 @@
       "suite": "score_line_tests",
       "context": "flat",
       "invoked": "score_line_tests",
-      "expected_cases": 24,
-      "expected_assertions": 919
+      "expected_cases": 27,
+      "expected_assertions": 951
     },
     {
       "suite": "measured_landing_tests",
@@ -1156,7 +1156,7 @@
       "context": "flat",
       "invoked": "ride_score_wiring_tests",
       "expected_cases": 17,
-      "expected_assertions": 1800
+      "expected_assertions": 1819
     },
     {
       "suite": "entry_score_view_tests",

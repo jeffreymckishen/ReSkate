@@ -1,5 +1,23 @@
 # Closed experimental entry checkpoint
 
+## Persistent catch history counts, 2026-11-08 UTC
+
+After the first five catches, each new valid catch switches its published history between four and five rows.
+The logical history retains five catches, and the complete line's banked points, scaled base sum and aggregate
+ring remain unchanged. Active refresh, banking, API refusal, retries and preemption retain that catch's selected
+list; they cannot restore a tail or mint another catch. A new line starts normal growth with monotonic identities.
+
+The new regression fails on the original runtime at catch six. The score suite passes 27 cases/951 assertions;
+the real Ride/score integration passes 17/1,819, retaining seven banks/2,100 points and exactly one new modeled
+SDK row per catch through counts 1,2,3,4,5,4,5. All **52 suites, 793 cases and 198,685 assertions** pass.
+This adds three cases and 51 assertions without weakening the fresh-row or bank requirements.
+
+The prior typed-element SDK experiment still lost labels at catches six/seven during a complete controller
+trial and was reverted. The mod workaround needs its own native trial. Missing an entire catch interval can
+coalesce its count change; stable IDs preserve bounded history but do not prove offscreen animation or labels.
+Unavailable-HUD recovery remains a separate live check. No new SDK API, force or progression behavior is added.
+
+
 ## Held nose-manual target, 2026-11-08 UTC
 
 The input mapper can briefly report no wheel support while the accepted force forecast still has actual front

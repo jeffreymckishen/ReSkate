@@ -1220,6 +1220,113 @@ function T.run()
         check(w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked" end,1500),"retry completes")
         check(w.phase()=="riding" and w.mounts==2,"one retry rides through the guarded board path: "..w.phase())
     end)
+    -- The same help selection as Main, with real Entry, facade, Core and Source. Only the SDK's refusal and receipt
+    -- are constructed. A reservation still returns its cleanup handle, so cleanup must finish through the ordinary path.
+    local BLOCKED_MOUNT="Mounting was blocked. Stop other movement tools, then restart the game to try again."
+    local function refused_follow(options)
+        options=options or {}
+        local w=chain(check)
+        local P=w.R.world.physics
+        local reserve,read,stop,ack,release=P.reserve_follow,P.read_follow,P.stop_follow,P.acknowledge_follow,P.release
+        local calls={reserve=0,publish=0,stop=0,ack=0,release=0}
+        P.reserve_follow=function(body,attachment)
+            calls.reserve+=1
+            local handle,why=reserve(body,attachment)
+            assert(handle~=nil and why==nil,"fixture first reserves its exact cleanup handle")
+            if options.publish_refused then return handle,nil end
+            return handle,options.reason or "motion_owned"
+        end
+        P.publish_follow=function(handle)
+            assert(handle==w.follow,"the attempted publication keeps the same handle")
+            calls.publish+=1
+            return false,"motion_owned"
+        end
+        P.read_follow=function(handle)
+            assert(handle==w.follow,"cleanup reads the refused handle")
+            if w.follow_stops==0 then return read(handle) end
+            local row={phase="abandoned",reason=options.reason or "motion_owned",park_reason="unavailable",sequence="7",
+                final_revision="0",final_native_epoch="0",returned_revision="0",pending={},in_flight=0,
+                claim_known=false,orphaned=false,park_observed=false,native_retirement_known=false,terminal=true}
+            if options.malformed=="in_flight" then row.in_flight=1
+            elseif options.malformed=="missing_terminal" then row.terminal=nil end
+            return row
+        end
+        P.stop_follow=function(handle) calls.stop+=1;return stop(handle) end
+        P.acknowledge_follow=function(handle)
+            calls.ack+=1
+            if options.refuse_ack then return false end
+            return ack(handle)
+        end
+        P.release=function(body) calls.release+=1;return release(body) end
+        w.tick(3)
+        check(w.press_y(100),"Y asks the existing Entry for one mount")
+        return w,calls
+    end
+    case(function() -- A cleaned-up native mount refusal tells the rider why retrying needs a new game.
+        local w,calls=refused_follow()
+        check(w.until_true(function() return w.phase()=="spent" end),"ordinary cleanup and Return settle the refused mount")
+        local s=w.manager:status()
+        check(s.phase=="done" and s.bike_cleanup_complete==true and s.bike_authority==false
+            and s.cleanup_pending==false and s.cleanup_unknown==false and s.reserve_attempted==true
+            and s.publish_attempted==false and s.published_seen==false,
+            "the help is shown only after a refusal that never published is fully clean")
+        check(s.terminal_receipt.phase=="abandoned" and s.terminal_receipt.reason=="motion_owned"
+            and s.terminal_receipt.terminal==true,"the reason comes from the validated terminal receipt")
+        check(w.entry:status().attempts_used==1 and w.entry:status().attempt_limit==8,
+            "a spent abandoned reservation cannot be retried even with numerical mounts left")
+        check(w.y:notice()==nil and w.entry:help_line()==BLOCKED_MOUNT and w.hud()==BLOCKED_MOUNT,
+            "Main's Y-notice then Entry-help selection shows the refusal instead of a waiting or generic retry line")
+        check(calls.reserve==1 and calls.publish==0 and calls.stop==1 and calls.ack==1 and calls.release==1,
+            "the same cleanup handle is stopped and ACKed and its unpublished body released exactly once")
+        w.ragdoll=true;w.stock=504;w.tick(20)
+        check(w.hud()=="Press A to get up.","a down rider still gets the get-up prompt before refusal advice")
+        w.ragdoll=false;w.tick(20)
+        check(w.hud()==BLOCKED_MOUNT,"standing up restores the terminal refusal advice")
+        w.tick(300)
+        check(w.hud()==BLOCKED_MOUNT and calls.reserve==1 and calls.publish==0 and calls.stop==1
+            and calls.ack==1 and calls.release==1 and w.mounts==1,"displaying the refusal never retries or repeats cleanup")
+    end)
+    case(function() -- Other validated terminal reasons keep their existing help.
+        local w,calls=refused_follow({reason="busy"})
+        check(w.until_true(function() return w.phase()=="spent" end),"the other refusal is cleaned up normally")
+        w.tick(300)
+        check(w.hud()=="That didn't finish. Press Y to ride again." and w.hud()~=BLOCKED_MOUNT,
+            "a different reason is not relabelled motion_owned")
+        check(calls.reserve==1 and calls.publish==0 and calls.stop==1 and calls.ack==1 and calls.release==1,
+            "unchanged cleanup also applies to the other refusal")
+    end)
+    case(function() -- An abandoned receipt is not permission to describe cleanup as finished before its ACK succeeds.
+        local w,calls=refused_follow({refuse_ack=true})
+        check(w.until_true(function() return calls.ack==1 end),"the normal cleanup reaches its ACK")
+        w.tick(300)
+        local s=w.manager:status()
+        check(s.bike_cleanup_complete==false and s.cleanup_unknown==true and calls.release==0,
+            "the failed ACK retains the original cleanup debt")
+        check(w.hud()~=BLOCKED_MOUNT and calls.reserve==1 and calls.publish==0,
+            "unfinished cleanup never shows the final refusal advice or retries")
+    end)
+    case(function() -- A failed publication is a different point in the lifecycle, even with the same terminal reason.
+        local w,calls=refused_follow({publish_refused=true})
+        check(w.until_true(function() return w.phase()=="spent" end),"publication refusal follows ordinary cleanup and Return")
+        w.tick(300)
+        local s=w.manager:status()
+        check(s.bike_cleanup_complete==true and s.publish_attempted==true and s.published_seen==false
+            and calls.publish==1,"the Core preserves that publication was attempted")
+        check(w.hud()~=BLOCKED_MOUNT and calls.reserve==1 and calls.ack==1 and calls.release==1,
+            "the new help is restricted to a reservation refusal before any publication attempt")
+    end)
+    case(function() -- Missing terminal evidence or in-flight work cannot become a clean terminal refusal.
+        for _,malformed in {"missing_terminal","in_flight"} do
+            local w,calls=refused_follow({malformed=malformed})
+            check(w.until_true(function() return calls.stop==1 end),"the refused handle is stopped")
+            w.tick(300)
+            local s=w.manager:status()
+            check(s.bike_cleanup_complete==false and calls.ack==0 and calls.release==0,
+                "invalid terminal evidence retains cleanup: "..malformed)
+            check(w.hud()~=BLOCKED_MOUNT and calls.reserve==1 and calls.publish==0,
+                "no terminal help is inferred from malformed or in-flight evidence: "..malformed)
+        end
+    end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end
 return T

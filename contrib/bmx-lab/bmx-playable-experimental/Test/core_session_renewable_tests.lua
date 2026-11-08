@@ -235,6 +235,57 @@ function Tests.run()
     local cases,assertions=0,0
     local function check(ok,why) assertions+=1;assert(ok,why) end
     local function case(name,fn) cases+=1;local ok,why=pcall(fn);assert(ok,name..": "..tostring(why)) end
+    case("cleanup-owned reserve refusal reports its reason without publishing",function()
+        local function refused(result,expected)
+            local f=fixture(true)
+            local reserve,publish,stop,ack,release=f.P.reserve_follow,f.P.publish_follow,f.P.stop_follow,f.P.acknowledge_follow,f.P.release
+            local reserves,publishes,reads,releases=0,0,0,0
+            local order={}
+            function f.P.reserve_follow(body,attachment)
+                reserves+=1;order[#order+1]="reserve"
+                reserve(body,attachment)
+                local values=result(f.follow)
+                return table.unpack(values,1,values.n)
+            end
+            function f.P.publish_follow(handle) publishes+=1;return publish(handle) end
+            function f.P.stop_follow(handle) order[#order+1]="stop";return stop(handle) end
+            function f.P.read_follow(handle)
+                check(handle==f.follow,"cleanup reads only the exact returned handle")
+                reads+=1;order[#order+1]="read"
+                return {phase="abandoned",reason="motion_owned",park_reason="unavailable",sequence="7",
+                    final_revision="0",final_native_epoch="0",returned_revision="0",pending={},in_flight=0,
+                    claim_known=false,orphaned=false,park_observed=false,native_retirement_known=false,terminal=true}
+            end
+            function f.P.acknowledge_follow(handle) order[#order+1]="ack";return ack(handle) end
+            function f.P.release(body) releases+=1;order[#order+1]="release";return release(body) end
+            local out=f.core:step(16)
+            check(out.stop_latched and out.stop_reason==expected,"the strict reserve result is labeled accurately")
+            check(reserves==1 and publishes==0 and not f.published and not out.publish_attempted and not out.published_seen,
+                "a returned cleanup handle never authorizes publication")
+            check(f.stops==1 and reads==1 and f.acks==1 and releases==1,
+                "the exact returned handle is stopped, read, acknowledged and its unpublished body released once")
+            check(table.concat(order,",")=="reserve,stop,read,ack,release","cleanup stops before receipt, ACK and ordinary release")
+            check(out.phase=="done" and out.bike_cleanup_complete and not out.cleanup_unknown and not out.reserve_unknown and not out.reserve_refused
+                and not out.bike_authority and out.terminal_receipt.reason=="motion_owned",
+                "the native refusal is preserved without inventing authority or leaving cleanup unknown")
+            f.tick()
+            check(reserves==1 and publishes==0 and f.stops==1 and reads==1 and f.acks==1 and releases==1,
+                "later ticks neither retry the reservation nor repeat cleanup")
+        end
+        for _,why in {"motion_owned","busy","unsupported_state","expired"} do
+            refused(function(handle)return table.pack(handle,why)end,"follow reserve refused: "..why.."; cleanup still required")
+        end
+        for _,results in {
+            function(handle)return table.pack(handle,"none")end,
+            function(handle)return table.pack(handle,"unknown_native_reason")end,
+            function(handle)return table.pack(handle,false)end,
+            function(handle)return table.pack(handle)end,
+            function(handle)return table.pack(handle,nil,"extra")end,
+            function(handle)return table.pack(handle,"motion_owned","extra")end,
+        } do
+            refused(results,"partial or malformed follow reserve; never publish")
+        end
+    end)
     case("session report is explicit and legacy reports remain exact",function()
         local f=fixture(true);f.start();local row=f.P.read_follow_lease(f.follow)
         local until_ms,_,verdict=f.Core.lease_from_report(Identity,f.T.lease_until,"0",row,f.now,"7",true,true)

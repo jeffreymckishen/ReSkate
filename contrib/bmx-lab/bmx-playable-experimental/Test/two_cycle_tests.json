@@ -4,8 +4,8 @@
   "flat_file_count": 101,
   "quota_file_count": 102,
   "expected_processes": 52,
-  "expected_cases": 764,
-  "expected_assertions": 197919,
+  "expected_cases": 770,
+  "expected_assertions": 198502,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -137,8 +137,8 @@
     {
       "source": "plugin/bmx_playable_entry.lua",
       "destination": "bmx_playable_entry.lua",
-      "bytes": 111361,
-      "sha256": "6D32F4EAD239CDFF8031D317FFB4545DCC14A88C01D063BBE0FF47EC80CD6050"
+      "bytes": 112259,
+      "sha256": "EE56C1DF4718517C1252B0188312A18D4D20FCE313A02CA85B8FF708A29454E2"
     },
     {
       "source": "plugin/ride_r1_record.lua",
@@ -179,8 +179,8 @@
     {
       "source": "plugin/bike_runtime_core.lua",
       "destination": "bike_runtime_core.lua",
-      "bytes": 149720,
-      "sha256": "F9D1D826A9C76E34ECC87D3BB33B1E7F55592762F0A89A006AC5B5528FB23A6E"
+      "bytes": 150037,
+      "sha256": "2F369716C1A9CB3ECE77F72C4B75AD7D8E265383341FDC036B9CD92D4C685991"
     },
     {
       "source": "plugin/force_math.lua",
@@ -402,8 +402,8 @@
     {
       "source": "Test/core_session_renewable_fixture.lua",
       "destination": "core_session_renewable_fixture.lua",
-      "bytes": 149750,
-      "sha256": "4E9F0AFAEFB8695EB5B3909E0B7FF7595240BF7F832CA87261C27EEA3354E8E5"
+      "bytes": 150067,
+      "sha256": "257F154C0D24D3F192797810C716BBDAF0B42111B8C5DDCA6529D2D41DBD8C13"
     },
     {
       "source": "Test/tailwhip_integration_tests.lua",
@@ -426,8 +426,8 @@
     {
       "source": "Test/core_session_renewable_tests.lua",
       "destination": "core_session_renewable_tests.lua",
-      "bytes": 43897,
-      "sha256": "C358D14A90E062E7989D52B7145EF9B6CFA63720C3F516D4D53102E9EF9EFD90"
+      "bytes": 47494,
+      "sha256": "BF271F0C1EF6A11DA955CDE79F7C639C7BD6706D7338AFDB543342DB1B9660B7"
     },
     {
       "source": "plugin/score_runtime.lua",
@@ -558,8 +558,8 @@
     {
       "source": "Test/y_button_tests.lua",
       "destination": "y_button_tests.lua",
-      "bytes": 76168,
-      "sha256": "13B7DE6A69F0C1AB1309E3198BBF2EF3CBCC3D3458CD960732D5C39C478E98BC"
+      "bytes": 83357,
+      "sha256": "6930A149FF471350A672D68E7CD2F6F8C8B3116A7DF9D6181F84600C05A1F2B0"
     },
     {
       "source": "plugin/mount_surface.lua",
@@ -635,8 +635,8 @@
     },
     {
       "source": "plugin/bike_runtime_core.lua",
-      "bytes": 149720,
-      "sha256": "F9D1D826A9C76E34ECC87D3BB33B1E7F55592762F0A89A006AC5B5528FB23A6E"
+      "bytes": 150037,
+      "sha256": "2F369716C1A9CB3ECE77F72C4B75AD7D8E265383341FDC036B9CD92D4C685991"
     },
     {
       "source": "plugin/bike_runtime.lua",
@@ -655,8 +655,8 @@
     },
     {
       "source": "plugin/bmx_playable_entry.lua",
-      "bytes": 111361,
-      "sha256": "6D32F4EAD239CDFF8031D317FFB4545DCC14A88C01D063BBE0FF47EC80CD6050"
+      "bytes": 112259,
+      "sha256": "EE56C1DF4718517C1252B0188312A18D4D20FCE313A02CA85B8FF708A29454E2"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -859,8 +859,8 @@
     {
       "source": "plugin/bike_runtime_core.lua",
       "fixture": "Test/core_session_renewable_fixture.lua",
-      "source_sha256": "F9D1D826A9C76E34ECC87D3BB33B1E7F55592762F0A89A006AC5B5528FB23A6E",
-      "fixture_sha256": "4E9F0AFAEFB8695EB5B3909E0B7FF7595240BF7F832CA87261C27EEA3354E8E5",
+      "source_sha256": "2F369716C1A9CB3ECE77F72C4B75AD7D8E265383341FDC036B9CD92D4C685991",
+      "fixture_sha256": "257F154C0D24D3F192797810C716BBDAF0B42111B8C5DDCA6529D2D41DBD8C13",
       "prefix": "return function(require)\n",
       "suffix": "\nend\n"
     }
@@ -1085,8 +1085,8 @@
       "suite": "core_session_renewable_tests",
       "invoked": "core_session_renewable_tests",
       "context": "flat",
-      "expected_cases": 20,
-      "expected_assertions": 226
+      "expected_cases": 21,
+      "expected_assertions": 296
     },
     {
       "suite": "pedal_brake_priority_tests",
@@ -1204,8 +1204,8 @@
       "suite": "y_button_tests",
       "invoked": "y_button_tests",
       "context": "flat",
-      "expected_cases": 41,
-      "expected_assertions": 6760
+      "expected_cases": 46,
+      "expected_assertions": 7273
     },
     {
       "suite": "grind_contact_tests",

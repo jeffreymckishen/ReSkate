@@ -1640,7 +1640,13 @@ local function handoff_and_follow()
         stop_all("follow reserve refused or unknown");release_once();return
     end
     if not after or not current(generation) or not T.lease_until or after>=T.lease_until then stop_all("reserve callback cancelled or exceeded native lease");return end
-    if reserved.n~=3 or reserved[3]~=nil then stop_all("partial or malformed follow reserve; never publish");return end
+    if reserved.n~=3 or reserved[3]~=nil then
+        -- A refused reservation can still return the handle needed for cleanup.
+        local why=reserved.n==3 and type(reserved[3])=="string" and reserved[3]~="none" and reasons[reserved[3]]==true
+            and ("follow reserve refused: "..reserved[3].."; cleanup still required")
+            or "partial or malformed follow reserve; never publish"
+        stop_all(why);return
+    end
     read_follow(true)
     if not current(generation) or not T.receipt or T.receipt.phase~="reserved" then stop_all("reservation receipt did not qualify publication");return end
     after=clock()

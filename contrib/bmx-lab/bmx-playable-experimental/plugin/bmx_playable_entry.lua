@@ -228,6 +228,15 @@ function Entry.new(R,Runtime,Survey,options)
     local input_hold,hold_waiting=nil,false
     local stopped,cancel_sent,cancelled,unloaded,ticking=false,false,false,false,false
     local generation,latest,known=0,nil,false
+    -- A refused reservation may own cleanup without ever having started a ride. Show its reason after every owner
+    -- is clean; a spent reservation still needs a fresh game before another mount.
+    local function blocked_mount_help()
+        if not known or (phase~="blocked" and phase~="spent" and phase~="stopped") or not clean(latest)
+            or latest.reserve_attempted~=true or latest.publish_attempted~=false or latest.published_seen~=false then return nil end
+        local receipt=latest.terminal_receipt
+        if not plain(receipt) or receipt.terminal~=true or receipt.phase~="abandoned" or receipt.reason~="motion_owned" then return nil end
+        return "Mounting was blocked. Stop other movement tools, then restart the game to try again."
+    end
     local prep_at,prep_last,prep_calls,survey=nil,nil,0,nil
     local object={}
     local return_plan,return_position
@@ -1506,7 +1515,8 @@ function Entry.new(R,Runtime,Survey,options)
         stepping_off="Stepping off the board: stand still and let go of the controls.",
         returning="Going back to the skateboard: let go of the controls."}
     function object:help_line()
-        if notice then
+        local mount_blocked=blocked_mount_help()
+        if notice and not mount_blocked then
             local now=clock()
             if now and now<notice_until then return notice end
             notice=nil
@@ -1533,6 +1543,7 @@ function Entry.new(R,Runtime,Survey,options)
         end
         -- Whatever this phase asks for next, a rider still lying down has to get up first.
         if rider_down and DOWN_WAITS[phase] then return "Press A to get up." end
+        if mount_blocked then return mount_blocked end
         -- A first ride that ended before Core was made leaves nothing a Mount can reopen: mount() never finds a
         -- finished cleanup on the facade's own status (bike_runtime.lua status, bike_admission.lua snapshot), so it
         -- answers that the bike is stuck. The HUD says the same rather than asking for a Mount that cannot start.

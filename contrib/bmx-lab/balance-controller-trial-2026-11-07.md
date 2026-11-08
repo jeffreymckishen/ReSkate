@@ -1566,7 +1566,7 @@ this audit. It made no repository edits; its archived inputs stayed unchanged.
 
 ## Normal source mounting and saved motion assists, 2026-11-08
 
-The normal43 source (`7E9725EF...C4D6871`) and rebuilt score-row runtime (`DB55E8EA...51E5F07`) were used in two bounded HID sessions. Both had the same bike code and DLL. Only the second session used a copied data root with seven Trainer motion values reset. The source admission constants and session permission are private trial changes; public admission remains closed. Neither session used the old scripted route, a motion observer, or a native selected-joint trace.
+The normal43 source (`7E9725EF...C4D6871`) and qualified score-HUD runtime (`DB55E8EA...51E5F07`) were used in two bounded HID sessions. Both had the same bike code and DLL. Only the second session used a copied data root with seven Trainer motion values reset. The source admission constants and session permission are private trial changes; public admission remains closed. Neither session used the old scripted route, a motion observer, or a native selected-joint trace.
 
 The first session, game PID48632, made one LB+A mount request. The long-platform survey succeeded on a measured1.732467-degree grade: seven fresh wheel reads,16 floor rays with six required hits,144 clearance rays and15 closing rays. Its fitted residual was0.000036766m. This is a ray-derived support result, not native collision-contact proof.
 
@@ -1605,3 +1605,23 @@ Normal7 pedalled, steered left and then made one hop. Its 216 contiguous motion 
 Both runs observed an explicit clean stock Return, then HID neutral readback and disconnect with successful process exits. Root closed each game after all observations drained. Independent file audits matched the complete original 42-file BMX tree, eight directories, all 80 mod manifests, the original DLL and raw mod selection after restoration. Neither run caught or banked an authored trick. Receipt snapshots name preceding commands and are not current-packet or per-component application receipts. No GPU, pedal-artifact, fall-persistence, seven-row HUD or BMX Streets parity claim follows from these captures.
 
 The analysis packets are `E:\RESKATE DEV\score-line-validation\normal6-recovery-components-audit-20261108-01` and `...\normal7-moving-recovery-components-audit-20261108-01`; their report hashes are `31FC7C606234BA7782EF2ED9CB4B437AECCADBFF7AA2AB9E8B333B7D5366391C` and `1997AA23B5B84606FEF1A40A878670150660B266FA6C52E00F5F0B3EA048A477`. Raw logs, storage, controller records and restoration audits are retained in sessions `05aca1e3d0e9ac34788d3b303832ab3e` and `8cf73db3ff043b7417e42a65751c510d`.
+
+## Native score HUD: one bank, Normal8, 2026-11-08
+
+Normal8 and Normal9 used the older normal43 source seal `7E9725EF7EAC1F20FA14EA70D7455E4C147C1F7287C04BEE979BBBF99C4D6871` and DLL `DB55E8EAB5A1E19A057A1D73D583ED58F7807271DAD8844D2E968621A51E5F07`. The runtime qualification receipt names precommit `9c62c66b`; `e55b21b` names the later commit of the unchanged compiled HUD files, not a DLL version stamp. Current public refusal/help and peg-support timing changes at `b4b6a13e` were not deployed; their in-game behavior remains unqualified.
+
+Normal8 began with an archived exact `{}` storage file. A fresh pre-pilot ledger was following with zero banks and no closed combo, before the pilot marker existed. The final ledger has the same arm/effect timestamps, one landed combo and 300 banked mod points: Barspin, 200 base points at x1.5, with body serial 2820 and accepted sequence 2734. These are authored mod points, not native game score.
+
+Root observed Barspin, LINE 20, ring x1.5 and a large 20 in two inline screen results. No image artifact was saved, so the native HUD evidence is a live observation separate from the disk proof. Root recorded pilot and HID exit 0 and closed the game after Return. The watcher restored without errors; an independent file audit matched all 42 original files, eight directories, 80 manifests, the original DLL and raw selection.
+
+Evidence is in `E:\RESKATE DEV\score-line-validation\bmx-temporary-session-f583f104f44a72d75025568df4576f66`: `ReSkate.normal8.archived.log`, `plugin-storage.normal8.archived.json`, the fresh-zero/order records, `TRIAL_RESULT.independent.json` and `RESTORE_AUDIT.independent.json`. One visible bank does not qualify repeated-catch row animation.
+
+## Native score HUD: seven banks, Normal9, 2026-11-08
+
+Normal9 repeated the fresh empty-storage and pre-pilot zero baseline. The observer reported seven Barspin banks of 200 base points and 300 banked points each, totaling 2,100, with capture complete. Final storage independently records seven landed combos and 2,100 banked mod points; its last closed combo is Barspin, 200 at x1.5 = 300, serial 4465 and accepted sequence 4381. That final snapshot retains only the last combo label; it does not reconstruct all seven names or prove rendered rows.
+
+Root's inline views showed LINE progressing from 20 to 140 with ring x1.5, but the trick names vanished on catches six and seven. No saved image was supplied to the file audit. The native SDK row-animation issue remains UNQUALIFIED; seven disk banks are not a successful seven-row rendering trial, and no SDK fix is established.
+
+The pilot log ends with Return observed, STOP published and cleanup observed within its deadline. The HID log ends with neutral readback and disconnect. Both process exit codes remain unknown: those terminal log records do not establish exit 0. The bounded watcher attempted the owned close and restored with no watch/restore error. Independent comparison again matched all 42 original files, eight directories, 80 manifests, the original DLL and raw selection before another install.
+
+Evidence is in `E:\RESKATE DEV\score-line-validation\bmx-temporary-session-1e73bf8e9b4dc41254dde183510f2832`: `ReSkate.normal9.archived.log`, `plugin-storage.normal9.archived.json`, pilot/HID ledgers, fresh-zero/order records and the two independent trial/restore receipts. These score trials establish no slope-mount, fall-persistence, physics, wobble or pedal-artifact improvement.

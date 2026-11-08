@@ -186,8 +186,10 @@ game's own score readers never see it. What it shows is the mod's own scoring of
   trick; until then the line shows its points, ring and LINE without them.
 
 Identical-name row identities require the updated score-line SDK field `trick_ids` and a rebuilt `ReSkate.dll`;
-a DLL with only the original score-line API does not provide this behavior. A native trial of seven identical
-catches and recovery after an unavailable HUD frame has not yet been completed.
+a DLL with only the original score-line API does not provide this behavior. A native seven-Barspin trial banked
+all seven and showed LINE rising from 20 to 140 at x1.5, but the trick names disappeared on catches six and seven.
+Repeated-catch row animation remains under investigation. Recovery after an unavailable HUD frame still needs
+an in-game trial.
 
 ## Smooth riding
 

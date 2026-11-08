@@ -125,4 +125,7 @@ reskate.menu.page("BMX",function(ui)
     ui:note(s.detail)
     ui:info("Mounts used",tostring(s.attempts_used)..(s.body_reuse==false and " of "..tostring(s.attempt_limit) or ""))
 end)
+-- Rides do not carry across levels in this launch. Close parking on the explicit event too;
+-- a same-named loaded event must not revive an old-world candidate.
+reskate.on("level_unloading",function() pcall(parked.unload,parked) end)
 reskate.on("unload",function() unloaded=true;help_text=nil;pcall(parked.unload,parked);pcall(scoreline.unload,scoreline);ybutton:unload();bike:unload() end)

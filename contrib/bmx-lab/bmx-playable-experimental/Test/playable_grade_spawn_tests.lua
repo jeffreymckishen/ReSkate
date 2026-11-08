@@ -153,7 +153,7 @@ local function spawn_fixture(grade,options)
             rotation=f.definition.rotation,velocity=vector.create(0,0,0),angular_velocity=vector.create(0,0,0),inertia=vector.create(unpack(G.inertia))}
     end
     function api.world.physics.release(body) assert(body==f.body);f.releases+=1;return true end
-    f.owner=Spawn.new(api,{session_renewable=true})
+    f.owner=Spawn.new(api,{session_renewable=true,parked_bike=options.parked_bike})
     function f.drive()
         assert(f.owner:request())
         for _=1,30 do
@@ -439,8 +439,8 @@ function Tests.run()
     check(not parked:status().visible and #removes==16,"level change clears only the eight parked IDs")
     check(not parked:leave(sample,nil,"test world"),"a stopped old-world body cannot publish in the new world")
     refuse=true
-    check(not parked:leave(sample,nil,world) and not parked:status().visible,"partial visual publication cleans up its own prefix")
-    refuse=false;check(parked:leave(sample,nil,world),"next measured parked bike can be shown")
+    check(not parked:leave(sample,nil,world) and parked:status().visible and parked:status().pending,"partial visual publication retains its accepted prefix and pending complete candidate")
+    refuse=false;now+=500;parked:step();check(parked:status().visible and not parked:status().pending,"the same candidate recovers on its bounded publication retry")
     parked:unload();parked:step()
     check(not parked:status().visible and not parked:leave(sample,nil,world),"unload clears parked parts and blocks late callbacks")
     local function waiting_bike()
@@ -602,6 +602,197 @@ function Tests.run()
             f.owner:unload()
         end
     end
-    return {cases=7+parked_slope_cases,assertions=assertions,constructed=true,native_qualified=false}
+    local parked_persistence_cases=0
+    do
+        local function persistent_fixture(initial_unknown)
+            local f={now=0,world="persistent world",sets={},set_calls=0,remove_calls=0,removed={},
+                queries=0,clock_reads=0,level_reads=0}
+            local api={level={},time={},entities={},world={}}
+            local function hook(name)
+                local fn=f[name];f[name]=nil
+                if fn then fn() end
+            end
+            function api.level.current()
+                f.level_reads+=1;hook("on_level")
+                if f.level_mode=="error" then error("level unavailable") end
+                if f.level_mode=="nil" then return nil end
+                if f.level_mode=="non_table" then return "unavailable" end
+                if f.level_mode=="empty" then return {name=""} end
+                if f.level_mode=="bad_name" then return {name=false} end
+                if f.level_mode=="metatable" then return setmetatable({name=f.world},{}) end
+                return {name=f.world}
+            end
+            function api.time.now() f.clock_reads+=1;hook("on_time");return f.now end
+            function api.entities.set(id,_,transform,_,_,options)
+                check(id>=9 and id<=16 and options.solid==false,"persistent publication keeps separate non-solid IDs")
+                f.set_calls+=1
+                if id==(f.hook_id or 12) then hook("on_set") end
+                if f.refuse_id==id then return false,"constructed refusal" end
+                f.sets[id]=copy(transform.matrix)
+                if f.throw_id==id then error("constructed exception after request") end
+                return true
+            end
+            function api.entities.remove(id)
+                f.remove_calls+=1;f.removed[id]=(f.removed[id] or 0)+1
+                if f.remove_error==id then error("constructed removal unavailable") end
+                f.sets[id]=nil
+            end
+            function api.world.raycast(from,to)
+                f.queries+=1;hook("on_ray")
+                if f.missing_floor then return nil end
+                return vector.create(from.x,0,from.z)
+            end
+            if initial_unknown then f.level_mode="nil" end
+            f.owner=Parked.new(api);f.owner:step()
+            for part=1,8 do f.owner:set_bounds(part,vector.create(-.1,-.2,-.3),vector.create(.1,.2,.3)) end
+            f.sample={position=vector.create(4,1,6),rotation={0,0,0,1}}
+            function f.leave() return f.owner:leave(f.sample,nil,f.world) end
+            return f
+        end
+        parked_persistence_cases+=1
+        local unbound=persistent_fixture(true)
+        for _,bad in ipairs({{},{world=""},{world=false},{world=7},{world={name="persistent world"}}}) do
+            check(not unbound.owner:leave(unbound.sample,nil,bad.world),
+                "an unbound owner rejects nil, empty and malformed world identity even with working entity/clock APIs")
+        end
+        unbound.owner:step()
+        check(unbound.set_calls==0 and unbound.remove_calls==0 and unbound.queries==0 and unbound.clock_reads==0
+            and not unbound.owner:status().visible and not unbound.owner:status().pending,
+            "unknown identity cannot become a matching nil-world candidate or perform placement work")
+        unbound.level_mode=nil;unbound.owner:step()
+        check(unbound.leave() and unbound.owner:status().visible,"fresh valid identity still permits ordinary parking after rejected worlds")
+        unbound.owner:unload()
+        for _,settled in ipairs({false,true}) do
+            for _,mode in ipairs({"nil","error","non_table","empty","bad_name","metatable"}) do
+                local f=persistent_fixture();check(f.leave(),"known level starts the retained bike")
+                f.missing_floor=not settled;f.owner:step()
+                local queries,sets,removes,clocks=f.queries,f.set_calls,f.remove_calls,f.clock_reads
+                f.level_mode=mode
+                for _=1,40 do f.now+=16;f.owner:step() end
+                check(f.queries==queries and f.set_calls==sets and f.remove_calls==removes and f.clock_reads==clocks,
+                    "unknown level performs only identity reads, without entities, ground or clock work")
+                check(f.owner:status().visible and f.owner:status().settled==settled,
+                    "unknown level retains both waiting and settled accepted visual requests")
+                f.level_mode=nil;f.missing_floor=false;f.now+=500;f.owner:step()
+                check(f.owner:status().visible and f.owner:status().settled,"fresh matching level can finish the retained placement")
+                f.owner:suspend();f.level_mode=mode
+                sets,queries,clocks=f.set_calls,f.queries,f.clock_reads
+                check(not f.owner:resume() and f.owner:status().pending,"unknown-level resume retains restoration intent")
+                f.owner:step()
+                check(f.set_calls==sets and f.queries==queries and f.clock_reads==clocks,"unknown resume cannot publish or query")
+                f.level_mode=nil;f.now+=500;f.owner:step()
+                check(f.owner:status().visible and not f.owner:status().pending,"matching level restores the retained resume intent")
+                f.owner:unload()
+            end
+        end
+        local unknown=persistent_fixture();unknown.level_mode="nil"
+        check(not unknown.leave() and unknown.owner:status().pending and unknown.set_calls==0 and unknown.clock_reads==0,
+            "a one-shot leave during unknown identity retains its complete initial candidate without publication")
+        unknown.level_mode=nil;unknown.now=500;unknown.owner:step()
+        check(unknown.owner:status().visible and not unknown.owner:status().pending,"the one-shot candidate recovers when identity returns")
+        local queries=unknown.queries;unknown.world="different world";unknown.owner:step()
+        check(not unknown.owner:status().visible and not unknown.owner:status().pending and unknown.queries==queries,
+            "a confirmed different name clears the candidate without a ground query")
+        unknown.owner:resume();check(not unknown.owner:leave(unknown.sample,nil,"persistent world"),"old-world leave cannot revive after confirmed travel")
+        unknown.owner:unload()
+
+        parked_persistence_cases+=1
+        for _,id in ipairs({9,12}) do
+            local f=persistent_fixture();f.refuse_id=id
+            check(not f.leave() and f.owner:status().pending,"first/partial refusal keeps the complete pending candidate")
+            check(f.owner:status().visible==(id~=9) and f.remove_calls==0,
+                "visibility records accepted Lua requests; a refusal removes no accepted prefix")
+            local calls=f.set_calls
+            for _=1,29 do f.now+=17;f.owner:step() end
+            f.now=499;f.owner:step()
+            check(f.set_calls==calls and f.queries==0,"publication failure cannot retry before500ms")
+            f.refuse_id=nil;f.now=500;f.owner:step()
+            check(f.set_calls==calls+8 and f.queries==0 and f.owner:status().visible and not f.owner:status().pending,
+                "one bounded retry republishes the same eight IDs before any ground work")
+            f.now=999;f.owner:step();check(f.queries==0,"successful recovery does not busy-retry settlement")
+            f.now=1000;f.owner:step()
+            check(f.queries==5 and f.owner:status().settled,"later ground placement uses the original five-ray policy")
+            f.owner:unload();check(next(f.sets)==nil and not f.owner:status().cleanup_pending,"unload removes every attempted ID")
+        end
+        local uncertain=persistent_fixture();uncertain.throw_id=12
+        check(not uncertain.leave() and uncertain.owner:status().pending,"an exception after a request still retains retry intent")
+        uncertain.owner:unload()
+        check(uncertain.removed[12]~=nil and next(uncertain.sets)==nil,"cleanup includes the setter that raised after a possible request")
+
+        parked_persistence_cases+=1
+        local settling=persistent_fixture();check(settling.leave(),"settling starts with a complete measured request")
+        settling.refuse_id=12;settling.owner:step()
+        check(settling.owner:status().visible and settling.owner:status().pending and not settling.owner:status().settled
+            and settling.remove_calls==0,"partial settlement keeps the accepted model and target without claiming atomic rollback")
+        local calls,queries=settling.set_calls,settling.queries
+        settling.now=499;settling.owner:step();check(settling.set_calls==calls and settling.queries==queries,"settlement retry is also500ms bounded")
+        settling.refuse_id=nil;settling.now=500;settling.owner:step()
+        check(settling.set_calls==calls+8 and settling.queries==queries and settling.owner:status().settled,
+            "pending settlement republishes its retained matrices without another ground query")
+        local saved=copy(settling.sets)
+        settling.owner:suspend();settling.refuse_id=9
+        check(not settling.owner:resume() and settling.owner:status().pending and not settling.owner:status().visible,
+            "resume refusal retains the settled placement instead of abandoning it")
+        calls=settling.set_calls
+        for _=1,30 do settling.owner:resume();settling.owner:step() end
+        check(settling.set_calls==calls,"repeated resume calls cannot busy-retry a failed publication")
+        for _=1,10 do settling.owner:suspend();check(not settling.owner:resume(),"suspend/resume retains the pending retry deadline") end
+        check(settling.set_calls==calls,"callback changes cannot shorten the500ms publication retry")
+        settling.refuse_id=nil;settling.now=1000;settling.owner:step()
+        check(settling.owner:status().visible and settling.owner:status().settled and not settling.owner:status().pending,
+            "resume publication can recover on the next bounded attempt")
+        for id=9,16 do for i=1,16 do check(settling.sets[id][i]==saved[id][i],"resume recovery uses the exact retained settled matrices") end end
+        settling.owner:unload()
+
+        parked_persistence_cases+=1
+        local cleanup=persistent_fixture();check(cleanup.leave(),"cleanup fixture starts with a retained bike")
+        cleanup.remove_error=12
+        local blocked=spawn_fixture(nil,{parked_bike=cleanup.owner})
+        check(blocked.drive().phase=="closed" and blocked.creates==0,"actual Spawn catches failed suspend cleanup before native create")
+        blocked.now+=16;blocked.owner:update(16)
+        check(blocked.owner:status().phase=="closed" and blocked.creates==0,"the next Spawn update stays closed rather than retrying creation")
+        cleanup.owner:unload()
+        check(cleanup.owner:status().cleanup_pending and cleanup.sets[12]~=nil,"a removal exception keeps its ID owed after unload")
+        cleanup.remove_error=nil;cleanup.owner:unload()
+        check(not cleanup.owner:status().cleanup_pending and next(cleanup.sets)==nil,"later explicit cleanup can discharge the retained removal request")
+        local closed_calls=cleanup.set_calls
+        local refused=spawn_fixture(nil,{parked_bike=cleanup.owner,create=function()return nil,"body_preallocation_unavailable"end})
+        check(refused.drive().phase=="closed" and refused.creates==1,"actual refused creation takes its existing stop/resume path")
+        check(cleanup.set_calls==closed_calls and not cleanup.owner:resume() and not cleanup.leave(),
+            "Spawn stop/resume and late leave cannot reopen an unloaded parked owner")
+
+        parked_persistence_cases+=1
+        for _,boundary in ipairs({"on_level","on_time","on_set","on_ray"}) do
+            for _,action in ipairs({"clear","suspend","unload"}) do
+                local f=persistent_fixture()
+                if boundary=="on_ray" then check(f.leave(),"ray cancellation begins after measured publication") end
+                f[boundary]=function()
+                    f.owner[action](f.owner)
+                    if action=="suspend" then
+                        check(not f.owner:resume() and not f.leave(),"reentrant callbacks cannot resume or replace a suspended candidate")
+                        f.owner:step()
+                    end
+                end
+                if boundary=="on_ray" then f.owner:step() else check(not f.leave(),"callback cancellation refuses the in-flight publication") end
+                local calls,rays=f.set_calls,f.queries
+                for _=1,20 do f.now+=500;f.owner:step() end
+                check(f.set_calls==calls and f.queries==rays and next(f.sets)==nil,
+                    "clear/suspend/unload cancellation cannot publish a stale suffix or later replay a candidate")
+                f.owner:unload()
+            end
+        end
+
+        parked_persistence_cases+=1
+        local replaced=persistent_fixture();check(replaced.leave(),"remount starts with the old visual")
+        local fresh=spawn_fixture(nil,{parked_bike=replaced.owner})
+        check(fresh.drive().phase=="spawned" and fresh.creates==1 and not replaced.owner:status().visible,
+            "actual successful Spawn suspends then clears the old parked candidate")
+        local calls=replaced.set_calls
+        fresh.owner:stop("constructed remount cleanup");replaced.owner:resume();replaced.now+=1000;replaced.owner:step()
+        check(replaced.set_calls==calls and not replaced.owner:status().visible and not replaced.owner:status().pending,
+            "later stop/resume cannot resurrect the model replaced by a successful mount")
+        replaced.owner:unload()
+    end
+    return {cases=7+parked_slope_cases+parked_persistence_cases,assertions=assertions,constructed=true,native_qualified=false}
 end
 return table.freeze(Tests)

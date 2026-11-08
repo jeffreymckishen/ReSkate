@@ -22,72 +22,149 @@ local function resting_rotation(normal,forward)
     return M.normalized({q[1]*cr+q[2]*sr,q[2]*cr-q[1]*sr,q[3]*cr+q[4]*sr,q[4]*cr-q[3]*sr})
 end
 function P.new(R)
-    local bounds,requested={},{}
+    local bounds,requested,accepted={},{},{}
     local current,closed,level=nil,false,nil
+    local generation,calling,removing=0,false,false
     local object={}
+    -- Callback cancellation changes the generation. Reentrant callbacks may clean up,
+    -- but cannot start a second publication while an API call is still returning.
+    local function invoke(fn,...)
+        local outer=calling;calling=true
+        local result=table.pack(pcall(fn,...))
+        calling=outer
+        return table.unpack(result,1,result.n)
+    end
+    local function live(candidate,version)
+        return not closed and current==candidate and generation==version and not candidate.suspended
+    end
     function object:set_bounds(part,low,high)
         bounds[part]={{low.x,low.y,low.z},{high.x,high.y,high.z}}
     end
     local function remove()
-        for id in pairs(requested) do pcall(R.entities.remove,id) end
-        table.clear(requested)
+        if removing then return next(requested)==nil end
+        removing=true
+        for id in pairs(requested) do
+            local ok=invoke(type(R.entities)=="table" and R.entities.remove,id)
+            -- remove has no result; this confirms only the Lua cleanup request.
+            if ok then requested[id]=nil;accepted[id]=nil end
+        end
+        removing=false
+        return next(requested)==nil
     end
-    function object:clear() current=nil;remove() end
-    local function publish(matrices)
+    function object:clear()
+        generation+=1;current=nil
+        return remove()
+    end
+    local function observe_level()
+        local version=generation
+        local ok,where=invoke(type(R.level)=="table" and R.level.current)
+        if closed or generation~=version then return nil end
+        local name=ok and type(where)=="table" and getmetatable(where)==nil and where.name or nil
+        -- An unavailable name is not evidence of travel. Wait without touching entities or ground.
+        if type(name)~="string" or #name==0 then return nil end
+        if name~=level then
+            object:clear()
+            if closed or generation~=version+1 then return nil end
+            level=name
+        end
+        return name
+    end
+    local function clock(candidate,version)
+        local called,now=invoke(type(R.time)=="table" and R.time.now)
+        if not live(candidate,version) or not called or not M.finite(now) or now<0
+            or now>9007199254740991-RETRY_MS or candidate.clock_at and now<candidate.clock_at then return nil end
+        candidate.clock_at=now
+        return now
+    end
+    local function publish(candidate,version,matrices,settled)
+        candidate.pending={matrices=matrices,settled=settled}
         for part,matrix in ipairs(matrices) do
+            if not live(candidate,version) then return false end
             local id=part+8
             requested[id]=true
-            local ok,accepted=pcall(R.entities.set,id,G.blueprints[part],{matrix=matrix},false,nil,{solid=false})
-            if not ok or accepted~=true then object:clear();return false end
+            local ok,yes=invoke(type(R.entities)=="table" and R.entities.set,
+                id,G.blueprints[part],{matrix=matrix},false,nil,{solid=false})
+            if ok and yes==true then accepted[id]=true end
+            if not live(candidate,version) then
+                -- A cancelled in-flight setter can return after cleanup. Keep its ID owed
+                -- until a new removal request returns, even if its acceptance is unknown.
+                requested[id]=true;remove();return false
+            end
+            -- The batch is not atomic. Keep its candidate and all attempted IDs for retry/cleanup.
+            if not ok or yes~=true then return false end
         end
-        if current then current.matrices=matrices end
+        candidate.matrices=matrices;candidate.settled=settled;candidate.pending=nil
         return true
     end
+    local function publish_now(candidate)
+        local observed=observe_level()
+        if not observed or observed~=candidate.world or current~=candidate or closed then return false end
+        local version=generation
+        local now=clock(candidate,version)
+        if not now or candidate.retry_at and now<candidate.retry_at then return false end
+        candidate.retry_at=now+RETRY_MS
+        local pending=candidate.pending
+        if publish(candidate,version,pending.matrices,pending.settled) then
+            candidate.retry_at=nil;return true
+        end
+        return false
+    end
     function object:suspend()
+        generation+=1
         if current then current.suspended=true end
-        remove()
+        -- Spawn calls suspend before native create. A thrown removal must not let it create
+        -- while an old visual request remains; Spawn's existing protected update stops it.
+        if not remove() then error("parked visual removal unavailable before mount",0) end
     end
     function object:resume()
-        if current and current.suspended and not closed then
-            current.suspended=false;current.retry_at=nil;publish(current.matrices)
+        if closed or calling or not current or not current.suspended then return false end
+        generation+=1
+        local candidate=current
+        candidate.suspended=false
+        if not candidate.pending then
+            candidate.retry_at=nil
+            candidate.pending={matrices=candidate.matrices,settled=candidate.settled}
         end
+        return publish_now(candidate)
     end
     function object:leave(sample,pose,world)
-        if closed or level~=world then return false end
+        if closed or calling or type(world)~="string" or #world==0 or level~=world
+            or current and current.suspended then return false end
+        local version=generation
         local ok,matrices=pcall(Visual.from_sample,sample,pose)
-        if not ok or not matrices then return false end
+        if not ok or not matrices or closed or generation~=version then return false end
         local q=sample.rotation
         local root=M.sub({sample.position.x,sample.position.y,sample.position.z},M.turn(q,G.com))
         local forward=M.turn(q,{0,0,1})
         local yaw=math.atan2(forward[1],forward[3])
         local heading={math.sin(yaw),0,math.cos(yaw)}
-        -- Ground placement uses the actual mesh bounds. Keeping the measured
-        -- model meanwhile avoids a missing frame if streaming delays a query.
-        current={root=root,forward=heading,world=world}
-        if not publish(matrices) then return false end
-        return true
+        -- Retain the detached measured candidate even if this one publication or level read fails.
+        generation+=1
+        local candidate={root=root,forward=heading,world=world,matrices=matrices,
+            pending={matrices=matrices,settled=false}}
+        current=candidate
+        return publish_now(candidate)
     end
     function object:step()
-        if closed then return end
-        local ok,where=pcall(R.level.current)
-        local now_level=ok and type(where)=="table" and where.name or nil
-        if now_level~=level then object:clear();level=now_level end
-        if not current or current.settled or current.suspended then return end
-        local clock=type(R.time)=="table" and R.time.now
-        local called,now=false,nil
-        if type(clock)=="function" then called,now=pcall(clock) end
-        if not called or not M.finite(now) or now<0 or now>9007199254740991-RETRY_MS
-            or current.clock_at and now<current.clock_at then return end
-        current.clock_at=now
-        if current.retry_at and now<current.retry_at then return end
-        -- Streaming can take longer than a few frames. Keep the measured bike
-        -- visible and try again gently instead of abandoning ground placement.
-        current.retry_at=now+RETRY_MS
-        local root=current.root
+        if closed or calling or not observe_level() then return end
+        local candidate=current
+        if not candidate or candidate.suspended or candidate.settled and not candidate.pending then return end
+        local version=generation
+        local now=clock(candidate,version)
+        if not now or candidate.retry_at and now<candidate.retry_at then return end
+        candidate.retry_at=now+RETRY_MS
+        if candidate.pending then
+            local pending=candidate.pending
+            publish(candidate,version,pending.matrices,pending.settled)
+            return
+        end
+        -- Streaming can take longer than a few frames. Retry at most once per half second.
+        local root=candidate.root
         local points={}
         for _,offset in ipairs({{0,0},{.6,0},{-.6,0},{0,.6},{0,-.6}}) do
             local x,z=root[1]+offset[1],root[3]+offset[2]
-            local called,hit=pcall(R.world.raycast,vector.create(x,root[2]+1,z),vector.create(x,root[2]-20,z))
+            local called,hit=invoke(R.world.raycast,vector.create(x,root[2]+1,z),vector.create(x,root[2]-20,z))
+            if not live(candidate,version) then return end
             if not called or typeof(hit)~="vector" or not M.finite(hit.x) or not M.finite(hit.y) or not M.finite(hit.z)
                 or hit.y>root[2]+1 or hit.y<root[2]-20 or math.abs(hit.x-x)>.025 or math.abs(hit.z-z)>.025 then return end
             points[#points+1]={dx=hit.x-root[1],dz=hit.z-root[3],y=hit.y}
@@ -100,7 +177,7 @@ function P.new(R)
             or not M.finite(plane.residual) or plane.residual>PLANE_RESIDUAL_M
             or plane.b^2+plane.c^2>MAX_SLOPE^2+1e-7 then return end
         local normal=M.unit({-plane.b,1,-plane.c})
-        local rotation=resting_rotation(normal,current.forward)
+        local rotation=resting_rotation(normal,candidate.forward)
         if not rotation then return end
         local matrices=Visual.matrices({root[1],plane.a,root[3]},rotation)
         if not matrices then return end
@@ -123,10 +200,17 @@ function P.new(R)
         -- so settling does not slide the bike away from where it was left.
         local shift=(CLEARANCE_M-low)/normal[2]
         for _,matrix in ipairs(matrices) do matrix[14]+=shift end
-        if publish(matrices) and current then current.settled=true end
+        publish(candidate,version,matrices,true)
     end
-    function object:unload() self:clear();closed=true end
-    function object:status() return {visible=next(requested)~=nil,settled=current~=nil and current.settled==true} end
+    function object:unload()
+        closed=true -- Fence late callbacks before the first cleanup call can reenter.
+        self:clear()
+    end
+    function object:status()
+        return {visible=next(accepted)~=nil,settled=current~=nil and current.settled==true,
+            pending=current~=nil and current.pending~=nil,
+            cleanup_pending=(closed or current==nil or current.suspended==true) and next(requested)~=nil}
+    end
     return object
 end
 return P

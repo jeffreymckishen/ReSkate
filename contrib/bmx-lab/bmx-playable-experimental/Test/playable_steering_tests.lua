@@ -237,6 +237,86 @@ function T.run()
   contact_compliance_available=true,landing_contact_compliance_selected=true})
  local reserved=Forces.new():preview(Forces.native_seconds,curb_body,curb_wheels,curb_samples,air_controls)
  check(reserved.valid and not reserved.neutral_air_damping_active,"explicit air rotation still suppresses passive damping")
+ -- Raw/operator intent is broader than a response that owns rotation. Preserve
+ -- the established damping while a held stick briefly loses wheel support.
+ local raw_only=Stage.new():preview(Forces.native_seconds,curb_body,curb_wheels,curb_samples,
+  {pedal=0,steer=.8000122074037904,brake=0,rotation_reserved=true})
+ check(raw_only.valid and raw_only.neutral_air_damping_active,
+  "raw rotation intent alone cannot disable the stage's passive landing damping")
+ for _,name in ipairs({"force","torque","linear_impulse","angular_impulse","air_control_torque","air_damping_torque"}) do
+  check(M.length(M.sub(raw_only[name],curb[name]))==0,"broad raw intent retains the exact ordinary "..name)
+ end
+ -- The contact owner's reservation must survive the adapter too. The recorded
+ -- spinning body makes an accidentally added passive torque observable.
+ local owned=Stage.new():preview(Forces.native_seconds,curb_body,curb_wheels,curb_samples,
+  {pedal=0,steer=.8000122074037904,brake=0,contact_rotation_reserved=true,air_yaw=.8})
+ check(owned.valid,"the actual stage produces a bounded response for the contact owner")
+ check(not owned.neutral_air_damping_active and M.length(owned.air_damping_torque)==0,
+  "a reserved response receives no second passive angular torque through Stage")
+ check(not owned.grounded and owned.balance_support_mask==0 and owned.normal_load[1]==0 and owned.normal_load[2]==0,
+  "rotation ownership creates no wheel support or normal load")
+ check(M.length(owned.air_control_torque)==0,"reservation does not enable the operator air-yaw channel suppressed by Stage")
+ check(M.length(owned.force)<=6000 and M.length(owned.torque)<=2000,"reserved output retains the authored packet caps")
+ local unreserved=Stage.new():preview(Forces.native_seconds,curb_body,curb_wheels,curb_samples,
+  {pedal=0,steer=.8000122074037904,brake=0,contact_rotation_reserved=false})
+ check(unreserved.valid and unreserved.neutral_air_damping_active==curb.neutral_air_damping_active
+  and unreserved.air_rotation_reserved==curb.air_rotation_reserved,
+  "an explicit false reservation keeps the omitted-value damping policy")
+ for _,name in ipairs({"force","torque","linear_impulse","angular_impulse","air_control_torque","air_damping_torque"}) do
+  check(M.length(M.sub(unreserved[name],curb[name]))==0,"false and omitted reservation keep the exact "..name)
+ end
+ local guarded=Stage.new()
+ local seed,seed_token=guarded:preview(Forces.native_seconds,curb_body,curb_wheels,curb_samples,
+  {pedal=0,steer=.8,brake=0,contact_rotation_reserved=false})
+ check(seed.valid,"the malformed-reservation check starts from accepted force history")
+ guarded:_adopt(seed_token)
+ local next_controls={pedal=0,steer=-.8,brake=0,contact_rotation_reserved=false}
+ local expected=guarded:preview(Forces.native_seconds,curb_body,seed.wheels,curb_samples,next_controls)
+ check(expected.valid,"the next accepted-history projection is available before malformed inputs")
+ for _,value in ipairs({0,1,"true",{}}) do
+  local refused,refused_token=guarded:preview(Forces.native_seconds,curb_body,seed.wheels,curb_samples,
+   {pedal=0,steer=.8,brake=0,contact_rotation_reserved=value})
+  check(not refused.valid and refused.issue=="invalid_contact_rotation_reservation",
+   "only a boolean can reserve the internal rotation response")
+  check(not pcall(guarded._adopt,guarded,refused_token),"a malformed reservation has no adoptable force history")
+ end
+ local after=guarded:preview(Forces.native_seconds,curb_body,seed.wheels,curb_samples,next_controls)
+ check(after.valid and after.front_steer_angle==expected.front_steer_angle,
+  "malformed reservations cannot advance the accepted joint history")
+ for _,name in ipairs({"force","torque","linear_impulse","angular_impulse","air_control_torque","air_damping_torque"}) do
+  check(M.length(M.sub(after[name],expected[name]))==0,"malformed inputs leave the next exact "..name.." unchanged")
+ end
+ -- The default raw-kernel backend must carry this metadata without interpreting it.
+ local function same_result(a,b)
+  if type(a)~=type(b) then return false end
+  if type(a)~="table" then return a==b end
+  for key,value in pairs(a) do if not same_result(value,b[key]) then return false end end
+  for key in pairs(b) do if a[key]==nil then return false end end
+  return true
+ end
+ for _,broad in ipairs({false,true}) do
+  local direct_controls=Forces.controls({steer=.8,rotation_reserved=broad,
+   contact_compliance_available=true,landing_contact_compliance_selected=true})
+  local reference=Forces.new()
+  local expected_direct,reference_token=reference:preview(Forces.native_seconds,curb_body,curb_wheels,curb_samples,direct_controls)
+  check(expected_direct.valid,"the existing direct-kernel backend accepts its ordinary controls")
+  reference:_adopt(reference_token)
+  local direct_next=Forces.controls({steer=-.8,rotation_reserved=broad,
+   contact_compliance_available=true,landing_contact_compliance_selected=true})
+  local expected_next=reference:preview(Forces.native_seconds,curb_body,expected_direct.wheels,curb_samples,direct_next)
+  for _,marker in ipairs({false,true}) do
+   local controls=table.clone(direct_controls);controls.contact_rotation_reserved=marker
+   local kernel=Forces.new()
+   local actual,actual_token=kernel:preview(Forces.native_seconds,curb_body,curb_wheels,curb_samples,controls)
+   check(actual.valid and same_result(actual,expected_direct),"contact metadata leaves the entire direct-kernel result exact")
+   kernel:_adopt(actual_token)
+   local after_direct=kernel:preview(Forces.native_seconds,curb_body,actual.wheels,curb_samples,direct_next)
+   check(after_direct.valid and same_result(after_direct,expected_next),"contact metadata cannot change accepted direct-kernel history")
+  end
+ end
+ local malformed_direct=Forces.controls({contact_rotation_reserved=0})
+ check(not Forces.new():preview(Forces.native_seconds,curb_body,curb_wheels,curb_samples,malformed_direct).valid,
+  "the direct-kernel schema still refuses a nonboolean contact marker")
  -- The already-slewed physical joint must not snap to raw steer when its
  -- measured support disappears. These constructed clear rows model a short
  -- support gap; they never grant ground or qualify a native road collision.

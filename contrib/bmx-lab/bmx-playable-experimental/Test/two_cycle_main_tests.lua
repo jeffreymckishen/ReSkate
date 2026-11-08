@@ -15,7 +15,8 @@ function T.run()
     end
     local object={step=function()end,unload=function()end,status=function()return {phase="idle",detail="source closed",admitted=false,
         core_phase="idle",attempts_used=0,attempt_limit=2,cleanup_pending=false,cleanup_unknown=false}end}
-    function R.on(name,fn)check((name=="tick" or name=="unload" or name=="action" or name=="draw")and type(fn)=="function","normal callbacks only")end
+    function R.on(name,fn)check((name=="tick" or name=="unload" or name=="action" or name=="draw" or name=="level_unloading")
+        and type(fn)=="function","only lifecycle, input, drawing and level-unload callbacks")end
     function R.menu.page(name,fn)check(name=="BMX" and type(fn)=="function","same explicit menu")end
     local Runtime,Survey={},{}
     local E={new=function(actual,r,s,options)

@@ -1371,3 +1371,51 @@ The matrix SHA-256 is
 `679FA907EBC4D841BE8081DAFD4051DEF28E1956E103DAE99A4CC68D0AC60690`.
 Rendered foot/pedal fit, the reported floor artifact, stronger turns, steep
 mounts, hard/native-ragdoll falls and grinds still need focused game trials.
+
+## Parked-state retries and peg-owned rotation
+
+The parked visual now retains its measured pose across unavailable level reads
+and failed entity publications. Unknown identity permits no drawing, clock or
+ground work; a fresh matching name permits the pending drawing to retry at most
+once per 500 ms. Explicit cleanup still runs. Failed removal requests retain
+their bookkeeping. Spawn's existing protected update stops before creating
+another body. A successful remount clears the old model;
+a refused mount can restore it. Main permanently unloads the parked owner on
+the explicit level-unloading event, consistent with the existing requirement
+to restart after changing levels. A later same-named loaded event cannot reopen
+that owner. An unreported native generation change remains undetectable from
+the SDK's name-only level API. These are non-solid visuals, and the eight entity
+setters remain non-atomic; partial-prefix appearance is not qualified.
+
+Ride now marks rotation owned by its peg response separately from broad raw
+stick/trick intent. ForceStage maps only that contact marker to the kernel's
+rotation reservation, excluding its separate passive air damping while pegs
+carry the response. The raw kernel accepts the marker as unused boolean
+metadata, preserving its existing fallback behavior. No gain, force equation,
+recovery-step policy, SDK API, permission or real score/progression change.
+
+The first combined run passed 50/52 suites and was rejected. Forwarding every
+raw rotation reservation had made the existing 2.25 m/s nose-manual bump case
+go over the bars on 5/9 starts, above its unchanged limit of three. The separate
+contact marker restores the established ordinary recovery policy. The other
+failure was an event whitelist missing Main's intentional unloading handler.
+No existing fall assertion or handling threshold was relaxed. Targeted tests
+also compare the raw kernel's whole result and post-adoption history, active
+peg/hop/exit damping, malformed marker refusal and parked retry/cleanup paths.
+
+The corrected complete run passes all 52 suites: 746 cases / 197,282 assertions.
+The fall suite remains 88 cases / 150,137 assertions. The prescribed isolated
+Python runner regenerated the actual-source fixtures; repinning then refreshed
+their hashes and counts. Strict preparation verifies 101 flat / 102 quota files,
+all three literal source wrappers and unchanged false source admission. Runtime
+inputs are unchanged from the passing run. Guards were clear before and after.
+
+Evidence is
+`E:\RESKATE DEV\score-line-validation\parked-and-rotation-qualification-20261107-root-01\QUALIFICATION.json`,
+SHA-256 `F6B08CA508D1BA2C6307EB22BA625A8110D89F853875E7F5855BA0CE43B7769F`.
+The matrix SHA-256 is
+`641EF4F8792935E8FB01052BC2342AAF465D251E12120850F75C2ADF06557E53`.
+The failed first run and both candidate generations remain preserved. Native
+ragdoll-fall persistence, partial drawing continuity, grinds, slope mounting and
+the exact final public source still need live trials. The right-pedal artifact
+and whole rendered jiggle remain unverified.

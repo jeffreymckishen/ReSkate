@@ -5,6 +5,7 @@ local Mapping=require("./ride_input_mapping")
 local Contact=require("./contact_runtime")
 local Stage=require("./force_stage")
 local Forces=require("./forces")
+local M=require("./force_math")
 local G=require("./bike_geometry")
 local Pegs=require("./peg_geometry")
 local World=require("./sim_world")
@@ -193,6 +194,34 @@ function T.run()
         end
     end)
     case(function()
+        -- A nonzero roll rate exposes airborne damping that a still peg fixture cannot.
+        -- The existing transport remains constructed; this is not a native grind claim.
+        for _,side in ipairs({"left","right"}) do
+            local w=harness(rail(side))
+            local spinning=pose();spinning.angular_velocity={0,0,.05}
+            local held=w.step(spinning);riding(held)
+            check(held.grind.active and held.grind.side==side,"fresh peg support owns the spinning response: "..side)
+            check(not w.model.neutral_air_damping_active
+                and M.length(w.model.air_damping_torque)==0,
+                "the real Stage and kernel add no second damping torque to peg-owned rotation")
+            check(w.controls.contact_rotation_reserved==true,"Ride marks the measured peg response as the rotation owner")
+            check(not w.model.grounded and w.model.balance_support_mask==0,
+                "the peg reservation never creates wheel support")
+            local command=w.submits[#w.submits]
+            check(vector.magnitude(command.force)<=15000 and vector.magnitude(command.torque)<=2000,
+                "the combined spinning peg packet retains its existing caps")
+            no_score(held)
+            w.surface=clear
+            local released=w.step(spinning);riding(released)
+            check(not released.grind.active and w.controls.contact_rotation_reserved~=true,
+                "a missing peg does not retain the contact owner's per-step reservation")
+            check(w.model.neutral_air_damping_active and M.length(w.model.air_damping_torque)>0,
+                "ordinary passive damping remains available on the first post-peg step")
+            check(not w.model.grounded,"rail exit cannot manufacture a wheel landing")
+            no_score(released)
+        end
+    end)
+    case(function()
         local w=harness(rail());local out=w.step(pose());riding(out)
         local calls,casts,sizes=0,0,{}
         for _,batch in ipairs(w.batches) do
@@ -246,6 +275,8 @@ function T.run()
         local popped=w.step(pose(),true);riding(popped)
         check(popped.grind.phase=="hop_out" and popped.grind.hop_applied==true and not popped.grind.active,
             "fresh R3 leaves the measured pegs")
+        check(w.controls.contact_rotation_reserved==true and not w.model.neutral_air_damping_active
+            and M.length(w.model.air_damping_torque)==0,"the peg-hop response owns rotation for this one packet")
         local hop=w.submits[#w.submits]
         check(hop.impulse_id==1 and hop.impulse and hop.impulse.y>0,"the peg pop has one receipt-owned impulse ID")
         check(w.mapping:status().pending_hop.id==1,"the accepted hop stays owned until its application receipt")
@@ -253,6 +284,7 @@ function T.run()
         local away=pose(G.com[2]+.2)
         local out
         for _=1,5 do out=w.step(away,true);riding(out) end
+        check(w.controls.contact_rotation_reserved~=true,"post-hop air steps retain no peg-contact reservation")
         local impulses=0
         for _,command in ipairs(w.submits) do if command.impulse then impulses+=1 end end
         check(impulses==1,"holding R3 through loss of support cannot send the impulse again")

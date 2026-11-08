@@ -130,6 +130,11 @@ function Controller:preview(h,body,wheels,samples,controls)
     -- air inputs and tricks stay neutral in every stage, and the driving stages
     -- pass the nose manual with the manual.
     local selected=Forces.controls()
+    -- Only a measured contact response can exclude this stage's passive landing damping.
+    -- Raw stick and trick intent retain the established recovery policy.
+    local reserved=controls and controls.contact_rotation_reserved
+    if reserved~=nil and type(reserved)~="boolean" then return invalid("invalid_contact_rotation_reservation") end
+    selected.rotation_reserved=reserved==true
     if STAGE=="pedal" or STAGE=="ride" or hop_stage then
         local pedal=controls and controls.pedal
         if pedal==nil then pedal=0 end

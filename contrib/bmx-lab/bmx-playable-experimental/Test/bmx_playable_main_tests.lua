@@ -97,7 +97,7 @@ function Tests.run()
             if f.flip and f.flip[id]~=nil then local to=f.flip[id];f.flip[id]=nil;return to end
             return on
         end
-        f.ui=ui;return f
+        f.R=R;f.ui=ui;return f
     end
     case("one inert controller and six declared Lua dependencies",function()
         local f=setup();check(f.new_calls==1 and #f.requires==6 and f.requires[4]=="./y_button" and f.requires[5]=="./score_line",
@@ -503,6 +503,36 @@ function Tests.run()
         check(#f.score_lines==5 and f.score_lines[5]=="nil" and f.unloads==1,"unload clears the line once")
         f.callbacks.tick(16)
         check(#f.score_lines==5,"and nothing is sent after it")
+    end)
+    case("level unloading permanently closes parking without changing the bike controller",function()
+        local empty=setup()
+        check(type(empty.callbacks.level_unloading)=="function" and empty.callbacks.level_loaded==nil,
+            "main binds unloading only, without a same-name loaded rearm")
+        empty.callbacks.level_unloading("same world");empty.callbacks.tick(16)
+        check(empty.unloads==0 and empty.steps==1,"missing level/entity services keep the protected parked event inert for the controller")
+        local f=setup();local owner=f.options.parked_bike
+        local sets,removes,queries,levels={},{},0,0
+        f.R.level={current=function()levels+=1;return {name="same world"}end}
+        f.R.time={now=function()return 0 end}
+        f.R.world={raycast=function()queries+=1;return nil end}
+        f.R.entities={set=function(id,_,transform,_,_,options)
+            check(id>=9 and id<=16 and options.solid==false,"main's parked object keeps its non-solid ID range")
+            sets[id]=transform;return true
+        end,remove=function(id)removes[#removes+1]=id;sets[id]=nil end}
+        owner:step()
+        local sample={position=vector.create(4,1,6),rotation={0,0,0,1}}
+        check(owner:leave(sample,nil,"same world") and owner:status().visible,"actual parked module can retain its measured model through main")
+        f.callbacks.level_unloading("same world")
+        check(next(sets)==nil and #removes==8 and not owner:status().visible,"explicit unloading removes the parked requests")
+        local before=levels
+        -- The SDK may next announce the same name. Main has no loaded handler, and this owner stays closed.
+        check(f.callbacks.level_loaded==nil and not owner:leave(sample,nil,"same world") and not owner:resume(),
+            "a late old leave/resume cannot revive parking after a same-named reload")
+        owner:step();f.callbacks.tick(16)
+        check(next(sets)==nil and queries==0 and levels==before,"the closed parked owner performs no late queries or publication")
+        check(f.unloads==0 and f.steps==1 and f.mounts==0 and f.returns==0 and f.recovers==0,
+            "level event changes parking only, leaving Entry authority and actions untouched")
+        f.callbacks.unload();check(f.unloads==1,"normal plugin unload still reaches the bike controller")
     end)
     return {cases=cases,assertions=assertions,game_evidence=false,native_actions=0}
 end

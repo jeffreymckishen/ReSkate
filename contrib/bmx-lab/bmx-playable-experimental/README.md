@@ -103,6 +103,8 @@ narrow rail: the mod does not steer it back onto the edge.
 This first implementation covers double-peg slides and stalls. It needs fresh measurements at both pegs and
 releases them when the edge ends or contact becomes unavailable. A flat platform with no nearby edge is ordinary
 ground. Deep contact that also reaches the native frame collision is left to that collision response.
+While the pegs carry the bike, their response controls rotation and suppresses separate passive air damping.
+Ordinary air damping returns when peg support ends.
 
 Peg support is separate from wheel support: it enables a hop off the rail, while the trick score still waits for
 an actual wheel landing. A measured peg approach ends unfinished air-trick poses, even if the rail is missed.
@@ -266,6 +268,8 @@ offline the game does not keep it, so set it again each launch.
   roll or collide with the player. The bank placement has constructed tests and still needs a live fall trial.
   Mount again when ready, either there or wherever you have moved. There is only one bike: a successful mount
   replaces the parked model, and a refused mount restores it. Changing levels or unloading the mod removes it.
+  Temporary level-read or drawing failures retain the parked pose for retry; drawing waits for the same known
+  level and retries at most once per half second. A confirmed level unload retires the parked model for this launch.
   Banks and quarter pipes do not count as going over.
 - If something does not finish, the HUD says what to do next, usually "That didn't finish. Hold LB and press A to
   ride again." In bike mode it says "That didn't finish. Press Y to ride again." On the first ride

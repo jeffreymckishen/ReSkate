@@ -2280,6 +2280,8 @@ local function observe(s,source_frame,raw,context)
         force_controls.manual_held,force_controls.nose_manual_held=false,false
         force_controls.air_yaw,force_controls.ground_pump=0,0
         force_controls.rotation_reserved=true
+        -- Keep measured contact ownership separate from the raw/operator rotation flag.
+        force_controls.contact_rotation_reserved=true
         force_controls.hop_event_id,force_controls.hop_strength=0,0
     end
     local preview=invoke(s,s.force.preview,s.force,sample.seconds,folded[2],s.wheels,force_samples,force_controls)

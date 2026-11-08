@@ -618,6 +618,203 @@ function T.run()
   check(second.valid and math.abs(second.manual_target_offset-.193)<1e-12,"another actual front contact retains the same adopted target without a timer or new gain")
  end)
 
- return{cases=10+intent_cases,assertions=n,native_qualified=false}
+ -- The rear action has the same input/forecast correspondence boundary as the nose action.
+ -- These are constructed current contacts, not a claim that an airborne wheel is supported.
+ local rear_cases=0
+ local function rear_case(fn)rear_cases+=1;fn()end
+ local rear_zero_amount=.17/(.17-(-.05))
+ local function rear_frame()
+  local body,wheels=World.place(terrain,{speed=4})
+  local pitch=math.rad(25)
+  body.orientation={-math.sin(pitch/2),0,0,math.cos(pitch/2)}
+  local offset=M.turn(body.orientation,World.rear_hub)
+  body.center_of_mass={0,World.wheel_radius-.003-offset[2],0}
+  local hub=World.hubs(body)[2]
+  return body,wheels,{{contact={status="clear"}},
+   {contact={status="hit",point={hub[1],0,hub[3]},normal={0,1,0},forward={0,0,1},surface_velocity={0,0,0}},
+    separation=-.003,wheel_center=M.copy(hub),wheel_radius=World.wheel_radius,
+    verified_plane=false,balance_normal_available=false}}
+ end
+ local function rear_controls(amount,held,retained)
+  return{manual=amount,manual_held=held,manual_held_amount=retained==nil and 0 or retained}
+ end
+ local function rear_raw(amount,held,retained)
+  local c=Forces.controls({manual=amount,manual_held=held,contact_compliance_available=true,landing_contact_compliance_selected=true})
+  c.manual_held_amount=retained==nil and 0 or retained return c
+ end
+ local function rear_seed(amount,stage)
+  local s=stage and Stage.new()or Forces.new()
+  local body,wheels,samples=rear_frame()
+  local out,token=s:preview(intent_h,body,wheels,samples,stage and rear_controls(amount,true,0)or rear_raw(amount,true,0))
+  check(out.valid and out.grounded and out.manual_active and out.balance_support_mask==2 and out.normal_load[2]>0,
+   "the rear fixture adopts an ordinary manual on its actual current rear contact")
+  s:_adopt(token)return s,body,M.copy(out.wheels),samples
+ end
+ rear_case(function()
+  for _,amount in ipairs({.37,rear_zero_amount,1})do
+   local s,body,wheels,samples=rear_seed(amount,true)
+   local held=s:preview(intent_h,body,wheels,samples,rear_controls(0,true,amount))
+   local uninterrupted=s:preview(intent_h,body,wheels,samples,rear_controls(amount,true,0))
+   local target=.17+(-.05-.17)*amount
+   if amount==rear_zero_amount then check(target==0,"the rear zero-offset fixture is exactly zero")end
+   check(held.valid and uninterrupted.valid and math.abs(held.manual_target_offset-target)<1e-12,
+    "suppressed held rear input retains its admitted target, including the full negative offset")
+   check(M.length(M.sub(held.balance_torque,uninterrupted.balance_torque))<1e-9 and
+    M.length(M.sub(held.desired_balance_up,uninterrupted.desired_balance_up))<1e-9,
+    "rear support suppression selects the same pitch law as uninterrupted analog input")
+   check(held.grounded and held.manual_active and held.balance_support_mask==2 and held.balance_continuation_mask==0,
+    "retention keeps the already observed rear support rather than granting another wheel")
+  end
+ end)
+ rear_case(function()
+  local s,body,wheels,samples=rear_seed(.37,false)local before=s:clone()
+  local retained,candidate=s:preview(intent_h,body,wheels,samples,rear_raw(0,true,.37))
+  local active=s:preview(intent_h,body,wheels,samples,rear_raw(.37,true,0))
+  check(retained.valid and active.valid and math.abs(retained.manual_target_offset-.0886)<1e-12,
+   "the rear kernel preserves the partial .37 target")
+  check(M.length(M.sub(retained.balance_torque,active.balance_torque))<1e-9,
+   "the retained partial rear amount has uninterrupted torque parity")
+  check(candidate.manual_held_amount==.37 and s.manual_held_amount==.37 and intent_equal(s,before),
+   "rear preview history changes only on adoption")
+  local absent=rear_raw(0,true,0)absent.manual_held_amount=nil
+  local old=s:preview(intent_h,body,wheels,samples,absent)
+  local zero=s:preview(intent_h,body,wheels,samples,rear_raw(0,true,0))
+  check(old.valid and zero.valid and intent_equal(old,zero) and zero.manual_target_offset==0,
+   "absent and zero rear metadata preserve the existing release behavior")
+ end)
+ rear_case(function()
+  local s,body,wheels,samples=rear_seed(.37,false)
+  local discarded,other=s:preview(intent_h,body,wheels,samples,rear_raw(.7,true,0))
+  check(discarded.valid and other.manual_held_amount==.7 and s.manual_held_amount==.37,
+   "an unadopted rear strength change cannot replace accepted history")
+  local mismatch=s:preview(intent_h,body,wheels,samples,rear_raw(0,true,.7))
+  check(mismatch.valid and mismatch.manual_target_offset==0,"unaccepted rear metadata cannot change the target")
+  local matching,candidate=s:preview(intent_h,body,wheels,samples,rear_raw(0,true,.37))
+  check(matching.valid and math.abs(matching.manual_target_offset-.0886)<1e-12,"a discarded preview leaves the original rear target available")
+  s:_adopt(candidate)s:invalidate_continuity()
+  local broken=s:preview(intent_h,body,wheels,samples,rear_raw(0,true,.37))
+  check(s.manual_held_amount==0 and broken.valid and broken.manual_target_offset==0,
+   "a continuity break clears the admitted rear amount")
+  s:reset()check(s.manual_held_amount==0,"reset clears rear analog history")
+ end)
+ rear_case(function()
+  local s,body,wheels,samples=rear_seed(.37,false)
+  for _,override in ipairs({{manual_held=false},{brake=.5},{rotation_reserved=true},{nose_manual=.25},
+   {hop_strength=1,hop_event_id=1},{enabled=false}})do
+   local c=rear_raw(0,true,.37)for k,v in pairs(override)do c[k]=v end
+   local old=M.copy(c)old.manual_held_amount=0
+   local marked,candidate=s:preview(intent_h,body,wheels,samples,c)
+   local legacy,old_candidate=s:preview(intent_h,body,wheels,samples,old)
+   check(marked.valid and legacy.valid and intent_equal(marked,legacy),
+    "rear release, brake, rotation, nose, hop and disable ownership override held metadata")
+   check(candidate.manual_held_amount==0 and old_candidate.manual_held_amount==0,
+    "overridden rear intent cannot remain cached")
+  end
+ end)
+ rear_case(function()
+  local body,wheels,samples=rear_frame()
+  local out,candidate=Forces.new():preview(intent_h,body,wheels,samples,rear_raw(0,true,.37))
+  check(out.valid and out.grounded and not out.manual_active and out.manual_target_offset==0 and candidate.manual_held_amount==0,
+   "retained metadata cannot cold-start a supported rear manual")
+  local s,b,w=rear_seed(.37,false)local clear={{contact={status="clear"}},{contact={status="clear"}}}
+  local air,state=s:preview(intent_h,b,w,clear,rear_raw(0,true,.37))
+  local legacy=s:preview(intent_h,b,w,clear,rear_raw(0,true,0))
+  check(air.valid and not air.grounded and not air.manual_active and air.balance_support_mask==0,
+   "rear retention cannot provide support in clear air")
+  check(intent_equal(air,legacy) and air.normal_impulse[1]==0 and air.normal_impulse[2]==0 and state.manual_held_amount==0,
+   "unsupported rear metadata leaves existing air forces and wheel impulses unchanged")
+ end)
+ rear_case(function()
+  local s,body,wheels,samples=rear_seed(.37,false)
+  body.linear_velocity[2]=.1
+  check(not Forces.eligible_support(body,samples[2],.005,.10),"the opening rear wheel has no actual current support")
+  local out,candidate=s:preview(intent_h,body,wheels,samples,rear_raw(0,true,.37))
+  local legacy=s:preview(intent_h,body,wheels,samples,rear_raw(0,true,0))
+  check(out.valid and not out.grounded and out.balance_support_mask==2 and out.balance_continuation_mask==2,
+   "the negative rear fixture retains only the old one-step gravity continuation")
+  check(intent_equal(out,legacy) and out.manual_target_offset==0 and candidate.manual_held_amount==0,
+   "gravity continuation cannot authorize rear analog retention")
+ end)
+ rear_case(function()
+  local s,body,wheels,samples=rear_seed(.37,true)
+  for _,bad in ipairs({false,".37",-.01,1.01,math.huge,0/0})do
+   local out,token=s:preview(intent_h,body,wheels,samples,rear_controls(0,true,bad))
+   check(not out.valid and out.issue=="invalid_held_manual_amount","malformed retained rear strength is refused before the kernel")
+   check(not pcall(function()s:_adopt(token)end),"a refused rear amount supplies no adoptable token")
+   local still=s:preview(intent_h,body,wheels,samples,rear_controls(0,true,.37))
+   check(still.valid and math.abs(still.manual_target_offset-.0886)<1e-12,"refused previews leave the admitted rear amount unchanged")
+  end
+ end)
+ rear_case(function()
+  for _,amount in ipairs({.37,rear_zero_amount,1})do
+   local s,body,wheels,samples=rear_seed(amount,false)
+   for i=1,4 do
+    local current=i%2==0 and amount or 0
+    local out,candidate=s:preview(intent_h,body,wheels,samples,rear_raw(current,true,current==0 and amount or 0))
+    local target=.17+(-.05-.17)*amount
+    check(out.valid and math.abs(out.manual_target_offset-target)<1e-12 and candidate.manual_held_amount==amount,
+     "repeated measured rear suppression retains its one accepted analog target")
+    s:_adopt(candidate)wheels=M.copy(out.wheels)
+   end
+  end
+ end)
+
+ rear_case(function()
+  local s=rear_seed(.37,false)
+  local body,wheels=World.place(terrain,{speed=4})
+  local samples=World.contacts(terrain,body,Forces.tuning().gravity)
+  check(Forces.eligible_support(body,samples[1],.005,.10) and Forces.eligible_support(body,samples[2],.005,.10),
+   "the rear reacquisition fixture has actual support at both tyres")
+  local marked,candidate=s:preview(intent_h,body,wheels,samples,rear_raw(0,true,.37))
+  local old,legacy=s:preview(intent_h,body,wheels,samples,rear_raw(0,true,0))
+  check(marked.valid and marked.grounded and marked.balance_support_mask==3 and not marked.manual_active,
+   "both-wheel reacquisition supplies its existing ordinary riding response")
+  check(intent_equal(marked,old) and intent_equal(candidate,legacy) and candidate.manual_held_amount==0,
+   "rear metadata changes neither output nor candidate state when both actual tyres reacquire")
+ end)
+ rear_case(function()
+  local s,body,wheels,samples=rear_seed(.37,false)
+  body.linear_velocity={0,0,.5}
+  for _,wheel in ipairs(wheels)do wheel.angular_speed=.5/wheel.radius end
+  check(Forces.eligible_support(body,samples[2],.005,.10),"the slow rear fixture still has actual tyre support")
+  local marked,candidate=s:preview(intent_h,body,wheels,samples,rear_raw(0,true,.37))
+  local old,legacy=s:preview(intent_h,body,wheels,samples,rear_raw(0,true,0))
+  check(marked.valid and marked.grounded and marked.balance_support_mask==2 and marked.manual_target_offset==0,
+   "below manual_min_speed the existing rear law ends its requested hold")
+  check(intent_equal(marked,old) and intent_equal(candidate,legacy) and candidate.manual_held_amount==0,
+   "rear metadata below the hold speed changes neither output nor candidate history")
+ end)
+ rear_case(function()
+  local s=rear_seed(.37,false)
+  local slow,slow_wheels=World.place(terrain,{speed=.5})
+  local samples=World.contacts(terrain,slow,Forces.tuning().gravity)
+  local stopped,candidate=s:preview(intent_h,slow,slow_wheels,samples,rear_raw(.37,true,0))
+  check(stopped.valid and stopped.grounded and stopped.balance_support_mask==3 and not stopped.manual_active,
+   "an accepted actual two-wheel step below the hold speed ends the established rear manual")
+  check(candidate.manual_slowed and candidate.manual_held_amount==0 and not s.manual_slowed,
+   "the slow-walk latch is produced by a real candidate without changing its owner early")
+  s:_adopt(candidate)
+  check(s.manual_slowed and not s.manual_engaged,"adopting the slowed step commits its existing walk latch")
+  local body,wheels,rear=rear_frame()
+  local marked,next_state=s:preview(intent_h,body,wheels,rear,rear_raw(0,true,.37))
+  local old,legacy=s:preview(intent_h,body,wheels,rear,rear_raw(0,true,0))
+  check(marked.valid and marked.grounded and not marked.manual_active and marked.manual_target_offset==0,
+   "retained metadata cannot restart a slow-latched manual on a later actual rear contact")
+  check(intent_equal(marked,old) and intent_equal(next_state,legacy) and next_state.manual_slowed and next_state.manual_held_amount==0,
+   "the accepted slow latch has identical output and state with or without rear metadata")
+  s:_adopt(next_state)
+  local held,held_state=s:preview(intent_h,body,wheels,rear,rear_raw(.37,true,0))
+  check(held.valid and not held.manual_active and held_state.manual_slowed,
+   "the ordinary held analog channel cannot bypass the committed slow-walk latch either")
+  s:_adopt(held_state)
+  local released,released_state=s:preview(intent_h,body,wheels,rear,rear_raw(0,false,0))
+  check(released.valid and not released_state.manual_slowed,"a real release candidate clears the slow latch")
+  s:_adopt(released_state)
+  local restarted=s:preview(intent_h,body,wheels,rear,rear_raw(.37,true,0))
+  check(restarted.valid and restarted.manual_active and math.abs(restarted.manual_target_offset-.0886)<1e-12,
+   "only a release followed by ordinary analog input starts the rear manual again")
+ end)
+
+ return{cases=10+intent_cases+rear_cases,assertions=n,native_qualified=false}
 end
 return T

@@ -74,7 +74,7 @@ function Input.actions()
     return {
         active = false, hop_pressed = false, hop_kind = "none", steer = 0, front_weight = 0, rear_weight = 0,
         pedal = 0, brake = 0, preload = 0, hop_strength = 0, manual = 0, nose_manual = 0, manual_held = false,
-        nose_manual_held = false, nose_manual_held_amount = 0,
+        manual_held_amount = 0, nose_manual_held = false, nose_manual_held_amount = 0,
         handlebar = "none", tailwhip = "none", air_pitch = 0, movement = catalog.none,
     }
 end
@@ -118,7 +118,7 @@ end
 function Mapper:reset()
     self._gated, self._device_known, self._context_known = true, false, false
     self._quick_hop_held = false
-    self._manual_held, self._manual_established, self._land_armed = false, false, false
+    self._manual_held, self._manual_established, self._land_armed, self._manual_held_amount = false, false, false, 0
     self._nose_held, self._nose_held_amount = false, 0
     self:_clear_gestures()
 end
@@ -372,8 +372,25 @@ local function update(self, source, context, seconds, allow_zero)
     -- the kernel's air hold when a bump throws the bike off the front.
     out.manual_held = self._manual_held
     out.nose_manual_held = self._nose_held
+    self:_manual_intent(rear,raw,grounded,out)
     self:_nose_intent(rear,raw,grounded,out)
     return out
+end
+
+-- Keep an admitted rear-wheel target through input support suppression, without choosing a new target in air.
+function Mapper:_manual_intent(rear,raw,grounded,out)
+    local settings=self._settings
+    local allowed=self._manual_held and self:_modifiers_neutral(raw) and raw.brake<=settings.trigger_neutral
+        and not raw.quick_hop and not self._hop_pending and not out.hop_pressed and out.preload==0
+        and out.movement==catalog.none and out.handlebar=="none" and out.tailwhip=="none"
+    if grounded then
+        self._manual_held_amount=allowed and out.manual>0 and out.manual or 0
+    else
+        local aligned=math.abs(rear.x)<=settings.hop_lateral_limit and rear.y<=-settings.manual_threshold
+        local amount=aligned and math.min(1,(-rear.y-settings.manual_threshold)/(settings.hop_back_threshold-settings.manual_threshold)) or 0
+        if not allowed or amount<=0 or amount~=self._manual_held_amount then self._manual_held_amount=0 end
+        out.manual_held_amount=self._manual_held_amount
+    end
 end
 
 -- Losing measured support may suppress the channel without releasing its admitted analog target.

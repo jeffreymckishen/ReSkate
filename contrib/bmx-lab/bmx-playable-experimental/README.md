@@ -78,8 +78,9 @@ tricks show in the game's own score HUD at the bottom left instead (see The scor
   manual go, but the back wheel takes about a third of a second to come down, so a flick pops with it still up and
   the bike leaves nose down. For a level hop, let the stick go and flick once the back wheel is down. Hold the stick
   part way forward as the bike lands front first and it lands into a nose manual.
-- A held nose manual keeps its selected height through a brief loss of input contact while the front wheel
-  still supports it. Letting go, changing the stick, braking or starting a hop or trick ends that carry.
+- A held manual or nose manual keeps its selected height through a brief loss of input contact while its
+  supporting wheel still supports the accepted physics step. Letting go, changing the stick, braking or
+  starting a hop or trick ends that carry.
   Offline checks cover this handoff; its controller feel still needs a trial.
 - Tipped on past about 50 degrees, by a bump, a kerb or a landing too steep, the bike goes over the bars and it is a
   crash. The stick alone never takes it that far.

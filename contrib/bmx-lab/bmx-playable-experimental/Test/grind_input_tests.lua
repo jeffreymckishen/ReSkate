@@ -294,6 +294,140 @@ function T.run()
         air=mapper:update(raw(1),{grounded=false},1/60)
         check(air.nose_manual_held_amount==0,"a new airborne gesture after configuration cannot inherit an old target")
     end)
+    local function rear_established(amount)
+        local w=fixture()
+        w.step(false,false,0,true)
+        local y=-(.12+.88*(.22+(.72-.22)*amount))
+        -- The full rear band is entered from an existing manual, beyond the hop threshold.
+        for _=1,8 do w.step(false,false,amount==1 and -.7 or y,true) end
+        if amount==1 then y=-.8;w.step(false,false,y,true) end
+        return w,y
+    end
+    case(function()
+        local w=fixture({deadzone=.2,manual_threshold=.3,hop_back_threshold=.8,manual_entry_seconds=.05})
+        w.step(false,false,0,true)
+        for _=1,2 do
+            local seen,controls=w.step(false,false,-.76,true)
+            check(seen.actions.manual==0 and seen.actions.manual_held_amount==0 and controls.force_controls.manual_held_amount==0,
+                "rear entry delay cannot arm analog retention early")
+        end
+        local seen,controls=w.step(false,false,-.76,true)
+        check(math.abs(seen.actions.manual-.8)<1e-12 and controls.force_controls.manual_held_amount==0,
+            "the ordinary rear channel admits the policy-scaled partial amount")
+        local projected,air=w.repeat_sample(false,false)
+        check(projected.actions.manual==0 and projected.actions.manual_held and math.abs(projected.actions.manual_held_amount-.8)<1e-12,
+            "a zero-time loss of measured support retains the admitted rear amount")
+        check(air.force_controls.manual==0 and math.abs(air.force_controls.manual_held_amount-.8)<1e-12,
+            "rear analog metadata does not enable the suppressed physical channel")
+        projected.actions.manual_held_amount=0
+        check(math.abs(w.mapper:controls(w.context(false,false)).force_controls.manual_held_amount-.8)<1e-12,
+            "returned copies cannot alter admitted rear intent")
+        local duplicate,held=w.repeat_sample(false,false)
+        check(not duplicate.new_observation and duplicate.hop==nil and math.abs(held.force_controls.manual_held_amount-.8)<1e-12,
+            "a cached support projection preserves the same rear amount without a gesture")
+    end)
+    case(function()
+        for _,amount in ipairs({.37,1}) do
+            local w,y=rear_established(amount)
+            for _=1,3 do
+                local seen,air=w.repeat_sample(false,false)
+                check(seen.actions.manual==0 and math.abs(air.force_controls.manual_held_amount-amount)<1e-12,
+                    "each measured rear dropout retains the same admitted strength")
+                local landed,ground=w.repeat_sample(false,true)
+                check(math.abs(landed.actions.manual-amount)<1e-12 and ground.force_controls.manual_held_amount==0,
+                    "reacquired wheel support restores the ordinary analog rear channel")
+                seen,ground=w.step(false,false,y,true)
+                check(math.abs(ground.force_controls.manual-amount)<1e-12 and seen.hop==nil,
+                    "a fresh held rear report after reacquisition creates no hop")
+            end
+        end
+    end)
+    case(function()
+        local w=fixture()w.step(false,false,0,false)
+        local seen,controls
+        for _=1,8 do seen,controls=w.step(false,false,-.4764,false) end
+        check(seen.actions.manual_held_amount==0 and controls.force_controls.manual_held_amount==0,
+            "a new airborne rear stick cannot seed held rear intent")
+        w=established()seen,controls=w.step(false,false,1,false)
+        check(seen.actions.manual_held_amount==0 and controls.force_controls.manual_held_amount==0,
+            "a held nose manual cannot seed a rear amount")
+    end)
+    case(function()
+        for _,change in ipairs({{y=0},{y=.4},{y=-.6},{y=-.4764,options={right_x=.6}},
+            {y=-.4764,options={brake=true}},{y=-.4764,options={lb=true}},{y=-.4764,options={left_trigger=.5}}}) do
+            local w,y=rear_established(.37)
+            local _,air=w.step(false,false,y,false)
+            check(math.abs(air.force_controls.manual_held_amount-.37)<1e-12,"the rear disarm fixture has admitted analog intent")
+            local seen,changed=w.step(false,false,change.y,false,change.options)
+            check(seen.actions.manual_held_amount==0 and changed.force_controls.manual_held_amount==0,
+                "release, changed strength, nose intent, axis exit, brake or modifier disarms rear retention")
+            seen,changed=w.step(false,false,y,false)
+            check(seen.actions.manual_held_amount==0 and changed.force_controls.manual_held_amount==0,
+                "returning to the old airborne rear position cannot rearm it")
+        end
+    end)
+    case(function()
+        for _,kind in ipairs({"source","gap","focus"}) do
+            local w,y=rear_established(.37)
+            local _,air=w.step(false,false,y,false)
+            check(math.abs(air.force_controls.manual_held_amount-.37)<1e-12,"the rear reset fixture has admitted analog intent")
+            if kind=="source" then w.change_source() end
+            w.step(false,false,y,false,kind=="gap" and {delta_ms=1000} or kind=="focus" and {focused=false} or nil)
+            check(w.mapper:status().actions.manual_held_amount==0,"source, clock and focus refusals clear rear analog history")
+            w.step(false,false,y,false)
+            check(w.mapper:status().actions.manual_held_amount==0,"a held refused rear input cannot restore old history")
+        end
+    end)
+    case(function()
+        local w,y=rear_established(.37)
+        local seen,controls=w.step(false,true,y,true)
+        check(seen.hop and seen.hop.kind=="quick" and seen.actions.manual_held_amount==0 and controls.force_controls.manual_held_amount==0,
+            "R3 owns the rear manual pop and clears retained rear intent")
+        seen,controls=w.step(false,true,y,false)
+        check(seen.actions.manual_held_amount==0 and controls.force_controls.manual_held_amount==0,"held R3 cannot retain an old rear target")
+        w,y=rear_established(.37)
+        seen,controls=w.step(false,false,-1,true)
+        check(seen.actions.preload>0 and seen.actions.manual_held_amount==0,"charging a rear flick is distinct from the admitted held amount")
+        for _=1,16 do w.step(false,false,-1,true) end
+        seen,controls=w.step(false,false,1,true)
+        check(seen.hop and seen.hop.kind=="flick" and seen.actions.manual_held_amount==0 and controls.force_controls.manual_held_amount==0,
+            "the popped flick cannot carry rear analog retention")
+        w,y=rear_established(.37)w.step(false,false,y,false)
+        w.step(false,false,0,false)
+        seen,controls=w.step(false,false,-1,false,{lb=true})
+        check(seen.actions.movement==34 and seen.actions.manual_held_amount==0 and controls.force_controls.manual_held_amount==0,
+            "a new airborne trick gesture cannot restore the old rear target")
+    end)
+    case(function()
+        local w,y=rear_established(.37)
+        local seen,controls=w.step(true,false,y,false)
+        check(controls.force_controls.manual==0 and controls.force_controls.manual_held_amount==0,
+            "peg input support supplies no retained rear wheel-balance authority")
+        w,y=rear_established(.37)w.step(false,false,y,false)
+        seen,controls=w.repeat_sample(true,false)
+        check(controls.force_controls.manual_held_amount==0 and seen.hop==nil,"a cached peg projection cannot forward rear retention")
+        w,y=rear_established(.37)seen=w.step(false,true,y,true)
+        check(w.mapper:claim_hop(seen.hop.id),"the rear pending-hop fixture owns its actual quick event")
+        w.step(false,false,0,true)
+        for _=1,8 do w.step(false,false,y,true) end
+        seen,controls=w.step(false,false,y,false)
+        check(math.abs(seen.actions.manual_held_amount-.37)<1e-12 and controls.hop~=nil and controls.force_controls.manual_held_amount==0,
+            "receipt-owned hop intent blocks forwarding a newly established rear amount")
+    end)
+    case(function()
+        local mapper=Input.new()
+        local function raw(y)return Input.raw({available=true,focused=true,right_y=y})end
+        mapper:update(raw(0),{grounded=true},1/60)
+        for _=1,8 do mapper:update(raw(-.4764),{grounded=true},1/60) end
+        local air=mapper:update(raw(-.4764),{grounded=false},1/60)
+        check(math.abs(air.manual_held_amount-.37)<1e-12,"the direct producer retains an admitted partial rear amount")
+        mapper:configure({manual_entry_seconds=.2})
+        air=mapper:update(raw(-.4764),{grounded=false},1/60)
+        check(not air.active and air.manual_held_amount==0,"configuration clears rear history and requires neutral")
+        mapper:update(raw(0),{grounded=false},1/60)
+        air=mapper:update(raw(-.4764),{grounded=false},1/60)
+        check(air.manual_held_amount==0,"a new airborne rear gesture after configuration inherits no amount")
+    end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end
 return T

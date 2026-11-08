@@ -1,5 +1,24 @@
 # Closed experimental entry checkpoint
 
+## Held rear-manual target, 2026-11-08 UTC
+
+A measured contact dropout can suppress the rear manual amount while the accepted force forecast still has
+actual rear-wheel support. That used to replace the held manual's pitch law with the ordinary spring for that
+step. The mapper now carries its unchanged analog amount, and the kernel uses it only when the same target was
+already adopted for an established manual and the current rear contact still qualifies independently.
+
+The retained amount preserves partial, zero-offset and full negative-offset targets. It cannot start a manual,
+claim support, change the existing airborne forces, bypass the slow-walk latch or adopt a discarded preview.
+Release, changed analog input, braking, hops, tricks, peg support and continuity or source resets cancel or block
+the carry. Both-wheel reacquisition and low speed retain their exact prior output and controller state.
+
+The new steering regression fails against the original runtime at the actual held-target result. With the fix,
+the steering suite passes 29 cases/5,897 assertions and input/grind passes 24/163. The complete matrix passes
+**52 suites, 812 cases and 198,850 assertions**, adding 19 cases and 165 assertions without changing existing
+checks. Current-game manual transitions over bumps and slopes, turning and landings still need a bounded
+controller trial. This is an independently authored input-continuity correction; it does not qualify BMX Streets
+handling parity or resolve general wobble.
+
 ## Persistent catch history counts, 2026-11-08 UTC
 
 After the first five catches, each new valid catch switches its published history between four and five rows.

@@ -1523,3 +1523,42 @@ public tests, private qualification, observations and restoration.
   `C1DB7B7FF07F1CDA3B3A38060357A5DBEAE05B223DF8A9EC42278F13AA95657F`.
 - `root-moving-visual-bookends.json`: `2CE385F9A91720522F1C3E0A4E1ED9FC0CFE7D72C1562DA95E47A2C1120C8711`.
 - `root-closed-restored-handoff.json`: `C1E9E217203DC32643345F44DE3640AA0EB037AA08C9E0A607779D9B4B237939`.
+
+## Trial34 follow-up: archived raw CPU readbacks
+
+The header/flag-only scope above describes the original Trial34 analysis. A later
+file-only audit on 2026-11-08 UTC independently decoded the same selected trace
+and its archived compiled layout, without launching the game or changing the SDK.
+
+All 120 selected-joint pairs (40 samples of joints 10, 11 and 12) exactly match
+the expected 48-byte native lanes after the write and after restoration. The
+restored lanes also match the original before snapshot in all 120 pairs. The
+native-lane-to-local-Joint projection is exact for all 600 native snapshot/joint
+sets. Opaque fourth scale/position lanes are compared as bytes, without assigning
+them meaning. Expected/observed local and world Joint snapshots also match, but
+the stored world values were computed by the producer; this is not an independent
+reconstruction from the complete hierarchy.
+
+Source labels identify 10 as Right foot and 11 as Right toes. Joint 12 is an
+unnamed direct child of 10; its anatomical or mesh-weight role is not established.
+The foot changes local lanes in 39/40 samples; the unchanged first sample has
+zero blend weight. Toes 11 and child 12 keep their local lanes in all 40 samples
+while their world snapshots change 39 times with the foot.
+
+The trace is limited to 10 Hz, with 40 records and 219 rate-skipped observations.
+It cannot rule out errors between samples. Pointer identities and the complete
+parent-local samples are absent, so lifetime/atomic pairing and full hierarchy
+reconstruction remain unavailable. The header has `render_receipt=0`: these are
+CPU bone lanes, not final skinning matrices, GPU consumption or pixels. This
+audit does not clear the pedal artifact, establish rendered continuity or prove
+that the riding/landing jiggle is cured. It does not repeat the game/DLL identity
+or complete runner-custody qualification.
+
+Evidence is `E:\RESKATE DEV\score-line-validation\trial34-selected-joint-raw-audit-20261108`.
+- `AUDIT.json`: `8E5EF61D974BF9ED02811937CBA38B9DE0B6A55C9B4ABA7F58DCD5EBA7C65BD2`.
+- `AUDIT_FREEZE.json`: `98FD964B34814EAEEA6FB58C873A8A74F4E48839125115B4C6534267B31B6498`.
+
+The direct file calculations used Node fs/Buffer operations. The equivalent
+`decoder-reproduction.mjs` was authored afterward and was not separately run.
+No process queries, providers, tests, builds or game/controller actions ran for
+this audit. It made no repository edits; its archived inputs stayed unchanged.

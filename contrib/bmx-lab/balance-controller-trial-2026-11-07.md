@@ -1687,3 +1687,23 @@ Evidence is in `E:\RESKATE DEV\score-line-validation\bmx-temporary-session-f8cd4
 - `ReSkate.normal12.archived.log`: `365C983984031481AB6F06B1B6C946EE05BF1E6A99618D13AE1B09F5EB7B645A`.
 - `plugin-storage.normal12.archived.json`: `83EA5ED2A8780CDF7B994D39533D71A2B0F6D58133F0B4FD83DF1097ED84A479`.
 - `RESTORE_AUDIT.independent.json`: `9B8A8965336B90B0C991836896DC5E8BCB5E69296A9EF193BC5B8F1D2E7A9C75`.
+
+## Normal13: repeated label failure with visibility diagnostics, 2026-11-08
+
+Normal13 used the same older normal43 plugin source (`7E9725EF...C4D6871`) with the qualified private SDK diagnostic build `032da499`, DLL `D49D5098...B79BFAB`. The observer retained 25 raw snapshots and seven Barspin banks of 200 base/300 banked points, total 2,100, with `capture_complete=true`, `issues=[]` and Return observed. Root polled pilot execution 18615 and HID execution 54124 to exit 0. An owner-setup assertion initially expected the wrong binding field; Root verified the actual `pid` field before creating the owner or starting any controller. There was one controller start.
+
+All five timed inline captures completed. Root saw three Barspin labels at catch five with LINE 100; both catch-six views had no names with LINE 120, and both catch-seven views had no names with LINE 140. The large points display stayed 20 and the ring stayed 1.5. The repeated-catch label failure remains observed; the native cause and fix remain unqualified. Metadata is saved, with no PNG or image payload.
+
+Root observed stock Return, closed the game at 11:02:51.824 UTC and separately recorded a clear full guard at 11:04:48.2518808 UTC. The watcher restored without a close attempt, warning or restore error. Independent comparison matched the original 42 files, eight directories, 80 manifests, BC7886F2 DLL, raw 74345595 selection and supported Skate.exe. This score trial adds no physics, slope-mount, fall-persistence, pedal-artifact or grind qualification.
+
+Evidence is in `E:\RESKATE DEV\score-line-validation\bmx-temporary-session-10c7935ce71d230edab17190b1272dfe`:
+
+- `ROOT_TRIAL_RESULT.json`: `7ABC4589D3631A9D49203D8FF86914C1BC493947BE5386AC98AD4F00144BA543`, Root's observations and execution outcomes.
+- `timed-screen-captures.json`: `948E0F47772A7A454553F382DCE678D0C311794B10464470B00AD7FC351523C1`.
+- `ReSkate.normal13.archived.log`: `F985D0BE09E7F6DF330912F1289437ABFB56EAC2777F4C5A9623B753C7EA7A16`.
+- `plugin-storage.normal13.archived.json`: `4844AC1749CAD1A82F412CC7FBF2892B6052B246CD6534D248CE413E5D8AC618`.
+- `RESTORE_AUDIT.independent.json`: `018C5A626B2A3966BDE6296ACF07C401B70305F3D69ACA3F4FBEE423429FA3C0`.
+
+The sealed Normal13 visibility audit retains 35 complete early phases. All requested an open line, read `HudWidgetActive=1` and `rows_off=0`, with healthy post-publication models, keys and Barspin text. The root binding was healthy in 32 phases; the first three preceded normal stack insertion. Event six's inline Active bits changed to `00001`, while event seven remained `11111` through its last read only 31 ms after publication. The actual screens began 1.1–4.4 seconds after their respective publications, so these early reads do not rule out hiding at the blank pixels or identify the responsible writer. Evidence: `E:\RESKATE DEV\score-line-validation\normal13-native-score-row-visibility-audit-20261108-01\REPORT.md`, SHA256 `77529BD367BFCBCD6B190D81FDDD2ECF7D2AB24BE1CDCE99D48342401CA9ED68`; its `AUDIT_FREEZE.json` is `805F77AA53F4DBBAFB3401C9C43BFEEC11576995807EFD1567E2E20AB0B34501`.
+
+The executed support-normal noise baseline contains 336 complete 58-field rows, with zero invalid rows. Alternating pitch produces about +/-78.19 Nm in the balance component, mostly opposed by contacts: the combined command differs from the matching flat sample by at most 0.057594 Nm. Roll variants produce zero balance torque. This fixed-body fixture does not establish harmlessness in native movement, landing or delayed contact; its intentionally failed diagnostic suite transport remains unqualified. The audit is `E:\RESKATE DEV\score-line-validation\support-normal-noise-baseline-audit-20261108-01\AUDIT.json`, SHA256 `6AD79AEB361FEA1173761D412580908DFFE053E0565C31301BF1238BC01194A6`; `REPORT.md` is `CE54BC94F00B94EF606BFC83AB3937F9ADB194D67A96D8F092D5ADA164AE5205`. The own-word Streets evidence supports filtering the target-normal history, but its live bindings and effective multiplier remain unknown: `E:\RESKATE DEV\score-line-validation\streets-upright-normal-reference-audit-20261108-01\RECEIPT.json`, SHA256 `22214FF9AF66D9B44A278F8A3D9FFBAC2156FDA30F0D42F0F62B5CF3AA5D2D78`. Its serialized value 8 does not select a ReSkate gain. Active physics remains unchanged, with no repin.

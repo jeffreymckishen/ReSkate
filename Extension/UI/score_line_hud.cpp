@@ -63,6 +63,17 @@ struct Row {
     std::uint64_t trick_id{};
     Value model, item;
 };
+#if defined(DINGOSDK_DEV_TOOLS)
+struct RowTrace {
+    std::vector<std::string> wanted;
+    std::vector<std::uint64_t> ids;
+    std::uint64_t model{}, generation{};
+    std::size_t fresh{}, kept{};
+    unsigned changes{}, later{}, later_at{};
+    bool seen{}, active{}, planned{};
+    const char* operation{"none"};
+};
+#endif
 // Client thread only.
 struct Hud {
     Address manager{};
@@ -82,6 +93,9 @@ struct Hud {
     std::vector<Row> rows; // newest first
     std::uint64_t rows_generation{};
     bool rows_restart{};
+#if defined(DINGOSDK_DEV_TOOLS)
+    RowTrace row_trace;
+#endif
     LineStart line_start;  // when a line's rows start again from an empty list
     std::string points_text, multiplier_text;
     bool texts_set{};
@@ -131,6 +145,9 @@ void forget(Hud& h, Address manager) noexcept {
     h.rows.clear();
     h.rows_generation = 0;
     h.rows_restart = false;
+#if defined(DINGOSDK_DEV_TOOLS)
+    h.row_trace = {};
+#endif
     h.line_start.out();
     h.texts_set = false;
     h.presence.registry_changed();
@@ -366,6 +383,100 @@ void destroy_ours(Hud& h, const Context& c) noexcept {
     h.out_since = 0;
 }
 
+#if defined(DINGOSDK_DEV_TOOLS)
+// This observes our typed models only. A diagnostic read or log failure never changes publication.
+std::string trace_text(std::string_view value, std::size_t limit = most_trick_bytes) {
+    std::string out{"\""};
+    const auto hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); };
+    const auto count = std::min(value.size(), limit);
+    for (std::size_t i = 0; i < count; ++i) {
+        const char c = value[i];
+        if (c == '0' && i + 1 < count && (value[i + 1] == 'x' || value[i + 1] == 'X')) {
+            out += "<hex>"; ++i; while (i + 1 < count && hex(value[i + 1])) ++i;
+        } else if (c == '\\' || c == '"') { out += '\\'; out += c; }
+        else if (static_cast<unsigned char>(c) < 32) out += '?';
+        else out += c;
+    }
+    return out + '"';
+}
+void trace_rows(Hud& h, const Context& c, const char* phase, std::span<const Row> next = {}, std::string_view error = {}) noexcept {
+    try {
+        const auto& t = h.row_trace;
+        std::string out = std::string(phase) + " event=" + std::to_string(t.changes) + " op=" + t.operation +
+            " model=" + std::to_string(h.model.handle) + " generation=" + std::to_string(t.generation) +
+            " shown_generation=" + std::to_string(h.rows_generation) + " rows_restart=" + std::to_string(h.rows_restart) +
+            " rows_off=" + std::to_string(h.rows_off) + " fresh=" + (t.planned ? std::to_string(t.fresh) : "na") +
+            " kept=" + (t.planned ? std::to_string(t.kept) : "na") + " wanted=[";
+        for (std::size_t i = 0; i < t.wanted.size(); ++i)
+            out += "{" + std::to_string(trick_id_at(t.ids, i)) + "," + trace_text(t.wanted[i]) + "},";
+        out += "] shown_ids=[";
+        for (const auto& row : h.rows) out += std::to_string(row.trick_id) + ",";
+        out += "] owned=[";
+        std::array<std::uint64_t, 2 * most_tricks> seen{};
+        std::size_t used{};
+        const auto owned = [&](std::span<const Row> rows) {
+            for (const auto& row : rows) {
+                if (used == seen.size() || (row.model.handle && std::find(seen.begin(), seen.begin() + used, row.model.handle) != seen.begin() + used)) continue;
+                seen[used++] = row.model.handle;
+                out += "{id=" + std::to_string(row.trick_id) + ",item=" + std::to_string(row.item.handle) + ",model=" + std::to_string(row.model.handle);
+                try {
+                    const bool item_live = alive(c, row.item), model_live = alive(c, row.model);
+                    out += ",item_alive=" + std::to_string(item_live) + ",model_alive=" + std::to_string(model_live);
+                    if (model_live) out += ",text=" + trace_text(c.text(label_text(c, row.model, score::row_name), most_trick_bytes));
+                } catch (...) { out += ",read_error=1"; }
+                out += "},";
+            }
+        };
+        owned(h.rows); owned(next); out += "] native=[";
+        unsigned count = ~0U, stride{};
+        try {
+            const auto bytes = c.array(h.fields.rows, static_cast<unsigned>(most_tricks), count, stride);
+            require(!count || (stride == menu_data::stack_item.size && h.key_at + sizeof(std::uint32_t) <= stride &&
+                h.content_at + sizeof(Widget) <= stride), "trace list element differs");
+            out += "count=" + std::to_string(count) + ";";
+            for (unsigned i = 0; i < count; ++i) {
+                const auto* at = bytes.data() + std::size_t{i} * stride;
+                std::uint32_t key{}; Widget widget{};
+                std::memcpy(&key, at + h.key_at, sizeof key);
+                std::memcpy(&widget, at + h.content_at, sizeof widget);
+                // Ref.record and Widget.blueprint are pointers: record only presence and expected identity.
+                out += "{key=" + std::to_string(key) + ",ref_handle=" + std::to_string(widget.data.handle) +
+                    ",ref_record_present=" + std::to_string(widget.data.record != 0) + ",row_blueprint=" + std::to_string(widget.blueprint == h.row_blueprint);
+                try {
+                    const Value model{widget.data.handle, h.row_type};
+                    const bool live = h.row_type && alive(c, model);
+                    out += ",model_alive=" + std::to_string(live);
+                    if (live) out += ",text=" + trace_text(c.text(label_text(c, model, score::row_name), most_trick_bytes));
+                } catch (...) { out += ",read_error=1"; }
+                out += "},";
+            }
+        } catch (...) {
+            if (count != ~0U) out += "count=" + std::to_string(count) + ";";
+            out += "read_error=1";
+        }
+        out += "]";
+        if (!error.empty()) out += " error=" + trace_text(error, 160);
+        logging::log(logging::Level::info, logging::Channel::ui, "Score row trace: {}", out);
+    } catch (...) {}
+}
+void trace_rows_begin(Hud& h, const std::vector<std::string>& wanted, const std::vector<std::uint64_t>& ids) noexcept {
+    auto& t = h.row_trace; t.active = false;
+    try {
+        const auto generation = owner().generation();
+        if (t.seen && t.model == h.model.handle && t.generation == generation && t.wanted == wanted && t.ids == ids) return;
+        if (t.changes == 16) { t.later = 0; return; }
+        t.wanted = wanted; t.ids = ids; t.generation = generation; t.model = h.model.handle;
+        t.seen = t.active = true; t.planned = false; t.operation = "plan";
+        ++t.changes; t.later = 2; t.later_at = 0;
+    } catch (...) { t.active = false; t.later = 0; }
+}
+void trace_rows_end(Hud& h, const Context& c) noexcept {
+    auto& t = h.row_trace;
+    if (t.active) { t.active = false; return; }
+    if (t.later) { --t.later; ++t.later_at; trace_rows(h, c, t.later_at == 1 ? "later_1" : "later_2"); }
+}
+#endif
+
 // ---- Rows.
 // The row type, or 0 for none yet: the registry's, which lists it once the game has made a row model
 // of its own, at its first scored action in the level (scorep2: "Native menu schema has not loaded
@@ -406,6 +517,11 @@ void show_rows(Hud& h, const Context& c, const std::vector<std::string>& wanted,
     }
     const auto generation = owner().generation();
     const auto fresh = fresh_rows(shown, wanted, shown_ids, wanted_ids, h.rows_restart ? 0 : h.rows_generation, generation);
+#if defined(DINGOSDK_DEV_TOOLS)
+    h.row_trace.operation = "plan";
+    h.row_trace.fresh = fresh; h.row_trace.kept = wanted.size() - fresh; h.row_trace.planned = true;
+    if (h.row_trace.active) trace_rows(h, c, "before");
+#endif
     if (!fresh && shown.size() == wanted.size() && h.rows_generation == generation && !h.rows_restart) return;
     const auto type = fresh ? row_type_now(h, c, now) : h.row_type;
     if (fresh && (!type || !h.row_blueprint)) {
@@ -416,6 +532,9 @@ void show_rows(Hud& h, const Context& c, const std::vector<std::string>& wanted,
         return;
     }
     std::vector<Row> next;
+#if defined(DINGOSDK_DEV_TOOLS)
+    h.row_trace.operation = "make";
+#endif
     try {
         for (std::size_t index = 0; index < fresh; ++index)
             next.push_back(make_row(h, c, type, wanted[index], trick_id_at(wanted_ids, index)));
@@ -430,12 +549,18 @@ void show_rows(Hud& h, const Context& c, const std::vector<std::string>& wanted,
     const auto kept = wanted.size() - fresh;
     for (std::size_t index = 0; index < kept; ++index) next.push_back(h.rows[index]);
     std::vector<std::byte> bytes;
+#if defined(DINGOSDK_DEV_TOOLS)
+    h.row_trace.operation = "publish";
+#endif
     try {
         for (const auto& row : next) {
             const auto item = bytes_of(c, row.item);
             bytes.insert(bytes.end(), item.begin(), item.end());
         }
         c.array(h.fields.rows, bytes, static_cast<unsigned>(next.size()));
+#if defined(DINGOSDK_DEV_TOOLS)
+        if (h.row_trace.active) trace_rows(h, c, "after_publish", next);
+#endif
     } catch (...) {
         for (std::size_t index = 0; index < made; ++index) {
             destroy_quietly(c, next[index].item);
@@ -443,10 +568,16 @@ void show_rows(Hud& h, const Context& c, const std::vector<std::string>& wanted,
         }
         throw;
     }
+#if defined(DINGOSDK_DEV_TOOLS)
+    h.row_trace.operation = "retire";
+#endif
     for (std::size_t index = kept; index < h.rows.size(); ++index) {
         destroy_quietly(c, h.rows[index].item);
         destroy_quietly(c, h.rows[index].model);
     }
+#if defined(DINGOSDK_DEV_TOOLS)
+    if (h.row_trace.active) trace_rows(h, c, "after_retire", next);
+#endif
     h.rows = std::move(next);
     // Only a successful native list write advances the cache. An unavailable UI pass retries the
     // latest identities against the rows that actually remained in the model.
@@ -475,16 +606,30 @@ void clear_rows(Hud& h, const Context& c) noexcept {
 // takes the points, ring or LINE down with it.
 void show_rows_or_none(Hud& h, const Context& c, const std::vector<std::string>& wanted,
     const std::vector<std::uint64_t>& wanted_ids, double now) {
+#if defined(DINGOSDK_DEV_TOOLS)
+    trace_rows_begin(h, wanted, wanted_ids);
+    if (h.rows_off) {
+        if (h.row_trace.active) trace_rows(h, c, "rows_off_skip");
+        trace_rows_end(h, c);
+    }
+#endif
     if (h.rows_off) return;
     std::string why;
     try {
         show_rows(h, c, wanted, wanted_ids, now);
+#if defined(DINGOSDK_DEV_TOOLS)
+        trace_rows_end(h, c);
+#endif
         return;
     } catch (const std::exception& error) {
         why = error.what();
     } catch (...) {
         why = "unknown";
     }
+#if defined(DINGOSDK_DEV_TOOLS)
+    if (h.row_trace.active) trace_rows(h, c, "exception", {}, why);
+    trace_rows_end(h, c);
+#endif
     h.rows_off = true;
     h.row_type = 0;
     clear_rows(h, c);

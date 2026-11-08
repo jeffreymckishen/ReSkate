@@ -380,6 +380,244 @@ function T.run()
   "joint continuity neither filters explicit air yaw/manual torque nor adds upright assistance")
  check(not air_joint.grounded and air_joint.balance_support_mask==0 and M.length(air_joint.torque)<=2000,
   "explicit airborne channels preserve support and torque contracts")
- return{cases=10,assertions=n,native_qualified=false}
+
+ -- A held action can be measured in the air while this command's real front contact still qualifies.
+ -- These captured external forecasts are from the rejected B881 route; CC/B9 history below is made by real previews,
+ -- with a documented proposed-wheel spin seed. This is a branch regression, not exact trajectory or native evidence.
+ local intent_h=Forces.native_seconds
+ local intent_frames={
+ [127]={
+  body={
+   mass=106,
+   inertia_body={26,32,10},
+   orientation={0.337176371452,0,0,0.941441498201},
+   center_of_mass={0,1.20341930795,0.339284024378},
+   linear_velocity={0,-0.250819931546,1.04589836513},
+   angular_velocity={-0.411809730293,0,0},
+  },
+  samples={{
+    contact={
+     status="hit",
+     point={0,0.118081023833,0.333405850184},
+     normal={0,0.997698608455,0.0678047689122},
+     surface_velocity={0,0,0},
+    },
+    separation=0.00204884678859,
+    wheel_center={0,0.383822245222,0.333405850184},
+    wheel_radius=0.2630808,
+    verified_plane=false,
+    balance_normal_available=false,
+   },{
+    contact={
+     status="hit",
+     point={0,1.11022302463e-16,-0.386356624211},
+     normal={0,1,0},
+     surface_velocity={0,0,0},
+    },
+    separation=0.712168652014,
+    wheel_center={0,0.975249452014,-0.386356624211},
+    wheel_radius=0.2630808,
+    verified_plane=false,
+    balance_normal_available=false,
+   }},
+ },
+ [128]={
+  body={
+   mass=106,
+   inertia_body={26,32,10},
+   orientation={0.334347597521,0,0,0.942449831043},
+   center_of_mass={0,1.19879839109,0.356852026068},
+   linear_velocity={0,-0.277256215337,1.05407967189},
+   angular_velocity={-0.360373903247,0,0},
+  },
+  samples={{
+    contact={
+     status="hit",
+     point={0,0.111522659919,0.355896617902},
+     normal={0,0.977589569097,0.210519914481},
+     surface_velocity={0,0,0},
+    },
+    separation=-0.00142098805202,
+    wheel_center={0,0.379180806261,0.355896617902},
+    wheel_radius=0.2630808,
+    verified_plane=false,
+    balance_normal_available=false,
+   },{
+    contact={
+     status="hit",
+     point={0,1.11022302463e-16,-0.367405101175},
+     normal={0,1,0},
+     surface_velocity={0,0,0},
+    },
+    separation=0.703193511304,
+    wheel_center={0,0.966274311304,-0.367405101175},
+    wheel_radius=0.2630808,
+    verified_plane=false,
+    balance_normal_available=false,
+   }},
+ },
+ [129]={
+  body={
+   mass=106,
+   inertia_body={26,32,10},
+   orientation={0.336331118096,0,0,0.9417437969},
+   center_of_mass={0,1.19415816068,0.375209065987},
+   linear_velocity={0,-0.278415458546,1.10142253723},
+   angular_velocity={0.252651724742,0,0},
+  },
+  samples={{
+    contact={
+     status="hit",
+     point={0,0.104836814339,0.370802379938},
+     normal={0,0.944697907015,0.327941861434},
+     surface_velocity={0,0,0},
+    },
+    separation=-0.00828155578427,
+    wheel_center={0,0.374551865387,0.370802379938},
+    wheel_radius=0.2630808,
+    verified_plane=false,
+    balance_normal_available=false,
+   },{
+    contact={
+     status="hit",
+     point={0,1.11022302463e-16,-0.350020764155},
+     normal={0,1,0},
+     surface_velocity={0,0,0},
+    },
+    separation=0.701605080187,
+    wheel_center={0,0.964685880187,-0.350020764155},
+    wheel_radius=0.2630808,
+    verified_plane=false,
+    balance_normal_available=false,
+   }},
+ },
+}
+ local function intent_frame(step)
+  local f=M.copy(intent_frames[step])
+  local forward=M.turn(M.normalized(f.body.orientation),{0,0,1})
+  for _,s in ipairs(f.samples)do local b=M.basis(s.contact.normal,forward);s.contact.normal=b.normal;s.contact.forward=b.forward end
+  return f
+ end
+ local function intent_equal(a,b,seen)
+  if a==b then return true end
+  if type(a)~=type(b) or type(a)~="table" or getmetatable(a)~=getmetatable(b)then return false end
+  seen=seen or{} local row=seen[a];if row and row[b]then return true end
+  if not row then row={}seen[a]=row end row[b]=true
+  for k,v in pairs(a)do if not intent_equal(v,b[k],seen)then return false end end
+  for k in pairs(b)do if a[k]==nil then return false end end return true
+ end
+ local function intent_controls(amount,held,retained)
+  return{nose_manual=amount,nose_manual_held=held,nose_manual_held_amount=retained==nil and 0 or retained}
+ end
+ local function intent_raw(amount,held,retained)
+  local c=Forces.controls({nose_manual=amount,nose_manual_held=held,contact_compliance_available=true,landing_contact_compliance_selected=true})
+  c.nose_manual_held_amount=retained==nil and 0 or retained return c
+ end
+ local function intent_wheels(f)
+  local w=Forces.proposed_wheels()local speed=M.dot(f.body.linear_velocity,f.samples[1].contact.forward)
+  for _,wheel in ipairs(w)do wheel.angular_speed=speed/wheel.radius end return w
+ end
+ local function intent_stage_seed(amount)
+  local s=Stage.new()local f=intent_frame(127)local w=intent_wheels(f)
+  local out,token=s:preview(intent_h,f.body,w,f.samples,intent_controls(amount,true,0))
+  check(out.valid and out.nose_manual_active and out.balance_support_mask==1,"original-policy stage seed accepts a real front-wheel nose action")
+  s:_adopt(token)return s,M.copy(out.wheels)
+ end
+ local function intent_kernel_seed(amount)
+  local s=Forces.new()local f=intent_frame(127)local w=intent_wheels(f)
+  local out,candidate=s:preview(intent_h,f.body,w,f.samples,intent_raw(amount,true,0))
+  check(out.valid and out.nose_manual_active and out.balance_support_mask==1,"original-policy kernel seed accepts a real front-wheel nose action")
+  s:_adopt(candidate)return s,M.copy(out.wheels)
+ end
+ local intent_cases=0
+ local function intent_case(fn)intent_cases+=1;fn()end
+ intent_case(function()
+  -- Old Stage ignores the new metadata and reaches this result-level target assertion with zero instead.
+  for _,amount in ipairs({.37,1})do
+   local s,w=intent_stage_seed(amount)local f=intent_frame(128)
+   local out=s:preview(intent_h,f.body,w,f.samples,intent_controls(0,true,amount))
+   local target=.23+(.13-.23)*amount
+   check(out.valid and out.grounded and out.balance_support_mask==1 and out.nose_manual_active,"retention keeps only the current actual front support")
+   check(math.abs(out.manual_target_offset-target)<1e-12,"a suppressed held action preserves its admitted analog target, including partial strength")
+  end
+ end)
+ intent_case(function()
+  local s,w=intent_kernel_seed(.37)local f=intent_frame(128)local before=s:clone()
+  local retained,retained_state=s:preview(intent_h,f.body,w,f.samples,intent_raw(0,true,.37))
+  local active=s:preview(intent_h,f.body,w,f.samples,intent_raw(.37,true,0))
+  check(retained.valid and active.valid and math.abs(retained.manual_target_offset-.193)<1e-12,"the raw kernel uses the same partial target")
+  check(M.length(M.sub(retained.balance_torque,active.balance_torque))<1e-9 and
+   M.length(M.sub(retained.desired_balance_up,active.desired_balance_up))<1e-9,"on this nonimpact input the same authored nose law supplies pitch")
+  check(retained_state.nose_held_amount==.37 and s.nose_held_amount==.37 and intent_equal(s,before),"preview retention does not consume or change accepted analog history")
+  local no_field=intent_raw(0,true,0)no_field.nose_manual_held_amount=nil
+  local legacy=s:preview(intent_h,f.body,w,f.samples,no_field)
+  local zero=s:preview(intent_h,f.body,w,f.samples,intent_raw(0,true,0))
+  check(legacy.valid and zero.valid and intent_equal(legacy,zero) and legacy.manual_target_offset==0,"absent and zero metadata preserve the established release behavior")
+ end)
+ intent_case(function()
+  local s,w=intent_kernel_seed(.37)local f=intent_frame(128)
+  local discarded,discarded_state=s:preview(intent_h,f.body,w,f.samples,intent_raw(.7,true,0))
+  check(discarded.valid and discarded_state.nose_held_amount==.7 and s.nose_held_amount==.37,"an unadopted analog change stays only in its candidate")
+  local mismatch=s:preview(intent_h,f.body,w,f.samples,intent_raw(0,true,.7))
+  check(mismatch.valid and mismatch.manual_target_offset==0,"metadata cannot preserve a target that was never adopted")
+  local matching,candidate=s:preview(intent_h,f.body,w,f.samples,intent_raw(0,true,.37))
+  check(matching.valid and math.abs(matching.manual_target_offset-.193)<1e-12,"the previous admitted target remains available after a discarded preview")
+  s:_adopt(candidate)s:invalidate_continuity()
+  local broken=s:preview(intent_h,f.body,w,f.samples,intent_raw(0,true,.37))
+  check(s.nose_held_amount==0 and broken.valid and broken.manual_target_offset==0,"unobserved continuity cannot carry the retained analog proof")
+  s:reset()check(s.nose_held_amount==0,"reset clears retained analog history")
+ end)
+ intent_case(function()
+  local s,w=intent_kernel_seed(.37)local f=intent_frame(128)
+  for _,override in ipairs({{nose_manual_held=false},{brake=.5},{rotation_reserved=true},{manual=.25},{hop_strength=1,hop_event_id=1}})do
+   local c=intent_raw(0,true,.37)for k,v in pairs(override)do c[k]=v end
+   local without=M.copy(c)without.nose_manual_held_amount=0
+   local marked,marked_state=s:preview(intent_h,f.body,w,f.samples,c)
+   local old,old_state=s:preview(intent_h,f.body,w,f.samples,without)
+   check(marked.valid and old.valid and intent_equal(marked,old),"release, brake, rotation, manual and hop ownership all override retained nose intent")
+   check(marked_state.nose_held_amount==0 and old_state.nose_held_amount==0,"an overridden intent cannot remain cached")
+  end
+ end)
+ intent_case(function()
+  local fresh=Forces.new()local f=intent_frame(128)local w=intent_wheels(f)
+  local out=fresh:preview(intent_h,f.body,w,f.samples,intent_raw(0,true,.37))
+  check(out.valid and out.grounded and not out.nose_manual_active,"metadata cannot start a fresh supported nose manual")
+  local s,sw=intent_kernel_seed(.37)local clear={{contact={status="clear"}},{contact={status="clear"}}}
+  local air,air_state=s:preview(intent_h,f.body,sw,clear,intent_raw(0,true,.37))
+  local old_air=s:preview(intent_h,f.body,sw,clear,intent_raw(0,true,0))
+  check(air.valid and not air.grounded and air.balance_support_mask==0 and not air.nose_manual_active,"retained intent supplies no unsupported wheel authority")
+  check(intent_equal(air,old_air) and air.normal_impulse[1]==0 and air.normal_impulse[2]==0 and air_state.nose_held_amount==0,
+   "clear wheels keep exactly the existing air control and impulse result")
+ end)
+ intent_case(function()
+  local s,w=intent_kernel_seed(.37)local f=intent_frame(128)local contact=f.samples[1].contact
+  local speed=M.dot(M.sub(M.point_velocity(f.body,contact.point),contact.surface_velocity),contact.normal)
+  f.body.linear_velocity=M.add(f.body.linear_velocity,M.mul(contact.normal,.08-speed))
+  check(not Forces.eligible_support(f.body,f.samples[1],.005,.10),"the opening front wheel does not have current actual support")
+  local out,candidate=s:preview(intent_h,f.body,w,f.samples,intent_raw(0,true,.37))
+  local old=s:preview(intent_h,f.body,w,f.samples,intent_raw(0,true,0))
+  check(out.valid and not out.grounded and out.balance_support_mask==1 and out.balance_continuation_mask==1,"this negative retains only the old one-step gravity continuation")
+  check(intent_equal(out,old) and out.manual_target_offset==0 and candidate.nose_held_amount==0,"continuation alone cannot retain analog intent")
+ end)
+ intent_case(function()
+  local s,w=intent_stage_seed(.37)local f=intent_frame(128)
+  for _,bad in ipairs({false,".37",-.01,1.01,math.huge,0/0})do
+   local out,token=s:preview(intent_h,f.body,w,f.samples,intent_controls(0,true,bad))
+   check(not out.valid and out.issue=="invalid_held_nose_amount","malformed retained strength is refused before the kernel")
+   check(not pcall(function()s:_adopt(token)end),"a refused retained amount supplies no adoptable token")
+   local still=s:preview(intent_h,f.body,w,f.samples,intent_controls(0,true,.37))
+   check(still.valid and math.abs(still.manual_target_offset-.193)<1e-12,"a malformed preview leaves the admitted analog target untouched")
+  end
+ end)
+ intent_case(function()
+  local s,w=intent_kernel_seed(.37)local f=intent_frame(128)
+  local first,candidate=s:preview(intent_h,f.body,w,f.samples,intent_raw(0,true,.37))
+  check(first.valid and math.abs(first.manual_target_offset-.193)<1e-12,"the first current-support mismatch retains the target")
+  s:_adopt(candidate)w=M.copy(first.wheels)local next_frame=intent_frame(129)
+  local second=s:preview(intent_h,next_frame.body,w,next_frame.samples,intent_raw(0,true,.37))
+  check(second.valid and math.abs(second.manual_target_offset-.193)<1e-12,"another actual front contact retains the same adopted target without a timer or new gain")
+ end)
+
+ return{cases=10+intent_cases,assertions=n,native_qualified=false}
 end
 return T

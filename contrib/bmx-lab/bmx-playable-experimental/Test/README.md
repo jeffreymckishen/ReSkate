@@ -1,5 +1,22 @@
 # Closed experimental entry checkpoint
 
+## Held nose-manual target, 2026-11-08 UTC
+
+The input mapper can briefly report no wheel support while the accepted force forecast still has actual front
+support. It used to suppress the nose amount and lose the selected height despite the held stick. The mapper
+now carries only an unchanged, previously selected analog amount. The kernel uses it only for an established
+nose manual with fresh front support and a matching target from an accepted preview. It cannot create wheel
+support, start a manual or adopt a discarded preview's target. Release, analog changes, brakes, hops, tricks,
+peg support, source resets and lost continuity end or block this carry. Gains, caps and the solver are unchanged.
+
+The result-level regression fails against the original runtime at the partial target, then passes with the fix.
+The changed steering suite passes 18 cases/5,801 assertions and the input/grind suite 16/94. The complete
+matrix passes **52 suites, 790 cases and 198,634 assertions**, adding 15 cases and 110 assertions without
+relaxing the existing checks. These are constructed Luau results. Current-game riding, turning and landing
+feel, including conservative cancellation under analog jitter, still need a bounded controller trial. This is
+not evidence that the visible wobble is fixed or that handling matches BMX Streets.
+
+
 ## Quiet landings near rest, 2026-11-07 UTC
 
 At a measured support-relative tangent speed of at most 0.1 m/s, travel alignment is explicitly inapplicable.

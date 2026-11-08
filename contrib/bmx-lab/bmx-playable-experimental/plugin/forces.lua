@@ -177,7 +177,7 @@ function F.proposed_body() return {mass=106,inertia_body={26,32,10},orientation=
 function F.proposed_wheels() return {{radius=F.wheel_radius,inertia=.23,angular_speed=0},{radius=F.wheel_radius,inertia=.23,angular_speed=0}} end
 -- Contact ownership crosses adapters as metadata; the raw kernel does not interpret it.
 function F.controls(overrides)
-    local c={enabled=true,pedal=0,brake=0,steer=0,manual=0,nose_manual=0,manual_held=false,nose_manual_held=false,air_yaw=0,hop_strength=0,hop_event_id=0,hop_kind="legacy",
+    local c={enabled=true,pedal=0,brake=0,steer=0,manual=0,nose_manual=0,manual_held=false,nose_manual_held=false,nose_manual_held_amount=0,air_yaw=0,hop_strength=0,hop_event_id=0,hop_kind="legacy",
         recovery_step_verified=false,rotation_reserved=false,contact_rotation_reserved=false,pump_operator_available=false,pump_inhibited=false,ground_pump=0,
         contact_compliance_available=false,landing_contact_compliance_selected=false}
     for key,value in overrides or {} do assert(c[key]~=nil,"unknown force control") c[key]=value end return c
@@ -324,14 +324,14 @@ end
 -- is kept the same way, and so is what the lean owes the speed.
 function Controller:reset() self.last_hop_event=0 self.normals={{},{}} self.landing_impact={false,false} self.travel_direction=0 self.air={} self.steering={} self.pump=Pump.new() self.pump:reset() self.pedal_latch=F.pedal_state() self.brake_share=0 self.brake_squeeze=0 self.lean_credit=0 self.manual_engaged=false self.manual_throw_seconds=0 self.manual_risen=false self.manual_slowed=false self.manual_ground=nil
     self.nose_engaged=false self.nose_throw_seconds=0 self.nose_risen=false self.nose_slowed=false self.nose_ground=nil
-    self.nose_catch_spent=0 self.nose_air_clock=-1 self.nose_air_target=0 self.nose_bars_on_path=false end
+    self.nose_catch_spent=0 self.nose_air_clock=-1 self.nose_air_target=0 self.nose_bars_on_path=false self.nose_held_amount=0 end
 function Controller:invalidate_continuity()
     -- A missed command breaks one-step derivative and state-machine history.
     -- Accepted hop consumption and authored tuning remain authoritative. The
     -- last load stays: it holds no support, and the rear brake and rolling
     -- resistance read it, so a hitch must not free the rear wheel for a step.
     self.normals={{normal_load=self.normals[1].normal_load},{normal_load=self.normals[2].normal_load}}
-    self.landing_impact={false,false} self.travel_direction=0 self.air={} self.steering={}
+    self.landing_impact={false,false} self.travel_direction=0 self.air={} self.steering={} self.nose_held_amount=0
     self.pump=Pump.new() self.pump:reset()
 end
 function Controller:clone()
@@ -365,13 +365,16 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     local prior_nose_catch=M.finite(self.nose_catch_spent) and math.max(0,self.nose_catch_spent) or 0
     local prior_nose_air=M.finite(self.nose_air_clock) and self.nose_air_clock or -1
     local prior_nose_air_target=M.finite(self.nose_air_target) and self.nose_air_target or 0
+    local prior_nose_held_amount=M.finite(self.nose_held_amount) and self.nose_held_amount>0 and self.nose_held_amount<=1 and self.nose_held_amount or 0
+    self.nose_held_amount=0
     self.normals={{},{}} self.landing_impact={false,false} self.travel_direction=0 self.air={} self.steering={} self.pump:reset()
     if not M.finite(h) or math.abs(h-F.native_seconds)>1e-8 then out.issue="unsupported_step" return out end
     if not tuning_valid(t) or not M.valid_body(measured) or not M.vec(measured.linear_velocity,50) or not M.vec(measured.angular_velocity,40) or
         not M.valid_wheel(wheels[1]) or not M.valid_wheel(wheels[2]) then return out end
-    for _,name in {"pedal","brake","steer","manual","nose_manual","air_yaw","hop_strength","ground_pump"} do if not M.finite(c[name]) then return out end end
+    for _,name in {"pedal","brake","steer","manual","nose_manual","nose_manual_held_amount","air_yaw","hop_strength","ground_pump"} do if not M.finite(c[name]) then return out end end
     for _,name in {"enabled","recovery_step_verified","rotation_reserved","contact_rotation_reserved","pump_operator_available","pump_inhibited",
         "contact_compliance_available","landing_contact_compliance_selected","manual_held","nose_manual_held"} do if type(c[name])~="boolean" then return out end end
+    if c.nose_manual_held_amount<0 or c.nose_manual_held_amount>1 then out.issue="invalid_held_nose_amount" return out end
     if not M.finite(c.hop_event_id) or c.hop_event_id<0 or c.hop_event_id%1~=0 or c.hop_event_id>9007199254740991 then return out end
     if c.hop_kind~="legacy" and c.hop_kind~="none" and c.hop_kind~="quick" and c.hop_kind~="flick" then
         out.issue="invalid_hop_kind" return out
@@ -633,7 +636,14 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
             nose_engaged=prior_nose or not nose_slowed and nose_amount>0 and manual_speed>=t.manual_min_speed
         end
     end
-    local nose_wanted=nose_engaged and nose_amount>0 and brake_wanted<=0 and manual_speed>=t.manual_min_speed
+    -- Measured input can lose a wheel before the accepted command forecast does. Keep only an already admitted
+    -- analog target on its current actual front contact; the held bit alone cannot choose a target or start one.
+    local nose_intent_allowed=c.enabled and c.nose_manual_held and nose_engaged and not nose_slowed and not rear_support
+        and hop_normals[1]~=nil and c.manual==0 and c.hop_strength==0 and brake_wanted<=0 and not c.rotation_reserved
+    local retained_nose_amount=nose_intent_allowed and prior_nose and nose_amount==0 and c.nose_manual_held_amount>0
+        and c.nose_manual_held_amount==prior_nose_held_amount and prior_nose_held_amount or 0
+    local nose_target_amount=nose_amount>0 and nose_amount or retained_nose_amount
+    local nose_wanted=nose_engaged and nose_target_amount>0 and brake_wanted<=0 and manual_speed>=t.manual_min_speed
     nose_slowed=nose_slowed or prior_nose and rear_support and nose_amount>0 and brake_wanted<=0 and manual_speed<t.manual_min_speed
     local nose_carving=nose_engaged and not rear_support
     local nose_d,nose_v,nose_level,nose_ground=0,0,0,nil
@@ -849,7 +859,7 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
                 -- The same law mirrored: the couple is nose down positive (along lateral), the throw pushes the
                 -- front down to lift the rear, and the pull back is the rider's static limit, or the catch.
                 assist=M.sub(assist,M.mul(lateral,M.dot(assist,lateral)))
-                local target=nose_wanted and t.nose_low+(t.nose_high-t.nose_low)*nose_amount or t.nose_low
+                local target=nose_wanted and t.nose_low+(t.nose_high-t.nose_low)*nose_target_amount or t.nose_low
                 local reach=math.sqrt(nose_d*nose_d+nose_v*nose_v)
                 local delta=math.acos(math.clamp(target/reach,-1,1))-math.atan2(nose_v,nose_d)
                 local rate=M.dot(measured.angular_velocity,lateral)
@@ -1064,6 +1074,8 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     self.nose_throw_seconds=nose_engaged and not rear_support and nose_d>t.nose_hold_forward and prior_nose_throw+h or 0
     self.nose_risen=nose_risen self.nose_ground=nose_ground self.nose_bars_on_path=bars_on_path
     self.nose_catch_spent=nose_engaged and not rear_support and prior_nose_catch+(nose_catching and h or 0) or 0
+    -- This scalar travels with the preview and is adopted only with that accepted controller state.
+    self.nose_held_amount=nose_intent_allowed and nose_wanted and out.manual_target_offset>0 and nose_target_amount or 0
     -- The air hold's clock: 0 on a step on the front with the rear up, counting in the air after one, off otherwise.
     if out.hop_applied then self.nose_air_clock,self.nose_air_target=-1,0
     elseif nose_engaged and not rear_support then self.nose_air_clock,self.nose_air_target=0,nose_air_aim or prior_nose_air_target
@@ -1109,6 +1121,7 @@ function Controller:_adopt(other)
     self.nose_engaged=other.nose_engaged self.nose_throw_seconds=other.nose_throw_seconds self.nose_risen=other.nose_risen
     self.nose_slowed=other.nose_slowed self.nose_ground=other.nose_ground self.nose_catch_spent=other.nose_catch_spent
     self.nose_air_clock=other.nose_air_clock self.nose_air_target=other.nose_air_target self.nose_bars_on_path=other.nose_bars_on_path
+    self.nose_held_amount=other.nose_held_amount
 end
 function Controller:step(h,body,wheels,samples,controls,speculative)
     local c=F.controls(controls) local baseline_controller=self:clone()

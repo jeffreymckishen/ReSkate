@@ -1,33 +1,37 @@
 -- Peg support admits input gestures, never a tyre landing or a manual.
 -- These use the real mapper and source chronology with constructed SDK data.
 local Mapping=require("./ride_input_mapping")
+local Input=require("./input")
 local T={}
-local function fixture()
-    local mapper=Mapping.new()
+local function fixture(settings)
+    local mapper=Mapping.new(settings)
     local lease,epoch=newproxy(),newproxy()
     local serial,time=100,1000
     local source_epoch="78"
     local last
-    local function context(support,wheel)
-        return {grounded=wheel==true,hop_supported=support,focused=true,menu_open=false,
+    local function context(support,wheel,options)
+        options=options or {}
+        return {grounded=wheel==true,hop_supported=support,focused=options.focused~=false,menu_open=options.menu_open==true,
             rotation_reserved=false,physics_epoch=epoch,h=1/60}
     end
-    local function sample(quick,right_y)
-        serial+=1;time+=17
+    local function sample(quick,right_y,options)
+        options=options or {}
+        serial+=1;time+=options.delta_ms or 17
         last={input_ok=true,phase="capturing",generation=1,lease_handle=lease,
             sample={user=0,sequence="77",source_epoch=source_epoch,context_generation="79",
                 observation_serial=tostring(serial),observed_ms=tostring(time),packet=serial,
-                pad={left_x=0,left_y=0,right_x=0,right_y=right_y or 0,left_trigger=0,right_trigger=0,
-                    buttons={a=false,b=false,right_stick=quick==true,lb=false,rb=false}}}}
+                pad={left_x=options.left_x or 0,left_y=options.left_y or 0,right_x=options.right_x or 0,right_y=right_y or 0,
+                    left_trigger=options.left_trigger or 0,right_trigger=options.right_trigger or 0,
+                    buttons={a=false,b=options.brake==true,right_stick=quick==true,lb=options.lb==true,rb=options.rb==true}}}}
         return last
     end
     local w={mapper=mapper,context=context}
-    function w.step(support,quick,right_y,wheel)
-        local ctx=context(support,wheel)
-        return mapper:observe(sample(quick,right_y),ctx),mapper:controls(ctx)
+    function w.step(support,quick,right_y,wheel,options)
+        local ctx=context(support,wheel,options)
+        return mapper:observe(sample(quick,right_y,options),ctx),mapper:controls(ctx)
     end
-    function w.repeat_sample(support)
-        local ctx=context(support,false)
+    function w.repeat_sample(support,wheel,options)
+        local ctx=context(support,wheel,options)
         return mapper:observe(last,ctx),mapper:controls(ctx)
     end
     function w.change_source() source_epoch=source_epoch=="78" and "80" or "81" end
@@ -141,6 +145,8 @@ function T.run()
             "simultaneous R3 and flick keep one event with R3 priority")
         check(controls.actions.hop_kind=="quick" and controls.force_controls.hop_kind=="quick",
             "the override kind reaches the pending force request")
+        check(controls.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual_held_amount==0,
+            "simultaneous quick and flick cannot carry a nose target")
         check(w.mapper:claim_hop(1) and w.mapper:retire_hop(1,"accepted"),"the one event retires normally")
         local held=w.step(true,true,1,true)
         check(held.hop==nil and w.mapper:status().hop_counter==1,"held simultaneous inputs do not repeat")
@@ -160,6 +166,133 @@ function T.run()
         local refused=w.step("invalid",false,nil,true)
         check(not refused.valid and refused.hop==nil,"a refused context clears local intent and its kind")
         check(w.mapper:status().actions.hop_kind=="none","refusal leaves no stale action kind")
+    end)
+    local function established(settings)
+        local w=fixture(settings)
+        w.step(false,false,0,true)
+        for _=1,8 do w.step(false,false,1,true) end
+        return w
+    end
+    case(function() -- The producer preserves its policy-scaled analog target, not raw stick or a guessed full amount.
+        local w=fixture({deadzone=.2,manual_threshold=.3,hop_back_threshold=.8,manual_entry_seconds=.05})
+        w.step(false,false,0,true)
+        for _=1,2 do
+            local seen,controls=w.step(false,false,.76,true)
+            check(seen.actions.nose_manual==0 and seen.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual_held_amount==0,
+                "entry delay cannot arm held analog intent early")
+        end
+        local seen,controls=w.step(false,false,.76,true)
+        check(math.abs(seen.actions.nose_manual-.8)<1e-12 and math.abs(controls.force_controls.nose_manual-.8)<1e-12 and controls.force_controls.nose_manual_held_amount==0,
+            "custom settings admit the scaled partial amount through the ordinary grounded channel")
+        local projected,air=w.repeat_sample(false,false)
+        check(projected.actions.nose_manual==0 and projected.actions.nose_manual_held and math.abs(projected.actions.nose_manual_held_amount-.8)<1e-12,
+            "zero-time loss of measured support preserves established analog intent as metadata")
+        check(air.force_controls.nose_manual==0 and math.abs(air.force_controls.nose_manual_held_amount-.8)<1e-12,
+            "the physical nose channel stays suppressed while the distinct amount reaches its owner")
+        projected.actions.nose_manual_held_amount=0
+        check(math.abs(w.mapper:controls(w.context(false,false)).force_controls.nose_manual_held_amount-.8)<1e-12,
+            "returned action copies cannot change retained producer intent")
+        local duplicate,held=w.repeat_sample(false,false)
+        check(not duplicate.new_observation and duplicate.hop==nil and math.abs(held.force_controls.nose_manual_held_amount-.8)<1e-12,
+            "a duplicate holds the same amount without minting a gesture")
+    end)
+    case(function()
+        local w=fixture()
+        w.step(false,false,0,false)
+        local seen,controls
+        for _=1,8 do seen,controls=w.step(false,false,1,false) end
+        check(seen.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual_held_amount==0,
+            "new forward stick in unsupported air cannot establish nose intent")
+        seen,controls=w.step(false,false,0,false,{left_y=1})
+        check(seen.actions.air_pitch>0 and seen.actions.nose_manual==0 and seen.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual_held_amount==0,
+            "left-stick air pitch is a separate channel and cannot become nose intent")
+        w=fixture() w.step(false,false,0,true)
+        for _=1,20 do w.step(false,false,-.6,true) end
+        seen,controls=w.step(false,false,-.6,false)
+        check(seen.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual_held_amount==0,
+            "an established rear manual does not establish a nose amount")
+    end)
+    case(function()
+        for _,change in ipairs({{y=0},{y=-.4},{y=.5},{y=1,options={right_x=.6}},{y=1,options={brake=true}}}) do
+            local w=established()
+            local _,air=w.step(false,false,1,false)
+            check(air.force_controls.nose_manual_held_amount==1,"the disarm fixture begins with admitted nose intent")
+            local seen,changed=w.step(false,false,change.y,false,change.options)
+            check(seen.actions.nose_manual_held_amount==0 and changed.force_controls.nose_manual_held_amount==0,
+                "release, analog change, axis exit or brake clears retained intent")
+            seen,changed=w.step(false,false,1,false)
+            check(seen.actions.nose_manual_held_amount==0 and changed.force_controls.nose_manual_held_amount==0,
+                "returning the stick in air cannot rearm cleared intent")
+        end
+    end)
+    case(function()
+        for _,kind in ipairs({"source","gap","focus"}) do
+            local w=established()
+            local _,air=w.step(false,false,1,false)
+            check(air.force_controls.nose_manual_held_amount==1,"the reset fixture begins with admitted intent")
+            if kind=="source" then w.change_source() end
+            w.step(false,false,1,false,kind=="gap" and {delta_ms=1000} or kind=="focus" and {focused=false} or nil)
+            check(w.mapper:status().actions.nose_manual_held_amount==0,"source, time and focus refusals clear cached intent")
+            w.step(false,false,1,false)
+            check(w.mapper:status().actions.nose_manual_held_amount==0,"a held unprimed input cannot restore refused intent")
+        end
+    end)
+    case(function()
+        local w=established()
+        local seen,controls=w.step(false,true,1,true)
+        check(seen.hop and seen.hop.kind=="quick" and seen.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual_held_amount==0,
+            "R3 clears nose intent even though the existing held bit may remain")
+        seen,controls=w.step(false,true,1,false)
+        check(seen.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual_held_amount==0,"a held R3 cannot carry the old target into air")
+        w=established()
+        seen,controls=w.step(false,false,-1,true)
+        check(seen.actions.preload>0 and seen.actions.nose_manual_held_amount==0,"starting a flick charge releases the nose amount")
+        for _=1,16 do w.step(false,false,-1,true) end
+        seen,controls=w.step(false,false,1,true)
+        check(seen.hop and seen.hop.kind=="flick" and seen.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual_held_amount==0,
+            "the flick keeps its own gesture without carrying a nose target")
+        seen,controls=w.step(false,false,1,false)
+        check(seen.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual_held_amount==0,"the popped flick cannot restore a nose amount from air")
+        for _,modifier in ipairs({{lb=true},{left_trigger=.5}}) do
+            w=established() w.step(false,false,1,false)
+            seen,controls=w.step(false,false,1,false,modifier)
+            check(seen.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual_held_amount==0,"a trick modifier disarms the admitted nose target")
+            seen,controls=w.step(false,false,1,false)
+            check(seen.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual_held_amount==0,"releasing a modifier in air does not rearm its old target")
+        end
+    end)
+    case(function()
+        local w=fixture() w.step(true,false,0,false)
+        local seen,controls
+        for _=1,8 do seen,controls=w.step(true,false,1,false) end
+        check(seen.actions.nose_manual_held_amount==0 and controls.force_controls.nose_manual==0 and controls.force_controls.nose_manual_held_amount==0,
+            "peg input support does not forward a wheel-balance amount")
+        w=established() seen,controls=w.step(true,false,1,false)
+        check(controls.force_controls.nose_manual==0 and controls.force_controls.nose_manual_held_amount==0,"a transition onto pegs still supplies no wheel-balance channel")
+        w=established() w.step(false,false,1,false)
+        seen,controls=w.repeat_sample(true,false)
+        check(controls.force_controls.nose_manual_held_amount==0 and seen.hop==nil,"a cached peg projection cannot forward retained wheel intent")
+        w=established() seen=w.step(false,true,1,true)
+        check(w.mapper:claim_hop(seen.hop.id),"the pending-hop fixture claims its actual quick event")
+        w.step(false,false,0,true)
+        for _=1,8 do w.step(false,false,1,true) end
+        seen,controls=w.step(false,false,1,false)
+        check(seen.actions.nose_manual_held_amount==1 and controls.hop~=nil and controls.force_controls.nose_manual_held_amount==0,
+            "a receipt-owned pending hop blocks forwarding even a newly admitted held amount")
+    end)
+    case(function()
+        local mapper=Input.new()
+        local function raw(y) return Input.raw({available=true,focused=true,right_y=y}) end
+        mapper:update(raw(0),{grounded=true},1/60)
+        for _=1,8 do mapper:update(raw(1),{grounded=true},1/60) end
+        local air=mapper:update(raw(1),{grounded=false},1/60)
+        check(air.nose_manual_held_amount==1,"the direct producer fixture carries an admitted amount")
+        mapper:configure({manual_entry_seconds=.2})
+        air=mapper:update(raw(1),{grounded=false},1/60)
+        check(not air.active and air.nose_manual_held_amount==0,"reconfiguration resets admitted intent and requires neutral")
+        mapper:update(raw(0),{grounded=false},1/60)
+        air=mapper:update(raw(1),{grounded=false},1/60)
+        check(air.nose_manual_held_amount==0,"a new airborne gesture after configuration cannot inherit an old target")
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

@@ -152,7 +152,11 @@ function Controller:preview(h,body,wheels,samples,controls)
         if nose==nil then nose=0 end
         if nose_held==nil then nose_held=false end
         if not M.finite(nose) or nose<0 or nose>1 or type(nose_held)~="boolean" then return invalid("invalid_manual") end
+        local retained=controls and controls.nose_manual_held_amount
+        if retained==nil then retained=0 end
+        if not M.finite(retained) or retained<0 or retained>1 then return invalid("invalid_held_nose_amount") end
         selected.nose_manual,selected.nose_manual_held=nose,nose_held
+        selected.nose_manual_held_amount=retained
         if steer==nil then steer=0 end
         if brake==nil then brake=0 end
         if manual==nil then manual=0 end

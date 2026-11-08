@@ -279,6 +279,13 @@ function Mapper:controls(context)
     local manual, nose = a.manual, a.nose_manual
     if not context.grounded then manual, nose = 0, 0 end
     local hop = self._pending
+    local held_amount=0
+    -- Forward only the producer's established analog intent during wheel-support suppression.
+    if not context.grounded and context.hop_supported~=true and a.nose_manual_held==true
+        and not hop and not a.hop_pressed and not raw.quick_hop and a.preload==0
+        and finite(a.nose_manual_held_amount) and a.nose_manual_held_amount>0 and a.nose_manual_held_amount<=1 then
+        held_amount=a.nose_manual_held_amount
+    end
     out.valid, out.issue, out.submission_allowed = true, "none", true
     out.physics_epoch, out.h, out.source, out.hop = context.physics_epoch, context.h, copy(self._source), copy(hop)
     -- Both authored bar and rear selections use the right stick. Neutral is a
@@ -290,6 +297,7 @@ function Mapper:controls(context)
     out.actions = actions
     out.force_controls = { enabled = true, pedal = a.pedal, brake = a.brake, steer = a.steer,
         manual = manual, nose_manual = nose, manual_held = a.manual_held == true, nose_manual_held = a.nose_manual_held == true,
+        nose_manual_held_amount = held_amount,
         air_yaw = a.steer, ground_pump = a.front_weight,
         pump_operator_available = true,
         pump_inhibited = hop ~= nil or a.hop_pressed or raw.quick_hop or a.preload > 0,

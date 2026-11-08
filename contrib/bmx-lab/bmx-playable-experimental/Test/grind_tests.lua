@@ -162,6 +162,59 @@ function Tests.run()
         check(not ground.active and M.length(ground.force)==0,"wheel support leaves the contact to the tire solver")
     end
     cases+=1 do
+        local f=fixture();local grind=Grind.new();local frame,seen=f:facts(0,"rail")
+        local folded=M.copy(frame.body)
+        folded.center_of_mass[2]+=.03;folded.linear_velocity[2]=1
+        local projected=Probe.project(seen,frame,folded)
+        check(Probe.supported(seen,frame),"the current measured peg pair still touches")
+        check(projected~=nil and projected.contacts[1].separation>.005 and projected.contacts[2].separation>.005,
+            "the command-time pair has left touch while remaining inside the approach band")
+        local out,token=grind:preview(frame,seen,folded,{enabled=true,hop_event_id=1,hop_strength=1},false)
+        check(out.valid and not out.active and not out.hop_applied and M.length(out.hop_impulse)==0,
+            "measured touching cannot grant a new hop above an opening rail")
+        grind:adopt(token,"1")
+        frame,seen=f:facts(1,"rail")
+        local supported=grind:preview(frame,seen,frame.body,{enabled=true,hop_event_id=1,hop_strength=1},false)
+        check(supported.hop_applied and supported.hop_event_id==1,
+            "denying a preview's hop does not spend the controller's event ID")
+    end
+    cases+=1 do
+        for _,side in ipairs({"left","right"}) do
+            for _,motion in ipairs({"linear","angular"}) do
+                local f=fixture();local frame,seen=f:facts(0,"rail",side)
+                local folded=M.copy(frame.body)
+                if motion=="linear" then folded.linear_velocity[2]=1
+                else folded.angular_velocity[1]=1 end
+                local projected=Probe.project(seen,frame,folded)
+                check(projected~=nil and math.abs(projected.contacts[1].separation)<1e-6
+                    and math.abs(projected.contacts[2].separation)<1e-6,"the forecast can open without a geometric gap")
+                local out=Grind.new():preview(frame,seen,folded,{enabled=true,hop_event_id=1,hop_strength=1},false)
+                check(out.valid and not out.hop_applied and M.length(out.hop_impulse)==0,
+                    "both forecast peg point velocities must qualify: "..side.." "..motion)
+            end
+        end
+    end
+    cases+=1 do
+        local f=fixture();local physical=f:frame(0).body;physical.linear_velocity[2]=.1
+        local frame=f:frame(0,physical);local plan=assert(Probe.plan(frame,Visual.neutral()))
+        local seen=Probe.decode(plan,Contact.decode(frame,plan.rays,f:batch(frame,plan,"rail")))
+        local folded=assert(InFlight.fold(1/60,{0,-9.8,0},{},physical,{}))
+        check(Probe.supported(seen,frame) and folded.linear_velocity[2]<0,
+            "a rising measured touch can forecast a closing peg under gravity")
+        local out=Grind.new():preview(frame,seen,folded,{enabled=true,hop_event_id=1,hop_strength=1},false)
+        check(out.valid and out.active and not out.hop_applied and M.length(out.hop_impulse)==0,
+            "forecast support cannot replace actual support, and denied hopping still solves contact")
+    end
+    cases+=1 do
+        local f=fixture();local physical=f:frame(0).body
+        physical.center_of_mass[2]-=.0015;physical.linear_velocity[2]=.06
+        local frame=f:frame(0,physical);local plan=assert(Probe.plan(frame,Visual.neutral()))
+        local seen=Probe.decode(plan,Contact.decode(frame,plan.rays,f:batch(frame,plan,"rail")))
+        local out=Grind.new():preview(frame,seen,frame.body,{enabled=true,hop_event_id=1,hop_strength=.5},false)
+        check(out.hop_applied and math.abs(M.length(out.hop_impulse)-106*3.55*.5)<1e-8,
+            "the existing bounded opening allowance preserves a shallow recovering peg hop")
+    end
+    cases+=1 do
         local f=fixture()
         local frame,seen=f:facts(0,"rotated_ledge")
         check(not Probe.supported(seen,frame),"a yawed ledge cannot invent the second peg's missing support")

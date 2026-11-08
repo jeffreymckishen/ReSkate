@@ -271,8 +271,17 @@ function T.run()
         end
     end)
     case(function()
-        local w=harness(rail());riding(w.step(pose()))
-        local popped=w.step(pose(),true);riding(popped)
+        local w=harness(rail())
+        local body={mass=G.mass,inertia_body={26,32,10},center_of_mass={0,G.com[2],0},
+            orientation={0,0,0,1},linear_velocity={0,0,2},angular_velocity={0,0,0}}
+        local primed
+        primed,body=w.integrate(body);riding(primed)
+        check(primed.grind.active,"the independently integrated hop starts from measured peg support")
+        -- The next body includes gravity while the first accepted packet is
+        -- still pending. Holding the old pose would instead make its forecast
+        -- open under that packet and correctly refuse a new hop.
+        local popped
+        popped,body=w.integrate(body,true);riding(popped)
         check(popped.grind.phase=="hop_out" and popped.grind.hop_applied==true and not popped.grind.active,
             "fresh R3 leaves the measured pegs")
         check(w.controls.contact_rotation_reserved==true and not w.model.neutral_air_damping_active
@@ -281,9 +290,8 @@ function T.run()
         check(hop.impulse_id==1 and hop.impulse and hop.impulse.y>0,"the peg pop has one receipt-owned impulse ID")
         check(w.mapping:status().pending_hop.id==1,"the accepted hop stays owned until its application receipt")
         w.surface=clear
-        local away=pose(G.com[2]+.2)
         local out
-        for _=1,5 do out=w.step(away,true);riding(out) end
+        for _=1,5 do out,body=w.integrate(body,true);riding(out) end
         check(w.controls.contact_rotation_reserved~=true,"post-hop air steps retain no peg-contact reservation")
         local impulses=0
         for _,command in ipairs(w.submits) do if command.impulse then impulses+=1 end end
@@ -295,6 +303,23 @@ function T.run()
         check(mapping.pending_hop==nil and mapping.last_retired.event.id==1 and mapping.last_retired.disposition=="accepted",
             "receipt cleanup leaves no hop intent to replay")
         check(w.model.grounded==false,"peg-hop cleanup never sets tire grounding")
+        no_score(out)
+    end)
+    case(function()
+        -- Current geometric touches can coexist with an opening command-time
+        -- prediction. This intentionally holds the next measured body fixed;
+        -- the pending support packet, not a stale ray, makes its forecast rise.
+        local w=harness(rail())
+        local primed=w.step(pose());riding(primed)
+        check(primed.grind.active,"the opening-forecast refusal starts with an accepted peg packet")
+        local out=w.step(pose(),true);riding(out)
+        local impulses=0
+        for _,command in ipairs(w.submits) do if command.impulse then impulses+=1 end end
+        check(impulses==0 and not out.grind.hop_applied and out.grind.phase~="hop_out",
+            "fresh R3 cannot pop from a measured touch whose pending packet opens both pegs")
+        check(out.hop_disposition and out.hop_disposition.id==1 and out.hop_disposition.disposition=="suppressed"
+            and out.hop_disposition.confirmed==true and w.mapping:status().pending_hop==nil,
+            "the normal input owner retires the refused hop without an impulse receipt")
         no_score(out)
     end)
     case(function()

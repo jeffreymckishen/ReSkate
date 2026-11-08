@@ -14,6 +14,15 @@ local function empty(reason)
         force={0,0,0},torque={0,0,0},hop_impulse={0,0,0},hop_applied=false,hop_event_id=0,
         native_grind=false,wheel_grounded=false,prediction_only=true,scope="measured_peg_support"}
 end
+local function supports_hop(body,contacts)
+    for i=1,2 do
+        local row=contacts[i]
+        local sample={separation=row.separation,contact={status="hit",point=row.point,
+            normal=row.normal,forward=row.tangent,surface_velocity=row.surface_velocity}}
+        if not Forces.eligible_support(body,sample,.005,.004) then return false end
+    end
+    return true
+end
 function Grind.new()
     local last_serial,last_sequence,last_hop,side,steps,pending=nil,nil,0,"none",0,nil
     local object={}
@@ -45,7 +54,11 @@ function Grind.new()
         candidate.side=touching and pair.side or "none"
         candidate.steps=touching and (side==pair.side and last_serial and Identity.bounded_delta(f.serial,last_serial,1)==1 and steps+1 or 1) or 0
         out.side=pair.side
-        if touching and id>last_hop and strength>0 then
+        -- A measured touch does not prove support when the delayed command
+        -- acts. Both pegs must still qualify in that forecast, including their
+        -- point velocity and the existing shallow recovery allowance.
+        if touching and id>last_hop and strength>0
+            and supports_hop(f.body,facts.pair.contacts) and supports_hop(body,pair.contacts) then
             -- The same event ledger owns ground and peg pops. Accepted history
             -- consumes this ID once; a refused preview never spends the hop.
             out.hop_impulse=M.mul(pair.normal,body.mass*HOP_SPEED*strength)

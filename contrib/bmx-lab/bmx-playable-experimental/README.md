@@ -109,7 +109,8 @@ ground. Deep contact that also reaches the native frame collision is left to tha
 While the pegs carry the bike, their response controls rotation and suppresses separate passive air damping.
 Ordinary air damping returns when peg support ends.
 
-Peg support is separate from wheel support: it enables a hop off the rail, while the trick score still waits for
+Peg support is separate from wheel support: it enables a hop off the rail. Once the pegs are lifting clear, that
+press cannot give another pop. The trick score still waits for
 an actual wheel landing. A measured peg approach ends unfinished air-trick poses, even if the rail is missed.
 Touch down on the wheels with neutral controls before starting another air trick. Grinds do not add score yet.
 The contact solver and delayed rail-entry cases have

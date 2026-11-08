@@ -1419,3 +1419,107 @@ The failed first run and both candidate generations remain preserved. Native
 ragdoll-fall persistence, partial drawing continuity, grinds, slope mounting and
 the exact final public source still need live trials. The right-pedal artifact
 and whole rendered jiggle remain unverified.
+
+## Trial34: current plugin code with private observations
+
+This was one current-source baseline on 2026-11-08 UTC, with passive private
+observations. The packet had 35 unchanged public leaves, eight declared
+overlays and four private helpers. It did not run the unmodified public
+admission configuration. Public HEAD was `72f1de8b5e0368f8c46240f9c1e10f08bb9b19a0`,
+mod tree `3d737bfc747f278e9623fbbdbf4f4c858208146f`. The existing public
+qualification was 52 suites / 746 cases / 197,282 assertions; those suites
+were not rerun for this trial. The separate private qualification was
+4 suites / 21 cases / 2,864 assertions, including actual package compilation.
+Fresh runner checks passed 14 binding and 8 path cases. Actual preparation
+with the false catalog refused before a controlled baseline-only approval.
+
+The first assembler (`FCE0C58D...D8626`) used an attribute check that could
+follow Windows junctions. An independent check found no reparse/containment
+issue among its 876 actual paths and 951 ancestor components. Its first
+assembled root stayed unapproved and was retired.
+A separate V2 used `lstat` on each existing component and rechecked the resolved
+E drive. Its source received an independent review; the original source and
+root were preserved. The live runner used the corrected second assembly.
+
+The SDK remained `9c62c66b9e055351edccdac2f9336f17a37e408f`, with DLL
+`94463EE9777AB91738FA74D2E69CE173170941F7A5102AF1AC6B1E381AC4469C`.
+The private control overlay was separately inherited; the camera helper stayed
+inert. Current public persistence, rotation policy and force gains were retained.
+No rendered or native result is implied by the observer qualification.
+
+NAV and manual positioning ran while unmounted, with a visible corridor check.
+The main `baseline_4_15` requested A 0.8 s, gentle left+A 0.7 s, centered A
+0.3 s, neutral 0.6 s, R3 0.15 s, neutral 1.6 s, then explicit Return.
+Mounting, pedaling, turning, the hop and Return were observed. Seven sparse
+screenshots supply point observations, not video or a resolved pedal-artifact
+comparison. NAV, manual and main each recorded STOP, neutral and disconnect;
+all three utilities and all three held controller wrappers actually exited 0.
+There were no automatic retries or further controller inputs during drainage.
+
+Motion exported 259 contiguous rows spanning 4.299999744 native seconds;
+its final captured/emitted counts matched and pending was zero. Consecutive
+native serials differed by one and steps were about 0.016666666 s here.
+Quaternion-derived sampled roll ranged from -2.33655 to +1.69176 degrees,
+RMS 1.26314 degrees. One CPU-admitted upward impulse was 376.3 N s; sampled
+rise was 0.62078 m. These are accepted-hook measurements, not proof of native
+force consumption or a native landing receipt. One receipt snapshot was
+unavailable and the next 258 reported applied outcomes for preceding packet
+IDs; a zero same-packet ID count is not evidence of failed application.
+
+After the model support mask returned, sampled roll started at +0.20390 degrees
+and reached +1.68388 degrees, a 1.47998-degree excursion from that value.
+The retained roll-rate signs changed once: one broad rebound in this sample,
+not evidence that the reported riding or landing wobble has been cured.
+
+Presentation exported 130 contiguous rows from 259 seen calls, intentionally
+skipping 129 alternate calls; final captured/emitted counts matched, pending 0.
+Every row used current body data, nil previous body, and zero body-position
+separation from its exact current Motion serial/time/step join. All 130 were
+memoized pose outcomes and had the copied pedal-request association. These
+same-object/stamp joins do not establish eight fresh placement calls per row,
+native acceptance, an atomic render frame, GPU output or pedal contact.
+The source bookend reused after the poser is not a measured poser duration.
+The aggregate encode-failure count was 129. Source and retained data support
+two-row-to-single-row size fallback: all 130 rows persisted, and log raises
+were zero. The aggregate counter alone does not classify each failure.
+
+The 126,160-byte selected trace contains 40 records for joints 10, 11 and 12.
+Its header reports duration completion, 219 skipped observations, no invalid
+or dropped records, and a five-second QPC capture interval. All 40 records have
+write/restore completion and stable-binding flags and producer `restored_equal`.
+This analysis checked header/flags and non-atomic CPU bookends; it did not
+recompute equality from raw selected lanes or establish rendered continuity.
+
+The planned <150-second setup target was missed: the first mount-wait image
+was 155.188 seconds after game creation and following was at 157.049 seconds.
+The 40-record capture still started within the SDK's 180-second idle allowance.
+Both observation summaries were seen by 01:14:31.691 UTC, before the quiet
+150-second limit. Final close at 01:15:02.505 was 166.166676 seconds after the
+main-result file time: 16.17 seconds beyond the planned limit. No additional
+controller commands were sent in that excess interval.
+
+The game and controller were closed. Original DLL, selection and all 80 original
+manifests matched after restore; the fresh 01:18:28 UTC guard was clear before
+handoff to CAR. The inherited `archive-ui` command label is not evidence of a
+console dump: none was requested. This run does not qualify the reported
+rendered artifact, slope mounting, grinds, native-fall persistence, seven
+identical score catches or the full range of wobble conditions.
+
+Evidence root is `E:\RESKATE DEV\score-line-validation\current-observer-runner-72f1de8b-20261108-02`;
+the run is `trial26-run-20261108T010759Z-bf95b3f8`. Pins below refer to that run
+unless a different scope is named. They preserve the distinction between
+public tests, private qualification, observations and restoration.
+
+- Public `parked-and-rotation-qualification-20261107-root-01\QUALIFICATION.json`:
+  `F6B08CA508D1BA2C6307EB22BA625A8110D89F853875E7F5855BA0CE43B7769F`.
+- Private `current-observer-qualification-72f1de8b-20261108-01\QUALIFICATION.json`:
+  `9F423BEA2E62893093549ADB8C25C4BEC9A9969BA87312310B0D5A8F7D31A21B`.
+- Root `fresh-root-checks.json`: `F31F76B2C12730989A2827DA14901DE9B08D87A72380E3D54D5F723A56ECBE9A`.
+- `prepared.json`: `D129EAD460909A94280BA6F10E2C6EC591C0F21624794147DC88F795C0FBF4CC`.
+- Root approved catalog: `8F25AE034866916253B8CE5C99855EA6FFF338859534AAB230D21A17C673775C`.
+- `analysis-current-observers.json`: `78CD9157BC0C491B91002D464D422A148D44C9BD481B42FAB337B1624EAE0762`.
+- `ui-evidence\ReSkate.log`: `3B29D31A63647443F754F9CA1ABCC56925D192552070022E5F58248E05120FE5`.
+- `selected-trace-evidence\pose-selected-native-trace.bin`:
+  `C1DB7B7FF07F1CDA3B3A38060357A5DBEAE05B223DF8A9EC42278F13AA95657F`.
+- `root-moving-visual-bookends.json`: `2CE385F9A91720522F1C3E0A4E1ED9FC0CFE7D72C1562DA95E47A2C1120C8711`.
+- `root-closed-restored-handoff.json`: `C1E9E217203DC32643345F44DE3640AA0EB037AA08C9E0A607779D9B4B237939`.

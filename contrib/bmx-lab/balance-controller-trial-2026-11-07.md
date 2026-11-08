@@ -1625,3 +1625,21 @@ Root's inline views showed LINE progressing from 20 to 140 with ring x1.5, but t
 The pilot log ends with Return observed, STOP published and cleanup observed within its deadline. The HID log ends with neutral readback and disconnect. Both process exit codes remain unknown: those terminal log records do not establish exit 0. The bounded watcher attempted the owned close and restored with no watch/restore error. Independent comparison again matched all 42 original files, eight directories, 80 manifests, the original DLL and raw selection before another install.
 
 Evidence is in `E:\RESKATE DEV\score-line-validation\bmx-temporary-session-1e73bf8e9b4dc41254dde183510f2832`: `ReSkate.normal9.archived.log`, `plugin-storage.normal9.archived.json`, pilot/HID ledgers, fresh-zero/order records and the two independent trial/restore receipts. These score trials establish no slope-mount, fall-persistence, physics, wobble or pedal-artifact improvement.
+
+## Private native score-row diagnostics, Normal10, 2026-11-08
+
+Normal10 retained the older normal43 plugin source (`7E9725EF...C4D6871`) and used the private SDK development build of `a46cf7c25194471fa9de29cc063c0bdd6d52b646`, DLL `103B1DBF058DA505F6E5C622AA287768E1CC3EDF06AE3A6732291344C8EEFA4A`. Its three selected targets built with development tools enabled and warnings as errors; both `plugins` and `score_line` CTests passed. This adds bounded diagnostics, not an SDK behavior fix or qualification of current public help/grind changes.
+
+The observer retained 22 raw snapshots and seven Barspin banks of 200 base/300 banked points, totaling 2,100. Its original `capture_complete=false` and incomplete-series flags remain preserved. A cross-audit found that six health flags were false positives on healthy active `pending_landing` snapshots; all seven final bank rows met the health checks. Those observer flags do not establish an unhealthy rider, pilot or controller, and the original summary is not relabelled complete.
+
+The archived SDK log contains exactly 35 typed records: seven events with before, after-publication, after-retirement and two later reads each. Events six and seven each created one fresh row, kept four and retained native count five. All five resulting references remained live with the expected row type and Barspin text after retirement and both follow-ups. Event seven's before-read still matched event six's current references 4,016 ms after its retirement read. This narrows the publication/lifetime investigation; typed model data is not rendered-pixel evidence.
+
+Root saw three Barspin names with LINE 100 before Return, and LINE 140 at closure. The timed pre-Return views for catches six and seven were missed. Normal10 therefore supplies no independent six/seven blank-name pixel observation; Normal9 retains that earlier observation. No animation fix, rendering continuity or physics parity is established.
+
+Root recorded pilot and HID process exit 0 after a clean stock Return, then closed the game. The watcher restored without errors. Independent file comparison matched all 42 original BMX files, eight directories, 80 manifests, the original BC7886F2 DLL and raw 74345595 selection. Raw evidence is in `E:\RESKATE DEV\score-line-validation\bmx-temporary-session-14c5c8f593d18cd4db20629642454100`:
+
+- `ReSkate.normal10.archived.log`: `6853885C867585EC75BF4F208901042D926F45488D47B8E9AC12E3E2643A7012`.
+- `plugin-storage.normal10.archived.json`: `DBD625E37E275C960F119481435F954A32FB7C55A886A8060FDEB4D1C6DF5D53`.
+- `RESTORE_AUDIT.independent.json`: `2723D4319A2CAFA650975F1A8FCC00B9E489D6C1DF1EB8BDF754018EBF294AD0`.
+
+The unchanged observer summary is `score-watch-3ebe039b6e4b80eedb367b765038f94b\summary.json`, SHA256 `40368ECA527F10AEED259A886D05F1539D64F5F4A2BBAECBFC28E79DD6408659`. The typed-row audit is `E:\RESKATE DEV\score-line-validation\normal10-native-score-row-publication-audit-20261108-01\REPORT.json`, SHA256 `0670AA03114235084F705CC06E93421D0BF8E00CAD7ABC92CC2EAA3E486E54E5`.

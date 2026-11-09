@@ -91,8 +91,8 @@ public:
     // Reader supplies active/base identity and safe native manager/phase reads.
     // It must invoke no game function, profile API, logger or caller callback.
     // The getter/setter pair preserves this helper's Win32 LastError effects.
-    // Existing actor observations keep their position-only queue contract.
-    // Follow admission also needs the real accepted placed-object queue.
+    // Existing position-dispatch observations keep their position-only contract.
+    // An actor admission can also include the real accepted placed-object queue.
     template<class Reader> Result observe(Reader& reader, bool include_placement_token = false) noexcept {
         const auto saved_error = reader.get_error();
         struct Restore {

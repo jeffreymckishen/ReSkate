@@ -573,9 +573,12 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS AND WIN32)
     target_compile_options(dingosdk_owned_body_source_tests PRIVATE /Gy /Gw)
     target_link_options(dingosdk_owned_body_source_tests PRIVATE /OPT:REF)
     add_test(NAME owned_body_source COMMAND dingosdk_owned_body_source_tests)
-    # The retaining Follow service over constructed actor/body providers.
+    # Observe the actual profile wrappers over constructed profile/placement state.
     add_executable(dingosdk_teleport_observation_tests Engine/Game/Skater/Test/teleport_observation_tests.cpp)
     target_include_directories(dingosdk_teleport_observation_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    target_compile_options(dingosdk_teleport_observation_tests PRIVATE /Gy /Gw)
+    target_link_options(dingosdk_teleport_observation_tests PRIVATE /OPT:REF)
+    target_link_libraries(dingosdk_teleport_observation_tests PRIVATE dingosdk_local_profile)
     add_test(NAME teleport_observation COMMAND dingosdk_teleport_observation_tests)
     set_tests_properties(teleport_observation PROPERTIES TIMEOUT 15)
     # The test includes the Service cpp once against constructed World/actor leaves.

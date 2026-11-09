@@ -149,6 +149,73 @@ void simultaneous_domains_contend_on_actual_core() {
         require(gate.abandon(47 + winner, tickets[winner]) && gate.publication_allowed(), "only admission winner retires");
     }
 }
+void contended_scope_returns_preserve_exact_drain() {
+    c::Arbiter gate; c::Ticket ticket;
+    constexpr std::uint64_t owner = 67;
+    constexpr unsigned churn_calls = 128, workers = 16;
+    constexpr auto required = c::Barrier::native_consumed | c::Barrier::body_parked;
+    require(gate.reserve(owner, c::Domain::follow, ticket) && gate.publish(owner, ticket), "contended follow publishes");
+    {
+        c::Call retained;
+        require(gate.enter(owner, ticket, retained), "one exact cookie retains the generation throughout contention");
+        unsigned admitted{};
+        std::barrier churn_start(2), churn_done(2);
+        std::thread churn([&] {
+            churn_start.arrive_and_wait();
+            for (unsigned i = 0; i < churn_calls; ++i) {
+                c::Call original;
+                if (gate.enter(owner, ticket, original)) ++admitted;
+                // Each successful iteration destroys a different admitted cookie.
+            }
+            churn_done.arrive_and_wait();
+        });
+        churn_start.arrive_and_wait();
+        churn_done.arrive_and_wait();
+        churn.join();
+        require(admitted == churn_calls && gate.snapshot().in_flight == 1,
+            "more than 64 competing enter/return pairs leave exactly the retained cookie");
+
+        std::array<bool, workers> entered{};
+        std::array<std::thread, workers> originals;
+        std::barrier entered_all(workers + 1), return_all(workers + 1), returned_all(workers + 1);
+        for (unsigned i = 0; i < workers; ++i) {
+            originals[i] = std::thread([&, i] {
+                {
+                    c::Call original;
+                    entered[i] = gate.enter(owner, ticket, original);
+                    entered_all.arrive_and_wait();
+                    return_all.arrive_and_wait();
+                }
+                returned_all.arrive_and_wait();
+            });
+        }
+        entered_all.arrive_and_wait();
+        for (const auto accepted : entered) require(accepted, "every contending original owns its own cookie");
+        require(gate.snapshot().in_flight == workers + 1, "synchronized originals contribute exact independent counts");
+        require(gate.revoke(owner, ticket, required), "revocation retains all active cookies and explicit barriers");
+        require(gate.satisfy(owner, ticket, c::Barrier::body_parked), "body proof precedes concurrent scope returns");
+        require(!gate.retire(owner, ticket), "pending native proof and original scopes prevent retirement");
+        return_all.arrive_and_wait();
+        // Race the other barrier's update with actual scope destruction. Its
+        // bounded refusal is permitted; the exact callback decrements are not.
+        const bool proof_during_drain = gate.satisfy(owner, ticket, c::Barrier::native_consumed);
+        returned_all.arrive_and_wait();
+        for (auto& original : originals) original.join();
+        require(proof_during_drain || gate.satisfy(owner, ticket, c::Barrier::native_consumed), "native proof remains satisfiable after contention");
+        const auto after = gate.snapshot();
+        require(after.available && after.ticket == ticket && after.owner == owner && after.phase == c::Phase::revoking &&
+            after.in_flight == 1 && after.required == required && after.pending == c::Barrier::none,
+            "concurrent destructors remove only their counts without losing the retained cookie or barrier state");
+        require(!gate.retire(owner, ticket), "resolved barriers cannot retire the still-live exact cookie");
+    }
+    require(gate.snapshot().in_flight == 0 && gate.retire(owner, ticket), "the final destructor guarantees actual drain and permits retirement");
+    c::Ticket replacement;
+    require(gate.reserve(owner + 1, c::Domain::equipment, replacement) && replacement.generation > ticket.generation,
+        "drained ownership admits a distinct replacement generation");
+    require(!gate.retire(owner, ticket) && !gate.satisfy(owner, ticket, c::Barrier::native_consumed) &&
+        gate.owns(owner + 1, replacement, c::Domain::equipment), "old cleanup cannot mutate the replacement after exact drain");
+    require(gate.abandon(owner + 1, replacement) && gate.publication_allowed(), "no phantom callback remains to trap future writers");
+}
 static_assert(!std::is_copy_constructible_v<c::Call> && !std::is_move_constructible_v<c::Call>);
 static_assert(!std::is_copy_constructible_v<c::Arbiter> && !std::is_move_constructible_v<c::Arbiter>);
 }
@@ -159,5 +226,6 @@ int main() {
     proof_scope_and_raii();
     capacity_and_generation_exhaustion();
     simultaneous_domains_contend_on_actual_core();
+    contended_scope_returns_preserve_exact_drain();
     std::cout << "actor control: " << checks << " checks passed\n";
 }

@@ -12,6 +12,34 @@
 #include <string_view>
 #include <thread>
 
+// Compile the real profile entry points so their queue selection is tested,
+// rather than reconstructing the selection with a test-only bool. Runtime
+// accessors supply constructed state; safe native reads use its manager slot.
+// Unrelated profile/native links below fail closed and must never be invoked.
+#include "Extension/Profile/local_profile_objects.cpp"
+
+namespace profile_source_fixture { unsigned unrelated_calls{}; }
+namespace dingosdk::profile_runtime {
+LocalRuntime& local_runtime() { static LocalRuntime runtime; return runtime; }
+PlacementsRuntime& placements_runtime() { static PlacementsRuntime runtime; return runtime; }
+bool placement_session_ready() { ++profile_source_fixture::unrelated_calls; return false; }
+bool begin_placement_delete(const std::set<std::uint64_t>&) { ++profile_source_fixture::unrelated_calls; return false; }
+bool park_editor_owns_placements() { ++profile_source_fixture::unrelated_calls; return true; }
+WorldLayersRuntime& world_layers_runtime() {
+    ++profile_source_fixture::unrelated_calls;
+    static WorldLayersRuntime runtime;
+    return runtime;
+}
+}
+namespace dingosdk {
+bool local_surface_hit_body(std::uintptr_t, std::uint32_t, std::uintptr_t, std::array<std::uintptr_t, 2>&) {
+    ++profile_source_fixture::unrelated_calls; return false;
+}
+namespace skater_action {
+bool enter_motion_writer(actor_control::IdleCall&) noexcept { ++profile_source_fixture::unrelated_calls; return false; }
+}
+}
+
 using namespace dingosdk::teleport_observation;
 namespace {
 unsigned checks{}, groups{};
@@ -119,6 +147,38 @@ void queues_and_reentrance() {
             "nested enqueue survives outer dispatcher teardown");
     }
     check(observe(queue, reader).pending, "nested queued position remains pending");
+}
+void both_accepted_queues_can_be_observed() {
+    ++groups;
+    Queue queue; Reader reader{&queue};
+    const auto original = observe(queue, reader);
+    {
+        auto mutation = queue.mutate();
+        mutation.write().teleport_token = 77;
+        mutation.write().teleport_queued_at = 100;
+    }
+    const auto position_only = observe(queue, reader);
+    check(position_only.known && !position_only.pending,
+        "position-only observer retains its existing placement-token semantics");
+    const auto native_reads = reader.manager_calls + reader.phase_calls;
+    SetLastError(12345);
+    const auto both = queue.observe(reader, true);
+    check(GetLastError() == 12345 && both.known && both.pending,
+        "paired observer reports accepted placement work and preserves LastError");
+    check(reader.manager_calls + reader.phase_calls == native_reads,
+        "an accepted placement request unnecessarily read a native manager");
+    check(!same_idle(original, position_only),
+        "placement enqueue must advance the shared revision even for position-only observations");
+    {
+        auto dispatch = queue.mutate();
+        dispatch.begin_dispatch();
+        dispatch.write().teleport_token = 0;
+        check(queue.observe(reader, true).pending,
+            "clearing a placement token cannot hide its current dispatch");
+    }
+    const auto completed = queue.observe(reader, true);
+    check(completed.known && !completed.pending && !same_idle(position_only, completed),
+        "completed placement dispatch reports new idle history without reviving an old witness");
 }
 void per_request_equipment() {
     ++groups;
@@ -257,11 +317,91 @@ void qualification_composition() {
     reader.current.active = true;
     check(closed_idle([] {}), "a new stable operation does not reuse any previous opening result");
 }
+void production_profile_wiring() {
+    ++groups;
+    using namespace dingosdk;
+    auto& runtime = profile_runtime::local_runtime();
+    auto& queue = profile_runtime::placements_runtime().teleport_queue;
+    std::uint32_t native_phase{};
+    std::uintptr_t manager_slot = reinterpret_cast<std::uintptr_t>(&native_phase);
+    // The real observer adds the supported-build manager offset. Point that
+    // resulting read at this process's constructed slot, not a native image.
+    runtime.base = reinterpret_cast<std::uintptr_t>(&manager_slot) - addr::local_placements::teleport_manager;
+    runtime.active.store(true, std::memory_order_release);
+    bool pending{};
+    LocalTeleportObservation observation;
+    const auto actor_observe = [&] {
+        Result result;
+        SetLastError(12345);
+        const auto known = profile_runtime::observe_local_skater_teleport(pending, observation, result);
+        check(GetLastError() == 12345, "production actor observer preserves LastError");
+        check(known == result.known && pending == result.pending,
+            "production actor wrapper publishes the actual queue result");
+        return result;
+    };
+    const auto idle = actor_observe();
+    check(idle.known && !idle.pending && same_idle(idle, actor_observe()),
+        "production actor endpoints qualify unchanged native idle");
+    {
+        auto mutation = queue.mutate();
+        mutation.write().teleport_token = 77;
+        mutation.write().teleport_queued_at = 100;
+    }
+    const auto opening = actor_observe();
+    const auto closing = actor_observe();
+    check(opening.known && opening.pending && closing.known && closing.pending && !same_idle(opening, closing),
+        "placement accepted before opening cannot qualify actor admission at either real endpoint");
+    SetLastError(12345);
+    check(try_local_skater_teleport_pending(pending, observation) && !pending &&
+        observation == LocalTeleportObservation::known && GetLastError() == 12345,
+        "production position-dispatch query ignores only its own waiting placement token");
+    check(try_local_skater_teleport_pending(pending) && !pending && !local_skater_teleport_pending(),
+        "both legacy pending overloads retain the position/native-dispatch contract");
+    {
+        auto dispatch = queue.mutate();
+        dispatch.begin_dispatch();
+        check(actor_observe().pending && try_local_skater_teleport_pending(pending) && pending,
+            "real actor and dispatch queries both observe placement dispatch before token clear");
+        dispatch.write().teleport_token = 0;
+        check(actor_observe().pending && try_local_skater_teleport_pending(pending) && pending &&
+            local_skater_teleport_pending(),
+            "real queries retain dispatch busy after its placement token is cleared");
+    }
+    const auto completed = actor_observe();
+    check(completed.known && !completed.pending && !same_idle(idle, completed),
+        "production actor observer gets new idle history after placement dispatch drains");
+    {
+        auto mutation = queue.mutate();
+        mutation.write().set_position({}, std::nullopt, 200);
+    }
+    check(actor_observe().pending && try_local_skater_teleport_pending(pending) && pending,
+        "production actor and dispatch queries both include accepted position work");
+    { auto mutation = queue.mutate(); mutation.write().clear_position(); }
+    std::promise<void> held, release;
+    auto released = release.get_future();
+    std::thread producer([&] { auto mutation = queue.mutate(); held.set_value(); released.wait(); });
+    held.get_future().wait();
+    const auto refused = actor_observe();
+    release.set_value(); producer.join();
+    check(!refused.known && refused.pending && refused.observation == Observation::lock_refused,
+        "production actor wrapper cannot wait for a competing actual queue mutation");
+    runtime.active.store(false, std::memory_order_release);
+    const auto inactive = actor_observe();
+    check(!inactive.known && inactive.pending && observation == LocalTeleportObservation::inactive,
+        "production actor wrapper fails closed after profile retirement");
+    check(!try_local_skater_teleport_pending(pending, observation) && pending &&
+        observation == LocalTeleportObservation::inactive,
+        "production position-dispatch query also fails closed after profile retirement");
+    check(profile_source_fixture::unrelated_calls == 0,
+        "production pending observations never invoke unrelated native/profile operations");
+    runtime.base = 0;
+}
 }
 int main() {
     try {
         categories(); queues_and_reentrance(); dispatch_destruction(); contention(); fences_and_exhaustion();
-        qualification_composition(); per_request_equipment();
+        qualification_composition(); per_request_equipment(); both_accepted_queues_can_be_observed();
+        production_profile_wiring();
         std::cout << "PASS " << groups << " groups " << checks << " checks; constructed SDK queue/native-read facts only\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << "FAIL " << error.what() << '\n'; return 1; }

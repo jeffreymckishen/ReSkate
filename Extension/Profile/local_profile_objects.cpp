@@ -83,13 +83,19 @@ bool local_skater_teleport_pending() {
     return read(local_runtime().base + addr::local_placements::teleport_manager, manager) && manager &&
         read(manager, phase) && phase != 0;
 }
+namespace {
+bool observe_local_skater_teleport_impl(bool& pending, LocalTeleportObservation& observation,
+    teleport_observation::Result& result, bool include_placement_token) noexcept;
+}
 bool try_local_skater_teleport_pending(bool& pending) noexcept {
     LocalTeleportObservation observation;
     return try_local_skater_teleport_pending(pending, observation);
 }
 bool try_local_skater_teleport_pending(bool& pending, LocalTeleportObservation& observation) noexcept {
     teleport_observation::Result result;
-    return profile_runtime::observe_local_skater_teleport(pending, observation, result);
+    // Keep the existing position/native-dispatch query independent of an
+    // accepted placement token. Actor qualification observes both queues below.
+    return observe_local_skater_teleport_impl(pending, observation, result, false);
 }
 namespace {
 bool observe_local_skater_teleport_impl(bool& pending, LocalTeleportObservation& observation,
@@ -131,7 +137,7 @@ bool observe_local_skater_teleport_impl(bool& pending, LocalTeleportObservation&
 }
 bool profile_runtime::observe_local_skater_teleport(bool& pending, LocalTeleportObservation& observation,
     teleport_observation::Result& result) noexcept {
-    return observe_local_skater_teleport_impl(pending, observation, result, false);
+    return observe_local_skater_teleport_impl(pending, observation, result, true);
 }
 bool profile_runtime::follow_teleport_duties_idle() noexcept {
     bool pending = true;

@@ -160,14 +160,14 @@ public:
     }
     bool leave(Call& call) noexcept {
         if (call.arbiter_ != this) return false;
-        for (unsigned attempt = 0; attempt < attempts; ++attempt) {
-            auto word = current(call.owner_, call.ticket_);
-            if (!word || !count(word) || (phase(word) != Phase::published && phase(word) != Phase::revoking)) return false;
-            if (word_.compare_exchange_weak(word, word - count_unit, std::memory_order_acq_rel)) {
-                call.arbiter_ = nullptr; call.owner_ = 0; call.ticket_ = {}; return true;
-            }
-        }
-        return false;
+        const auto word = current(call.owner_, call.ticket_);
+        if (!word || !count(word) || (phase(word) != Phase::published && phase(word) != Phase::revoking)) return false;
+        // This exact cookie still contributes one count, so retirement and a
+        // replacement generation remain impossible until its subtraction.
+        // Revocation and barrier changes preserve that count. A guaranteed RMW
+        // cannot lose a destructor's only drain attempt to bounded-CAS contention.
+        (void)word_.fetch_sub(count_unit, std::memory_order_acq_rel);
+        call.arbiter_ = nullptr; call.owner_ = 0; call.ticket_ = {}; return true;
     }
     bool satisfy(std::uint64_t owner, Ticket ticket, Barrier proof) noexcept {
         if (!valid(proof) || proof == Barrier::none) return false;

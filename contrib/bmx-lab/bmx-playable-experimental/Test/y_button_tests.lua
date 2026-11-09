@@ -155,7 +155,7 @@ local function chain(check,options)
     -- PlayStation pad the mask does not cover.
     function w.press_y(ms)
         w.pad.buttons.y=true
-        local capturing=w.capture~=nil and w.capture.capturing==true
+        local capturing=w.capture~=nil and w.capture.phase=="capturing"
         if (w.mask==0 or w.leaky) and not capturing then w.game_y_at=w.now+80 end
         local out=w.y:press()
         w.tick(math.ceil((ms or 100)/16))

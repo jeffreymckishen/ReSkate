@@ -176,6 +176,26 @@ function T.run()
         check(s.phase=="riding" and s.attempts_used==from,
             "the retry rides with its own 60 s, in the same cycle: "..tostring(s.phase).." "..tostring(s.detail))
     end)
+    case(function() -- A native settings menu revokes capture but cannot certify old-stream cleanup.
+        local w=start();local handle,sequence=w.handle,w.seq
+        local pulse_count=w.pulse_n
+        w.game_menu=true;w.pad.left_x=-1
+        w.tick(math.ceil(30000/16))
+        check(w.capture and w.capture.phase=="releasing" and w.capture.debt and
+            w.capture.neutral_releases=="0","settings remain open with release debt beyond every time bound")
+        check(w.passive.status=="revoked" and w.passive.reason=="menu_open" and
+            not w.passive.source_released and w.passive.capture_reserved,"native menu loss keeps the original source reserved")
+        check(w.handle==handle and w.seq==sequence and w.lease_n==1 and w.pulse_n==pulse_count,
+            "opening settings starts neither a replacement lease nor a stock pulse")
+        w.game_menu=false;w.tick(20)
+        check(w.capture and w.capture.debt,"closing settings does not hand back a held control")
+        w.pad.left_x=0;w.source_in_flight=true;w.tick(20)
+        check(w.capture and w.capture.debt and w.capture.polls_in_flight==1,
+            "physical rest alone does not prove the exact callbacks drained")
+        w.source_in_flight=false;w.tick(100)
+        check(w.capture==nil and w.handle==nil,"the same stream's neutral handback and actual ACKs retire the key")
+        check(w.lease_n==1,"cleanup does not resume or reacquire a ride")
+    end)
     case(function() -- Insert opened while riding and left open past the cleanup watchdog.
         local w=start();w.interface_open=true;w.capture_hold=true
         w.on_tick=function()
@@ -512,19 +532,64 @@ function T.run()
             "and the 45 s limit ends it, not the 3-minute cap: "..tostring(at).." ms "..s.phase)
     end)
     case(function() -- Ragdolled 65 s with the stick held all along, then up and let go: still gets back on the bike.
-        local w=start();w.tilt_stop(59.7)
-        local stood
+        local w=start();local first_sequence=w.capture.sequence;w.tilt_stop(59.7)
+        local stood,debt_seen
         w.on_tick=function()
             if not w.stop_seen_at or stood then return end
-            if w.now-w.stop_seen_at<65000 then w.ragdoll=true;w.pad.left_x=.9 else stood=w.now;w.ragdoll=false;w.pad.left_x=0 end
+            if w.now-w.stop_seen_at<65000 then
+                w.ragdoll=true;w.pad.left_x=.9
+                if w.now-w.stop_seen_at>5000 and w.capture and w.capture.phase=="releasing" and w.capture.debt then debt_seen=true end
+            else stood=w.now;w.ragdoll=false;w.pad.left_x=0 end
         end
         local rode,shown=until_riding(w,1,8000)
         w.on_tick=nil;w.pad.left_x=0
         local s=w.entry:status()
-        check(rode and s.attempts_used==2,"a stick held while down does not run out the Return: "..tostring(s.phase).." "..tostring(s.detail))
+        local source=w.manager:status().source or {}
+        check(rode and s.attempts_used==2,"held Return: "..tostring(s.phase).." source="..tostring(source.phase).."/"..tostring(source.reason)
+            .." capture="..tostring(w.capture and w.capture.phase).." lease="..tostring(w.passive and w.passive.status))
         check(shown[WAITING] and not shown["That didn't finish. Hold LB and press A to ride again."],
             "the HUD said why it waited, and never that it gave up")
         check(stood and w.pulses[1] and w.pulses[1].at>=stood,"no Y while the rider was down")
+        local handback=w.capture_handbacks and w.capture_handbacks[1]
+        check(debt_seen and handback and handback.sequence==first_sequence and handback.at>=stood
+            and handback.controls_rest and handback.polls_in_flight==0,
+            "held capture debt ends only on the original stream's rested, drained handback after65s")
+    end)
+    case(function() -- An unreadable or non-stock rider pauses the ordinary budget while held capture debt remains.
+        for _,kind in ipairs({"unreadable","non-stock"}) do
+            local w=start();w.tilt_stop(59.7)
+            local telemetry=w.R.skater.telemetry
+            local unknown,settled=false,nil
+            w.R.skater.telemetry=function()
+                if unknown and kind=="unreadable" then return nil end
+                return telemetry()
+            end
+            w.on_tick=function()
+                if not w.stop_seen_at or settled then return end
+                if w.now-w.stop_seen_at<65000 then
+                    unknown=true;w.pad.left_x=.9
+                    if kind=="non-stock" then w.stock=403 end
+                else settled=w.now;unknown=false;w.stock=504;w.pad.left_x=0 end
+            end
+            local rode,shown=until_riding(w,1,8000)
+            w.on_tick=nil
+            check(rode and w.entry:status().attempts_used==2,kind..":65s of unknown stock state does not spend the ordinary45s")
+            check(shown["Waiting for the rider to settle."] and not shown[WAITING],kind..": unknown state is not positive fall evidence")
+            check(settled and w.pulses[1] and w.pulses[1].at>=settled,kind..": no stock input before known state and confirmed cleanup")
+        end
+    end)
+    case(function() -- Missing rider observations cannot suspend the independent three-minute Return ceiling.
+        local w=start();w.tilt_stop(59.7)
+        local telemetry=w.R.skater.telemetry
+        w.R.skater.telemetry=function() if w.stop_seen_at then return nil end;return telemetry() end
+        w.on_tick=function() if w.stop_seen_at then w.pad.left_x=.9 end end
+        local first=until_blocked_or_riding(w,math.ceil(200000/16))
+        local s=w.entry:status();local elapsed=w.now-w.stop_seen_at
+        check(s.phase=="blocked" and s.detail:find("Return did not finish",1,true) and elapsed>=179000 and elapsed<=181000,
+            "unknown state reaches the180s hard bound without burning the ordinary45s: "..tostring(elapsed))
+        check(first["Waiting for the rider to settle."] and not first[WAITING],"missing observations never ask for a get-up action")
+        check(w.pulse_n==0 and w.capture and w.capture.phase=="releasing" and w.capture.debt and w.handle~=nil,
+            "the hard bound sends no stock input and preserves native held-control debt")
     end)
     case(function() -- A level change after the stop: Core refuses every switch, though the rider stands and has let go.
         -- Core's refusal is the same text it gives a rider who is down. Until 2026-11-04 that kept 'Waiting for the rider
@@ -680,7 +745,7 @@ function T.run()
     case(function() -- A capture asked for inside another's callback, or after one was admitted, still stops the ride.
         local w=Chain.new()
         local inner
-        w.on_capture=function(n,h,epoch) if n==1 then inner=table.pack(w.source_api.lease_capture(h,epoch)) end end
+        w.on_capture=function(n,h,issued) if n==1 then inner=table.pack(w.source_api.lease_capture(h,issued)) end end
         check(w.entry:mount(),"Mount accepted")
         for _=1,400 do w.tick();if w.manager and w.manager:status().stop_latched then break end end
         local core=w.manager:status()
@@ -688,7 +753,7 @@ function T.run()
         check(core.stop_reason=="second or cancelled capture attempt refused" and w.capture_calls==1 and w.captures_admitted==1,
             "and stops the ride without reaching the SDK: "..tostring(core.stop_reason))
         local v=start()
-        local again=table.pack(v.source_api.lease_capture(v.handle,newproxy()))
+        local again=table.pack(v.source_api.lease_capture(v.handle,{epoch=newproxy()}))
         local c=v.manager:status()
         check(again[1]==false and again[2]=="one-shot capture only" and c.stop_reason=="second or cancelled capture attempt refused",
             "a second capture after one was admitted is refused: "..tostring(c.stop_reason))
@@ -700,8 +765,8 @@ function T.run()
             -- it nothing was taken, but nothing can show that either, so the cleanup stays retained.
             for _,admitted in ipairs({true,false}) do
                 local w=Chain.new({create=reusing_sdk})
-                w.on_capture=function(_,h,epoch)
-                    if admitted then assert(w.admit_capture(h,epoch)) end
+                w.on_capture=function(_,h,issued)
+                    if admitted then assert(w.admit_capture(h,issued)) end
                     if answer=="raise" then error("constructed capture fault",0) end
                     return {"admitted",n=1}
                 end

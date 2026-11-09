@@ -53,19 +53,37 @@ From the repository, with an existing Python environment and a local copy of tha
   --output '<NEW distribution-candidate folder>'
 ```
 
-Only the builder, setup script, our mod and owned inputs enter the distribution candidate. The full donor,
+Only the builder, setup/launch scripts, our mod and owned inputs enter the distribution candidate. The full donor,
 decoded headers and debug arrays stay in a private temporary work folder and are removed after preparation.
 `package-files.json` records every shipping path/hash; `BUILD-PROVENANCE.json` records the source/model/prepared
-inputs and header-parity result. Neither records the player's absolute paths. Preparation does not alter source
+inputs and header-parity result. The selected mod's Git head/dirty state and the packaging tools' Git head/dirty
+state are recorded separately, so `--source` can select another worktree without attributing it to this branch.
+An unversioned source copy has a null Git identity; its complete file hashes still describe the actual inputs.
+Neither record contains the player's absolute paths. Preparation does not alter source
 admission. `install_bmx.py` is a build-time contract/helper and optional developer staging path; it is not shipped
 to players. Its source inventories and closed-game checks are shared by the build-time packager.
 
 The resulting package's `Setup-BMX.ps1` is the no-Python player entry point. `PLAYER-README.md` documents it.
 Its Prepare action writes a new local candidate only. Install additionally requires already admitted source,
-matching qualified `expected-native-files.json`, and `runtime-requirements.json` binding the qualified SDK source,
-runtime DLL bytes and exact plugin permissions to completed Host/native qualification. The build-time packager
+matching qualified `expected-native-files.json`, and schema-2 `runtime-requirements.json` binding the qualified SDK source,
+both launcher/runtime filenames and bytes, and exact plugin permissions to completed Host/native qualification. The build-time packager
 accepts that metadata with `--runtime-requirements`; it never manufactures qualification. Setup cannot turn admission on. It never overwrites an
 existing mod or edits selection/settings. Game and donor data are generated locally, outside our release.
+
+The matched SDK pair is installed separately, outside the BMX package. A newer DLL with an older launcher does
+not qualify: `--dev-data-root` is a general launcher capability that both the clean consumer route and its trial
+must support. Schema 1's DLL-only receipt is rejected. Schema 2 has exactly these top-level fields:
+`schema` (2), `sdk_source_commit`, `runtime`, `launcher`, `permissions`, and `qualification`. Both binary records
+have exactly `file`, `sdk_source_commit`, `bytes`, and `sha256`; their source commits must equal the global commit,
+and `file` must be `ReSkate.dll` or `ReSkateLauncher.exe` for the corresponding role. Install verifies both files
+at admission and immediately before its final move. Host/native qualification booleans describe actual evidence;
+neither setup nor packaging turns them on. Local trial journals are separate evidence, not this public receipt.
+
+`Launch-BMX.ps1` verifies the qualified pair, source permissions and installed bike before opening only the
+launcher beside that game's `Skate.exe`. It supplies `--no-update --offline --dev-data-root` with an explicit
+dedicated LocalAppData sibling profile and sets `RESKATE_OFFLINE_LOCAL_SETTINGS=1` for the child, restoring the
+parent process's old value in `finally`. Its tests mock process creation: they do not launch the game or launcher.
+The current source remains unadmitted and its native qualification remains false until the matched-pair trial.
 
 ## Native bytes and the committed pack
 

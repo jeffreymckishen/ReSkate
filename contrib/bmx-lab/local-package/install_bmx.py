@@ -37,6 +37,7 @@ MODEL_FILES = {
 BIKE_FILES = frozenset({'README.md', 'bike-data.json', 'pack-files.json', *MODEL_FILES})
 TOP_FILES = frozenset({'README.md', 'CREDITS.md', 'reskate-plugin.json', '.gitattributes'})
 RUNNING_APPS = frozenset({'skate.exe', 'reskatelauncher.exe'})
+SDK_FILES = {'runtime': 'ReSkate.dll', 'launcher': 'ReSkateLauncher.exe'}
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 
@@ -269,20 +270,22 @@ def runtime_contract(requirements, source, *, require_qualified=True):
     if not path.is_file() or path.stat().st_size > 1024 * 1024:
         raise InstallError('A bounded qualified runtime receipt is required')
     record = json.loads(path.read_text(encoding='utf-8'))
-    if not isinstance(record, dict) or set(record) != {'schema', 'sdk_source_commit', 'runtime', 'permissions', 'qualification'} or \
-            type(record['schema']) is not int or record['schema'] != 1 or not isinstance(record['sdk_source_commit'], str) or \
+    if not isinstance(record, dict) or set(record) != {'schema', 'sdk_source_commit', 'runtime', 'launcher', 'permissions', 'qualification'} or \
+            type(record['schema']) is not int or record['schema'] != 2 or not isinstance(record['sdk_source_commit'], str) or \
             re.fullmatch(r'[0-9a-f]{40}', record['sdk_source_commit']) is None:
-        raise InstallError('Invalid qualified runtime source identity')
-    runtime = record['runtime']
-    if not isinstance(runtime, dict) or set(runtime) != {'bytes', 'sha256'} or \
-            type(runtime['bytes']) is not int or not 0 < runtime['bytes'] <= 256 * 1024 * 1024 or \
-            not isinstance(runtime['sha256'], str) or re.fullmatch(r'[0-9a-f]{64}', runtime['sha256']) is None:
-        raise InstallError('Invalid qualified runtime file identity')
+        raise InstallError('A schema-2 qualified launcher/runtime pair source identity is required')
+    for role, filename in SDK_FILES.items():
+        binary = record[role]
+        if not isinstance(binary, dict) or set(binary) != {'file', 'sdk_source_commit', 'bytes', 'sha256'} or \
+                binary['file'] != filename or binary['sdk_source_commit'] != record['sdk_source_commit'] or \
+                type(binary['bytes']) is not int or not 0 < binary['bytes'] <= 256 * 1024 * 1024 or \
+                not isinstance(binary['sha256'], str) or re.fullmatch(r'[0-9a-f]{64}', binary['sha256']) is None:
+            raise InstallError(f'Invalid matched SDK file identity: {filename}')
     qualification = record['qualification']
     if not isinstance(qualification, dict) or set(qualification) != {'host', 'native'} or \
             type(qualification['host']) is not bool or type(qualification['native']) is not bool or \
             (require_qualified and (not qualification['host'] or not qualification['native'])):
-        raise InstallError('The runtime still needs Host and native qualification')
+        raise InstallError('The matched launcher/runtime pair still needs Host and native qualification')
     permissions = record['permissions']
     manifest = json.loads((Path(source) / 'reskate-plugin.json').read_text(encoding='utf-8'))
     required = manifest.get('permissions', [])
@@ -297,10 +300,11 @@ def runtime_contract(requirements, source, *, require_qualified=True):
 
 def qualified_runtime(requirements, source, game):
     record = runtime_contract(requirements, source)
-    runtime = no_links(Path(game) / 'ReSkate.dll')
-    if not runtime.is_file() or runtime.stat().st_size != record['runtime']['bytes'] or \
-            digest(runtime) != record['runtime']['sha256']:
-        raise InstallError('The installed ReSkate.dll is not the qualified runtime')
+    for role, filename in SDK_FILES.items():
+        binary = no_links(Path(game) / filename)
+        if not binary.is_file() or binary.stat().st_size != record[role]['bytes'] or \
+                digest(binary) != record[role]['sha256']:
+            raise InstallError(f'The installed {filename} is not in the qualified SDK pair')
     return record
 
 
@@ -367,12 +371,12 @@ def assemble(source, game, donor, builder, generator, output, *, install=False, 
                    'source_admitted': admitted(stage), 'playable_install': install,
                    'source_files': original, 'generated_files': native, **tools}
         if install:
-            if qualified_runtime(runtime_requirements, source, game) != runtime:
-                raise InstallError('The qualified runtime changed during installation')
             receipt['qualified_runtime'] = runtime
         (stage / 'LOCAL-INSTALL.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
         closed_game()
         new_output(target, source, game)
+        if install and qualified_runtime(runtime_requirements, source, game) != runtime:
+            raise InstallError('The qualified launcher/runtime pair changed during installation')
         # Windows refuses an existing target. It cannot merge with an older user installation.
         stage.rename(target)
     return receipt

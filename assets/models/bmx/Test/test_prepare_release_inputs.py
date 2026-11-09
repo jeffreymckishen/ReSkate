@@ -4,8 +4,10 @@ import importlib.util
 import json
 import math
 import struct
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SPEC = importlib.util.spec_from_file_location('prepare_release_inputs',
@@ -70,6 +72,21 @@ class RecipeTests(unittest.TestCase):
             normalized = prepare.native_inventory(path, contract)
             self.assertEqual(set(normalized), contract.PACK_FILES)
             self.assertTrue(all(row['sha256'] == 'a' * 64 for row in normalized.values()))
+
+    def test_source_provenance_uses_the_supplied_mod_worktree(self):
+        selected_source = Path('E:/fixture/another-worktree/mod')
+        results = [subprocess.CompletedProcess([], 0, 'b' * 40 + '\n', ''),
+                   subprocess.CompletedProcess([], 0, ' M plugin/main.lua\n', '')]
+        with patch.object(prepare.subprocess, 'run', side_effect=results) as run:
+            identity = prepare.git_identity(selected_source)
+        self.assertEqual(identity, {'commit': 'b' * 40, 'dirty': True})
+        self.assertTrue(all(call.args[0][2] == str(selected_source) for call in run.call_args_list))
+
+    def test_unversioned_source_does_not_inherit_the_packager_commit(self):
+        result = subprocess.CompletedProcess([], 128, '', 'not a git repository')
+        with patch.object(prepare.subprocess, 'run', return_value=result):
+            self.assertEqual(prepare.git_identity(Path('E:/fixture/unversioned-mod')),
+                             {'commit': None, 'dirty': None})
 
 
 if __name__ == '__main__':

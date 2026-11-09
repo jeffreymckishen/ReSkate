@@ -8,6 +8,7 @@ from pathlib import Path
 import argparse
 import importlib.util
 import json
+import re
 import shutil
 import struct
 import subprocess
@@ -30,6 +31,19 @@ def load(name, path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def git_identity(folder):
+    """A supplied mod can belong to a different worktree than these packaging tools."""
+    try:
+        head = subprocess.run(['git', '-C', str(folder), 'rev-parse', 'HEAD'], capture_output=True, text=True)
+        if head.returncode or re.fullmatch(r'[0-9a-f]{40}', head.stdout.strip()) is None:
+            return {'commit': None, 'dirty': None}
+        status = subprocess.run(['git', '-C', str(folder), 'status', '--porcelain', '--untracked-files=all', '--', '.'],
+                                capture_output=True, text=True)
+        return {'commit': head.stdout.strip(), 'dirty': bool(status.stdout.strip()) if not status.returncode else None}
+    except OSError:
+        return {'commit': None, 'dirty': None}
 
 
 def mesh_recipe(row, geometry_bytes):
@@ -98,8 +112,8 @@ def prepare(source, game, donor, builder, output, *, expected_native=None, runti
     builder_before = contract.digest(builder)
     expected = native_inventory(expected_native, contract) if expected_native else None
     runtime = contract.runtime_contract(runtime_requirements, source, require_qualified=False) if runtime_requirements else None
-    source_commit = subprocess.run(['git', '-C', str(REPO), 'rev-parse', 'HEAD'], check=True,
-                                   capture_output=True, text=True).stdout.strip()
+    source_identity = git_identity(source)
+    packaging_identity = git_identity(REPO)
     # Import the existing writers only on the build machine, not in the player setup.
     sys.path.insert(0, str(HERE))
     pack = load('bmx_native_input_writer', HERE / 'build_bike_pack.py')
@@ -135,6 +149,7 @@ def prepare(source, game, donor, builder, output, *, expected_native=None, runti
         tools.mkdir()
         shutil.copyfile(builder, tools / 'dingosdk_bmx_native_pack_builder.exe')
         shutil.copyfile(SETUP / 'Setup-BMX.ps1', stage / 'Setup-BMX.ps1')
+        shutil.copyfile(SETUP / 'Launch-BMX.ps1', stage / 'Launch-BMX.ps1')
         shutil.copyfile(SETUP / 'PLAYER-README.md', stage / 'README.md')
         shutil.copyfile(REPO / 'LICENSE', stage / 'LICENSE')
         for name in TOOL_LICENSES:
@@ -149,7 +164,9 @@ def prepare(source, game, donor, builder, output, *, expected_native=None, runti
                                                             encoding='utf-8', newline='\n')
         provenance = {
             'schema': 1, 'kind': 'reskate-bmx-authored-inputs', 'playable_release_qualified': False,
-            'source_git_commit': source_commit,
+            'source_git_commit': source_identity['commit'], 'source_git_dirty': source_identity['dirty'],
+            'packaging_source_git_commit': packaging_identity['commit'],
+            'packaging_source_git_dirty': packaging_identity['dirty'],
             'local_donor_sha256': donor_before, 'builder_sha256': builder_before,
             'model_source': report['source'], 'source_admitted': contract.admitted(source),
             'source_files': sources, 'prepared_files': prepared,

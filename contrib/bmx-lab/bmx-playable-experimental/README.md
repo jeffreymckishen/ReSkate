@@ -212,6 +212,9 @@ offline the game does not keep it, so set it again each launch.
 - The rider's pose uses the same current measured bike position and rotation as the bike visual, with current
   steering and crank articulation. This aligns the CPU pose targets with the requested bike transforms. Rendered
   foot-to-pedal fit, stronger turns and hard or steep-slope landings still need visual qualification.
+- The visual ground-clearance correction eases in between 15 and 20 mm of measured tyre compression, so a tiny
+  contact-depth change cannot switch on a 5 mm lift. Ordinary spring compression and deeper kerb clearance keep
+  their previous targets. This changes the requested bike and rider pose without changing the physical forces.
 - Getting back on reuses the bike from the last ride, so mounts are not limited. Reloading the mod needs a new one,
   and a game launch can make eight, shared with other mods: past that, restart the game. After changing level,
   restart the game to ride again.

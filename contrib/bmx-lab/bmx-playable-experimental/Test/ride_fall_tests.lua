@@ -450,6 +450,92 @@ function T.run()
                 "a tyre 5 mm into the road, as rolling sinks it, draws nothing")
         end
     end)
+    case(function() -- Small fresh depth changes cannot switch on a five-millimetre drawn correction.
+        for _,both in ipairs({false,true}) do
+            local depth=.0149
+            local starts={}
+            local w=harness(function(from,to,count,i)
+                if count~=2 then return flat(from,to) end
+                local prior=starts[i]
+                if prior then
+                    check(from==prior,"presentation cannot move a measured wheel ray")
+                else starts[i]=from end
+                local into=(i==1 or both) and depth or .005
+                return hit(from,to,from.y-R+into,{0,1,0})
+            end)
+            w.prompt=true
+            local body=level()
+            local last_pedal,last_ankle
+            for step=1,24 do
+                depth=step%2==0 and .0151 or .0149
+                local out=w.step(body)
+                check(not out.stop_requested,"near-threshold depth changes keep the real Ride running")
+                check(#w.submits==step,"each fresh measured body still submits its ordinary force packet")
+                local pose=out.presentation_pose
+                local front,rear=Geometry.hub_rise(Geometry,pose.movement_bike_pitch,
+                    pose.movement_bike_lift or 0,pose.movement_bike_shift or 0)
+                check(front~=nil and math.abs(front)<.0001 and math.abs(rear)<.0001,
+                    "a 0.2 mm ray change cannot move either drawn hub by 5 mm")
+                check(math.abs(pose.movement_bike_pitch)<.0001,
+                    "a front-only threshold crossing cannot nod the bike by a third of a degree")
+                if depth<.015 then
+                    check(pose.movement_bike_pitch==0 and pose.movement_bike_lift==nil
+                        and pose.movement_bike_shift==nil,"ordinary spring compression keeps its zero-correction pose")
+                end
+                -- Keep the same accepted crank phase in both poses so ordinary
+                -- crank settling cannot be mistaken for clearance correction.
+                local neutral=table.clone(pose)
+                neutral.movement_bike_pitch,neutral.movement_bike_roll=0,0
+                neutral.movement_bike_lift,neutral.movement_bike_shift=nil,nil
+                local matrix=Visual.from_sample(w.samples[w.serial],pose)[8]
+                local base=Visual.from_sample(w.samples[w.serial],neutral)[8]
+                local pedal={matrix[13]-base[13],matrix[14]-base[14],matrix[15]-base[15]}
+                local function rider(a)
+                    return MP.compose({bike={center_of_mass=body.position,rotation=body.rotation},
+                        articulation={steer=a.steer,crank_phase=a.crank_phase,barspin=a.barspin,
+                            tailwhip=a.tailwhip,movement_bike_pitch=a.movement_bike_pitch,
+                            movement_bike_roll=a.movement_bike_roll,movement_bike_lift=a.movement_bike_lift,
+                            movement_bike_shift=a.movement_bike_shift}})
+                end
+                local plan,base_plan=rider(pose),rider(neutral)
+                check(plan~=nil and base_plan~=nil,"both requested poses still compose the mounted rider")
+                local ankle=M.sub(plan.targets.ankles[2],base_plan.targets.ankles[2])
+                if last_pedal then
+                    check(M.length(M.sub(pedal,last_pedal))<.0002,
+                        "the requested right pedal's clearance correction does not jiggle at the threshold")
+                    check(M.length(M.sub(ankle,last_ankle))<.0002,
+                        "the mounted rider's requested ankle correction follows continuously with the pedal")
+                end
+                last_pedal,last_ankle=pedal,ankle
+            end
+        end
+    end)
+    case(function() -- Deeper measured penetration retains the existing kerb correction and converges continuously.
+        for _,depth in ipairs({.0149,.015,.0151,.016,.0175,.0199,.02,.025,.15,.22}) do
+            local w=harness(function(from,to,count,i)
+                if count~=2 then return flat(from,to) end
+                return hit(from,to,from.y-R+(i==1 and depth or .005),{0,1,0})
+            end)
+            w.prompt=true
+            local out
+            for _=1,6 do out=w.step(level()) end
+            check(not out.stop_requested,"the real Ride accepts the full correction sweep")
+            local pose=out.presentation_pose
+            local front,rear=Geometry.hub_rise(Geometry,pose.movement_bike_pitch,
+                pose.movement_bike_lift or 0,pose.movement_bike_shift or 0)
+            check(front~=nil and front>=-1e-5 and math.abs(rear)<1e-5,
+                "a front-only correction leaves the rear hub at its measured height")
+            if depth<=.015 then
+                check(math.abs(front)<1e-5,"up to 15 mm of spring deflection stays visually uncorrected")
+            elseif depth>=.02 then
+                check(math.abs(front-(depth-.01))<1e-5,
+                    "from 20 mm onward the original one-centimetre kerb clearance is exact")
+            else
+                check(front<=depth-.01+1e-5 and depth-.01-front<.006,
+                    "the soft entrance never overshoots or gives up more than six millimetres of clearance")
+            end
+        end
+    end)
     case(function() -- The forecast can carry a wheel past the depth the kernel admits, in a step its ray did not.
         local w=harness(flat)
         local pose=level()

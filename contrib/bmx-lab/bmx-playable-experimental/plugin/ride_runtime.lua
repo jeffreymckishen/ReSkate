@@ -258,7 +258,11 @@ local function ground_rise(row)
     local depth=row.ray_separation or row.separation
     if not M.finite(depth) then return 0 end
     local rise=math.min(-depth-LIFT_SLACK,HELD_FLAT_FLOOR-LIFT_SLACK)
-    return rise>=LIFT_LEAST and rise or 0
+    if rise<=LIFT_LEAST then return 0 end
+    -- Spring deflection stays undrawn. Ease into the correction above it so a
+    -- tiny change in a fresh ray cannot lift the whole bike by five millimetres.
+    local u=math.min(1,(rise-LIFT_LEAST)/LIFT_LEAST)
+    return rise*(u*u*(3-2*u))
 end
 -- How far a row's tyre stands off the ground its ray found, or math.huge for a ray that found none. A wheel no more
 -- than ON_GROUND off it is on the ground, as fall() and ahead() count one.

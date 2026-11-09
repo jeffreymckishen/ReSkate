@@ -188,12 +188,21 @@ function Invoke-BmxLaunch {
     Assert-BmxGameClosed
     $finalProof = Assert-BmxRuntimeRequirements $package $game -Required
     if ((Get-BmxRuntimeContractIdentity $finalProof) -cne (Get-BmxRuntimeContractIdentity $proof)) { throw 'The qualified SDK pair changed before launch' }
-    $previous = [Environment]::GetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS', 'Process')
+    $environment = [Environment]::GetEnvironmentVariables('Process')
+    $previousPresent = $environment.Contains('RESKATE_OFFLINE_LOCAL_SETTINGS')
+    $previous = $environment['RESKATE_OFFLINE_LOCAL_SETTINGS']
     try {
         [Environment]::SetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS', '1', 'Process')
         return Start-BmxMatchedLauncher -FilePath (Join-Path $game 'ReSkateLauncher.exe') -WorkingDirectory $game `
             -Arguments @('--no-update', '--offline', '--dev-data-root', $profile)
-    } finally { [Environment]::SetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS', $previous, 'Process') }
+    } finally {
+        # Startup distinguishes a missing flag from an empty one, so restore its presence too.
+        if ($previousPresent) {
+            [Environment]::SetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS', $previous, 'Process')
+        } else {
+            [Environment]::SetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS', [System.Management.Automation.Language.NullString]::Value, 'Process')
+        }
+    }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {

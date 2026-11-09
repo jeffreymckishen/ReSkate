@@ -33,6 +33,19 @@ function Assert-Refused {
     try { & $Action | Out-Null } catch { $refused = $true }
     Assert-Contract $refused $Message
 }
+function Read-OfflineSettingsEnvironment {
+    $variables = [Environment]::GetEnvironmentVariables('Process')
+    return @{present = $variables.Contains('RESKATE_OFFLINE_LOCAL_SETTINGS');
+        value = $variables['RESKATE_OFFLINE_LOCAL_SETTINGS']}
+}
+function Set-OfflineSettingsEnvironment {
+    param([hashtable]$State)
+    if ($State.present) {
+        [Environment]::SetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS', $State.value, 'Process')
+    } else {
+        [Environment]::SetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS', [System.Management.Automation.Language.NullString]::Value, 'Process')
+    }
+}
 function Write-Fixture {
     param([string]$Path, [string]$Text = 'fixture')
     $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
@@ -52,7 +65,8 @@ function Invoke-BmxBuilder {
 function Start-Process {
     param([string]$FilePath, [string]$ArgumentList, [string]$WorkingDirectory, [string]$WindowStyle, [switch]$PassThru)
     $script:startCalls += @{file = $FilePath; arguments = $ArgumentList; directory = $WorkingDirectory;
-        window = $WindowStyle; offline_settings = [Environment]::GetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS','Process')}
+        window = $WindowStyle; offline_settings = [Environment]::GetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS','Process');
+        offline_settings_present = [Environment]::GetEnvironmentVariables('Process').Contains('RESKATE_OFFLINE_LOCAL_SETTINGS')}
     if ($script:failStart) { throw 'Synthetic start failure' }
     return [pscustomobject]@{Id = 4242}
 }
@@ -78,7 +92,7 @@ function Assert-LaunchRefused {
     Assert-Contract ($script:startCalls.Count -eq $count) 'A refused launch reached Start-Process'
 }
 
-$previousEnvironment = [Environment]::GetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS','Process')
+$previousEnvironment = Read-OfflineSettingsEnvironment
 try {
     $names = @('Setup-BMX.ps1','Launch-BMX.ps1','LICENSE','BUILD-PROVENANCE.json','LICENSES/bcdec/LICENSE.txt',
         'LICENSES/miniz/LICENSE.txt','LICENSES/lz4/LICENSE','LICENSES/zstd/LICENSE','LICENSES/zstd/COPYING',
@@ -133,9 +147,33 @@ try {
     Assert-Refused { Invoke-BmxLaunch $package $script:game $profile } 'Synthetic process-start failure was ignored'
     Assert-Contract ([Environment]::GetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS','Process') -ceq 'previous-value') 'A failed start leaked process environment changes'
     $script:failStart = $false
-    [Environment]::SetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS',$null,'Process')
-    $null = Invoke-BmxLaunch $package $script:game $profile
-    Assert-Contract ($null -eq [Environment]::GetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS','Process')) 'An originally absent environment value was not restored'
+    foreach ($initial in @(@{name = 'absent'; present = $false; value = $null},
+        @{name = 'empty'; present = $true; value = ''}, @{name = 'selected'; present = $true; value = '1'})) {
+        foreach ($fails in @($false, $true)) {
+            Set-OfflineSettingsEnvironment $initial
+            $before = Read-OfflineSettingsEnvironment
+            Assert-Contract ($before.present -eq $initial.present) ('The fixture did not establish environment presence: ' + $initial.name)
+            if ($initial.present) {
+                Assert-Contract ($before.value -ceq $initial.value) ('The fixture did not establish the environment value: ' + $initial.name)
+            }
+            $script:failStart = $fails
+            $count = $script:startCalls.Count
+            if ($fails) {
+                Assert-Refused { Invoke-BmxLaunch $package $script:game $profile } 'The environment failure case did not reach the mocked start failure'
+            } else {
+                $null = Invoke-BmxLaunch $package $script:game $profile
+            }
+            Assert-Contract ($script:startCalls.Count -eq $count + 1) 'The environment case did not reach exactly one mocked launch'
+            $call = $script:startCalls[-1]
+            Assert-Contract ($call.offline_settings_present -and $call.offline_settings -ceq '1') 'The mocked launch did not observe the selected environment flag'
+            $after = Read-OfflineSettingsEnvironment
+            Assert-Contract ($after.present -eq $initial.present) ('Launch changed environment presence: ' + $initial.name)
+            if ($initial.present) {
+                Assert-Contract ($after.value -ceq $initial.value) ('Launch changed the environment value: ' + $initial.name)
+            }
+        }
+    }
+    $script:failStart = $false
 
     Assert-Refused { Assert-BmxLaunchProfile (Join-Path $script:fakeLocal 'ReSkate') $script:game } 'The normal profile was accepted'
     Assert-Refused { Assert-BmxLaunchProfile (Join-Path $scratch 'ReSkate-BMX') $script:game } 'A non-sibling profile was accepted'
@@ -235,6 +273,6 @@ try {
     }
     Write-Output "BMX matched launch contract: $script:assertions assertions passed. Start-Process and the native builder were mocked."
 } finally {
-    [Environment]::SetEnvironmentVariable('RESKATE_OFFLINE_LOCAL_SETTINGS',$previousEnvironment,'Process')
+    Set-OfflineSettingsEnvironment $previousEnvironment
     Remove-BmxOwnedStage $scratch $parent $token
 }

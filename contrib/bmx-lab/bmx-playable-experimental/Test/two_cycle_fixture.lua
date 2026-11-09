@@ -24,14 +24,14 @@ end
 local names = {"lease","lease_read","lease_renew","lease_release","lease_state","lease_acknowledge",
     "lease_capture","lease_capture_state","lease_release_capture","lease_acknowledge_capture"}
 local button_names = {"up","down","left","right","start","back","left_stick","right_stick","lb","rb","a","b","x","y"}
+local button_bits = {1,2,4,8,16,32,64,128,256,512,4096,8192,16384,32768}
 local function neutral()
-    local pad = {left_x=0,left_y=0,right_x=0,right_y=0,left_trigger=0,right_trigger=0,playstation=false,buttons={}}
-    for _, name in ipairs(button_names) do pad.buttons[name] = false end
-    return pad
+    return {left_x=0,left_y=0,right_x=0,right_y=0,left_trigger=0,right_trigger=0,buttons=0}
 end
+local function terminal(status) return status=="released" or status=="revoked" or status=="expired" end
 local function metadata(row, mode)
     row.transport, row.source_identity, row.physical_device_identity = "xinput", "observed_stream", "unobserved"
-    row.mode, row.capturing, row.report_debt = mode or "observe", false, false
+    row.mode, row.native_consumption = mode or "observe", "unobserved"
     return row
 end
 local function fixture(options)
@@ -45,31 +45,32 @@ local function fixture(options)
     local function owns(handle) return handle ~= nil and handle == f.handle end
     local function sync()
         if not f.passive then return end
-        local retained = f.capture and (not f.capture.terminal or f.in_flight)
+        local retained = f.capture and (f.capture.phase~="complete" or f.in_flight or f.capture.callbacks_unknown)
         f.passive.capture_reserved = retained == true
-        if f.passive.terminal then f.passive.source_released = not retained end
+        if terminal(f.passive.status) then f.passive.source_released = not retained and not f.in_flight end
     end
-    -- rest is the SDK's sample.neutral; leaving it nil models a runtime without it.
     function f.publish(pad, equal_ms, rest)
         f.serial = increment(f.serial)
         if not equal_ms then f.native_ms = increment(f.native_ms) end
         f.sample = metadata({sequence=f.sequence,source_epoch=f.source_epoch,context_generation=f.context,
             observation_serial=f.serial,observed_ms=f.native_ms,user=f.user,packet=f.packet,pad=copy(pad or neutral()),
-            neutral=rest})
+            neutral=rest==nil and true or rest})
         if f.passive then
             f.passive.status, f.passive.observed_ms, f.passive.last_observation = "active", f.native_ms, f.serial
         end
     end
     function f.activate()
         assert(f.capture, "fixture needs an admitted capture before publication")
-        f.capture.phase, f.capture.capturing, f.capture.report_debt = "capturing", true, true
+        f.capture.phase, f.capture.debt = "capturing", true
         f.capture.publications = "1"
         sync()
     end
+    -- This explicit fixture action stands for a confirmed same-source physical
+    -- rest AND complete raw handback, never elapsed time or a menu bypass.
     function f.complete_capture()
         assert(f.capture, "fixture needs capture duty")
-        f.capture.phase, f.capture.terminal, f.capture.capturing, f.capture.report_debt = "complete", true, false, false
-        f.capture.quarantined = false
+        f.capture.phase, f.capture.debt = "complete", false
+        f.capture.quarantined, f.capture.callbacks_unknown = false, false
         f.capture.publications, f.capture.neutral_releases = increment(f.capture.publications), increment(f.capture.neutral_releases)
         f.capture.generation, f.capture.revision = increment(f.capture.generation), increment(f.capture.revision)
         sync()
@@ -79,22 +80,28 @@ local function fixture(options)
         if f.handle then return nil, "busy" end
         f.user, f.handle, f.sample = user, newproxy(), nil
         f.passive = metadata({sequence=f.sequence,source_epoch=f.source_epoch,context_generation=f.context,
-            user=user,status="warming",reason="none",terminal=false,requested_ms="9007199254740997",
+            user=user,status="warming",reason="none",requested_ms="9007199254740997",
             expires_ms="9007199254741247",observed_ms="0",last_observation="0",renewals="0",
-            source_released=false,capture_reserved=false,orphaned=false})
+            source_released=false,capture_reserved=false,orphaned=false,polls_in_flight=0})
         return f.handle
     end
     f.api.lease_read = function(handle)
         call("lease_read", handle)
-        if not owns(handle) or not f.sample or f.passive.terminal then return nil, "unavailable" end
+        if not owns(handle) or not f.sample or terminal(f.passive.status) then return nil, "unavailable" end
         local row, epoch = copy(f.sample), newproxy()
         row.epoch = epoch
         f.issued[epoch] = copy(f.sample)
-        return row
+        table.freeze(row.pad)
+        f.last_issued = table.freeze(row)
+        return f.last_issued
     end
-    f.api.lease_renew = function(handle, epoch)
-        call("lease_renew", handle, epoch)
-        local sample = f.issued[epoch]
+    local function proof(value)
+        if type(value)~="table" or getmetatable(value)~=nil or not f.last_issued or value.epoch~=f.last_issued.epoch then return nil end
+        return f.issued[value.epoch]
+    end
+    f.api.lease_renew = function(handle, issued)
+        call("lease_renew", handle, issued)
+        local sample = proof(issued)
         if not owns(handle) or not sample or sample.observation_serial ~= f.sample.observation_serial or
             f.renewed[sample.observation_serial] then return false, "stale_epoch" end
         f.renewed[sample.observation_serial] = true
@@ -105,18 +112,20 @@ local function fixture(options)
         call("lease_state", handle)
         if not owns(handle) or not f.passive then return nil, "unavailable" end
         sync()
-        return copy(f.passive)
+        local row=copy(f.passive)
+        if f.in_flight then row.polls_in_flight=1 end
+        return row
     end
     f.api.lease_release = function(handle)
         call("lease_release", handle)
-        if not owns(handle) or not f.passive or f.passive.terminal then return false, "unavailable" end
-        f.passive.status, f.passive.reason, f.passive.terminal = "released", "cancelled", true
-        if f.capture and not f.capture.terminal then
+        if not owns(handle) or not f.passive or terminal(f.passive.status) then return false, "unavailable" end
+        f.passive.status, f.passive.reason = "released", "cancelled"
+        if f.capture and f.capture.phase~="complete" then
             if f.capture.phase~="releasing" then
                 f.capture.generation,f.capture.revision=increment(f.capture.generation),increment(f.capture.revision)
             end
-            f.capture.phase, f.capture.capturing, f.capture.reason = "releasing", false, "cancelled"
-            if not f.capture.report_debt then f.capture.phase, f.capture.terminal = "complete", true end
+            f.capture.phase, f.capture.reason = "releasing", "cancelled"
+            if not f.capture.debt then f.capture.phase = "complete" end
         end
         sync()
         return true
@@ -124,46 +133,46 @@ local function fixture(options)
     f.api.lease_acknowledge = function(handle)
         call("lease_acknowledge", handle)
         sync()
-        if not owns(handle) or not f.passive or not f.passive.terminal or not f.passive.source_released or
-            f.passive.capture_reserved then return false, "busy" end
+        if not owns(handle) or not f.passive or not terminal(f.passive.status) or not f.passive.source_released or
+            f.passive.capture_reserved or f.in_flight then return false, "busy" end
         f.passive, f.handle, f.sample = nil, nil, nil
         return true
     end
-    f.api.lease_capture = function(handle, epoch)
-        call("lease_capture", handle, epoch)
-        local sample = f.issued[epoch]
+    f.api.lease_capture = function(handle, issued)
+        call("lease_capture", handle, issued)
+        local sample = proof(issued)
         if not owns(handle) or not sample or sample.observation_serial ~= f.sample.observation_serial then return false, "authority_lost" end
         if f.capture_refusal then return false, f.capture_refusal end
         if f.capture then return false, "busy" end
         f.capture = metadata({sequence=f.sequence,source_epoch=f.source_epoch,context_generation=f.context,user=f.user,
-            phase="waiting_neutral",reason="none",terminal=false,quarantined=false,generation="9007199254741020",
-            revision="9007199254741022",expires_ms="9007199254741247",publications="0",neutral_releases="0"}, "capture")
-        f.capture.capture_scope, f.capture.publication_scope = "selected_observed_xinput_stream", "process_outer_xinput_buffer"
-        f.capture.consumption, f.capture.semantic_completion = "unobserved", "unobserved"
+            phase="waiting_neutral",reason="none",quarantined=false,generation="9007199254741020",
+            revision="9007199254741022",expires_ms="9007199254741247",publications="0",neutral_releases="0",
+            debt=false,polls_in_flight=0,callbacks_unknown=false,orphaned=false}, "capture")
         sync()
         return true
     end
     f.api.lease_capture_state = function(handle)
         call("lease_capture_state", handle)
         if not owns(handle) or not f.capture then return nil, "unavailable" end
-        return copy(f.capture)
+        local row=copy(f.capture)
+        if f.in_flight then row.polls_in_flight=1 end
+        return row
     end
     f.api.lease_release_capture = function(handle)
         call("lease_release_capture", handle)
-        if not owns(handle) or not f.capture or f.capture.terminal then return false, "unavailable" end
+        if not owns(handle) or not f.capture or f.capture.phase=="complete" then return false, "unavailable" end
         if f.capture.phase~="releasing" then
             f.capture.generation,f.capture.revision=increment(f.capture.generation),increment(f.capture.revision)
         end
-        f.capture.reason, f.capture.capturing = "cancelled", false
-        if f.capture.report_debt then f.capture.phase = "releasing"
-        else f.capture.phase, f.capture.terminal = "complete", true end
+        f.capture.reason = "cancelled"
+        f.capture.phase = f.capture.debt and "releasing" or "complete"
         sync()
         return true
     end
     f.api.lease_acknowledge_capture = function(handle)
         call("lease_acknowledge_capture", handle)
-        if not owns(handle) or not f.capture or not f.capture.terminal or f.capture.report_debt or
-            f.capture.quarantined or f.in_flight then return false, "busy" end
+        if not owns(handle) or not f.capture or f.capture.phase~="complete" or f.capture.debt or
+            f.capture.quarantined or f.capture.callbacks_unknown or f.capture.polls_in_flight~=0 or f.in_flight then return false, "busy" end
         f.capture = nil
         sync()
         return true

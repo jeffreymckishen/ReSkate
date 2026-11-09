@@ -3,6 +3,7 @@
 -- Requiring this module performs no API calls. Main owns eventual execution.
 local Source = require("./lease_source")
 local Identity = require("./lease_identity")
+local Record = require("./ride_r1_record")
 local Tests = {}
 
 local function copy(value)
@@ -24,14 +25,14 @@ end
 local names = {"lease","lease_read","lease_renew","lease_release","lease_state","lease_acknowledge",
     "lease_capture","lease_capture_state","lease_release_capture","lease_acknowledge_capture"}
 local button_names = {"up","down","left","right","start","back","left_stick","right_stick","lb","rb","a","b","x","y"}
+local button_bits = {1,2,4,8,16,32,64,128,256,512,4096,8192,16384,32768}
 local function neutral()
-    local pad = {left_x=0,left_y=0,right_x=0,right_y=0,left_trigger=0,right_trigger=0,playstation=false,buttons={}}
-    for _, name in ipairs(button_names) do pad.buttons[name] = false end
-    return pad
+    return {left_x=0,left_y=0,right_x=0,right_y=0,left_trigger=0,right_trigger=0,buttons=0}
 end
+local function terminal(status) return status=="released" or status=="revoked" or status=="expired" end
 local function metadata(row, mode)
     row.transport, row.source_identity, row.physical_device_identity = "xinput", "observed_stream", "unobserved"
-    row.mode, row.capturing, row.report_debt = mode or "observe", false, false
+    row.mode, row.native_consumption = mode or "observe", "unobserved"
     return row
 end
 local function fixture(options)
@@ -45,31 +46,32 @@ local function fixture(options)
     local function owns(handle) return handle ~= nil and handle == f.handle end
     local function sync()
         if not f.passive then return end
-        local retained = f.capture and (not f.capture.terminal or f.in_flight)
+        local retained = f.capture and (f.capture.phase~="complete" or f.in_flight or f.capture.callbacks_unknown)
         f.passive.capture_reserved = retained == true
-        if f.passive.terminal then f.passive.source_released = not retained end
+        if terminal(f.passive.status) then f.passive.source_released = not retained and not f.in_flight end
     end
-    -- rest is the SDK's sample.neutral; leaving it nil models a runtime without it.
     function f.publish(pad, equal_ms, rest)
         f.serial = increment(f.serial)
         if not equal_ms then f.native_ms = increment(f.native_ms) end
         f.sample = metadata({sequence=f.sequence,source_epoch=f.source_epoch,context_generation=f.context,
             observation_serial=f.serial,observed_ms=f.native_ms,user=f.user,packet=f.packet,pad=copy(pad or neutral()),
-            neutral=rest})
+            neutral=rest==nil and true or rest})
         if f.passive then
             f.passive.status, f.passive.observed_ms, f.passive.last_observation = "active", f.native_ms, f.serial
         end
     end
     function f.activate()
         assert(f.capture, "fixture needs an admitted capture before publication")
-        f.capture.phase, f.capture.capturing, f.capture.report_debt = "capturing", true, true
+        f.capture.phase, f.capture.debt = "capturing", true
         f.capture.publications = "1"
         sync()
     end
+    -- This explicit fixture action stands for a confirmed same-source physical
+    -- rest AND complete raw handback, never elapsed time or a menu bypass.
     function f.complete_capture()
         assert(f.capture, "fixture needs capture duty")
-        f.capture.phase, f.capture.terminal, f.capture.capturing, f.capture.report_debt = "complete", true, false, false
-        f.capture.quarantined = false
+        f.capture.phase, f.capture.debt = "complete", false
+        f.capture.quarantined, f.capture.callbacks_unknown = false, false
         f.capture.publications, f.capture.neutral_releases = increment(f.capture.publications), increment(f.capture.neutral_releases)
         f.capture.generation, f.capture.revision = increment(f.capture.generation), increment(f.capture.revision)
         sync()
@@ -79,22 +81,28 @@ local function fixture(options)
         if f.handle then return nil, "busy" end
         f.user, f.handle, f.sample = user, newproxy(), nil
         f.passive = metadata({sequence=f.sequence,source_epoch=f.source_epoch,context_generation=f.context,
-            user=user,status="warming",reason="none",terminal=false,requested_ms="9007199254740997",
+            user=user,status="warming",reason="none",requested_ms="9007199254740997",
             expires_ms="9007199254741247",observed_ms="0",last_observation="0",renewals="0",
-            source_released=false,capture_reserved=false,orphaned=false})
+            source_released=false,capture_reserved=false,orphaned=false,polls_in_flight=0})
         return f.handle
     end
     f.api.lease_read = function(handle)
         call("lease_read", handle)
-        if not owns(handle) or not f.sample or f.passive.terminal then return nil, "unavailable" end
+        if not owns(handle) or not f.sample or terminal(f.passive.status) then return nil, "unavailable" end
         local row, epoch = copy(f.sample), newproxy()
         row.epoch = epoch
         f.issued[epoch] = copy(f.sample)
-        return row
+        table.freeze(row.pad)
+        f.last_issued = table.freeze(row)
+        return f.last_issued
     end
-    f.api.lease_renew = function(handle, epoch)
-        call("lease_renew", handle, epoch)
-        local sample = f.issued[epoch]
+    local function proof(value)
+        if type(value)~="table" or getmetatable(value)~=nil or not f.last_issued or value.epoch~=f.last_issued.epoch then return nil end
+        return f.issued[value.epoch]
+    end
+    f.api.lease_renew = function(handle, issued)
+        call("lease_renew", handle, issued)
+        local sample = proof(issued)
         if not owns(handle) or not sample or sample.observation_serial ~= f.sample.observation_serial or
             f.renewed[sample.observation_serial] then return false, "stale_epoch" end
         f.renewed[sample.observation_serial] = true
@@ -105,18 +113,20 @@ local function fixture(options)
         call("lease_state", handle)
         if not owns(handle) or not f.passive then return nil, "unavailable" end
         sync()
-        return copy(f.passive)
+        local row=copy(f.passive)
+        if f.in_flight then row.polls_in_flight=1 end
+        return row
     end
     f.api.lease_release = function(handle)
         call("lease_release", handle)
-        if not owns(handle) or not f.passive or f.passive.terminal then return false, "unavailable" end
-        f.passive.status, f.passive.reason, f.passive.terminal = "released", "cancelled", true
-        if f.capture and not f.capture.terminal then
+        if not owns(handle) or not f.passive or terminal(f.passive.status) then return false, "unavailable" end
+        f.passive.status, f.passive.reason = "released", "cancelled"
+        if f.capture and f.capture.phase~="complete" then
             if f.capture.phase~="releasing" then
                 f.capture.generation,f.capture.revision=increment(f.capture.generation),increment(f.capture.revision)
             end
-            f.capture.phase, f.capture.capturing, f.capture.reason = "releasing", false, "cancelled"
-            if not f.capture.report_debt then f.capture.phase, f.capture.terminal = "complete", true end
+            f.capture.phase, f.capture.reason = "releasing", "cancelled"
+            if not f.capture.debt then f.capture.phase = "complete" end
         end
         sync()
         return true
@@ -124,46 +134,46 @@ local function fixture(options)
     f.api.lease_acknowledge = function(handle)
         call("lease_acknowledge", handle)
         sync()
-        if not owns(handle) or not f.passive or not f.passive.terminal or not f.passive.source_released or
-            f.passive.capture_reserved then return false, "busy" end
+        if not owns(handle) or not f.passive or not terminal(f.passive.status) or not f.passive.source_released or
+            f.passive.capture_reserved or f.in_flight then return false, "busy" end
         f.passive, f.handle, f.sample = nil, nil, nil
         return true
     end
-    f.api.lease_capture = function(handle, epoch)
-        call("lease_capture", handle, epoch)
-        local sample = f.issued[epoch]
+    f.api.lease_capture = function(handle, issued)
+        call("lease_capture", handle, issued)
+        local sample = proof(issued)
         if not owns(handle) or not sample or sample.observation_serial ~= f.sample.observation_serial then return false, "authority_lost" end
         if f.capture_refusal then return false, f.capture_refusal end
         if f.capture then return false, "busy" end
         f.capture = metadata({sequence=f.sequence,source_epoch=f.source_epoch,context_generation=f.context,user=f.user,
-            phase="waiting_neutral",reason="none",terminal=false,quarantined=false,generation="9007199254741020",
-            revision="9007199254741022",expires_ms="9007199254741247",publications="0",neutral_releases="0"}, "capture")
-        f.capture.capture_scope, f.capture.publication_scope = "selected_observed_xinput_stream", "process_outer_xinput_buffer"
-        f.capture.consumption, f.capture.semantic_completion = "unobserved", "unobserved"
+            phase="waiting_neutral",reason="none",quarantined=false,generation="9007199254741020",
+            revision="9007199254741022",expires_ms="9007199254741247",publications="0",neutral_releases="0",
+            debt=false,polls_in_flight=0,callbacks_unknown=false,orphaned=false}, "capture")
         sync()
         return true
     end
     f.api.lease_capture_state = function(handle)
         call("lease_capture_state", handle)
         if not owns(handle) or not f.capture then return nil, "unavailable" end
-        return copy(f.capture)
+        local row=copy(f.capture)
+        if f.in_flight then row.polls_in_flight=1 end
+        return row
     end
     f.api.lease_release_capture = function(handle)
         call("lease_release_capture", handle)
-        if not owns(handle) or not f.capture or f.capture.terminal then return false, "unavailable" end
+        if not owns(handle) or not f.capture or f.capture.phase=="complete" then return false, "unavailable" end
         if f.capture.phase~="releasing" then
             f.capture.generation,f.capture.revision=increment(f.capture.generation),increment(f.capture.revision)
         end
-        f.capture.reason, f.capture.capturing = "cancelled", false
-        if f.capture.report_debt then f.capture.phase = "releasing"
-        else f.capture.phase, f.capture.terminal = "complete", true end
+        f.capture.reason = "cancelled"
+        f.capture.phase = f.capture.debt and "releasing" or "complete"
         sync()
         return true
     end
     f.api.lease_acknowledge_capture = function(handle)
         call("lease_acknowledge_capture", handle)
-        if not owns(handle) or not f.capture or not f.capture.terminal or f.capture.report_debt or
-            f.capture.quarantined or f.in_flight then return false, "busy" end
+        if not owns(handle) or not f.capture or f.capture.phase~="complete" or f.capture.debt or
+            f.capture.quarantined or f.capture.callbacks_unknown or f.capture.polls_in_flight~=0 or f.in_flight then return false, "busy" end
         f.capture = nil
         sync()
         return true
@@ -258,7 +268,7 @@ function Tests.run()
     local faults = {
         function(f)f.sample.observation_serial="9007199254740999"end,
         function(f)f.sample.observed_ms="9007199254740999"end,
-        function(f)f.sample.pad.buttons.a=true end,
+        function(f)f.sample.pad.buttons=0x1000 end,
         function(f)f.sample.packet+=1 end,
         function(f)f.sample.source_epoch="9007199254741010"end,
         function(f)f.sample.context_generation="9007199254741012"end,
@@ -266,11 +276,11 @@ function Tests.run()
         function(f)f.sample.source_epoch="09007199254741009"end,
         function(f)f.sample.source_epoch="18446744073709551616"end,
         function(f)f.sample.pad.left_x=0/0 end,
-        function(f)f.sample.pad.buttons.right_stick=nil end,
+        function(f)f.sample.pad.buttons=nil end,
         function(f)f.capture.quarantined=true end,
-        function(f)f.capture.report_debt=false end,
-        function(f)f.capture.consumption="proven"end,
-        function(f)f.capture.phase="waiting_neutral";f.capture.capturing=false end,
+        function(f)f.capture.debt=false end,
+        function(f)f.capture.native_consumption="proven"end,
+        function(f)f.capture.phase="waiting_neutral" end,
         function(f)f.capture.generation="1"end,
         function(f)f.capture.revision="1"end,
     }
@@ -282,15 +292,203 @@ function Tests.run()
     end
     do
         cases += 1
+        local f=fixture();check(f.start().input_ok,"public-contract source captures before proof inspection")
+        local renew,capture
+        for _,entry in ipairs(f.calls) do
+            if entry.name=="lease_renew" then renew=entry.args[2] end
+            if entry.name=="lease_capture" then capture=entry.args[2] end
+        end
+        for _,issued in ipairs({renew,capture}) do
+            check(type(issued)=="table" and type(issued.epoch)=="userdata" and table.isfrozen(issued),
+                "renewal and admission retain the whole actual issued sample")
+            check(type(issued.pad.buttons)=="number" and issued.pad.playstation==nil and table.isfrozen(issued.pad),
+                "normalization never edits the SDK's frozen raw Pad")
+        end
+        check(f.api.lease_renew(f.handle,f.last_issued.epoch)==false,"epoch-only private renewal shape is refused")
+        check(f.api.lease_capture(f.handle,f.last_issued.epoch)==false,"epoch-only private capture shape is refused")
+        local next_pad=neutral();next_pad.left_x=-32768;next_pad.right_trigger=255;next_pad.buttons=0x8000
+        f.publish(next_pad,false,false)
+        local frame=f.step()
+        check(frame.input_ok and frame.sample.pad.left_x==-1 and frame.sample.pad.right_trigger==1 and frame.sample.pad.buttons.y,
+            "raw public sample becomes the existing normalized action view")
+        check(f.last_issued.pad.left_x==-32768 and f.last_issued.pad.right_trigger==255 and f.last_issued.pad.buttons==0x8000,
+            "the issued proof still carries its original integers after mapping")
+    end
+    for index,name in ipairs(button_names) do
+        cases += 1
+        local f=fixture();check(f.start().input_ok,"button mapping begins with a public source")
+        local pad=neutral();pad.buttons=button_bits[index]
+        f.publish(pad,false,false)
+        local frame=f.step()
+        check(frame.input_ok,"one raw XInput button remains a valid observation")
+        for _,other in ipairs(button_names) do
+            check(frame.sample.pad.buttons[other]==(other==name),"only the corresponding named action bit is set: "..name)
+        end
+    end
+    for _,name in ipairs({"left_x","left_y","right_x","right_y"}) do
+        for _,value in ipairs({-32768,-32767,-1,0,1,32766,32767}) do
+            cases += 1
+            local f=fixture();check(f.start().input_ok,"axis mapping begins with a public source")
+            local pad=neutral();pad[name]=value
+            f.publish(pad,false,math.abs(value)<7000)
+            local frame=f.step()
+            check(frame.input_ok and frame.sample.pad[name]==value/(value<0 and 32768 or 32767),
+                "signed integer normalization preserves both endpoints and near-zero signs: "..name)
+        end
+    end
+    for _,name in ipairs({"left_trigger","right_trigger"}) do
+        for _,value in ipairs({0,1,30,31,254,255}) do
+            cases += 1
+            local f=fixture();check(f.start().input_ok,"trigger mapping begins with a public source")
+            local pad=neutral();pad[name]=value
+            f.publish(pad,false,value<=30)
+            local frame=f.step()
+            check(frame.input_ok and frame.sample.pad[name]==value/255,"trigger normalization keeps proportional travel: "..name)
+        end
+    end
+    for _,bad in ipairs({
+        function(f)f.sample.pad.left_x=.5 end,
+        function(f)f.sample.pad.left_y=-32769 end,
+        function(f)f.sample.pad.right_x=32768 end,
+        function(f)f.sample.pad.left_trigger=-1 end,
+        function(f)f.sample.pad.right_trigger=256 end,
+        function(f)f.sample.pad.buttons=65536 end,
+        function(f)f.sample.pad.buttons={} end,
+        function(f)f.sample.native_consumption=nil end,
+        function(f)f.sample.neutral=nil end,
+        function(f)f.capture.debt=nil end,
+        function(f)f.capture.callbacks_unknown=nil end,
+        function(f)f.capture.polls_in_flight=nil end,
+        function(f)f.capture.polls_in_flight=129 end,
+        function(f)f.capture.orphaned=nil end,
+        function(f)f.passive.polls_in_flight=nil end,
+    }) do
+        cases += 1
+        local f=fixture();check(f.start().input_ok,"malformed public fact starts from a valid source")
+        bad(f);denied(f.step(),"missing public facts and private/invalid pad shapes stop the source")
+        check(f.source:status().lease_handle~=nil and f.count("lease_acknowledge")==0,
+            "malformed facts cannot discharge retained cleanup")
+    end
+    do
+        cases += 1
+        local f=fixture();check(f.start().input_ok,"reserved-bit observation begins with a public source")
+        local pad=neutral();pad.buttons=0x0c00
+        f.publish(pad,false,false)
+        local frame=f.step()
+        check(frame.input_ok and frame.sample.neutral==false,"unknown physical bits are not mistaken for exact neutral")
+        for _,name in ipairs(button_names) do check(not frame.sample.pad.buttons[name],"reserved bits invent no named action") end
+    end
+    do
+        cases += 1
+        local f=fixture();local active=f.start();check(active.input_ok,"menu trial begins with an actual capturing receipt")
+        f.passive.status,f.passive.reason="revoked","menu_open"
+        f.capture.phase,f.capture.reason="releasing","menu_open"
+        f.capture.generation,f.capture.revision=increment(f.capture.generation),increment(f.capture.revision)
+        denied(f.step(),"opening the native menu stops the selected source")
+        check(f.source:authorize(active)==false,"a pre-menu action frame cannot authorize another force")
+        f.now+=1001
+        denied(f.step(),"the one-second native boundary is not completion")
+        check(f.capture.debt and f.capture.phase=="releasing" and f.count("lease_acknowledge_capture")==0,
+            "menu bypass leaves native debt and the exact source handle retained")
+        local acquisitions=f.count("lease")
+        denied(f.step({allow_acquire=true,allow_drive=true}),"closing the menu does not revive a revoked source")
+        check(f.count("lease")==acquisitions,"restoring gameplay gates cannot acquire replacement input")
+        f.complete_capture()
+        check(f.step().phase=="complete","confirmed same-source raw handback permits the two native acknowledgements")
+        check(f.count("lease_acknowledge_capture")==1 and f.count("lease_acknowledge")==1,"each ownership is acknowledged once")
+        check(f.source:arm(f.user,f.now),"only explicit rearming after handback permits a new source")
+        check(f.count("lease")==acquisitions,"rearming itself still publishes no native request")
+    end
+    do
+        cases += 1
+        local f=fixture();check(f.start().input_ok,"unknown-callback trial begins with capture output")
+        f.capture.phase,f.capture.reason,f.capture.callbacks_unknown,f.capture.quarantined="releasing","exhausted",true,true
+        denied(f.step(),"unknown callback duty stops input")
+        f.now+=5000
+        denied(f.step({allow_cleanup_reconcile=true}),"reconciliation cannot erase unknown callback duty")
+        check(f.source:status().cleanup_unknown and f.capture.debt and f.count("lease_acknowledge_capture")==0,
+            "timeouts and a zero known callback count do not manufacture full drain")
+    end
+    do
+        cases += 1
+        local row=Record.lifecycle({source={capture_state={phase="releasing",debt=true,callbacks_unknown=true,polls_in_flight=0},
+            lease_state={status="revoked",capture_reserved=true,polls_in_flight=2}}})
+        check(row.capture_report_debt and row.capture_callbacks_unknown and row.capture_polls_in_flight==0 and
+            row.lease_capture_reserved and row.lease_polls_in_flight==2,
+            "lifecycle diagnostics keep unknown callback duty separate from known in-flight counts")
+        check(row.lease_report_debt==nil,"passive observation does not invent its own capture debt field")
+        row=Record.lifecycle({source={capture_state={},lease_state={}}})
+        check(row.capture_report_debt==nil and row.capture_callbacks_unknown==nil and row.lease_capture_reserved==nil,
+            "missing lifecycle facts remain absent rather than becoming false cleanup claims")
+    end
+    do
+        cases += 1
+        local f=fixture();check(f.start().input_ok,"record regression starts with admitted public input")
+        f.source:stop("recorded return");f.complete_capture()
+        local frame=f.step()
+        check(frame.phase=="complete" and frame.lease_handle==nil,"actual Source handback and both ACKs completed")
+        -- Core's diagnostic projection omits the opaque handle, preserving only
+        -- whether it is still held. Feed its public receipts through lifecycle
+        -- and the final result checks, rather than constructing private aliases.
+        local removed={true,true,true,true,true,true,true,true}
+        local c=Record.lifecycle({phase="done",completed_acknowledged=true,acknowledged=true,
+            terminal_receipt={final_revision="17",returned_revision="17",park_observed=true},
+            force_cleanup_clear=true,force_cleanup_unknown=false,
+            visual_remove_attempted=removed,visual_remove_call_accepted=removed,
+            source={phase=frame.phase,lease_handle_present=frame.lease_handle~=nil,
+                cleanup_pending=frame.cleanup_pending,cleanup_unknown=frame.cleanup_unknown,
+                capture_state=frame.capture_state,lease_state=frame.lease_state}})
+        local checks=Record.cleanup_checks(c)
+        for _,name in ipairs(Record.CLEANUP_NAMES) do check(checks[name]==true,"completed public lifecycle passes cleanup: "..name) end
+        local _,reasons=Record.verdict({rows=0,rows_dropped=0},c)
+        for _,why in ipairs(reasons) do
+            check(not string.find(why,"cleanup not CLEAN",1,true),"unrelated missing ride evidence does not turn clean input into cleanup failure")
+        end
+        for _,missing in ipairs({"capture_report_debt","capture_callbacks_unknown","capture_polls_in_flight",
+            "capture_quarantined","lease_capture_reserved","lease_polls_in_flight","lease_source_released"}) do
+            local incomplete=copy(c);incomplete[missing]=nil
+            check(Record.cleanup_checks(incomplete).source_complete_no_debt~=true,"missing public cleanup evidence stays unknown: "..missing)
+        end
+        for _,fault in ipairs({
+            {"capture_phase","releasing"},{"capture_report_debt",true},{"capture_callbacks_unknown",true},
+            {"capture_polls_in_flight",1},{"capture_quarantined",true},{"lease_status","active"},
+            {"lease_capture_reserved",true},{"lease_polls_in_flight",1},{"lease_source_released",false},
+        }) do
+            local unsafe=copy(c);unsafe[fault[1]]=fault[2]
+            check(Record.cleanup_checks(unsafe).source_complete_no_debt~=true,"retained public duty cannot pass cleanup: "..fault[1])
+        end
+    end
+    do
+        cases += 1
+        local f=fixture();assert(f.source:arm(f.user,f.now));f.step();f.publish();f.step()
+        check(f.capture.phase=="waiting_neutral","waiting capture has written no output")
+        f.source:stop("cancel waiting request")
+        check(f.step().phase=="complete" and f.count("lease_acknowledge_capture")==1,
+            "no-output cancellation can acknowledge without fabricating a neutral publication")
+    end
+    do
+        cases += 1
+        local f=fixture();assert(f.source:arm(f.user,f.now));f.step()
+        f.in_flight=true;f.source:stop("cancel before a readable sample")
+        local frame=f.step()
+        check(frame.lease_state.polls_in_flight==1 and frame.lease_state.capture_reserved==false and
+            frame.lease_state.source_released==false,"passive callbacks retain their own duty without inventing capture")
+        check(f.count("lease_acknowledge")==0,"a terminal passive receipt still waits for its exact callbacks")
+        f.in_flight=false
+        check(f.step().phase=="complete" and f.count("lease_acknowledge")==1,
+            "a no-capture passive source can acknowledge after actual callback drain")
+    end
+    do
+        cases += 1
         -- The SDK's rest fact is copied as given, so Core uses it without thresholds of its own.
         local f=fixture();local active=f.start()
-        check(active.input_ok and active.sample.neutral==nil,"a runtime without the fact leaves it nil")
-        local noisy=neutral();noisy.left_x,noisy.right_trigger=.2,.1
+        check(active.input_ok and active.sample.neutral==true,"the public SDK supplies its rest fact")
+        local noisy=neutral();noisy.left_x,noisy.right_trigger=6553,25
         f.publish(noisy,false,true)
         local frame=f.step()
-        check(frame.input_ok and frame.sample.neutral==true and frame.sample.pad.left_x==.2,
+        check(frame.input_ok and frame.sample.neutral==true and frame.sample.pad.left_x==6553/32767,
             "the SDK's neutral fact is copied beside the pad")
-        local pushed=neutral();pushed.left_x=.9
+        local pushed=neutral();pushed.left_x=29490
         f.publish(pushed,false,false)
         frame=f.step()
         check(frame.input_ok and frame.sample.neutral==false,"a false fact is copied too")
@@ -298,7 +496,7 @@ function Tests.run()
     local contradictions={
         {"string",function(pad) return pad,"true" end},
         {"number",function(pad) return pad,1 end},
-        {"pressed button called neutral",function(pad) pad.buttons.a=true;return pad,true end},
+        {"pressed button called neutral",function(pad) pad.buttons=0x1000;return pad,true end},
         {"exact zero called active",function(pad) return pad,false end},
     }
     for _, spec in ipairs(contradictions) do
@@ -313,7 +511,7 @@ function Tests.run()
     do
         cases += 1
         local f=fixture();check(f.start().input_ok,"constructed admitted input")
-        local noisy=neutral();noisy.left_y=-.1
+        local noisy=neutral();noisy.left_y=-3276
         f.publish(noisy,false,true);check(f.step().input_ok,"a fresh neutral observation is admitted")
         f.sample.neutral=false
         denied(f.step(),"a duplicate observation whose neutral fact changed stops input")
@@ -367,7 +565,7 @@ function Tests.run()
         denied(state,"unload/unknown cleanup never permits input")
         check(state.cleanup_unknown and state.cleanup_pending,"cleanup timeout retains unknown debt")
         check(not f.source:arm(2,f.now),"unknown cleanup cannot be bypassed with another arm")
-        check(f.capture and f.capture.report_debt and f.count("lease_acknowledge")==0,"timeout never clears native-shaped debt")
+        check(f.capture and f.capture.debt and f.count("lease_acknowledge")==0,"timeout never clears native-shaped debt")
     end
     do
         cases += 1
@@ -376,8 +574,8 @@ function Tests.run()
         f.complete_capture();f.in_flight=true
         denied(f.step(),"complete capture still cannot acknowledge an in-flight source call")
         local refused=f.count("lease_acknowledge_capture")
-        check(refused>0 and f.count("lease_acknowledge")==0,"native-shaped capture acknowledgement refused before source drain")
-        f.capture.phase,f.capture.terminal,f.capture.report_debt="releasing",false,true
+        check(refused==0 and f.count("lease_acknowledge")==0,"known in-flight public receipt blocks capture acknowledgement before source drain")
+        f.capture.phase,f.capture.debt="releasing",true
         f.capture.generation,f.capture.revision=increment(f.capture.generation),increment(f.capture.revision)
         f.capture.publications=increment(f.capture.publications)
         denied(f.step(),"advancing same-key complete-to-releasing reopening retains cleanup duty")
@@ -465,7 +663,7 @@ function Tests.run()
         ok,why=f.source:authorize(later,true)
         check(ok==true and #f.calls==before,"the latest step's rows authorize without a read")
         -- The native lease ends after the step: only a fresh read can see it.
-        f.passive.status,f.passive.reason,f.passive.terminal="revoked","focus_lost",true
+        f.passive.status,f.passive.reason="revoked","focus_lost"
         ok,why=f.source:authorize(later,true)
         check(ok==true and #f.calls==before,"the step's rows still hold, unread: why Core reads afresh before a force")
         ok,why=f.source:authorize(later)

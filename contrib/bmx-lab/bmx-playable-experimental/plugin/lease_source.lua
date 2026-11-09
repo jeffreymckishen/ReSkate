@@ -1,4 +1,4 @@
--- Candidate Lua binding only. A fresh step proves selected observed XInput facts,
+-- Public selected-stream input contract. A fresh step proves observed XInput facts,
 -- not rider/body authority, physical controller identity, or native consumption.
 local Identity = require("./lease_identity")
 local Source = {}
@@ -16,15 +16,17 @@ local methods = {"lease", "lease_read", "lease_renew", "lease_state", "lease_rel
     "lease_capture", "lease_capture_state", "lease_release_capture", "lease_acknowledge_capture"}
 local buttons = {"up", "down", "left", "right", "start", "back", "left_stick", "right_stick",
     "lb", "rb", "a", "b", "x", "y"}
+local button_bits = {0x0001,0x0002,0x0004,0x0008,0x0010,0x0020,0x0040,0x0080,
+    0x0100,0x0200,0x1000,0x2000,0x4000,0x8000}
 local axes = {"left_x", "left_y", "right_x", "right_y", "left_trigger", "right_trigger"}
 local sample_fields = {"user", "sequence", "source_epoch", "context_generation", "observation_serial", "observed_ms", "packet"}
-local lease_fields = {"transport", "source_identity", "physical_device_identity", "mode", "capturing", "report_debt",
-    "status", "reason", "terminal", "user", "sequence", "source_epoch", "context_generation", "requested_ms",
-    "expires_ms", "observed_ms", "last_observation", "renewals", "source_released", "capture_reserved", "orphaned"}
-local capture_fields = {"transport", "source_identity", "physical_device_identity", "mode", "capture_scope",
-    "publication_scope", "consumption", "semantic_completion", "capturing", "report_debt", "phase", "reason",
-    "terminal", "quarantined", "user", "sequence", "source_epoch", "context_generation", "generation", "revision",
-    "expires_ms", "publications", "neutral_releases"}
+local lease_fields = {"transport", "source_identity", "physical_device_identity", "mode", "native_consumption",
+    "status", "reason", "user", "sequence", "source_epoch", "context_generation", "requested_ms",
+    "expires_ms", "observed_ms", "last_observation", "renewals", "source_released", "capture_reserved", "orphaned",
+    "polls_in_flight"}
+local capture_fields = {"transport", "source_identity", "physical_device_identity", "mode", "native_consumption",
+    "debt", "phase", "reason", "quarantined", "user", "sequence", "source_epoch", "context_generation", "generation", "revision",
+    "expires_ms", "publications", "neutral_releases", "polls_in_flight", "callbacks_unknown", "orphaned"}
 local lease_nonzero_fields = {"requested_ms", "expires_ms"}
 local lease_counter_fields = {"observed_ms", "last_observation", "renewals"}
 local capture_nonzero_fields = {"generation", "revision", "expires_ms"}
@@ -73,22 +75,23 @@ local function bind(s, row)
     end
 end
 local function observer(row)
-    return type(row) == "table" and row.transport == "xinput" and row.source_identity == "observed_stream" and
+    return type(row) == "table" and getmetatable(row) == nil and row.transport == "xinput" and row.source_identity == "observed_stream" and
         row.physical_device_identity == "unobserved" and row.mode == "observe" and
-        row.capturing == false and row.report_debt == false
+        row.native_consumption == "unobserved"
 end
 local function pad_copy(row)
-    if type(row) ~= "table" or row.playstation ~= false or type(row.buttons) ~= "table" then return nil end
+    if type(row) ~= "table" or not integer(row.buttons, 0, 0xffff) then return nil end
     local result, pressed = {playstation=false}, {}
+    -- Only the plugin's action view is normalized. The whole SDK sample and its
+    -- opaque epoch stay private and unchanged for renewal/capture admission.
     for _, name in ipairs(axes) do
         local value = row[name]
-        local low = (name == "left_trigger" or name == "right_trigger") and 0 or -1
-        if not finite(value) or value < low or value > 1 then return nil end
-        result[name] = value
+        local trigger = name == "left_trigger" or name == "right_trigger"
+        if not integer(value, trigger and 0 or -32768, trigger and 255 or 32767) then return nil end
+        result[name] = trigger and value / 255 or value / (value < 0 and 32768 or 32767)
     end
-    for _, name in ipairs(buttons) do
-        if type(row.buttons[name]) ~= "boolean" then return nil end
-        pressed[name] = row.buttons[name]
+    for index, name in ipairs(buttons) do
+        pressed[name] = bit32.band(row.buttons, button_bits[index]) ~= 0
     end
     result.buttons = table.freeze(pressed)
     return table.freeze(result)
@@ -107,13 +110,14 @@ local function zero(pad)
     return not pressed(pad)
 end
 -- The SDK's rest fact (its XInput thresholds, which this mod does not copy).
--- An older runtime has none and stays nil. Only checks that need no threshold
--- are made here: a pressed button is never neutral, an exact-zero pad always is.
-local function neutral_copy(value, pad)
-    if value == nil then return true, nil end
-    if type(value) ~= "boolean" or (value and pressed(pad)) or (not value and zero(pad)) then return false end
+-- Only checks that need no threshold are made here: a pressed button is never
+-- neutral, an exact-zero pad always is. Missing SDK facts refuse the source.
+local function neutral_copy(value, pad, raw)
+    if type(value) ~= "boolean" or (value and raw.buttons ~= 0) or
+        (not value and raw.buttons == 0 and zero(pad)) then return false end
     return true, value
 end
+local function terminal(status) return status == "released" or status == "revoked" or status == "expired" end
 -- check_only (authorize): the same checks, answering with the checked row
 -- itself rather than a frozen copy, which authorize only reads and drops.
 local function sample_copy(s, row, check_only)
@@ -122,7 +126,7 @@ local function sample_copy(s, row, check_only)
         not integer(row.packet, 0, 4294967295) then return nil, "invalid source sample" end
     local pad = pad_copy(row.pad)
     if not pad then return nil, "invalid original pad" end
-    local valid, neutral = neutral_copy(row.neutral, pad)
+    local valid, neutral = neutral_copy(row.neutral, pad, row.pad)
     if not valid then return nil, "invalid neutral fact" end
     -- Compared with the fields the copy takes, before it is made.
     local previous = s.sample
@@ -132,7 +136,8 @@ local function sample_copy(s, row, check_only)
             return nil, "source observation regressed"
         end
         if serial == 0 and (row.observed_ms ~= previous.observed_ms or row.packet ~= previous.packet or
-            neutral ~= previous.neutral or not pad_equal(pad, previous.pad)) then
+            neutral ~= previous.neutral or not pad_equal(pad, previous.pad) or
+            row.pad.buttons ~= s.issued_sample.pad.buttons) then
             return nil, "changed duplicate observation"
         end
     end
@@ -143,7 +148,7 @@ local function sample_copy(s, row, check_only)
 end
 local function lease_copy(s, row, check_only)
     if not observer(row) or not bound_matches(s, row) or not lease_statuses[row.status] or
-        not lease_reasons[row.reason] or type(row.terminal) ~= "boolean" or
+        not lease_reasons[row.reason] or not integer(row.polls_in_flight, 0, 128) or
         type(row.source_released) ~= "boolean" or type(row.capture_reserved) ~= "boolean" or
         type(row.orphaned) ~= "boolean" then return nil end
     for _, name in ipairs(lease_nonzero_fields) do
@@ -152,9 +157,9 @@ local function lease_copy(s, row, check_only)
     for _, name in ipairs(lease_counter_fields) do
         if not Identity.is_u64(row[name]) then return nil end
     end
-    local terminal = row.status ~= "active" and row.status ~= "warming"
-    if row.terminal ~= terminal or (row.source_released and (not terminal or row.capture_reserved)) or
-        (terminal and not row.source_released and not row.capture_reserved) or
+    local ended = terminal(row.status)
+    if (ended and (row.reason == "none" or row.source_released ~= (row.polls_in_flight == 0 and not row.capture_reserved))) or
+        (not ended and (row.source_released or row.orphaned or row.reason ~= "none")) or
         (row.capture_reserved and not (s.capture_admitted or s.capture_uncertain)) or
         Identity.compare(row.expires_ms, row.requested_ms) <= 0 then return nil end
     if row.last_observation == "0" then
@@ -167,28 +172,27 @@ local function lease_copy(s, row, check_only)
         Identity.compare(row.renewals, previous.renewals) < 0 or
         Identity.compare(row.last_observation, previous.last_observation) < 0 or
         Identity.compare(row.observed_ms, previous.observed_ms) < 0 or
-        (previous.terminal and not terminal)) then return nil end
+        (terminal(previous.status) and not ended)) then return nil end
     if check_only then return row end
     return table.freeze(copy_fields(row, lease_fields))
 end
 local function capture_copy(s, row, check_only)
-    if type(row) ~= "table" or not bound_matches(s, row) or not capture_phases[row.phase] or
+    if type(row) ~= "table" or getmetatable(row) ~= nil or not bound_matches(s, row) or not capture_phases[row.phase] or
         not capture_reasons[row.reason] or row.transport ~= "xinput" or row.source_identity ~= "observed_stream" or
-        row.physical_device_identity ~= "unobserved" or row.mode ~= "capture" or
-        row.capture_scope ~= "selected_observed_xinput_stream" or row.publication_scope ~= "process_outer_xinput_buffer" or
-        row.consumption ~= "unobserved" or row.semantic_completion ~= "unobserved" or
-        row.capturing ~= (row.phase == "capturing") or row.terminal ~= (row.phase == "complete") or
-        type(row.report_debt) ~= "boolean" or type(row.quarantined) ~= "boolean" then return nil end
+        row.physical_device_identity ~= "unobserved" or row.mode ~= "capture" or row.native_consumption ~= "unobserved" or
+        type(row.debt) ~= "boolean" or type(row.quarantined) ~= "boolean" or type(row.orphaned) ~= "boolean" or
+        type(row.callbacks_unknown) ~= "boolean" or not integer(row.polls_in_flight, 0, 128) then return nil end
     for _, name in ipairs(capture_nonzero_fields) do
         if not Identity.is_nonzero_u64(row[name]) then return nil end
     end
     if not Identity.is_u64(row.publications) or not Identity.is_u64(row.neutral_releases) or
         Identity.compare(row.neutral_releases, row.publications) > 0 then return nil end
-    if row.phase == "waiting_neutral" and (row.report_debt or row.publications ~= "0" or
-        row.neutral_releases ~= "0" or row.quarantined) then return nil end
-    if row.phase == "capturing" and (not row.report_debt or row.publications == "0" or row.quarantined) then return nil end
-    if row.phase == "releasing" and not row.report_debt then return nil end
-    if row.phase == "complete" and row.report_debt then return nil end
+    if row.callbacks_unknown and (row.phase ~= "releasing" or not row.debt or not row.quarantined) then return nil end
+    if row.phase == "waiting_neutral" and (row.debt or row.publications ~= "0" or
+        row.neutral_releases ~= "0" or row.quarantined or row.orphaned) then return nil end
+    if row.phase == "capturing" and (not row.debt or row.publications == "0" or row.quarantined or row.orphaned) then return nil end
+    if row.phase == "releasing" and not row.debt then return nil end
+    if row.phase == "complete" and row.debt then return nil end
     local previous = s.capture_state
     if previous then
         local generation = Identity.compare(row.generation, previous.generation)
@@ -198,6 +202,7 @@ local function capture_copy(s, row, check_only)
         local reopened = previous.phase == "complete" and row.phase == "releasing" and generation > 0 and revision > 0
         if generation < 0 or revision < 0 or
             (capture_phases[row.phase] < capture_phases[previous.phase] and not reopened) or
+            (previous.callbacks_unknown and not row.callbacks_unknown) or (previous.orphaned and not row.orphaned) or
             Identity.compare(row.expires_ms, previous.expires_ms) < 0 or
             Identity.compare(row.publications, previous.publications) < 0 or
             Identity.compare(row.neutral_releases, previous.neutral_releases) < 0 then return nil end
@@ -257,11 +262,12 @@ local function drain(s, now, reconcile)
         if checked then
             s.capture_state = checked
             if checked.phase == "capturing" then s.capture_seen = true end
-            -- A lost stream can finish native release quarantined, with no
-            -- neutral witness. Retain that diagnostic and let the exact native
-            -- ACK prove the key and its in-flight polls are retired.
-            if checked.phase == "complete" and not checked.report_debt and
-                (checked.quarantined or not s.capture_seen or checked.neutral_releases ~= "0") then
+            -- A menu, timeout or lost stream cannot discharge native debt. A
+            -- capture that wrote output needs the actual confirmed handback;
+            -- cancelling a waiting capture is the separate no-output case.
+            if checked.phase == "complete" and not checked.debt and not checked.quarantined and
+                not checked.callbacks_unknown and checked.polls_in_flight == 0 and
+                (checked.publications == "0" or checked.neutral_releases ~= "0") then
                 local ack_called, accepted = invoke(s, "lease_acknowledge_capture", s.handle)
                 if ack_called and accepted == true then s.capture_acknowledged = true end
             end
@@ -276,10 +282,10 @@ local function drain(s, now, reconcile)
     if checked then
         bind(s, checked)
         s.lease_state = checked
-        if checked.terminal and checked.source_released and not checked.capture_reserved then
+        if terminal(checked.status) and checked.source_released and not checked.capture_reserved and checked.polls_in_flight == 0 then
             local ack_called, accepted = invoke(s, "lease_acknowledge", s.handle)
             if ack_called and accepted == true then
-                s.handle, s.input_epoch = nil, nil
+                s.handle, s.issued_sample = nil, nil
                 s.phase = "complete"
                 return
             end
@@ -402,7 +408,7 @@ function Source:authorize(selected, from_step)
     end
     -- Publications may increase within this capture. A new generation means
     -- revoke/reopen, even if the same retained lease key is still readable.
-    if not capture or capture.phase ~= "capturing" or capture.quarantined or not capture.report_debt
+    if not capture or capture.phase ~= "capturing" or capture.quarantined or not capture.debt or capture.callbacks_unknown
         or capture.generation ~= selected.capture_state.generation or not current() then
         return refuse("fresh selected capture authority unavailable")
     end
@@ -470,9 +476,9 @@ local function advance(s, now_ms, gates)
     if not sample then stop(s, invalid); return frame(s, false, false) end
     local fresh = not s.sample or sample.observation_serial ~= s.sample.observation_serial
     bind(s, sample)
-    s.sample, s.input_epoch = sample, raw.epoch -- Opaque input proof stays private.
+    s.sample, s.issued_sample = sample, raw -- The whole issued SDK sample stays private.
     if fresh then
-        local renewed, accepted, reason = invoke(s, "lease_renew", s.handle, s.input_epoch)
+        local renewed, accepted, reason = invoke(s, "lease_renew", s.handle, s.issued_sample)
         if not renewed or accepted ~= true then stop(s, "input renewal refused: " .. detail(reason)); return frame(s, false, false) end
         s.renewed_serial = sample.observation_serial
     end
@@ -488,7 +494,7 @@ local function advance(s, now_ms, gates)
         if not acquire or s.capture_attempt_serial == sample.observation_serial then return frame(s, false, fresh) end
         s.capture_attempt_serial = sample.observation_serial
         s.capture_at = s.capture_at or now_ms
-        local capture_called, admitted, capture_why = invoke(s, "lease_capture", s.handle, s.input_epoch)
+        local capture_called, admitted, capture_why = invoke(s, "lease_capture", s.handle, s.issued_sample)
         if not capture_called or (admitted ~= true and admitted ~= false) then
             s.capture_uncertain = true
             stop(s, "capture admission outcome unknown: " .. detail(capture_why)); return frame(s, false, false)

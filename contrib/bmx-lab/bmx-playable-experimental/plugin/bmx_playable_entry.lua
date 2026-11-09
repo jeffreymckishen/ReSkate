@@ -822,13 +822,27 @@ function Entry.new(R,Runtime,Survey,options)
         local started=clock()
         local open=switch_possible()
         if generation~=version or cancelled or unloaded then return end
+        -- Capture can owe held controls long after a fall. Observe the rider even
+        -- while that cleanup is pending, so its ordinary Return clock and prompt
+        -- do not keep the pre-fall state. This read grants no effect or stock input.
+        local observed,down,get_up=state();if generation~=version or cancelled or unloaded then return end
+        -- Unswitchable states, ragdoll and airtime pause the ordinary Return
+        -- budget. The get-up prompt needs separate positive fall evidence.
+        -- Upright stock with a control held still counts toward RETURN_LIMIT_MS.
+        local was_down=return_down
+        return_down=observed==nil or down
+        return_get_up=get_up==true
+        -- Logged once per spell down, so a trial can tell a crash's wait from an ordinary Return passing through.
+        if return_down and not was_down then
+            trace("Return waits for the rider: "..(observed==nil and "neither on the board nor on foot" or "ragdolled or in the air")..".")
+        end
         -- Only a tick that the game could take the switch at both ends counts toward the limit. Time in another
         -- window or a menu, when no Y may be sent, does not run out a Return that is waiting to send one. A gap
         -- between ticks, as when the game stops ticking out of focus, counts as no more than 250 ms.
         if started and return_seen and started>return_seen and open and return_open then
             local spent=math.min(started-return_seen,250)
             return_total+=spent
-            if not return_down then return_used+=spent end
+            if not was_down and not return_down then return_used+=spent end
         end
         return_seen,return_open=started,open
         if return_used>=RETURN_LIMIT_MS or return_total>=RETURN_HARD_MS then
@@ -899,17 +913,7 @@ function Entry.new(R,Runtime,Survey,options)
         -- the board for a second ("settled"), or at the deadline once a fresh
         -- read says the game no longer has it pending ("unconfirmed"). The last
         -- two drop the plan.
-        local observed,down,get_up=state();if generation~=version or cancelled or unloaded then return end
-        -- Unswitchable states, ragdoll and airtime pause the ordinary Return
-        -- budget. The get-up prompt needs separate positive fall evidence.
-        -- Upright stock with a control held still counts toward RETURN_LIMIT_MS.
-        local was_down=return_down
-        return_down=observed==nil or down
-        return_get_up=get_up==true
-        -- Logged once per spell down, so a trial can tell a crash's wait from an ordinary Return passing through.
-        if return_down and not was_down then
-            trace("Return waits for the rider: "..(observed==nil and "neither on the board nor on foot" or "ragdolled or in the air")..".")
-        end
+        observed=state();if generation~=version or cancelled or unloaded then return end
         if observed==nil then return end
         if observed==100 then
             if return_plan and (not stock_attempted or return_position.observed~=true) then return_plan,return_position=nil,nil end

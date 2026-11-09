@@ -569,7 +569,8 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS AND WIN32)
     target_include_directories(dingosdk_game_input_pulse_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     target_compile_definitions(dingosdk_game_input_pulse_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     foreach(mode lifecycle native_menu physical_start publication_race capture_interlock uncertain_write
-            disconnect rate capacity provider_failure warmup_contention original_inflight callback_overlap)
+            disconnect rate capacity provider_failure warmup_contention original_inflight callback_overlap
+            readiness_loss unload_inflight)
         add_test(NAME game_input_pulse_${mode} COMMAND dingosdk_game_input_pulse_tests ${mode})
         set_tests_properties(game_input_pulse_${mode} PROPERTIES TIMEOUT 15)
     endforeach()

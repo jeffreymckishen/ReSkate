@@ -439,6 +439,120 @@ void callback_overlap() {
     (void)frame(270); retire(271);
     check(service::acknowledge(1, handle), "only a later clean report after the exact earlier callback drains can hand back");
 }
+void readiness_loss() {
+    const auto handle = press();
+    const auto asserted = read(handle);
+    const auto writes = env.pulse_writes;
+    time(230);
+    source::tick(1, 2, false);
+    service::tick(1, 2, false);
+    const auto stopped = read(handle);
+    check(stopped.status == model::Status::releasing && stopped.report_debt && !stopped.claim_released &&
+        stopped.first_rejection_stage == model::RejectionStage::tick_ready && source::pulse_output_reserved(),
+        "paired readiness loss stops an asserted request without discarding output duty or actor ownership");
+    check(stopped.handle == asserted.handle && stopped.requested_ms == asserted.requested_ms &&
+        stopped.expires_ms == asserted.expires_ms && stopped.press_publications == 1 && !stopped.neutral_publications,
+        "lost readiness preserves the original request and does not invent a neutral publication");
+
+    // A normal frame helper refreshes readiness. Keep that disabled while the
+    // actual services are deliberately invalidated by the paired false tick.
+    env.refresh_menu = false;
+    Frame physical; physical.raw = physical.transformed = {0x2010, 90, 31, 23456, -124, -2345, 1234};
+    physical.raw_packet = physical.prior_packet = 0x44228811;
+    const auto output = frame(240, physical);
+    check(env.pulse_writes == writes && output.value.dwPacketNumber == physical.raw_packet &&
+        std::memcmp(&output.value.Gamepad, &physical.raw, sizeof(physical.raw)) == 0,
+        "unready services leave physical menu entry, sticks, triggers and packet numbering untouched");
+    (void)frame(250);
+    check(read(handle).report_debt && !read(handle).neutral_publications && env.pulse_writes == writes &&
+        !service::acknowledge(1, handle), "an unready neutral report cannot discharge retained pulse debt");
+
+    env.refresh_menu = true;
+    time(260); refresh_source(); service::tick(1, 2, true);
+    model::Handle other; model::Reason reason;
+    const auto acquired = env.acquire_calls;
+    check(!service::request(2, 0, 0x2000, other, reason) && reason == model::Reason::busy &&
+        env.acquire_calls == acquired, "restored readiness does not let a replacement owner take the unresolved request");
+    check(read(handle).status == model::Status::releasing && read(handle).report_debt &&
+        read(handle).press_publications == 1, "restored readiness never revives the stopped assertion");
+    (void)frame(270);
+    const auto handback = read(handle);
+    check(!handback.report_debt && handback.neutral_publications == 1 && !handback.claim_released &&
+        handback.press_publications == 1 && handback.first_rejection_stage == stopped.first_rejection_stage &&
+        handback.first_rejection_mask == stopped.first_rejection_mask,
+        "one later clean handback resolves only output duty and retains the original readiness refusal");
+    const auto handed_back_writes = env.pulse_writes;
+    (void)frame(280);
+    check(env.pulse_writes == handed_back_writes && read(handle).press_publications == 1,
+        "a stopped request cannot publish another press after its debt is cleared");
+    retire(281);
+    const auto retired = read(handle);
+    check(retired.status == model::Status::revoked && retired.claim_released && !retired.report_debt &&
+        retired.reason == stopped.reason && !source::pulse_output_reserved() && service::acknowledge(1, handle),
+        "the original revoked request becomes acknowledgeable only after confirmed handback and actor retirement");
+}
+void unload_inflight() {
+    const auto handle = press();
+    time(230); refresh_source();
+    {
+        service::Poll retained; service::begin(true, 0, retained);
+        check(retained.call.active(), "unload fixture retains an actual actor Call from an entered wrapper");
+        // A wrapper can finish its passive source accounting before its native
+        // actor Call leaves. The two services must keep these duties separate.
+        source::Poll original; source::begin(true, 0, original);
+        source::finish(original, ERROR_SUCCESS, true, 7, {}, ERROR_SUCCESS, true, 7, {});
+        service::release_all(1);
+        const auto orphan = read(handle);
+        check(orphan.orphaned && orphan.status == model::Status::releasing && orphan.report_debt &&
+            !orphan.claim_released && orphan.reason == model::Reason::cancelled && source::pulse_output_reserved(),
+            "owner unload cancels assertions but retains the orphan's exact output and actor duties");
+        model::Receipt foreign;
+        check(!service::read(2, handle, foreign) && !service::cancel(2, handle) && !service::acknowledge(2, handle),
+            "a fresh VM cannot read, cancel or acknowledge an orphan's handle");
+        model::Handle replacement; model::Reason reason;
+        const auto acquired = env.acquire_calls;
+        check(!service::request(2, 0, 0x2000, replacement, reason) && reason == model::Reason::busy &&
+            env.acquire_calls == acquired, "an unresolved orphan blocks fresh-owner admission before another actor claim");
+
+        (void)frame(240);
+        const auto handback = read(handle);
+        check(handback.orphaned && !handback.report_debt && handback.neutral_publications == 1 &&
+            !handback.claim_released && handback.press_publications == 1,
+            "a real same-stream neutral handback pays output duty without erasing the retained actor Call");
+        time(241); refresh_source(); service::tick(1, 2, true);
+        check(source::pulse_output_reserved() && !env.arbiter.publication_allowed() &&
+            !read(handle).claim_released && !service::acknowledge(1, handle),
+            "client retirement cannot release publication ownership before the exact retained Call drains");
+        check(!service::request(2, 0, 0x2000, replacement, reason) && reason == model::Reason::busy &&
+            env.acquire_calls == acquired, "paid output debt alone cannot admit a new VM while actor cleanup is retained");
+
+        const auto writes = env.pulse_writes;
+        const auto neutral_publications = read(handle).neutral_publications;
+        (void)finish(retained, {});
+        service::release_all(1);
+        const auto repeated = read(handle);
+        check(env.pulse_writes == writes && repeated.orphaned && !repeated.report_debt &&
+            repeated.neutral_publications == neutral_publications && repeated.reason == orphan.reason &&
+            repeated.first_rejection_mask == orphan.first_rejection_mask &&
+            repeated.first_rejection_stage == orphan.first_rejection_stage && retained.call.active(),
+            "late wrapper completion and repeated owner close cannot reassert, double-credit cleanup or rewrite the first stop");
+        time(242); refresh_source(); service::tick(1, 2, true);
+        check(source::pulse_output_reserved() && !read(handle).claim_released,
+            "returning an output decision is still not the retained Call's scope exit");
+    }
+    retire(243);
+    model::Receipt removed;
+    check(!service::read(1, handle, removed) && !service::read(2, handle, removed) &&
+        !source::pulse_output_reserved(), "only exact Call drain and actor retirement reclaim the orphan's record and output reservation");
+
+    prime(260);
+    const auto fresh = request(2);
+    check(fresh != handle && !service::read(2, handle, removed) && read(fresh, 2).press_publications == 0,
+        "a later VM receives a new independent handle rather than adopting the completed orphan");
+    check(service::cancel(2, fresh), "fresh owner may cancel only its own new request");
+    retire(261);
+    check(service::acknowledge(2, fresh), "fresh unasserted cancellation retires normally after orphan cleanup");
+}
 void uncertain_write() {
     for (const auto mode : {Environment::Write::refused, Environment::Write::partial}) {
         const auto base = mode == Environment::Write::refused ? 100u : 1600u;
@@ -550,6 +664,8 @@ int main(int argc, char** argv) {
     else if (mode == "capture_interlock") capture_interlock();
     else if (mode == "original_inflight") original_inflight();
     else if (mode == "callback_overlap") callback_overlap();
+    else if (mode == "readiness_loss") readiness_loss();
+    else if (mode == "unload_inflight") unload_inflight();
     else if (mode == "uncertain_write") uncertain_write();
     else if (mode == "disconnect") disconnect();
     else if (mode == "rate") rate_and_capacity(false);

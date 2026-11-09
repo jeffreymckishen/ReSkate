@@ -15,19 +15,20 @@ function T.run()
     end
     local object={step=function()end,unload=function()end,status=function()return {phase="idle",detail="source closed",admitted=false,
         core_phase="idle",attempts_used=0,attempt_limit=2,cleanup_pending=false,cleanup_unknown=false}end}
-    function R.on(name,fn)check((name=="tick" or name=="unload" or name=="action" or name=="draw" or name=="level_unloading")
-        and type(fn)=="function","only lifecycle, input, drawing and level-unload callbacks")end
+    function R.on(name,fn)check((name=="tick" or name=="unload" or name=="action" or name=="draw" or name=="level_unloading" or name=="message")
+        and type(fn)=="function","only lifecycle, input, drawing, level-unload and peer-message callbacks")end
     function R.menu.page(name,fn)check(name=="BMX" and type(fn)=="function","same explicit menu")end
     local Runtime,Survey={},{}
     local E={new=function(actual,r,s,options)
         count+=1;check(actual==R and r==Runtime and s==Survey,"exact dependencies")
-        check(options.admitted==false and options.slot==0 and options.experimental_two_cycle==true,
+        check(options.admitted==false and options.session_renewable==false and options.slot==0 and options.experimental_two_cycle==true,
             "only this closed experimental Main selects the private bounded manager")
+        check(type(options.peer_bikes)=="table" and not options.peer_bikes:enabled(),"optional peer visuals start off without opening either native gate")
         return object
     end}
     local modules={["./bike_runtime"]=Runtime,["./mount_surface"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton,
-        ["./score_line"]=require("./score_line"),["./parked_bike"]=require("./parked_bike")}
-    Main(R,function(name)check(modules[name]~=nil,"no new SDK or module dependency");return modules[name]end)
+        ["./score_line"]=require("./score_line"),["./parked_bike"]=require("./parked_bike"),["./peer_bikes"]=require("./peer_bikes")}
+    Main(R,function(name)check(modules[name]~=nil,"only the declared experimental Main modules");return modules[name]end)
     check(count==1,"one inert manager is constructed once")
     check(count_binds==6,"exactly six binds")
     return {cases=1,assertions=n,native_authority=false,constructed=true}

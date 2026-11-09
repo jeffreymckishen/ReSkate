@@ -506,6 +506,7 @@ local R=type(supplied)=="table" and supplied or {}
 local qualification_only=type(options)=="table" and options.qualification_only==true
 local session_renewable=type(options)=="table" and options.session_renewable==true
 local parked_bike=type(options)=="table" and options.parked_bike or nil
+local peer_bikes=type(options)=="table" and options.peer_bikes or nil
 local T=shared_state or {phase="idle",detail="Stock switching and inspection only; native bike qualification unavailable.",
     generation=0,cancel_version=0,calls={},counts={},receipts={},omitted_calls=0,omitted_receipts=0,
     remove_attempted={},remove_accepted={}}
@@ -1024,6 +1025,7 @@ latch_stop=function(why)
     if not T.stop_latched then
         T.stop_latched=true;T.generation+=1;T.stop_at=T.now;T.stop_reason=short(why)
         T.phase="stopping";T.detail=T.stop_reason;T.stop_needs_cleanup=true
+        if peer_bikes then pcall(peer_bikes.hide_riding,peer_bikes) end
         if mounted_evidence then pcall(emit_mounted_evidence,nil,T.now) end
         -- Pure local Ride stop precedes any reentrant Follow/Source callback.
         if stop_ride then stop_ride(T.stop_reason) end
@@ -1614,6 +1616,8 @@ local function handoff_and_follow()
     if not yes(v) or not clock() or not current(generation) then
         stop_all(BikeRuntime.follow_visual_stop("initial follow visual",v));return
     end
+    -- Share the drawing only after all eight own visual setters accepted it.
+    if peer_bikes then pcall(peer_bikes.accept_riding,peer_bikes,h[3],nil,T.level,at) end
     -- A renewable lease starts from the same three-second floor as the fixed one.
     T.lease_renewable=FOLLOW_RENEWAL_QUALIFIED and renewal_available()
     if session_renewable and not T.lease_renewable then stop_all("session Follow renewal unavailable");return end
@@ -2156,7 +2160,10 @@ local function tick(dt)
                             stop_all(BikeRuntime.follow_visual_stop("follow visual",v))
                         elseif not lease_live(now) then stop_all("ride window or Follow lease ended during visual update")
                         -- S2 declared change: the rider posed on the bike just drawn, in the same pose.
-                        elseif poser then pose_tick(r[2],pose,now) end
+                        else
+                            if peer_bikes then pcall(peer_bikes.accept_riding,peer_bikes,r[2],pose,T.level,now) end
+                            if poser then pose_tick(r[2],pose,now) end
+                        end
                         -- The rider's own collision can catch on what the bike rolls through, a parked car say.
                         -- A rider left behind has come off: the same stop as a fall, so the ride recovers.
                         if current(generation) then
@@ -2195,6 +2202,7 @@ end
 function object:unload()
     if T.session_retired or T.unloaded then return self:status() end
     T.unloaded=true;T.generation+=1
+    if peer_bikes then pcall(peer_bikes.hide_riding,peer_bikes) end
     if T.used or T.gear_requested or T.intent_inflight then stop_all("unload; SDK retains unresolved native duty") end
     drain_ride()
     pose_stop() -- S2 declared change: and on unload

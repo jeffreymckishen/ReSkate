@@ -496,7 +496,7 @@ function Tests.run()
                 terrain_refusal_count=0,terrain_refusal_limit=8,cleanup_pending=false,cleanup_unknown=false}end}
         local Runtime,Survey={},{}
         local modules={["./bike_runtime"]=Runtime,["./mount_surface"]=Survey,["./parked_bike"]=require("./parked_bike"),
-            ["./y_button"]=require("./y_button"),["./score_line"]=require("./score_line"),
+            ["./y_button"]=require("./y_button"),["./score_line"]=require("./score_line"),["./peer_bikes"]=require("./peer_bikes"),
             ["./bmx_playable_entry"]={new=function(_,r,s,opts)
                 check(r==Runtime and s==Survey,"same Main dependencies")
                 options_seen=opts;return object
@@ -513,6 +513,7 @@ function Tests.run()
         menu(ui)
         check(options_seen.admitted==false and options_seen.session_renewable==false
             and options_seen.experimental_two_cycle==true,"no source admission or continuous activation")
+        check(type(options_seen.peer_bikes)=="table" and not options_seen.peer_bikes:enabled(),"peer presentation remains an inactive optional owner")
     end)
     case("Entry forwards only a boolean opt-in without admission",function()
         for _,value in {{},{value=false},{value=true},{value="true"},{value=1}} do

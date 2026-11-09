@@ -21,7 +21,9 @@ local function new_runtime(services,options,two_cycle)
     local qualification_only=type(options)=="table" and options.qualification_only==true
     local session_renewable=type(options)=="table" and options.session_renewable==true
     local function core_options()
-        return {qualification_only=qualification_only,session_renewable=session_renewable,parked_bike=type(options)=="table" and options.parked_bike or nil}
+        return {qualification_only=qualification_only,session_renewable=session_renewable,
+            parked_bike=type(options)=="table" and options.parked_bike or nil,
+            peer_bikes=type(options)=="table" and options.peer_bikes or nil}
     end
     -- A two-cycle chain sets no mount limit of its own: the Entry keeps one only for an SDK that cannot reuse a
     -- parked body. The marker records that, as "entry".

@@ -14,12 +14,16 @@
     "overlay",
     "storage",
     "world.physics",
+    "world.physics.multiplayer",
     "world.physics.follow",
     "world.physics.follow.renew",
     "world.physics.reuse",
     "world.entities",
     "world.raycast",
     "board",
-    "hud.score"
+    "hud.score",
+    "session.read",
+    "session.skaters",
+    "net.session"
   ]
 }

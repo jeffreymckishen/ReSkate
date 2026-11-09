@@ -9,6 +9,63 @@ with the session follow API, body reuse (`world.physics.reuse`) and the score li
 `reskate.hud.score_line`): an older one refuses to load it. The bike is "BMX (Free)" by Ermakov, CC BY 4.0: see
 `CREDITS.md`.
 
+## Multiplayer peer visuals: experimental candidate
+
+This branch adds an optional **Nearby multiplayer bikes (experimental)** toggle, off at each plugin load.
+It has not been built or qualified in a game session. The two new constructed Luau suites pass 58 cases and
+4,730 assertions; that is not a native or plugin-Host result. `EXPERIMENTAL_ADMITTED=false` and
+`SESSION_RENEWABLE=false` remain closed; this source change does not activate the bike or qualify multiplayer riding.
+The candidate matrix registers the new module and suites alongside every existing suite. Its source/count pins are
+refreshed only from a passing complete run; the native pins remain unchanged.
+
+The candidate additionally requires the owned-body multiplayer opt-in API from SDK commit `4a76e838` and the
+unbuilt message-context API source in `api-message-context`. Its explicit permissions are
+`world.physics.multiplayer`, `session.read`, `session.skaters` and `net.session`, alongside the existing permissions.
+Public ReSkate builds without these APIs cannot load or validate this candidate.
+
+After a complete accepted local visual update, the mod may share its measured visual root, unit rotation and ten
+bike articulation fields. A complete accepted parked drawing is shared at its actual retained or settled pose,
+including after a fall. The receiver reconstructs the same eight attributed bike parts with `solid=false`.
+Messages carry no player identity, native handles, rider pose, input, leases, points, progression or authority.
+The native multiplayer pose transport continues to own the rider's presentation.
+
+At most three nearby current peers use entity IDs 17–40; riding IDs 1–8 and parked IDs 9–16 are never cleared by
+this module. Individual removals run on departure, context/world changes, stale or unavailable evidence,
+disable and unload. A failed removal remains owed for retry. Current authenticated SDK membership and native roots
+aged at most 250 ms are required; without them the mod withholds the drawing. Bikes must be within 96 m of the
+local player, and within 12 m of their sender while riding or 64 m while parked. Parked bikes therefore stop
+appearing when their sender walks far away. A missing visual packet expires after 750 ms.
+The viewer ranks an already accepted parked bike by its stationary bike position, so its owner walking away does
+not move it or immediately drop it from the nearby budget. Discovery includes fresh owners out to 160 m, while
+their bike must still pass the 96 m viewer and 64 m owner bounds. The sender likewise selects at most three refresh
+recipients near its accepted parked position, rather than moving that refresh radius with the owner's avatar.
+
+The fixed 96-byte binary version-one packet contains a header, mode (hidden/riding/parked), sender ordering stamp,
+root (three floats), quaternion (four), ten articulation floats and three accepted angular-rate estimates.
+The stamp orders one authenticated connection's packets; it is neither identity nor a clock comparable between PCs.
+The receiver checks the SDK envelope's receiver-local context and current connection tokens by equality only.
+It does not parse those tokens or take identity from payload bytes. Context changes also retire the ordering history;
+temporarily missing roots keep that history so an expired packet cannot revive when evidence returns.
+Already-in-flight packets remain subject to the SDK's documented transport limitation.
+
+Sends are capped at 10 Hz to three current SDK player tables, pinning their connection/context: at most 30 messages
+and 3,300 bytes per second including the 14-byte SDK envelope. The receiver retains at most three bikes, blends
+short quaternion/articulation arcs, and uses accepted high-rate wheel/crank phase changes to reduce wheel reversal
+aliasing. Those rate estimates affect drawing only. Packet values are checked for exact length/version, finite
+numbers, coordinate bounds, unit quaternion and bounded articulation/rates before any entity call.
+The rate estimate remains ambiguous when a wheel advances more than half a turn between accepted local samples;
+the physics model's extreme wheel-speed bound can reach that case. Fast-wheel appearance still needs qualification.
+
+The mounted board currently uses `board.hide(2,{others=false})`. Other players may therefore still see the sender's
+skateboard along with the peer bike. The SDK supports hiding the local sender's outbound board with `others=true`;
+this candidate leaves that separate presentation choice unchanged and never changes remote boards.
+
+The new suites cover the protocol, current membership/context, freshness/expiry, quotas, isolated entity ownership,
+actual rig transforms, interpolation and accepted-output publication over constructed SDK services. Full-matrix
+results and source hashes are retained separately from the earlier source-only freeze. Before release, verify the
+complete matrix and combined SDK dependencies, build cleanly, then qualify two actual peers, fall/park/return,
+reconnect, same-map reload, travel, removal/streaming refusal and outbound board visibility in a bounded game trial.
+
 An older separate `BMX_Prototype` pack is no longer needed. Remove it from `Mods`, or turn it off: both add the same
 bike, and whichever is higher in the mod list supplies it, so an old copy can stand in for this mod's bike. The mod
 refuses a bike whose wheels are not authored about their own hubs and says so.

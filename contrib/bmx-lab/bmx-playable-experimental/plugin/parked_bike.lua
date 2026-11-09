@@ -24,6 +24,7 @@ end
 function P.new(R)
     local bounds,requested,accepted={},{},{}
     local current,closed,level=nil,false,nil
+    local accepted_visual=nil
     local generation,calling,removing=0,false,false
     local object={}
     -- Callback cancellation changes the generation. Reentrant callbacks may clean up,
@@ -52,7 +53,7 @@ function P.new(R)
         return next(requested)==nil
     end
     function object:clear()
-        generation+=1;current=nil
+        generation+=1;current=nil;accepted_visual=nil
         return remove()
     end
     local function observe_level()
@@ -76,8 +77,9 @@ function P.new(R)
         candidate.clock_at=now
         return now
     end
-    local function publish(candidate,version,matrices,settled)
-        candidate.pending={matrices=matrices,settled=settled}
+    local function publish(candidate,version,matrices,settled,visual)
+        accepted_visual=nil
+        candidate.pending={matrices=matrices,settled=settled,visual=visual}
         for part,matrix in ipairs(matrices) do
             if not live(candidate,version) then return false end
             local id=part+8
@@ -93,7 +95,8 @@ function P.new(R)
             -- The batch is not atomic. Keep its candidate and all attempted IDs for retry/cleanup.
             if not ok or yes~=true then return false end
         end
-        candidate.matrices=matrices;candidate.settled=settled;candidate.pending=nil
+        candidate.matrices=matrices;candidate.settled=settled;candidate.pending=nil;candidate.visual=visual
+        accepted_visual=visual
         return true
     end
     local function publish_now(candidate)
@@ -104,13 +107,13 @@ function P.new(R)
         if not now or candidate.retry_at and now<candidate.retry_at then return false end
         candidate.retry_at=now+RETRY_MS
         local pending=candidate.pending
-        if publish(candidate,version,pending.matrices,pending.settled) then
+        if publish(candidate,version,pending.matrices,pending.settled,pending.visual) then
             candidate.retry_at=nil;return true
         end
         return false
     end
     function object:suspend()
-        generation+=1
+        generation+=1;accepted_visual=nil
         if current then current.suspended=true end
         -- Spawn calls suspend before native create. A thrown removal must not let it create
         -- while an old visual request remains; Spawn's existing protected update stops it.
@@ -123,7 +126,7 @@ function P.new(R)
         candidate.suspended=false
         if not candidate.pending then
             candidate.retry_at=nil
-            candidate.pending={matrices=candidate.matrices,settled=candidate.settled}
+            candidate.pending={matrices=candidate.matrices,settled=candidate.settled,visual=candidate.visual}
         end
         return publish_now(candidate)
     end
@@ -133,15 +136,18 @@ function P.new(R)
         local version=generation
         local ok,matrices=pcall(Visual.from_sample,sample,pose)
         if not ok or not matrices or closed or generation~=version then return false end
-        local q=sample.rotation
+        -- Visual.from_sample normalizes the accepted measured quaternion.
+        -- Retain that same root and rotation for reconstruction elsewhere.
+        local q=M.normalized(sample.rotation)
         local root=M.sub({sample.position.x,sample.position.y,sample.position.z},M.turn(q,G.com))
         local forward=M.turn(q,{0,0,1})
         local yaw=math.atan2(forward[1],forward[3])
         local heading={math.sin(yaw),0,math.cos(yaw)}
         -- Retain the detached measured candidate even if this one publication or level read fails.
         generation+=1
+        local visual={root=M.copy(root),rotation=M.copy(q),pose=M.copy(pose or Visual.neutral()),world=world}
         local candidate={root=root,forward=heading,world=world,matrices=matrices,
-            pending={matrices=matrices,settled=false}}
+            pending={matrices=matrices,settled=false,visual=visual}}
         current=candidate
         return publish_now(candidate)
     end
@@ -155,7 +161,7 @@ function P.new(R)
         candidate.retry_at=now+RETRY_MS
         if candidate.pending then
             local pending=candidate.pending
-            publish(candidate,version,pending.matrices,pending.settled)
+            publish(candidate,version,pending.matrices,pending.settled,pending.visual)
             return
         end
         -- Streaming can take longer than a few frames. Retry at most once per half second.
@@ -200,7 +206,8 @@ function P.new(R)
         -- so settling does not slide the bike away from where it was left.
         local shift=(CLEARANCE_M-low)/normal[2]
         for _,matrix in ipairs(matrices) do matrix[14]+=shift end
-        publish(candidate,version,matrices,true)
+        publish(candidate,version,matrices,true,{root={root[1],plane.a+shift,root[3]},
+            rotation=rotation,pose=Visual.neutral(),world=candidate.world})
     end
     function object:unload()
         closed=true -- Fence late callbacks before the first cleanup call can reenter.
@@ -210,6 +217,11 @@ function P.new(R)
         return {visible=next(accepted)~=nil,settled=current~=nil and current.settled==true,
             pending=current~=nil and current.pending~=nil,
             cleanup_pending=(closed or current==nil or current.suspended==true) and next(requested)~=nil}
+    end
+    -- A detached copy of the last complete accepted batch. A failed partial
+    -- replacement or suspended/removing bike has no publishable drawing.
+    function object:visual_state()
+        return accepted_visual and M.copy(accepted_visual) or nil
     end
     return object
 end

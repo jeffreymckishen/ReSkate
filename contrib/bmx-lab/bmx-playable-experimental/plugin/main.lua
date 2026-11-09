@@ -8,10 +8,12 @@ local Entry=require("./bmx_playable_entry")
 local YButton=require("./y_button")
 local ScoreLine=require("./score_line")
 local ParkedBike=require("./parked_bike")
+local PeerBikes=require("./peer_bikes")
 local parked=ParkedBike.new(reskate)
+local peers=PeerBikes.new(reskate)
 -- The one storage key that outlives a launch: whether bike mode is on. Entry keeps it at load and clears the rest.
 local SETTINGS_KEY="bmx_settings_v1"
-local bike=Entry.new(reskate,Runtime,Survey,{admitted=EXPERIMENTAL_ADMITTED,slot=SLOT,experimental_two_cycle=true,session_renewable=SESSION_RENEWABLE,auto_return=true,auto_recover=false,parked_bike=parked,settings_key=SETTINGS_KEY})
+local bike=Entry.new(reskate,Runtime,Survey,{admitted=EXPERIMENTAL_ADMITTED,slot=SLOT,experimental_two_cycle=true,session_renewable=SESSION_RENEWABLE,auto_return=true,auto_recover=false,parked_bike=parked,peer_bikes=peers,settings_key=SETTINGS_KEY})
 -- Bike mode: Y gets on the bike and off it. Made after Entry, whose load has already cleared a malformed setting.
 local ybutton=YButton.new(reskate,bike,SETTINGS_KEY)
 -- While the bike rides, its tricks go to skate.'s own score HUD at the bottom left, display only (score_line.lua).
@@ -89,6 +91,14 @@ reskate.on("tick",function(dt_ms)
     bike:step(dt_ms)
     -- Ride and mount queries get the budget first; parking can wait a frame.
     pcall(parked.step,parked)
+    pcall(function()
+        if peers:enabled() then
+            local visual=parked:visual_state()
+            if visual then peers:accept_parked(visual.root,visual.rotation,visual.pose,visual.world)
+            else peers:hide_parked() end
+        end
+        peers:step()
+    end)
     ybutton:step()
     -- In its own pcall too: the score line reads Entry's score view and status, and a fault in it ends nothing else.
     pcall(scoreline.step,scoreline,dt_ms)
@@ -97,6 +107,7 @@ reskate.on("tick",function(dt_ms)
     help_text=ok and help or nil
 end)
 reskate.on("draw",function(d) pcall(draw_help,d) end)
+reskate.on("message",function(from,data) pcall(peers.message,peers,from,data) end)
 reskate.menu.page("BMX",function(ui)
     local s=bike:status()
     if not s.admitted then ui:note("This build is inactive; Mount does nothing.") end
@@ -104,6 +115,9 @@ reskate.menu.page("BMX",function(ui)
         "On foot or on the skateboard, standing still, Y gets on the bike, and riding, Y goes back to the skateboard."
         .." LB + A, F8 and LB + RB + R3 still work. Kept for later launches until switched off.")
     if mode~=ybutton:enabled() then ybutton:set_enabled(mode) end
+    local show_peers=ui:toggle("bmx_peer_bikes","Nearby multiplayer bikes (experimental)",peers:enabled(),
+        "Show nearby bikes shared by players using this experimental version. Visuals have no collision.")
+    if show_peers~=peers:enabled() then peers:set_enabled(show_peers) end
     if ybutton:enabled() then
         ui:note("Bike mode: standing still on foot or on the skateboard, press Y once and let go of the controls while the bike gets ready. Don't press Y again until you ride. Riding, Y goes back to the skateboard.")
         ui:note("On foot, get on the bike directly. On the skateboard, the mod steps off before mounting. When no ride can start, Y does what it does in the game. LB + A, F8 and LB + RB + R3 still work.")
@@ -127,5 +141,5 @@ reskate.menu.page("BMX",function(ui)
 end)
 -- Rides do not carry across levels in this launch. Close parking on the explicit event too;
 -- a same-named loaded event must not revive an old-world candidate.
-reskate.on("level_unloading",function() pcall(parked.unload,parked) end)
-reskate.on("unload",function() unloaded=true;help_text=nil;pcall(parked.unload,parked);pcall(scoreline.unload,scoreline);ybutton:unload();bike:unload() end)
+reskate.on("level_unloading",function() pcall(peers.world_changed,peers);pcall(parked.unload,parked) end)
+reskate.on("unload",function() unloaded=true;help_text=nil;pcall(peers.unload,peers);pcall(parked.unload,parked);pcall(scoreline.unload,scoreline);ybutton:unload();bike:unload() end)

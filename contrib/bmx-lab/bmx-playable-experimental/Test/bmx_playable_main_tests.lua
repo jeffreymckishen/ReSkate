@@ -3,6 +3,7 @@ local Main=require("./playable_main_fixture")
 local YButton=require("./y_button")
 local ScoreLine=require("./score_line")
 local ParkedBike=require("./parked_bike")
+local PeerBikes=require("./peer_bikes")
 local Tests={}
 function Tests.run()
     local cases,assertions=0,0
@@ -80,11 +81,11 @@ function Tests.run()
         local E={}
         function E.new(actual,run,survey,options)
             f.new_calls+=1;check(actual==R and run==Runtime and survey==Survey,"main binds exact service/runtime/survey modules")
-            check(options.admitted==false and options.slot==0,"source admission stays closed and slot unchanged")
+            check(options.admitted==false and options.session_renewable==false and options.slot==0,"source admission and session renewal stay closed and slot unchanged")
             f.options=options
             return controller
         end
-        local modules={["./bike_runtime"]=Runtime,["./mount_surface"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton,["./score_line"]=ScoreLine,["./parked_bike"]=ParkedBike}
+        local modules={["./bike_runtime"]=Runtime,["./mount_surface"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton,["./score_line"]=ScoreLine,["./parked_bike"]=ParkedBike,["./peer_bikes"]=PeerBikes}
         local function require_one(name) check(modules[name]~=nil,"no undeclared main dependency");f.requires[#f.requires+1]=name;return modules[name] end
         Main(R,require_one)
         local ui={}
@@ -99,11 +100,118 @@ function Tests.run()
         end
         f.R=R;f.ui=ui;return f
     end
-    case("one inert controller and six declared Lua dependencies",function()
-        local f=setup();check(f.new_calls==1 and #f.requires==6 and f.requires[4]=="./y_button" and f.requires[5]=="./score_line",
+    -- Add the real SDK's read-only session/message shapes only to the Main
+    -- cases that need them. The ordinary controller/input fixtures stay inert.
+    local function session_services(f)
+        local s={now=1000,context="main-peer-context",world="main-peer-world",reads=0,sets={},removed={},live={},sent={}}
+        s.from={id="2",name="peer",me=false,host=false,server=false,connection="main-peer-connection",context=s.context}
+        local R=f.R
+        R.time={now=function() return s.now end}
+        R.level={current=function() return {name=s.world} end}
+        R.skater={get=function() return {position=vector.create(0,0,0),airborne=false} end}
+        R.session={}
+        function R.session.context() s.reads+=1;return s.context end
+        function R.session.players()
+            s.reads+=1
+            return {{id="1",name="me",me=true,host=false,server=false,connection="main-local",context=s.context},table.clone(s.from)}
+        end
+        function R.session.skaters()
+            s.reads+=1
+            return {{id=s.from.id,position=vector.create(4,0,0),heading=0,age_ms=0}}
+        end
+        R.world={raycast=function() return nil end}
+        R.entities={}
+        function R.entities.set(id,blueprint,transform,hidden,attached,options)
+            s.sets[#s.sets+1]={id=id,blueprint=blueprint,matrix=table.clone(transform.matrix),
+                hidden=hidden,attached=attached,solid=options and options.solid}
+            s.live[id]=true;return true
+        end
+        function R.entities.remove(id) s.removed[#s.removed+1]=id;s.live[id]=nil end
+        function R.entities.clear() error("Main peer cleanup must keep individual entity ownership",0) end
+        R.net={send=function(to,data) s.sent[#s.sent+1]={to=to,data=data};return true end}
+        function s:packet(stamp)
+            local pose={steer=0,front_wheel_phase=0,rear_wheel_phase=0,crank_phase=0,barspin=0,tailwhip=0,
+                movement_bike_pitch=0,movement_bike_roll=0,movement_bike_lift=0,movement_bike_shift=0}
+            return buffer.tostring(PeerBikes.codec.encode({mode=1,root={4,0,0},rotation={0,0,0,1},pose=pose,spin={0,0,0}},stamp or 10))
+        end
+        return s
+    end
+    case("one inert controller and seven declared Lua dependencies",function()
+        local f=setup();check(f.new_calls==1 and #f.requires==7 and f.requires[4]=="./y_button" and f.requires[5]=="./score_line" and f.requires[7]=="./peer_bikes",
             "main creates one owner coordinator once")
         check(f.options.auto_recover==false and type(f.options.parked_bike)=="table","fall leaves a parked bike and waits for explicit remount")
+        check(type(f.options.peer_bikes)=="table" and f.options.peer_bikes:enabled()==false,"Entry receives the actual peer owner, with multiplayer visuals off by default")
         check(type(f.callbacks.tick)=="function" and type(f.callbacks.draw)=="function" and type(f.callbacks.unload)=="function" and type(f.callbacks.action)=="function" and type(f.menu)=="function","entry binds normal events/menu")
+    end)
+    case("the multiplayer switch changes the same optional peer owner without mounting",function()
+        local f=setup();local peer=f.options.peer_bikes
+        f.menu(f.ui)
+        local toggle=f.toggles[2]
+        check(toggle.id=="bmx_peer_bikes" and toggle.on==false and #toggle.text<=60 and #toggle.help<=300,
+            "nearby peer visuals have their own bounded menu switch, off by default")
+        f.flip={bmx_peer_bikes=true};f.menu(f.ui)
+        check(peer==f.options.peer_bikes and peer:enabled(),"the menu enables the exact actual PeerBikes object already passed to Entry")
+        check(f.options.admitted==false and f.options.session_renewable==false and f.new_calls==1,
+            "visual opt-in keeps both source gates closed and constructs no second controller")
+        check(f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0 and #f.controls==0,
+            "the multiplayer presentation switch cannot request riding, equipment or input control")
+        f.flip={bmx_peer_bikes=false};f.menu(f.ui)
+        check(not peer:enabled(),"the same independent switch disables peer presentation again")
+    end)
+    case("Main routes messages to its real peer owner and authenticates only with supplied SDK evidence",function()
+        local f=setup();local s=session_services(f);local peer=f.options.peer_bikes
+        local original=peer.message;local received={}
+        function peer:message(from,data)
+            received[#received+1]={owner=self,from=from,data=data};return original(self,from,data)
+        end
+        local payload=s:packet();local from=table.clone(s.from)
+        check(type(f.callbacks.message)=="function","Main registers one protected message callback")
+        f.callbacks.message(from,payload)
+        check(#received==1 and received[1].owner==peer and received[1].from==from and received[1].data==payload,
+            "the callback passes the SDK envelope and opaque payload directly to the exact Entry peer object")
+        check(s.reads==0 and #s.sets==0 and peer:status().peers==0,
+            "the default-disabled route performs no session query, remote drawing or admission")
+        f.flip={bmx_peer_bikes=true};f.menu(f.ui);f.callbacks.tick(16)
+        local stale=table.clone(s.from);stale.connection="previous-connection"
+        f.callbacks.message(stale,payload);f.callbacks.tick(16)
+        stale=table.clone(s.from);stale.context="previous-context"
+        f.callbacks.message(stale,payload);f.callbacks.tick(16)
+        check(#s.sets==0 and peer:status().peers==0,"Main routing cannot promote old connection or context claims")
+        f.callbacks.message(table.clone(s.from),payload)
+        check(peer:status().peers==1,"only the genuine current SDK member and fresh native root admit the visual state")
+        f.callbacks.tick(16)
+        check(#s.sets==8,"the same actual peer owner draws one fixed eight-part bike after authentication")
+        for _,row in s.sets do check(row.id>=17 and row.id<=24 and row.solid==false and row.hidden==false and row.attached==nil,
+            "Main's peer entities stay render-only and outside its own riding and parked IDs") end
+        check(f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0 and f.new_calls==1,
+            "receiving a peer drawing cannot change the local controller or request a mount")
+    end)
+    case("peer opt-in without SDK freshness support stays inert through Main",function()
+        local f=setup();f.flip={bmx_peer_bikes=true};f.menu(f.ui)
+        f.callbacks.message({id="2",connection="claimed",context="claimed"},"untrusted bytes")
+        f.callbacks.tick(16)
+        check(f.options.peer_bikes:enabled() and f.options.peer_bikes:status().peers==0,
+            "missing authenticated session and native-pose APIs withhold peer visuals")
+        check(f.steps==1 and f.mounts==0 and f.returns==0 and f.recovers==0 and f.new_calls==1,
+            "unsupported peer presentation leaves the existing local controller's ordinary tick intact")
+    end)
+    case("Main world and VM cleanup fence peer messages without changing local authority",function()
+        local f=setup();local s=session_services(f);local peer=f.options.peer_bikes
+        f.flip={bmx_peer_bikes=true};f.menu(f.ui);f.callbacks.tick(16)
+        f.callbacks.message(table.clone(s.from),s:packet());f.callbacks.tick(16)
+        check(#s.sets==8 and peer:status().peers==1,"one authenticated peer drawing exists before the world event")
+        f.callbacks.level_unloading(s.world)
+        check(next(s.live)==nil and #s.removed==8 and peer:status().peers==0,
+            "the explicit event removes only the peer's individual visual IDs")
+        local before=#s.sets;s.now+=100;f.callbacks.tick(16)
+        f.callbacks.message(table.clone(s.from),s:packet(11));f.callbacks.tick(16)
+        check(#s.sets==before and peer:status().peers==0,"the old same-map SDK context cannot repopulate peer visuals after unloading")
+        check(f.unloads==0 and f.mounts==0 and f.returns==0 and f.recovers==0,
+            "the world event leaves local controller lifecycle authority with Entry")
+        f.callbacks.unload()
+        check(peer:status().closed and not peer:enabled() and f.unloads==1,"VM unload closes that exact peer owner before unloading the existing controller")
+        f.callbacks.message(table.clone(s.from),s:packet(12));f.callbacks.tick(16)
+        check(#s.sets==before and peer:status().peers==0,"late message and tick callbacks cannot draw after peer unload")
     end)
     case("recovered riders see fall history without a current fall warning",function()
         local f=setup()
@@ -433,7 +541,7 @@ function Tests.run()
         check(f.mounts==0 and f.returns==0 and f.status_reads==0 and #f.controls==0,"bike mode off: Y asks nothing of Entry and reads nothing")
         f.menu(f.ui)
         local toggle=f.toggles[1]
-        check(#f.toggles==1 and toggle.id=="bmx_bike_mode" and toggle.on==false and #toggle.text<=60 and #toggle.help<=300
+        check(#f.toggles==2 and toggle.id=="bmx_bike_mode" and toggle.on==false and #toggle.text<=60 and #toggle.help<=300
             and toggle.text:find("Y",1,true)~=nil,"the page has the bike mode switch, off by default, within the SDK's text limits")
     end)
     case("the bike mode switch is kept in one storage key, written only when it changes",function()
@@ -445,7 +553,7 @@ function Tests.run()
         check(world.writes==1 and kept.schema==1 and kept.bike_mode==true and f.controls[1]=="y",
             "switching on writes the one key once, and Entry's lines say Y")
         for _=1,3 do f.menu(f.ui) end
-        check(world.writes==1 and f.toggles[#f.toggles].on==true,"the page shows it on and writes nothing more")
+        check(world.writes==1 and f.toggles[#f.toggles-1].id=="bmx_bike_mode" and f.toggles[#f.toggles-1].on==true,"the page shows bike mode on and writes nothing more")
         local noted=false
         for _,note in f.notes do if note:find("PlayStation",1,true) and note:find("Steam Input",1,true) then noted=true end end
         check(noted,"the page says a PlayStation pad without Steam Input may still pass Y to the game")

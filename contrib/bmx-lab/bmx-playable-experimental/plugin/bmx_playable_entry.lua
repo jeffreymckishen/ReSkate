@@ -91,7 +91,9 @@ function Entry.new(R,Runtime,Survey,options)
     -- first ride's proof (preflight_clear) accepts it as the only one. Core and the equipment owner never write it.
     local settings_key=type(options)=="table" and type(options.settings_key)=="string" and #options.settings_key<=64
         and string.match(options.settings_key,"^[%w_]+$") and options.settings_key or nil
-    local made=call(two_cycle and Runtime.new_experimental_two_cycle or Runtime.new,R,{qualification_only=true,session_renewable=session_renewable,parked_bike=parked_bike})
+    local made=call(two_cycle and Runtime.new_experimental_two_cycle or Runtime.new,R,{qualification_only=true,
+        session_renewable=session_renewable,parked_bike=parked_bike,
+        peer_bikes=type(options)=="table" and options.peer_bikes or nil})
     assert(made[1] and made.n==2 and type(made[2])=="table","one inert lifecycle owner required")
     local owner=made[2] -- Constructed exactly once; never replaced or rearmed here.
     local admitted=type(options)=="table" and options.admitted==true

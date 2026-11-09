@@ -104,7 +104,7 @@ function Assert-BmxSameInventory {
 function Assert-BmxShippingPath {
     param([Parameter(Mandatory)][string]$Name)
     Assert-BmxRelativeName $Name
-    if ($Name -cin @('Setup-BMX.ps1', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
+    if ($Name -cin @('Setup-BMX.ps1', 'Launch-BMX.ps1', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
         'BUILD-PROVENANCE.json', 'expected-native-files.json', 'runtime-requirements.json', 'LICENSES/bcdec/LICENSE.txt',
         'LICENSES/miniz/LICENSE.txt', 'LICENSES/lz4/LICENSE', 'LICENSES/zstd/LICENSE', 'LICENSES/zstd/COPYING')) { return }
     if ($Name -ceq 'tools/dingosdk_bmx_native_pack_builder.exe') { return }
@@ -128,7 +128,7 @@ function Assert-BmxPackage {
     $expected = Read-BmxInventory (Join-Path $full 'package-files.json')
     foreach ($name in $expected.Keys) { Assert-BmxShippingPath $name }
     Assert-BmxSameInventory $actual $expected
-    $required = @('Setup-BMX.ps1', 'LICENSE', 'BUILD-PROVENANCE.json', 'LICENSES/bcdec/LICENSE.txt',
+    $required = @('Setup-BMX.ps1', 'Launch-BMX.ps1', 'LICENSE', 'BUILD-PROVENANCE.json', 'LICENSES/bcdec/LICENSE.txt',
         'LICENSES/miniz/LICENSE.txt', 'LICENSES/lz4/LICENSE', 'LICENSES/zstd/LICENSE', 'LICENSES/zstd/COPYING',
         'mod/reskate-plugin.json', 'mod/plugin/main.lua', 'mod/CREDITS.md',
         'tools/dingosdk_bmx_native_pack_builder.exe', 'prepared/parts/part-list.txt',
@@ -165,16 +165,29 @@ function Assert-BmxRuntimeRequirements {
     if ((Get-Item -LiteralPath $path).Length -gt 65536) { throw 'Runtime requirements exceed their bound' }
     $record = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
     $keys = @($record.PSObject.Properties.Name)
-    if ($keys.Count -ne 5 -or @('schema','sdk_source_commit','runtime','permissions','qualification' | Where-Object { $_ -notin $keys }).Count -or
-        ($record.schema -isnot [int] -and $record.schema -isnot [long]) -or $record.schema -ne 1 -or $record.sdk_source_commit -isnot [string] -or
+    if ($keys.Count -ne 6 -or @('schema','sdk_source_commit','runtime','launcher','permissions','qualification' | Where-Object { $_ -cnotin $keys }).Count -or
+        ($record.schema -isnot [int] -and $record.schema -isnot [long]) -or $record.schema -ne 2 -or $record.sdk_source_commit -isnot [string] -or
         $record.sdk_source_commit -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid runtime requirements identity' }
-    $runtimeKeys = @($record.runtime.PSObject.Properties.Name)
-    if ($runtimeKeys.Count -ne 2 -or 'bytes' -notin $runtimeKeys -or 'sha256' -notin $runtimeKeys -or
-        ($record.runtime.bytes -isnot [int] -and $record.runtime.bytes -isnot [long]) -or
-        $record.runtime.bytes -le 0 -or $record.runtime.bytes -gt 268435456 -or $record.runtime.sha256 -isnot [string] -or
-        $record.runtime.sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid qualified runtime file identity' }
+    $pair = @{}
+    foreach ($entry in @(@{key = 'runtime'; file = 'ReSkate.dll'}, @{key = 'launcher'; file = 'ReSkateLauncher.exe'})) {
+        $binary = $record.($entry.key)
+        $binaryKeys = @($binary.PSObject.Properties.Name)
+        if ($binaryKeys.Count -ne 4 -or @('file','sdk_source_commit','bytes','sha256' | Where-Object { $_ -cnotin $binaryKeys }).Count -or
+            $binary.file -isnot [string] -or $binary.sdk_source_commit -isnot [string] -or
+            $binary.file -cne $entry.file -or $binary.sdk_source_commit -cne $record.sdk_source_commit -or
+            ($binary.bytes -isnot [int] -and $binary.bytes -isnot [long]) -or
+            $binary.bytes -le 0 -or $binary.bytes -gt 268435456 -or $binary.sha256 -isnot [string] -or
+            $binary.sha256 -cnotmatch '^[0-9a-f]{64}$') { throw "Invalid qualified SDK binary identity: $($entry.file)" }
+        $file = Assert-BmxNoReparsePoint (Join-Path $GameRoot $entry.file)
+        if ((Get-Item -LiteralPath $file).Length -ne $binary.bytes -or
+            (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binary.sha256) {
+            throw "The installed $($entry.file) is not the publisher-qualified SDK pair"
+        }
+        $pair[$entry.key] = @{file = $entry.file; sdk_source_commit = $binary.sdk_source_commit;
+            bytes = [long]$binary.bytes; sha256 = $binary.sha256}
+    }
     $qualificationKeys = @($record.qualification.PSObject.Properties.Name)
-    if ($qualificationKeys.Count -ne 2 -or 'host' -notin $qualificationKeys -or 'native' -notin $qualificationKeys -or
+    if ($qualificationKeys.Count -ne 2 -or 'host' -cnotin $qualificationKeys -or 'native' -cnotin $qualificationKeys -or
         $record.qualification.host -isnot [bool] -or $record.qualification.native -isnot [bool]) {
         throw 'Invalid runtime qualification evidence'
     }
@@ -195,12 +208,7 @@ function Assert-BmxRuntimeRequirements {
         $permissionSets += ,$names
     }
     if (-not $permissionSets[0].SetEquals($permissionSets[1])) { throw 'The qualified runtime permissions do not match this mod manifest' }
-    $runtime = Assert-BmxNoReparsePoint (Join-Path $GameRoot 'ReSkate.dll')
-    if ((Get-Item -LiteralPath $runtime).Length -ne $record.runtime.bytes -or
-        (Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash.ToLowerInvariant() -cne $record.runtime.sha256) {
-        throw 'The installed ReSkate.dll is not the publisher-qualified runtime'
-    }
-    return @{sdk_source_commit = $record.sdk_source_commit; runtime = @{bytes = [long]$record.runtime.bytes; sha256 = $record.runtime.sha256};
+    return @{schema = 2; sdk_source_commit = $record.sdk_source_commit; runtime = $pair.runtime; launcher = $pair.launcher;
         permissions = @($record.permissions); qualification = @{host = $record.qualification.host; native = $record.qualification.native}}
 }
 
@@ -209,8 +217,11 @@ function Get-BmxRuntimeContractIdentity {
     if ($null -eq $Record) { return 'absent' }
     $permissions = [string[]]@($Record.permissions)
     [Array]::Sort($permissions, [StringComparer]::Ordinal)
-    return ([ordered]@{sdk_source_commit = $Record.sdk_source_commit;
-        runtime = [ordered]@{bytes = [long]$Record.runtime.bytes; sha256 = $Record.runtime.sha256};
+    return ([ordered]@{schema = $Record.schema; sdk_source_commit = $Record.sdk_source_commit;
+        runtime = [ordered]@{file = $Record.runtime.file; sdk_source_commit = $Record.runtime.sdk_source_commit;
+            bytes = [long]$Record.runtime.bytes; sha256 = $Record.runtime.sha256};
+        launcher = [ordered]@{file = $Record.launcher.file; sdk_source_commit = $Record.launcher.sdk_source_commit;
+            bytes = [long]$Record.launcher.bytes; sha256 = $Record.launcher.sha256};
         permissions = $permissions;
         qualification = [ordered]@{host = $Record.qualification.host; native = $Record.qualification.native}} |
         ConvertTo-Json -Depth 5 -Compress)
@@ -423,13 +434,13 @@ function Invoke-BmxLocalSetup {
     $gamePins = Assert-BmxGameIdentity $game
     $donorHash = Assert-BmxDonorIdentity $donor
     $builder = Join-Path $package 'tools/dingosdk_bmx_native_pack_builder.exe'
-    Invoke-BmxBuilder $builder @('--check-game', $game)
     $admitted = Test-BmxSourceAdmitted $package
     $runtimeRequirements = Assert-BmxRuntimeRequirements $package $game -Required:($Mode -eq 'Install')
     $expectedPath = Join-Path $package 'expected-native-files.json'
     if ($Mode -eq 'Install' -and (-not $admitted -or -not (Test-Path -LiteralPath $expectedPath))) {
         throw 'Playable installation requires qualified admitted source and its exact native inventory'
     }
+    Invoke-BmxBuilder $builder @('--check-game', $game)
     if ($Mode -eq 'Check') {
         Write-Output 'Local input checks passed. Runtime and in-game qualification are still required.'
         return

@@ -176,7 +176,7 @@ class LocalInstallTests(unittest.TestCase):
         self.assertEqual((source / 'plugin/main.lua').read_bytes(),
                          b'local EXPERIMENTAL_ADMITTED=false\nlocal SESSION_RENEWABLE=false\n')
 
-    def assemble_fixture(self, generation, *, install=False, admitted=False):
+    def assemble_fixture(self, generation, *, install=False, admitted=False, closed_guard=None):
         source, pins = self.source_fixture(admitted=admitted)
         game = self.root / 'game'
         game.mkdir()
@@ -187,7 +187,7 @@ class LocalInstallTests(unittest.TestCase):
         generator = self.write('generator.py')
         output = self.root / 'BMX'
         with patch.object(setup, 'MODEL_FILES', pins), \
-                patch.object(setup, 'closed_game'), \
+                patch.object(setup, 'closed_game', side_effect=closed_guard), \
                 patch.object(setup, 'game_inventory', return_value={'Skate.exe': 'fixture'}), \
                 patch.object(setup, 'donor_identity', return_value='local fixture'), \
                 patch.object(setup, 'run_generation', side_effect=generation):
@@ -196,8 +196,14 @@ class LocalInstallTests(unittest.TestCase):
                                   runtime_requirements=requirements if install else None)
 
     def runtime_fixture(self, runtime, **changes):
-        record = {'schema': 1, 'sdk_source_commit': 'a' * 40,
-                  'runtime': {'bytes': runtime.stat().st_size, 'sha256': setup.digest(runtime)},
+        launcher = runtime.parent / 'ReSkateLauncher.exe'
+        launcher.write_bytes(b'qualified launcher fixture')
+        head = 'a' * 40
+        record = {'schema': 2, 'sdk_source_commit': head,
+                  'runtime': {'file': 'ReSkate.dll', 'sdk_source_commit': head,
+                              'bytes': runtime.stat().st_size, 'sha256': setup.digest(runtime)},
+                  'launcher': {'file': 'ReSkateLauncher.exe', 'sdk_source_commit': head,
+                               'bytes': launcher.stat().st_size, 'sha256': setup.digest(launcher)},
                   'permissions': ['input'], 'qualification': {'host': True, 'native': True}}
         record.update(changes)
         return self.write('runtime-requirements.json', json.dumps(record).encode())
@@ -209,6 +215,62 @@ class LocalInstallTests(unittest.TestCase):
         runtime.write_bytes(b'other runtime')
         with self.assertRaises(setup.InstallError):
             setup.qualified_runtime(requirements, source, runtime.parent)
+
+    def test_missing_or_wrong_launcher_is_refused(self):
+        source, _ = self.source_fixture(admitted=True)
+        runtime = self.write('game/ReSkate.dll')
+        requirements = self.runtime_fixture(runtime)
+        launcher = runtime.parent / 'ReSkateLauncher.exe'
+        launcher.unlink()
+        with self.assertRaises(setup.InstallError):
+            setup.qualified_runtime(requirements, source, runtime.parent)
+        launcher.write_bytes(b'old launcher without isolated profiles')
+        with self.assertRaises(setup.InstallError):
+            setup.qualified_runtime(requirements, source, runtime.parent)
+
+    def test_launcher_descriptor_cannot_select_a_different_filename_or_source(self):
+        source, _ = self.source_fixture(admitted=True)
+        runtime = self.write('game/ReSkate.dll')
+        path = self.runtime_fixture(runtime)
+        original = json.loads(path.read_text())
+        for field, value in (('file', 'other.exe'), ('file', 'ReSkate.dll'), ('sdk_source_commit', 'b' * 40)):
+            record = json.loads(json.dumps(original))
+            record['launcher'][field] = value
+            path.write_text(json.dumps(record))
+            with self.subTest(field=field, value=value), self.assertRaises(setup.InstallError):
+                setup.runtime_contract(path, source)
+
+    def test_runtime_and_launcher_descriptor_sources_must_match_the_sdk_head(self):
+        source, _ = self.source_fixture(admitted=True)
+        runtime = self.write('game/ReSkate.dll')
+        path = self.runtime_fixture(runtime)
+        record = json.loads(path.read_text())
+        record['runtime']['sdk_source_commit'] = 'b' * 40
+        path.write_text(json.dumps(record))
+        with self.assertRaises(setup.InstallError):
+            setup.runtime_contract(path, source)
+
+    def test_dll_only_schema_one_cannot_install_or_select_a_launcher(self):
+        source, _ = self.source_fixture(admitted=True)
+        runtime = self.write('game/ReSkate.dll')
+        path = self.runtime_fixture(runtime)
+        record = json.loads(path.read_text())
+        record['schema'] = 1
+        del record['launcher']
+        path.write_text(json.dumps(record))
+        with self.assertRaises(setup.InstallError):
+            setup.qualified_runtime(path, source, runtime.parent)
+
+    def test_swapping_the_launcher_and_runtime_files_is_refused(self):
+        source, _ = self.source_fixture(admitted=True)
+        runtime = self.write('game/ReSkate.dll')
+        path = self.runtime_fixture(runtime)
+        launcher = runtime.parent / 'ReSkateLauncher.exe'
+        dll, exe = runtime.read_bytes(), launcher.read_bytes()
+        runtime.write_bytes(exe)
+        launcher.write_bytes(dll)
+        with self.assertRaises(setup.InstallError):
+            setup.qualified_runtime(path, source, runtime.parent)
 
     def test_unqualified_runtime_receipt_is_refused(self):
         source, _ = self.source_fixture(admitted=True)
@@ -280,6 +342,25 @@ class LocalInstallTests(unittest.TestCase):
         receipt = self.assemble_fixture(self.generated_files, install=True, admitted=True)
         self.assertTrue(receipt['playable_install'])
         self.assertTrue(receipt['source_admitted'])
+
+    def test_launcher_change_during_generation_leaves_no_installed_mod(self):
+        def changed(*args):
+            self.generated_files(*args)
+            (args[4] / 'ReSkateLauncher.exe').write_bytes(b'replaced during generation')
+        with self.assertRaises(setup.InstallError):
+            self.assemble_fixture(changed, install=True, admitted=True)
+        self.assertFalse((self.root / 'BMX').exists())
+
+    def test_launcher_change_after_the_last_process_guard_is_still_refused(self):
+        observations = []
+        def guard():
+            observations.append(True)
+            if len(observations) == 2:
+                (self.root / 'game/ReSkateLauncher.exe').write_bytes(b'replaced before rename')
+        with self.assertRaises(setup.InstallError):
+            self.assemble_fixture(self.generated_files, install=True, admitted=True, closed_guard=guard)
+        self.assertEqual(len(observations), 2)
+        self.assertFalse((self.root / 'BMX').exists())
 
 
 if __name__ == '__main__':

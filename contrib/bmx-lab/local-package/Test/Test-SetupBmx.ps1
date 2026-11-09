@@ -76,7 +76,7 @@ try {
     }
     foreach ($name in @('mod/CREDITS.md', 'tools/dingosdk_bmx_native_pack_builder.exe',
         'prepared/parts/frame.geom', 'prepared/parts/frame.tri', 'prepared/parts/frame.meshrecipe',
-        'prepared/textures/normal.pixels', 'BUILD-PROVENANCE.json', 'runtime-requirements.json', 'LICENSES/bcdec/LICENSE.txt',
+        'prepared/textures/normal.pixels', 'BUILD-PROVENANCE.json', 'runtime-requirements.json', 'Launch-BMX.ps1', 'LICENSES/bcdec/LICENSE.txt',
         'LICENSES/miniz/LICENSE.txt', 'LICENSES/lz4/LICENSE', 'LICENSES/zstd/LICENSE', 'LICENSES/zstd/COPYING')) {
         Assert-BmxShippingPath $name
         Assert-Contract $true "Owned prepared input was refused: $name"
@@ -137,7 +137,7 @@ try {
     $null = Write-Fixture 'package/mod/plugin/main.lua' "local EXPERIMENTAL_ADMITTED=true`nlocal SESSION_RENEWABLE=true`n"
     Assert-Contract (Test-BmxSourceAdmitted $source) 'Both explicit true flags were not read'
 
-    $packageNames = @('Setup-BMX.ps1', 'LICENSE', 'BUILD-PROVENANCE.json', 'LICENSES/bcdec/LICENSE.txt',
+    $packageNames = @('Setup-BMX.ps1', 'Launch-BMX.ps1', 'LICENSE', 'BUILD-PROVENANCE.json', 'LICENSES/bcdec/LICENSE.txt',
         'LICENSES/miniz/LICENSE.txt', 'LICENSES/lz4/LICENSE', 'LICENSES/zstd/LICENSE', 'LICENSES/zstd/COPYING',
         'mod/reskate-plugin.json', 'mod/CREDITS.md',
         'tools/dingosdk_bmx_native_pack_builder.exe', 'prepared/parts/part-list.txt',
@@ -163,11 +163,14 @@ try {
     $runtimeGame = Join-Path $scratch 'runtime-game'
     $null = Write-Fixture 'runtime-package/mod/reskate-plugin.json' '{"permissions":["input","world.physics"]}'
     $runtimeDll = Write-Fixture 'runtime-game/ReSkate.dll' 'qualified runtime fixture'
+    $launcherExe = Write-Fixture 'runtime-game/ReSkateLauncher.exe' 'qualified launcher fixture'
     Assert-Contract ($null -eq (Assert-BmxRuntimeRequirements $runtimePackage $runtimeGame)) 'Preparation required a missing runtime qualification'
     Assert-Refused { Assert-BmxRuntimeRequirements $runtimePackage $runtimeGame -Required } 'Playable install accepted a missing runtime qualification'
-    $requirements = @{schema = 1; sdk_source_commit = ('a' * 40);
-        runtime = @{bytes = [long](Get-Item -LiteralPath $runtimeDll).Length;
+    $requirements = @{schema = 2; sdk_source_commit = ('a' * 40);
+        runtime = @{file = 'ReSkate.dll'; sdk_source_commit = ('a' * 40); bytes = [long](Get-Item -LiteralPath $runtimeDll).Length;
             sha256 = (Get-FileHash -LiteralPath $runtimeDll -Algorithm SHA256).Hash.ToLowerInvariant()};
+        launcher = @{file = 'ReSkateLauncher.exe'; sdk_source_commit = ('a' * 40); bytes = [long](Get-Item -LiteralPath $launcherExe).Length;
+            sha256 = (Get-FileHash -LiteralPath $launcherExe -Algorithm SHA256).Hash.ToLowerInvariant()};
         permissions = @('input','world.physics'); qualification = @{host = $true; native = $true}}
     $runtimeJson = $requirements | ConvertTo-Json -Depth 6
     $null = Write-Fixture 'runtime-package/runtime-requirements.json' $runtimeJson
@@ -181,6 +184,15 @@ try {
     foreach ($change in @(
         {param($r) $r.sdk_source_commit = 'unknown'},
         {param($r) $r.schema = '1'},
+        {param($r) $r.schema = 1},
+        {param($r) $r.runtime.file = 'other.dll'},
+        {param($r) $r.runtime.sdk_source_commit = ('b' * 40)},
+        {param($r) $r.launcher.file = 'ReSkate.dll'},
+        {param($r) $r.launcher.file = @('ReSkateLauncher.exe','ReSkateLauncher.exe')},
+        {param($r) $r.launcher.sdk_source_commit = ('b' * 40)},
+        {param($r) $r.launcher.sdk_source_commit = @(('a' * 40),('a' * 40))},
+        {param($r) $r.launcher.bytes = $r.launcher.bytes + 1},
+        {param($r) $r.launcher.sha256 = ('b' * 64)},
         {param($r) $r.runtime.sha256 = ('b' * 64)},
         {param($r) $r.runtime.bytes = $r.runtime.bytes + 1},
         {param($r) $r.runtime.bytes = 268435457},
@@ -198,6 +210,9 @@ try {
     $null = Write-Fixture 'runtime-package/runtime-requirements.json' $runtimeJson
     $null = Write-Fixture 'runtime-game/ReSkate.dll' 'another runtime fixture'
     Assert-Refused { Assert-BmxRuntimeRequirements $runtimePackage $runtimeGame -Required } 'A different installed runtime was accepted'
+    $null = Write-Fixture 'runtime-game/ReSkate.dll' 'qualified runtime fixture'
+    $null = Write-Fixture 'runtime-game/ReSkateLauncher.exe' 'another launcher fixture'
+    Assert-Refused { Assert-BmxRuntimeRequirements $runtimePackage $runtimeGame -Required } 'A different installed launcher was accepted'
 
     $other = Join-Path $scratch 'unowned'
     $null = [IO.Directory]::CreateDirectory($other)

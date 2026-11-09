@@ -472,6 +472,10 @@ endif()
 option(DINGOSDK_BUILD_PLUGIN_TESTS "Build plugin host regression tests" OFF)
 if(DINGOSDK_BUILD_PLUGIN_TESTS)
     enable_testing()
+    add_executable(dingosdk_input_pulse_tests Engine/Game/Input/Test/input_pulse_tests.cpp)
+    target_include_directories(dingosdk_input_pulse_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME input_pulse COMMAND dingosdk_input_pulse_tests)
+    set_tests_properties(input_pulse PROPERTIES TIMEOUT 15)
     # The owned-body contracts behind reskate.world.physics (Engine/Game/World): definitions, the
     # command mailbox, ray batches and their budget, hit identity, measured contact and shape
     # categories, over constructed values and fake memory.
@@ -480,6 +484,17 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS)
         target_include_directories(dingosdk_${test}_tests PRIVATE "${PROJECT_SOURCE_DIR}")
         add_test(NAME ${test} COMMAND dingosdk_${test}_tests)
     endforeach()
+    # Actor ownership and attachment policies over constructed values.
+    foreach(test actor_control actor_clock actor_context native_action body_follow body_follow_lease)
+        add_executable(dingosdk_${test}_tests Engine/Game/Skater/Test/${test}_tests.cpp)
+        target_include_directories(dingosdk_${test}_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+        add_test(NAME ${test} COMMAND dingosdk_${test}_tests)
+        set_tests_properties(${test} PROPERTIES TIMEOUT 15)
+    endforeach()
+    add_executable(dingosdk_callback_listeners_tests Engine/Core/Hooks/Test/callback_listeners_tests.cpp)
+    target_include_directories(dingosdk_callback_listeners_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME callback_listeners COMMAND dingosdk_callback_listeners_tests)
+    set_tests_properties(callback_listeners PROPERTIES TIMEOUT 15)
     # The plugin host apart from the game: manifests, the reskate API, storage, modules, hot reload,
     # and the sandbox against plugins written to break it. These build on Linux too, so they can be
     # run without Windows.
@@ -525,6 +540,26 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS)
     endforeach()
 endif()
 if(DINGOSDK_BUILD_PLUGIN_TESTS AND WIN32)
+    # The actual pulse and source services share the production publication gate;
+    # actor/environment/transport leaves are constructed, not native game proof.
+    add_executable(dingosdk_game_input_pulse_tests
+        Engine/Game/Input/Test/game_input_pulse_tests.cpp
+        Extension/Skater/native_input_pulse.cpp Extension/Input/native_input_source.cpp)
+    target_include_directories(dingosdk_game_input_pulse_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    target_compile_definitions(dingosdk_game_input_pulse_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    foreach(mode lifecycle native_menu physical_start publication_race capture_interlock uncertain_write
+            disconnect rate capacity provider_failure warmup_contention original_inflight callback_overlap)
+        add_test(NAME game_input_pulse_${mode} COMMAND dingosdk_game_input_pulse_tests ${mode})
+        set_tests_properties(game_input_pulse_${mode} PROPERTIES TIMEOUT 15)
+    endforeach()
+    # The fixed production SEH leaf is checked separately over owned writable,
+    # inaccessible and crossing-page buffers; it invokes no game or controller.
+    add_executable(dingosdk_input_pulse_transport_tests
+        Engine/Game/Input/Test/input_pulse_transport_tests.cpp Extension/Skater/native_input_pulse_transport.cpp)
+    target_include_directories(dingosdk_input_pulse_transport_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    target_compile_definitions(dingosdk_input_pulse_transport_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    add_test(NAME input_pulse_transport COMMAND dingosdk_input_pulse_transport_tests)
+    set_tests_properties(input_pulse_transport PROPERTIES TIMEOUT 15)
     add_executable(dingosdk_pad_hide_menu_tests Extension/Skater/Test/pad_hide_menu_tests.cpp
         Extension/Skater/pad_hide.cpp)
     target_include_directories(dingosdk_pad_hide_menu_tests PRIVATE "${PROJECT_SOURCE_DIR}")
@@ -538,6 +573,26 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS AND WIN32)
     target_compile_options(dingosdk_owned_body_source_tests PRIVATE /Gy /Gw)
     target_link_options(dingosdk_owned_body_source_tests PRIVATE /OPT:REF)
     add_test(NAME owned_body_source COMMAND dingosdk_owned_body_source_tests)
+    # The retaining Follow service over constructed actor/body providers.
+    add_executable(dingosdk_teleport_observation_tests Engine/Game/Skater/Test/teleport_observation_tests.cpp)
+    target_include_directories(dingosdk_teleport_observation_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME teleport_observation COMMAND dingosdk_teleport_observation_tests)
+    set_tests_properties(teleport_observation PROPERTIES TIMEOUT 15)
+    # The test includes the Service cpp once against constructed World/actor leaves.
+    # Do not link a second Service, native_body_follow.cpp or owned_bodies.cpp object.
+    add_executable(dingosdk_body_follow_service_tests Extension/Skater/Test/body_follow_service_tests.cpp)
+    target_include_directories(dingosdk_body_follow_service_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    target_compile_definitions(dingosdk_body_follow_service_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_options(dingosdk_body_follow_service_tests PRIVATE /W4 /WX /Gy /Gw)
+    target_link_options(dingosdk_body_follow_service_tests PRIVATE /OPT:REF)
+    foreach(scenario fixed_unchanged renew_deadline renew_windows renew_proof guard_tick_order guard_atomic
+            guard_reserve_publish dispatch_guard_busy revision_exhausted revocation_first_only ack_reset read_busy
+            renew_expired_windows renew_guard_windows extended_deadline_lapse tick_ready_only dispatch_entry
+            lead_attachment lead_dispatch lead_fallback
+            session_renewable_continuation session_renewable_guard_stops dependency_ack)
+        add_test(NAME body_follow_service_${scenario} COMMAND dingosdk_body_follow_service_tests ${scenario})
+        set_tests_properties(body_follow_service_${scenario} PROPERTIES TIMEOUT 15)
+    endforeach()
     # How often reskate.entities.bounds may search every asset domain (world_entities_contract.h).
     add_executable(dingosdk_world_entities_contract_tests Extension/World/Test/world_entities_contract_tests.cpp)
     target_include_directories(dingosdk_world_entities_contract_tests PRIVATE "${PROJECT_SOURCE_DIR}")

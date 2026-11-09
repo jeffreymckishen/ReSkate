@@ -308,6 +308,7 @@ private:
     friend struct EffectsApi;
     friend struct ViewmodelApi;
     friend struct InputLeaseApi;
+    friend struct InputPulseApi;
     friend Game& game_of(Plugin& plugin); // plugin_api.h
     std::uint64_t instance_{};
     struct Subcommand { std::string name, args, help; };
@@ -390,6 +391,8 @@ private:
     unsigned body_prepares_{};          // explicit native body preparation calls since the last tick
     unsigned input_lease_requests_{}, input_lease_calls_{};
     bool input_lease_used_{}; // release a touched passive source before other VM cleanup
+    unsigned follow_reserves_{}, follow_publishes_{}, follow_reads_{}, follow_stops_{}, follow_acknowledgements_{};
+    unsigned follow_renewals_{}, follow_lease_reads_{};
     unsigned body_reuses_{};            // creates that asked to reuse a parked native body since the last tick
     std::optional<float> touch_reach_;
     std::map<std::uint64_t, Contact> contacts_;

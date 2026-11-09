@@ -42,6 +42,18 @@ namespace {
 // and renewal. It neither captures/changes reports nor controls a native actor.
 // "input.capture", together with "input.lease", captures one selected stream
 // until its bounded neutral-release duty is resolved; it grants no actor control.
+// "world.physics.follow" permits a local actor to follow an owned body and
+// requires "world.physics". It grants no input or equipment-transition access.
+// Its optional position lead uses only the followed body's own measured motion;
+// it needs no extra permission and grants no velocity or momentum write.
+// "world.physics.follow.renew" permits that Follow to be reserved with a renewable
+// lease and renewed past its fixed three seconds, up to two minutes, only by
+// presenting the followed body's latest sample (renew_follow, read_follow_lease).
+// "world.physics.follow.session" additionally permits a session renewable lease
+// without an absolute lifetime; every proof, short deadline and cleanup rule remains.
+// Session mode also requires "world.physics.follow.renew". Both modes require
+// "world.physics" and "world.physics.follow", and grant no input, equipment,
+// recovery, force or new actor state.
 // "objects.physics" lets the plugin claim its own local park placements (at most 32, offline only)
 // and make them fall, roll and be knocked over (reskate.objects.physics, velocity, pose, motion;
 // Extension/Objects/placement_physics.h); a claimed object's moved pose is never saved to the park.
@@ -53,10 +65,11 @@ namespace {
 // "hud" so plugins approved for "hud" are not given a new thing on screen without being asked.
 // "replay" grants nothing yet: no API checks it. It stays known so a manifest that lists it still
 // loads (an unknown permission refuses the whole manifest).
-constexpr std::array<std::string_view, 66> permissions{
-    "console", "storage", "overlay", "menu", "ui.screen", "input", "input.lease", "input.capture", "input.write", "hud", "events.tricks", "events.skater",
+// Report pulses use separate consent from passive input reads and capture.
+constexpr std::array<std::string_view, 70> permissions{
+    "console", "storage", "overlay", "menu", "ui.screen", "input", "input.control", "input.lease", "input.capture", "input.write", "hud", "events.tricks", "events.skater",
     "skater.read", "skater.teleport", "skater.control", "skater.animation", "trainer", "camera",
-    "world.raycast", "world.vehicles", "world.physics", "world.physics.observe", "world.physics.reuse", "world.objects", "world.entities", "world.environment", "world.ai", "travel", "session.read",
+    "world.raycast", "world.vehicles", "world.physics", "world.physics.observe", "world.physics.follow", "world.physics.follow.renew", "world.physics.follow.session", "world.physics.reuse", "world.objects", "world.entities", "world.environment", "world.ai", "travel", "session.read",
     "session.skaters", "session.nametags", "net.session", "net.http", "voice.control", "chat.read",
     "chat.send", "chat.local", "chat.commands", "server", "server.parks", "throwdowns", "replay", "music", "progression.read", "settings.read", "audio.ui", "audio", "outfit", "board", "mods.read",
     "events.physics", "game.speed", "files", "variants", "settings.write", "room", "capture", "effects", "events.physics.geometry", "viewmodel", "strings", "outfit.stand_ins",

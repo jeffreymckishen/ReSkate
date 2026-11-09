@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iostream>
 #include <functional>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -19,8 +20,18 @@
 
 namespace test_clock {
 std::atomic<ULONGLONG> now{10000};
+std::atomic<unsigned> reads{};
+std::atomic<bool> inject_after_open_clock{}, advance_at_world_read{};
 }
-ULONGLONG WINAPI source_test_now() noexcept { return test_clock::now.load(); }
+ULONGLONG WINAPI source_test_now() noexcept {
+    // get() first reads its wall, then clock() reads its own freshness wall.
+    // Arm an external feed at that opening clock read; the next native world
+    // ABI read occurs after the shared clock lock has been released.
+    const auto read = ++test_clock::reads;
+    if (read == 2 && test_clock::inject_after_open_clock.load())
+        test_clock::advance_at_world_read = true;
+    return test_clock::now.load();
+}
 #define GetTickCount64 source_test_now
 #include "../owned_bodies.cpp"
 #undef GetTickCount64
@@ -133,6 +144,10 @@ void install_tls(std::uintptr_t game_context) {
 std::uintptr_t world_read(std::uintptr_t context) {
     ++test_facts::world_calls;
     SetLastError(0xB011);
+    if (test_clock::advance_at_world_read.exchange(false)) {
+        const auto owner_at_feed = clock_feed.owner;
+        physics_step(owner_at_feed, 1.f / 60.f, false);
+    }
     std::uintptr_t result{};
     return peek(context + test_world_field, result) ? result : 0;
 }
@@ -180,6 +195,9 @@ public:
     Handle handle{17, 0};
     Fixture() {
         test_clock::now = 10000;
+        test_clock::reads = 0;
+        test_clock::inject_after_open_clock = false;
+        test_clock::advance_at_world_read = false;
         test_facts::model_calls = 0;
         test_facts::world_calls = 0;
         test_facts::body_calls = 0;
@@ -331,6 +349,17 @@ public:
     }
     Slot& slot() { return service.slots[0]; }
     void step() { physics_step({base, entity, core, skater_context, rig}, 1.f / 60.f, false); }
+    MeasuredSource source() {
+        MeasuredSource value;
+        SetLastError(0x1234);
+        check(capture_source(owner, handle, value), "actual client source capture failed");
+        check(GetLastError() == 0x1234, "capture changed LastError");
+        return value;
+    }
+    void protect_position(DWORD mode) {
+        DWORD old{};
+        check(VirtualProtect(reinterpret_cast<void*>(position), 4096, mode, &old) != 0, "position guard failed");
+    }
 private:
     void* image_{};
     void setup_pool() {
@@ -379,6 +408,320 @@ private:
         put(collisions + shape_index * 4, r::safe_world_collisions);
     }
 };
+
+void capture_does_not_publish() {
+    Fixture f;
+    std::array<unsigned char, sizeof(Mailbox)> mailbox{};
+    std::memcpy(mailbox.data(), &f.slot().mailbox, mailbox.size());
+    const auto latest = f.slot().latest;
+    const auto source = f.source();
+    check(body_query::same_sample(f.slot().latest, latest), "capture mutated latest");
+    check(std::memcmp(mailbox.data(), &f.slot().mailbox, mailbox.size()) == 0, "capture mutated mailbox or successor");
+    check(source.sample().position[0] == 12.5f && source.sample().mass != latest.mass, "source copied latest instead of native measurement");
+    check(std::bit_cast<std::uint32_t>(source.sample().position[1]) == 0x80000000U, "measurement normalized signed zero");
+    check(source.native_world() == f.world && source.native_state() == f.state, "native join identity lost");
+    check(source.sample().epoch.world == 23 && source.sample().epoch.body == f.handle.generation, "original SDK epochs lost");
+    check(source.clock_observed_ms() == 10000 && source.captured_ms() == 10000, "clock/capture walls relabeled");
+    const auto saved = source.sample();
+    put(f.position + body_index * sizeof(V4), V4{99, 88, 77, 0});
+    test_clock::now = 10010; f.step();
+    f.protect_position(PAGE_NOACCESS);
+    const auto model_before = test_facts::model_calls.load();
+    SourceBorrow borrow;
+    SetLastError(0x1234);
+    check(try_borrow_source(owner, source, borrow) && borrow.get(), "new current clock rejected old fresh immutable source");
+    check(GetLastError() == 0x1234, "borrow/get changed LastError");
+    check(body_query::same_sample(borrow.get()->sample(), saved), "borrow reread/rewrote old measured pose/time");
+    check(borrow.get()->clock_observed_ms() == 10000, "borrow refreshed original clock age");
+    check(test_facts::model_calls.load() == model_before, "native borrow called multiplayer model");
+    check(!try_borrow_source(owner, source, borrow) && borrow.get(), "occupied-out refusal implicitly released prior borrow");
+    f.protect_position(PAGE_READWRITE);
+}
+
+void owner_generation_world_and_pool_failures() {
+    Fixture f;
+    const auto source = f.source();
+    const auto refuses = [&](const char* why) {
+        SourceBorrow borrow;
+        SetLastError(0x1234);
+        check(!try_borrow_source(owner, source, borrow) && !borrow.get(), why);
+        check(GetLastError() == 0x1234, "refused borrow changed LastError");
+    };
+    { SourceBorrow b; check(!try_borrow_source(owner + 1, source, b), "wrong owner accepted"); }
+    ++f.slot().handle.generation; refuses("wrong SDK generation accepted"); --f.slot().handle.generation;
+    ++service.world_generation; refuses("wrong SDK body-world generation accepted"); --service.world_generation;
+    f.slot().active = false; refuses("inactive accepted"); f.slot().active = true;
+    f.slot().retained = true; refuses("retained accepted"); f.slot().retained = false;
+    f.slot().quarantined = true; refuses("quarantine accepted"); f.slot().quarantined = false;
+    put(f.allocations, std::uint32_t{0}); refuses("unallocated native body accepted"); put(f.allocations, 1U << body_index);
+    put(f.dynamics, std::uint32_t{0}); refuses("nondynamic native body accepted"); put(f.dynamics, 1U << body_index);
+    put(f.categories + shape_index * 4, std::uint32_t{1}); refuses("changed pool category accepted");
+    put(f.categories + shape_index * 4, r::safe_categories);
+    put(f.collisions + shape_index * 4, std::uint32_t{0}); refuses("parked collision mask accepted");
+    put(f.collisions + shape_index * 4, r::safe_world_collisions);
+    put(f.context + test_world_field, f.world + 64); refuses("changed native world accepted");
+    put(f.context + test_world_field, f.world);
+    put(f.world + pb::store_offset, f.state + 64); refuses("changed native state accepted"); put(f.world + pb::store_offset, f.state);
+    put(f.entity + r::entity_teleport, std::uint8_t{1}); refuses("changed captured owner field accepted");
+    put(f.entity + r::entity_teleport, std::uint8_t{0});
+    SourceBorrow b;
+    check(try_borrow_source(owner, source, b), "restored constructed identities should pass sampled checks");
+    put(f.body_generations + body_index * sizeof(std::uint32_t), body_generation + 1);
+    check(!b.get(), "SDK shared lock falsely pinned changed native generation");
+    put(f.body_generations + body_index * sizeof(std::uint32_t), body_generation);
+    check(b.get() != nullptr, "same-value restoration should expose declared endpoint/ABA limitation");
+}
+
+void original_age_and_clock_failures() {
+    Fixture f;
+    const auto source = f.source();
+    test_clock::now = 10099;
+    const auto recaptured = f.source();
+    check(recaptured.captured_ms() == 10099 && recaptured.clock_observed_ms() == 10000,
+        "recapture disguised original clock age");
+    { SourceBorrow b; check(try_borrow_source(owner, source, b), "fresh99ms source refused"); }
+    test_clock::now = 10100;
+    { SourceBorrow b; check(!try_borrow_source(owner, source, b), "100ms source accepted"); }
+    { SourceBorrow b; check(!try_borrow_source(owner, recaptured, b), "recapture extended original expiry"); }
+    MeasuredSource empty;
+    check(!capture_source(owner, f.handle, empty) && !empty.sample().epoch.serial, "stale capture published source");
+    test_clock::now = 9999;
+    { SourceBorrow b; check(!try_borrow_source(owner, source, b), "wall rewind accepted"); }
+    test_clock::now = 10000;
+    ++clock_feed.sequence;
+    { SourceBorrow b; check(!try_borrow_source(owner, source, b), "unpublished clock sequence accepted"); }
+    --clock_feed.sequence;
+    clock_feed.time = -1;
+    { SourceBorrow b; check(!try_borrow_source(owner, source, b), "clock regression accepted"); }
+    clock_feed.time = 1.f / 60.f;
+    ++clock_feed.serial; ++clock_feed.sequence;
+    { SourceBorrow b; check(!try_borrow_source(owner, source, b), "advanced serial without time advance accepted"); }
+}
+
+void unreadable_and_failed_capture_nonmutation() {
+    Fixture f;
+    const auto source = f.source();
+    std::array<unsigned char, sizeof(Mailbox)> mailbox{};
+    std::memcpy(mailbox.data(), &f.slot().mailbox, mailbox.size());
+    const auto latest = f.slot().latest;
+    f.protect_position(PAGE_NOACCESS);
+    MeasuredSource failed = source;
+    SetLastError(0x1234);
+    check(!capture_source(owner, f.handle, failed) && !failed.sample().epoch.serial, "unreadable pose capture did not clear output");
+    check(GetLastError() == 0x1234, "failed capture changed LastError");
+    check(body_query::same_sample(f.slot().latest, latest) && std::memcmp(mailbox.data(), &f.slot().mailbox, mailbox.size()) == 0,
+        "failed capture mutated command/latest state");
+    f.protect_position(PAGE_READWRITE);
+    void* guard = VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS);
+    check(guard != nullptr, "unreadable native allocation fixture failed");
+    put(f.state + r::allocated_bits, reinterpret_cast<std::uintptr_t>(guard));
+    { SourceBorrow b; check(!try_borrow_source(owner, source, b), "unreadable native allocation accepted"); }
+    put(f.state + r::allocated_bits, f.allocations);
+    VirtualFree(guard, 0, MEM_RELEASE);
+}
+
+void owner_clock_and_closing_clock_refusal() {
+    Fixture f;
+    const auto source = f.source();
+    const auto owner_before = clock_feed.owner;
+    clock_feed.owner.entity += 64;
+    { SourceBorrow b; check(!try_borrow_source(owner, source, b), "wrong owner clock accepted"); }
+    clock_feed.owner = owner_before;
+    const auto serial_before = clock_feed.serial;
+    test_clock::reads = 0; test_clock::inject_after_open_clock = true;
+    {
+        SourceBorrow b;
+        check(!try_borrow_source(owner, source, b) && !b.get(), "closing clock advance crossed whole-operation fence");
+    }
+    test_clock::inject_after_open_clock = false;
+    check(clock_feed.serial == serial_before + 1 && !test_clock::advance_at_world_read.load(),
+        "test did not inject exactly one real feed between opening and closing clocks");
+    { SourceBorrow b; check(try_borrow_source(owner, source, b), "stable later clock refused after rejected operation"); }
+    check(source.sample().epoch.serial == serial_before, "rejected operation rebased the immutable source");
+}
+
+void try_locks_and_thread_affinity() {
+    Fixture f;
+    const auto source = f.source();
+    bool accepted = true;
+    AcquireSRWLockExclusive(&service.lock);
+    std::thread blocked([&] { install_tls(f.context); SourceBorrow b; accepted = try_borrow_source(owner, source, b); });
+    blocked.join();
+    ReleaseSRWLockExclusive(&service.lock);
+    check(!accepted, "native borrow waited for or crossed SDK exclusive lock");
+    AcquireSRWLockExclusive(&clock_feed.lock);
+    { SourceBorrow b; check(!try_borrow_source(owner, source, b), "native borrow crossed busy clock lock"); }
+    ReleaseSRWLockExclusive(&clock_feed.lock);
+    bool capture_ok = true;
+    std::thread wrong_client([&] { MeasuredSource b; capture_ok = capture_source(owner, f.handle, b); });
+    wrong_client.join();
+    check(!capture_ok, "client capture accepted wrong thread");
+    { SourceBorrow b; SetLastError(0x5678); check(try_borrow_source(owner, source, b), "final scoped borrow failed"); }
+    check(GetLastError() == 0x5678, "borrow destruction changed LastError");
+}
+
+void sdk_release_cannot_cross_borrow() {
+    Fixture f;
+    const auto source = f.source();
+    HANDLE held = CreateEventW(nullptr, TRUE, FALSE, nullptr), leave = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE release_entered = CreateEventW(nullptr, TRUE, FALSE, nullptr), release_finished = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    check(held && leave && release_entered && release_finished, "thread coordination failed");
+    bool borrow_ok{}, blocked{};
+    std::thread native([&] {
+        install_tls(f.context);
+        SourceBorrow b;
+        borrow_ok = try_borrow_source(owner, source, b);
+        SetEvent(held);
+        WaitForSingleObject(leave, 2000);
+    });
+    check(WaitForSingleObject(held, 2000) == WAIT_OBJECT_0 && borrow_ok, "native thread could not hold actual shared borrow");
+    std::thread controller([&] {
+        WaitForSingleObject(release_entered, 2000);
+        blocked = WaitForSingleObject(release_finished, 50) == WAIT_TIMEOUT;
+        SetEvent(leave);
+    });
+    // Multiplayer becoming active is an independent constructed fact: release
+    // must retain/quarantine rather than call native setters after lock drain.
+    test_facts::multiplayer_active = true;
+    SetEvent(release_entered);
+    const auto result = release(owner, f.handle);
+    SetEvent(release_finished);
+    native.join(); controller.join();
+    check(blocked && f.slot().retained && !f.slot().active, "SDK release crossed an active shared borrow");
+    check(!result.empty() && f.slot().quarantined, "unknown park duty was disguised as clean retirement");
+    for (const auto handle : {held, leave, release_entered, release_finished}) CloseHandle(handle);
+}
+
+// A renewal proof is World's latest issued sample of the exact measured
+// allocation, with a physics step observed under 100 ms ago. One Try shared
+// lock: a callback's shared borrow never refuses it. No model query, and
+// latest and the mailbox are left as they were.
+void renewal_proof_latest_fresh_shared_and_read_only() {
+    Fixture f;
+    const auto identity = f.source();
+    Sample issued{};
+    check(read(owner, f.handle, issued).empty(), "World read did not issue a latest sample");
+    const auto latest = f.slot().latest;
+    std::array<unsigned char, sizeof(Mailbox)> mailbox{};
+    std::memcpy(mailbox.data(), &f.slot().mailbox, mailbox.size());
+    const auto models = test_facts::model_calls.load();
+    std::uint64_t current{};
+    SetLastError(0x1234);
+    check(check_renewal_proof(owner, identity, issued.epoch, current) == RenewalProof::current &&
+        current == issued.epoch.serial, "the latest issued sample with a fresh clock was refused");
+    check(GetLastError() == 0x1234, "the renewal proof changed LastError");
+    check(test_facts::model_calls.load() == models, "the renewal proof queried the multiplayer model");
+    check(body_query::same_sample(f.slot().latest, latest) &&
+        std::memcmp(mailbox.data(), &f.slot().mailbox, mailbox.size()) == 0, "the renewal proof changed latest or the mailbox");
+    {
+        HANDLE held = CreateEventW(nullptr, TRUE, FALSE, nullptr), leave = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        check(held && leave, "thread coordination failed");
+        bool borrowed{};
+        std::thread native([&] {
+            install_tls(f.context);
+            SourceBorrow b;
+            borrowed = try_borrow_source(owner, identity, b);
+            SetEvent(held);
+            WaitForSingleObject(leave, 2000);
+        });
+        const bool holding = WaitForSingleObject(held, 2000) == WAIT_OBJECT_0 && borrowed;
+        const auto shared = check_renewal_proof(owner, identity, issued.epoch, current);
+        SetEvent(leave); native.join();
+        CloseHandle(held); CloseHandle(leave);
+        check(holding, "native thread could not hold a shared borrow");
+        check(shared == RenewalProof::current, "a callback's shared borrow refused the renewal proof");
+    }
+    AcquireSRWLockExclusive(&service.lock);
+    const auto busy = check_renewal_proof(owner, identity, issued.epoch, current);
+    ReleaseSRWLockExclusive(&service.lock);
+    check(busy == RenewalProof::busy && !current, "an exclusive World holder did not read busy");
+    // A physics step holding the clock feed is busy too, not a stale clock; a
+    // feed that names another actor is still stale.
+    AcquireSRWLockExclusive(&clock_feed.lock);
+    const auto feed_busy = check_renewal_proof(owner, identity, issued.epoch, current);
+    ReleaseSRWLockExclusive(&clock_feed.lock);
+    check(feed_busy == RenewalProof::busy && !current, "a busy clock feed did not read busy");
+    const auto feed_owner = clock_feed.owner;
+    clock_feed.owner.entity += 64;
+    const auto foreign_feed = check_renewal_proof(owner, identity, issued.epoch, current);
+    clock_feed.owner = feed_owner;
+    check(foreign_feed == RenewalProof::clock_stale && !current, "another actor's clock feed did not read clock_stale");
+    check(check_renewal_proof(owner, identity, issued.epoch, current) == RenewalProof::current, "the restored clock feed was refused");
+    // A newer physics step: the proof is still the latest, and the step is reported.
+    test_clock::now = 10016; f.step();
+    check(check_renewal_proof(owner, identity, issued.epoch, current) == RenewalProof::current &&
+        current == issued.epoch.serial + 1, "a newer physics step was not reported");
+    // A newer read leaves the older genuine sample behind.
+    Sample newer{};
+    check(read(owner, f.handle, newer).empty() && newer.epoch.serial == issued.epoch.serial + 1, "the second read failed");
+    check(check_renewal_proof(owner, identity, issued.epoch, current) == RenewalProof::not_latest && !current,
+        "an older genuine sample passed as the latest");
+    check(check_renewal_proof(owner, identity, newer.epoch, current) == RenewalProof::current, "the newer sample was refused");
+    // The current step must have been observed under 100 ms ago.
+    test_clock::now = 10115;
+    check(check_renewal_proof(owner, identity, newer.epoch, current) == RenewalProof::current, "a 99 ms old step was refused");
+    test_clock::now = 10116;
+    check(check_renewal_proof(owner, identity, newer.epoch, current) == RenewalProof::clock_stale && !current,
+        "a 100 ms old step was accepted");
+    test_clock::now = 10016;
+    // The exact identity, a body still live, and the client thread only.
+    ++service.world_generation;
+    check(check_renewal_proof(owner, identity, newer.epoch, current) == RenewalProof::body_unavailable,
+        "a changed SDK world generation passed");
+    --service.world_generation;
+    f.slot().release_requested = true;
+    check(check_renewal_proof(owner, identity, newer.epoch, current) == RenewalProof::body_unavailable,
+        "a release-requested body passed");
+    f.slot().release_requested = false;
+    check(check_renewal_proof(owner + 1, identity, newer.epoch, current) == RenewalProof::body_unavailable,
+        "another owner passed");
+    RenewalProof off_thread{RenewalProof::current};
+    std::thread wrong([&] { std::uint64_t ignored{}; off_thread = check_renewal_proof(owner, identity, newer.epoch, ignored); });
+    wrong.join();
+    check(off_thread == RenewalProof::body_unavailable, "the check ran off the client thread");
+    check(check_renewal_proof(owner, identity, newer.epoch, current) == RenewalProof::current, "the restored facts were refused");
+}
+
+void callback_measurement_refreshes_pose_without_rebasing_identity_or_latest() {
+    Fixture f;
+    auto identity = f.source();
+    const auto original = identity.sample();
+    const auto latest = f.slot().latest;
+    std::array<unsigned char, sizeof(Mailbox)> mailbox{};
+    std::memcpy(mailbox.data(), &f.slot().mailbox, mailbox.size());
+    const auto models = test_facts::model_calls.load();
+    put(f.position + body_index * sizeof(V4), V4{21, 22, 23, 0});
+    test_clock::now = 10016;
+    f.step();
+    MeasuredSource measured;
+    SetLastError(0xA219);
+    check(try_measure_source(owner, identity, measured) && GetLastError() == 0xA219,
+        "fresh callback measurement was refused or changed LastError");
+    check(measured.same_allocation(identity) && measured.sample().position == Vec{21, 22, 23} &&
+        measured.sample().epoch.serial == original.epoch.serial + 1 && measured.clock_observed_ms() == 10016,
+        "callback measurement reused the old pose or lost the exact allocation/epoch");
+    check(body_query::same_sample(identity.sample(), original) && identity.clock_observed_ms() == 10000,
+        "callback measurement rebased the retained source identity");
+    check(body_query::same_sample(f.slot().latest, latest) &&
+        std::memcmp(mailbox.data(), &f.slot().mailbox, mailbox.size()) == 0 && test_facts::model_calls.load() == models,
+        "callback measurement published a plugin sample, changed the mailbox or queried the model");
+    check(!try_measure_source(owner, identity, identity) && body_query::same_sample(identity.sample(), original),
+        "aliased refresh destroyed or rebased the retained identity");
+    check(!try_measure_source(owner + 1, identity, measured) && !measured.sample().epoch.serial,
+        "a foreign owner measured the source or kept a stale output");
+    AcquireSRWLockExclusive(&service.lock);
+    const bool busy = try_measure_source(owner, identity, measured);
+    ReleaseSRWLockExclusive(&service.lock);
+    check(!busy && !measured.sample().epoch.serial, "measurement blocked on a busy World or exposed stale output");
+    f.slot().quarantined = true;
+    check(!try_measure_source(owner, identity, measured), "a quarantined source was refreshed");
+    f.slot().quarantined = false;
+    ++service.world_generation;
+    check(!try_measure_source(owner, identity, measured), "a different World generation refreshed an old identity");
+    --service.world_generation;
+    test_clock::now = 10116;
+    check(!try_measure_source(owner, identity, measured), "a stale native physics clock was refreshed");
+}
 
 // These cases execute actual probe_batch/Service/Slot/Clock and body-hit
 // qualification over constructed native arrays. The one external native query
@@ -1046,6 +1389,7 @@ void submit_refusal_codes_preserve_command_state() {
 
 #include "body_prepare_source_fixture.inc"
 #include "body_reuse_source_fixture.inc"
+#include "owned_body_cleanup_source_fixture.inc"
 
 template<class F> void run(const char* name, F function, unsigned expected_links = 0) {
     function();
@@ -1059,6 +1403,20 @@ template<class F> void run(const char* name, F function, unsigned expected_links
 int main() {
     using namespace dingosdk::owned_bodies::source_test;
     try {
+        run("capture_does_not_publish", capture_does_not_publish);
+        run("owner_generation_world_and_pool_failures", owner_generation_world_and_pool_failures);
+        run("original_age_and_clock_failures", original_age_and_clock_failures);
+        run("unreadable_and_failed_capture_nonmutation", unreadable_and_failed_capture_nonmutation);
+        run("owner_clock_and_closing_clock_refusal", owner_clock_and_closing_clock_refusal);
+        run("try_locks_and_thread_affinity", try_locks_and_thread_affinity);
+        run("sdk_release_cannot_cross_borrow", sdk_release_cannot_cross_borrow);
+        run("renewal_proof_latest_fresh_shared_and_read_only", renewal_proof_latest_fresh_shared_and_read_only);
+        run("callback_measurement_refreshes_pose_without_rebasing_identity_or_latest", callback_measurement_refreshes_pose_without_rebasing_identity_or_latest);
+        run("command_cleanup_uses_exact_immutable_history_without_native_reread", command_cleanup_uses_exact_immutable_history_without_native_reread);
+        run("command_cleanup_rejects_changed_identity_busy_hold_and_quarantine", command_cleanup_rejects_changed_identity_busy_hold_and_quarantine);
+        run("park_observation_compares_spin_xyz_and_preserves_other_guards", park_observation_compares_spin_xyz_and_preserves_other_guards);
+        run("held_body_waits_for_its_dependency_before_reuse", held_body_waits_for_its_dependency_before_reuse);
+        run("a_body_held_across_a_world_generation_is_not_reused", a_body_held_across_a_world_generation_is_not_reused);
         run("service_contact_opt_in_and_read_only", service_contact_opt_in_and_read_only);
         run("service_whole_batch_contact_fences", service_whole_batch_contact_fences);
         run("service_actor_and_nearest_hit_refusals", service_actor_and_nearest_hit_refusals);

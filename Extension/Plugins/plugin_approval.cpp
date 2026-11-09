@@ -53,6 +53,9 @@ constexpr Capability capabilities[] = {
     // Red: real bodies in your game's physics world, pushed with forces, which the game cannot free until it restarts.
     {"world.physics", "WORLD", Risk::red, "Create physical bodies in your world and push them around"},
     {"world.physics.observe", "WORLD", Risk::red, "See what its rays hit, other skaters' shapes included"},
+    {"world.physics.follow", "WORLD", Risk::red, "Move your skater with a physical body the plugin owns"},
+    {"world.physics.follow.renew", "WORLD", Risk::red, "Extend that movement using renewable leases"},
+    {"world.physics.follow.session", "WORLD", Risk::red, "Renew that movement without a fixed lifetime"},
     // Amber: only its own parked bodies, but each comes back at any place it asks, every few ticks,
     // where world.physics alone sets a body's place once, at one of eight creations.
     {"world.physics.reuse", "WORLD", Risk::amber, "Bring its own physical bodies back, anywhere in your world"},
@@ -66,6 +69,7 @@ constexpr Capability capabilities[] = {
     {"world.vehicles", "WORLD", Risk::red, "Take over nearby traffic vehicles and move them"},
     {"camera", "CAMERA", Risk::amber, "Control the camera"},
     {"input", "INPUT", Risk::amber, "Bind your keys, pads and mouse, and read text input"},
+    {"input.control", "INPUT", Risk::amber, "Press one controller button briefly while you play"},
     {"input.lease", "INPUT", Risk::amber, "Reserve and read one observed controller stream, without capturing or changing input"},
     {"input.capture", "INPUT", Risk::red, "Capture one selected controller stream, with neutral-release cleanup"},
     {"input.write", "INPUT", Risk::amber, "Replace your controller input while you play"},
@@ -287,6 +291,12 @@ std::string approval_prompt(const std::vector<PermissionGroup>& groups) {
             if (has("world.objects")) actions.push_back("list and edit park objects");
             if (has("world.physics")) actions.push_back("create physical bodies in your world and push them around");
             if (has("world.physics.observe")) actions.push_back("see what its rays hit, other skaters' shapes included");
+            if (has("world.physics.follow.session"))
+                actions.push_back("move your skater with its own physical bodies without a fixed lifetime");
+            else if (has("world.physics.follow.renew"))
+                actions.push_back("move your skater with its own physical bodies for up to two minutes");
+            else if (has("world.physics.follow"))
+                actions.push_back("briefly move your skater with a physical body it owns");
             if (has("world.physics.reuse")) actions.push_back("reuse its own parked bodies");
             if (has("objects.physics")) actions.push_back("make your own park's objects fall, roll, and get knocked over (offline)");
             if (has("travel")) actions.push_back("travel to locations and levels");
@@ -300,8 +310,14 @@ std::string approval_prompt(const std::vector<PermissionGroup>& groups) {
             actions.push_back("control the camera");
         } else if (group.category == "INPUT") {
             if (has("input")) actions.push_back("bind keys, pads, and mouse, and read text input");
-            if (has("input.lease")) actions.push_back("reserve and read one observed controller stream, without capturing or changing input");
-            if (has("input.capture")) actions.push_back("capture one selected controller stream, with neutral-release cleanup");
+            if (has("input.control")) actions.push_back("press one controller button briefly while you play");
+            // Summarize overlapping input grants together while their full details stay in Plugin Manager.
+            if (has("input.lease") && has("input.capture") && has("input.write"))
+                actions.push_back("read and temporarily capture one controller stream");
+            else {
+                if (has("input.lease")) actions.push_back("reserve and read one observed controller stream, without capturing or changing input");
+                if (has("input.capture")) actions.push_back("capture one selected controller stream, with neutral-release cleanup");
+            }
             if (has("input.write")) actions.push_back("replace your controller input while you play");
         } else if (group.category == "SCREEN") {
             if (has("strings")) actions.push_back("change the text the game shows, in its menus and its store");

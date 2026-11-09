@@ -3,12 +3,14 @@
 #include "plugin_effects.h"
 #include "plugin_wave.h"
 #include "Engine/Game/Input/input_lease.h"
+#include "Engine/Game/Input/game_input_pulse.h"
 #include "Engine/Game/Input/input_lease_capture.h"
 #include "plugin_object_physics.h"
 #include "plugin_skater_movement.h"
 #include "Extension/World/traffic_vehicles.h"
 #include "Engine/Core/Json/json.h"
 #include "Engine/Game/World/body_query.h"
+#include "Engine/Game/Skater/body_follow_api.h"
 #include "Extension/AnimationStudio/anim_core.h"
 #include "Extension/Skater/pose_place.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
@@ -299,6 +301,15 @@ public:
     virtual ~Game() = default;
     // One VM's passive reservation of an observed XInput stream. No report is
     // suppressed or changed, and none of these observations controls an actor.
+    // Generic report-buffer publications, not native input consumption or actions.
+    virtual bool input_pulse_request(std::uint64_t, std::uint32_t, std::uint16_t,
+        game_input_pulse::Handle&, game_input_pulse::Reason& reason) {
+        reason = game_input_pulse::Reason::unavailable; return false;
+    }
+    virtual bool input_pulse_read(std::uint64_t, game_input_pulse::Handle, game_input_pulse::Receipt&) { return false; }
+    virtual bool input_pulse_cancel(std::uint64_t, game_input_pulse::Handle) { return false; }
+    virtual bool input_pulse_acknowledge(std::uint64_t, game_input_pulse::Handle) { return false; }
+    virtual void input_pulse_release_all(std::uint64_t) {}
     virtual bool input_lease_request(std::uint64_t, std::uint32_t, input_lease::Handle&, input_lease::Reason& reason) noexcept { reason = input_lease::Reason::unavailable; return false; }
     virtual bool input_lease_read(std::uint64_t, input_lease::Handle, input_lease::Snapshot&, input_lease::Reason& reason) noexcept { reason = input_lease::Reason::unavailable; return false; }
     virtual bool input_lease_renew(std::uint64_t, input_lease::Handle, const input_lease::Snapshot&, input_lease::Reason& reason) noexcept { reason = input_lease::Reason::unavailable; return false; }
@@ -333,6 +344,35 @@ public:
     virtual std::string body_release(std::uint64_t, const owned_body::Handle&) { return unavailable; }
     // When the VM closes: every body it still owns is released (retained and parked).
     virtual void body_release_all(std::uint64_t) {}
+    // Generic local actor attachment to this VM's owned body. A false reserve
+    // can still return a nonzero cleanup handle; it must never be discarded.
+    virtual bool body_follow_reserve(std::uint64_t, const owned_body::Handle&, const body_follow_api::Attachment&,
+        body_follow_api::Handle& handle, body_follow_api::Reason& reason) {
+        handle = {}; reason = body_follow_api::Reason::unavailable; return false;
+    }
+    virtual bool body_follow_publish(std::uint64_t, body_follow_api::Handle, body_follow_api::Reason& reason) {
+        reason = body_follow_api::Reason::unavailable; return false;
+    }
+    virtual bool body_follow_read(std::uint64_t, body_follow_api::Handle, body_follow_api::Receipt&) { return false; }
+    // The same read, with a busy Service lock told apart from an unknown receipt.
+    // The default keeps a Game that only overrides body_follow_read working.
+    virtual body_follow_api::ReadStatus body_follow_read_status(std::uint64_t owner, body_follow_api::Handle handle,
+        body_follow_api::Receipt& out) {
+        return body_follow_read(owner, handle, out) ? body_follow_api::ReadStatus::ok : body_follow_api::ReadStatus::unavailable;
+    }
+    // A renewable lease only. The epoch is one this VM was issued for the
+    // followed body; whether it is still the body's latest is the runtime's check.
+    virtual bool body_follow_renew(std::uint64_t, body_follow_api::Handle, const owned_body::Handle&,
+        const owned_body::Epoch&, std::uint64_t& remaining_ms, body_follow_lease::Refusal& refusal) {
+        remaining_ms = 0; refusal = body_follow_lease::Refusal::not_following; return false;
+    }
+    virtual body_follow_api::ReadStatus body_follow_read_lease(std::uint64_t, body_follow_api::Handle,
+        body_follow_api::LeaseReceipt& out) {
+        out = {}; return body_follow_api::ReadStatus::unavailable;
+    }
+    virtual bool body_follow_stop(std::uint64_t, body_follow_api::Handle) { return false; }
+    virtual bool body_follow_acknowledge(std::uint64_t, body_follow_api::Handle) { return false; }
+
     // Client-only particles and projected materials. Handles are owned by their plugin.
     virtual std::uint64_t effect_create(std::string_view, const EffectRequest&) { return 0; }
     virtual void effect_move(std::string_view, std::uint64_t, const EffectMatrix&) {}

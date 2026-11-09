@@ -9,6 +9,7 @@ namespace dingosdk::native_input_source {
 inline std::string write_pad_output(std::string_view owner, unsigned controller,
     std::optional<input::PadOutput> pad, std::uint64_t now) {
     PublicationScope publication;
+    if (pad && pulse_output_reserved()) return "an input pulse still owns controller publication";
     bool changed{};
     auto result = input::pad_outputs().write(owner, controller, pad, now, &changed);
     if (changed) publication_changed();

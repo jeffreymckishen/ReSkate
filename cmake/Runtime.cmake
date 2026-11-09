@@ -13,6 +13,9 @@ add_library(dingosdk_runtime SHARED
     Runtime/menu_entry_hook.cpp
     Extension/Input/native_input_source.cpp
     Extension/Input/input_source_environment.cpp
+    Extension/Skater/native_input_pulse.cpp
+    Extension/Skater/native_input_pulse_environment.cpp
+    Extension/Skater/native_input_pulse_transport.cpp
     Engine/Game/Abi/native_data.cpp
     Extension/Console/commands.cpp
     Extension/Console/perf_commands.cpp
@@ -204,6 +207,8 @@ add_library(dingosdk_runtime SHARED
     Extension/Skater/client_debug.cpp
     Extension/Skater/ai_skaters.cpp
     Extension/Skater/no_bail.cpp
+    Extension/Skater/native_body_follow.cpp
+    Extension/Skater/native_body_follow_service.cpp
     Extension/Skater/physics_tuning.cpp
     Extension/Multiplayer/Remote/remote_collision.cpp
     Extension/Skater/physics_tuning_model.cpp

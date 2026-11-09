@@ -42,6 +42,7 @@ namespace mods = dingosdk::mods;
 namespace owned_body = dingosdk::owned_body;
 namespace body_query = dingosdk::body_query;
 namespace traffic_vehicles = dingosdk::traffic_vehicles;
+namespace game_input_pulse = dingosdk::game_input_pulse;
 namespace {
 void check(bool value, const std::string& message) { if (!value) throw std::runtime_error(message); }
 
@@ -50,6 +51,63 @@ std::filesystem::path scratch;
 
 // The wider set's game, faked: it records what plugins asked of it and answers as told.
 struct FakeGame final : Game {
+    std::vector<std::pair<std::uint64_t, std::string>> release_order;
+    struct InputPulse { std::uint64_t owner{}; game_input_pulse::Receipt receipt{}; };
+    std::map<std::uint64_t, InputPulse> input_pulses;
+    std::vector<std::uint64_t> input_pulse_releases;
+    std::uint64_t input_pulse_sequence{9007199254740994ULL};
+    unsigned input_pulse_requests{}, input_pulse_reads{}, input_pulse_cancels{}, input_pulse_acks{};
+    bool input_pulse_available{true};
+    game_input_pulse::Reason input_pulse_refusal{game_input_pulse::Reason::unsupported_transport};
+    std::uint64_t last_input_pulse_owner{};
+    bool input_pulse_request(std::uint64_t owner, std::uint32_t user, std::uint16_t button,
+        game_input_pulse::Handle& handle, game_input_pulse::Reason& reason) override {
+        ++input_pulse_requests; last_input_pulse_owner = owner;
+        if (!input_pulse_available) { reason = input_pulse_refusal; return false; }
+        handle.sequence = ++input_pulse_sequence;
+        auto& row = input_pulses[handle.sequence]; row.owner = owner;
+        auto& r = row.receipt; r.handle = handle; r.user = user; r.button = button;
+        r.requested_ms = r.observed_ms = 9007199254740997ULL;
+        r.expires_ms = r.requested_ms + game_input_pulse::lifetime_ms;
+        r.source_epoch = 9007199254741009ULL;
+        reason = game_input_pulse::Reason::none; return true;
+    }
+    bool input_pulse_read(std::uint64_t owner, game_input_pulse::Handle handle, game_input_pulse::Receipt& receipt) override {
+        ++input_pulse_reads;
+        const auto at = input_pulses.find(handle.sequence);
+        if (at == input_pulses.end() || at->second.owner != owner) return false;
+        receipt = at->second.receipt; return true;
+    }
+    bool input_pulse_cancel(std::uint64_t owner, game_input_pulse::Handle handle) override {
+        ++input_pulse_cancels;
+        const auto at = input_pulses.find(handle.sequence);
+        if (at == input_pulses.end() || at->second.owner != owner || game_input_pulse::terminal(at->second.receipt.status)) return false;
+        auto& r = at->second.receipt; r.reason = game_input_pulse::Reason::cancelled;
+        r.status = r.report_debt ? game_input_pulse::Status::releasing : game_input_pulse::Status::cancelled;
+        if (!r.report_debt) r.claim_released = true;
+        return true;
+    }
+    bool input_pulse_acknowledge(std::uint64_t owner, game_input_pulse::Handle handle) override {
+        ++input_pulse_acks;
+        const auto at = input_pulses.find(handle.sequence);
+        if (at == input_pulses.end() || at->second.owner != owner || !game_input_pulse::terminal(at->second.receipt.status) ||
+            at->second.receipt.report_debt || !at->second.receipt.claim_released || at->second.receipt.quarantined) return false;
+        input_pulses.erase(at); return true;
+    }
+    void input_pulse_release_all(std::uint64_t owner) override {
+        input_pulse_releases.push_back(owner);
+        bool pulse_release_recorded{};
+        for (auto at = input_pulses.begin(); at != input_pulses.end();) {
+            if (at->second.owner != owner) { ++at; continue; }
+            if (!pulse_release_recorded) { release_order.emplace_back(owner, "input_pulse"); pulse_release_recorded = true; }
+            auto& r = at->second.receipt;
+            if (r.report_debt) {
+                r.orphaned = r.quarantined = true; r.status = game_input_pulse::Status::revoked;
+                r.reason = game_input_pulse::Reason::cancelled; ++at;
+            } else at = input_pulses.erase(at);
+        }
+    }
+
     std::map<std::string, ui_values::Values> ui_models;
     ui_values::Reservations ui_reservations;
     std::string ui_error;
@@ -283,7 +341,9 @@ struct FakeGame final : Game {
         b->mailbox.cancel();
         return {};
     }
+    #include "body_follow_fake_game_fixture.inc"
     void body_release_all(std::uint64_t owner) override {
+        close_follow_fixture(owner);
         body_releases.push_back(owner);
         for (auto& [id, b] : owned) { (void)id; if (b.owner == owner) { b.released = true; b.mailbox.cancel(); } }
     }
@@ -1957,6 +2017,27 @@ void plugin_approval_follows_the_plugins_own_files() {
     check(write_prompt.find("controller input while you play") != std::string::npos &&
           write_prompt.find("bind keys") == std::string::npos,
           "Write-only input permission does not claim controller-reading or bind access");
+    const auto pulse_manifest = parse_manifest(manifest(R"("input.control")"));
+    check(pulse_manifest.permissions.size() == 1 && pulse_manifest.permissions.contains("input.control"),
+          "A report pulse has its own known consent and does not implicitly grant ordinary input, capture or replacement");
+    const auto pulse_groups = permission_groups(pulse_manifest);
+    check(permission_category("input.control") == "INPUT" && pulse_groups.size() == 1 &&
+          pulse_groups.front().category == "INPUT" && pulse_groups.front().risk == Risk::amber &&
+          pulse_groups.front().phrases == std::vector<std::string>{"Press one controller button briefly while you play"} &&
+          pulse_groups.front().permissions == std::vector<std::string>{"input.control"},
+          "Pulse consent is disclosed as its own bounded controller capability in Plugin Manager");
+    const auto pulse_prompt = approval_prompt(pulse_groups);
+    check(pulse_prompt.find("Press one controller button briefly while you play") != std::string::npos &&
+          pulse_prompt.find("bind keys") == std::string::npos && pulse_prompt.find("capture") == std::string::npos &&
+          pulse_prompt.find("replace your controller input") == std::string::npos,
+          "Pulse-only approval describes the requested button press without claiming other input capabilities");
+    const auto combined_input = permission_groups(parse_manifest(manifest(R"("input.lease", "input.capture", "input.write")")));
+    const auto combined_input_prompt = approval_prompt(combined_input);
+    check(combined_input.size() == 1 && combined_input.front().permissions.size() == 3 &&
+          combined_input.front().phrases.size() == 3 && combined_input.front().risk == Risk::red &&
+          combined_input_prompt.find("Read and temporarily capture one controller stream") != std::string::npos &&
+          combined_input_prompt.find("replace your controller input while you play") != std::string::npos,
+          "Overlapping input grants stay concise without losing reading, capture, replacement or full permission details");
     const auto none = permission_groups(parse_manifest(manifest()));
     check(none.size() == 1 && none.front().category == "BASIC" && none.front().risk == Risk::grey &&
               none.front().phrases.front().starts_with("No special permissions"),
@@ -1992,6 +2073,11 @@ void plugin_approval_follows_the_plugins_own_files() {
         auto requested = std::string("\"") + std::string(name) + "\"";
         if (name == "events.physics.geometry") requested = R"("events.physics", "events.physics.geometry")";
         if (name == "world.physics.reuse") requested = R"("world.physics", "world.physics.reuse")";
+        if (name == "world.physics.follow") requested = R"("world.physics", "world.physics.follow")";
+        if (name == "world.physics.follow.renew")
+            requested = R"("world.physics", "world.physics.follow", "world.physics.follow.renew")";
+        if (name == "world.physics.follow.session")
+            requested = R"("world.physics", "world.physics.follow", "world.physics.follow.renew", "world.physics.follow.session")";
         const auto requested_prompt = approval_prompt(permission_groups(parse_manifest(manifest(requested))));
         check(requested_prompt.find("\n- ") != std::string::npos && requested_prompt.find("No special permissions") == std::string::npos,
               "A request for " + std::string(name) + " has a capability summary");
@@ -2012,7 +2098,7 @@ void plugin_approval_follows_the_plugins_own_files() {
         for (const auto name : known_permissions()) all += (all.empty() ? "\"" : ", \"") + std::string(name) + "\"";
         const auto everything = permission_groups(parse_manifest(manifest(all)));
         const auto prompt = approval_prompt(everything);
-        check(prompt.size() < 3000, "Summaries for every capability stay concise enough for the question");
+        check(prompt.size() < 3000, "Summaries for every capability stay concise enough for the question: " + std::to_string(prompt.size()));
         for (const auto& group : everything)
             check(approval_prompt(std::vector<PermissionGroup>{group}).find("\n- ") != std::string::npos,
                   "The question summarizes requested capabilities for " + group.category);
@@ -7167,6 +7253,13 @@ void thunderstore_says_which_packages_run_plugins() {
 #include "exclusion_facts_host_fixture.inc"
 #include "input_lease_host_fixture.inc"
 #include "input_lease_capture_host_fixture.inc"
+#include "input_pulse_host_fixture.inc"
+
+#include "body_follow_host_fixture.inc"
+#include "body_follow_motion_policy_host_fixture.inc"
+#include "body_follow_renew_host_fixture.inc"
+#include "body_follow_lead_host_fixture.inc"
+#include "body_command_cleanup_host_fixture.inc"
 
 int main() {
     const auto run = [](void (*test)()) { test(); };
@@ -7193,6 +7286,9 @@ int main() {
         run(exclusion_facts_host_fixture_v1);
         run(passive_input_lease_host_fixture_v1);
         run(selected_stream_capture_host_fixture_v1);
+        run(input_pulse_api_keeps_report_receipts_opaque_and_owner_bound);
+        run(input_pulse_api_enforces_permission_client_phase_and_shared_budget);
+        run(input_pulse_unload_retains_debt_before_other_actor_cleanup);
         run(owned_body_batches_share_actual_and_logical_query_limits);
         run(effects_require_resident_roots);
         run(expired_effects_return_their_quota);
@@ -7219,6 +7315,11 @@ int main() {
         run(thunderstore_says_which_packages_run_plugins);
         run(command_names_are_checked);
         run(storage_is_kept_across_loads_and_has_a_quota);
+        run(body_follow_host_fixture_v1);
+        run(body_follow_motion_policy_host_fixture_v1);
+        run(body_follow_renew_host_fixture_v1);
+        run(body_follow_lead_host_fixture_v1);
+        run(body_command_cleanup_host_fixture_v1);
         run(packages_json_and_modules);
         run(the_sandbox_holds);
         run(a_runaway_plugin_is_stopped_and_the_rest_go_on);

@@ -20,6 +20,7 @@
 #include <intrin.h>
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstring>
 
 namespace dingosdk::owned_bodies {
@@ -96,6 +97,11 @@ struct Slot {
     // in (0 when that park cannot be re-activated), with the step clock's sequence at the park.
     std::uint64_t active_world{}, parked_world{}, parked_serial{};
     AllocationProgress allocation{};
+    std::uint64_t release_hold{};
+    // A retaining service may still name this handle until its receipt is acknowledged.
+    std::uint64_t dependency{};
+    bool release_requested{};
+    std::uint64_t parked_ms{};
     Sample latest{};
     Mailbox mailbox{};
 };
@@ -110,6 +116,7 @@ struct Service {
     DWORD thread{};
     bool eligible{};
     std::uint64_t generation{}, world_generation{}, tick_at{}, command_sequence{};
+    std::uint64_t release_generation{};
 };
 // Static fixed storage exists before any hook can run. Physics callbacks never construct
 // a function-local singleton, allocate, format text, call Lua or wait for a lock.
@@ -305,17 +312,24 @@ void physics_step(const NoBailSkater& owner, float seconds, bool) noexcept {
     f.state = state;
     ReleaseSRWLockExclusive(&f.lock);
 }
-bool clock(const Anchor& a, Epoch& epoch) noexcept {
-    if (!TryAcquireSRWLockShared(&clock_feed.lock)) return false;
+// busy, when asked for, tells a missed Try on the feed (a physics step holds it)
+// apart from a step that is stale or belongs to another actor or world.
+bool clock(const Anchor& a, Epoch& epoch, std::uint64_t* observed = nullptr, bool* busy = nullptr) noexcept {
+    if (observed) *observed = 0;
+    const bool locked = TryAcquireSRWLockShared(&clock_feed.lock) != 0;
+    if (busy) *busy = !locked;
+    if (!locked) return false;
     const auto& f = clock_feed;
     const bool ok = f.owner.base == service.base && f.owner.entity == a.entity && f.owner.core == a.core &&
         f.owner.context == a.skater_context && f.owner.rig == a.rig && f.game_context == a.context && f.world == a.world && f.state == a.state &&
         f.serial && f.serial == f.sequence.load(std::memory_order_acquire) && GetTickCount64() - f.observed < 250 &&
         calibrated(f.seconds) && std::isfinite(f.time);
-    if (ok) { epoch.serial = f.serial; epoch.time = f.time; epoch.seconds = f.seconds; }
+    if (ok) {
+        epoch.serial = f.serial; epoch.time = f.time; epoch.seconds = f.seconds;
+        if (observed) *observed = f.observed;
+    }
     ReleaseSRWLockShared(&clock_feed.lock);
-    float h{};
-    return ok && peek(a.skater_context + r::context_seconds, h) && calibrated(h);
+    float h{}; return ok && peek(a.skater_context + r::context_seconds, h) && calibrated(h);
 }
 bool allocated(std::uintptr_t state, std::uint32_t index, bool dynamic = false) noexcept {
     std::uint32_t capacity{}, again{}, bits{}, check_bits{}, dynamic_bits{}, dynamic_check{};
@@ -412,11 +426,12 @@ bool park(Slot& s) noexcept {
 }
 void retire(Slot& s, bool may_park) noexcept {
     s.mailbox.cancel();
+    // A dependent native service owns release ordering, including VM unload.
+    // Retain active SDK allocation state for its cleanup-only basis capture.
+    if (s.release_hold) { s.release_requested = true; return; }
     const bool parked = may_park && park(s);
-    s.active = false;
-    s.retained = true;
-    s.quarantined = s.allocation.quarantine(parked);
-    s.latest = {};
+    s.active = false; s.retained = true; s.quarantined = s.allocation.quarantine(parked); s.latest = {};
+    s.parked_ms = s.quarantined ? 0 : GetTickCount64();
     // No qualified native destructor exists. This slot is never given to another owner and
     // its old handles are never adopted, even after a level reload. Only its own VM may
     // re-activate it, under a new handle, and only after a clean park in the world generation
@@ -433,7 +448,7 @@ bool command_clock(const Slot& s, Epoch& out) noexcept {
 void produce(NativeHandle* incoming_pointer, std::uintptr_t wrapper) noexcept {
     if (!service.hooked.load(std::memory_order_acquire) || !TryAcquireSRWLockExclusive(&service.lock)) return;
     for (auto& s : service.slots) {
-        if (!s.active || !s.mailbox.pending) continue;
+        if (!s.active || s.release_requested || !s.mailbox.pending) continue;
         if (GetTickCount64() >= s.mailbox.deadline) { Command ignored; (void)s.mailbox.consume(s.mailbox.command.epoch, GetTickCount64(), ignored); continue; }
         if (std::find(s.anchor.wrappers.begin(), s.anchor.wrappers.end(), wrapper) == s.anchor.wrappers.end()) continue;
         NativeHandle incoming{};
@@ -514,24 +529,19 @@ bool ring(const Slot& s, std::uintptr_t offset, Ring& header, V4& value) noexcep
     const auto read = [](std::uintptr_t at, auto& out) { return peek(at, out); };
     return body_contact_read::ring_value(read, s.anchor.state, offset, s.body.index, header, value) && pointer(header.values);
 }
-// Reads the body twice between two equal clock epochs and publishes nothing; sample()
-// publishes latest and may attach a mailbox successor.
-bool observe(const Slot& s, Sample& out) noexcept {
-    Epoch before{};
-    before.world = service.world_generation;
-    before.body = s.handle.generation;
-    if (!fresh(s) || !clock(s.anchor, before)) return false;
+// Callers select their admission edge. Both paths use the same bounded native
+// ring/layout checks; neither publishes latest or observes mailbox receipts.
+template<class Qualify>
+bool observe_checked(const Slot& s, Sample& out, Qualify qualify) noexcept {
+    Epoch before{}; before.world = service.world_generation; before.body = s.handle.generation;
+    if (!qualify(s) || !clock(s.anchor, before)) return false;
     const std::array<std::uintptr_t, 4> offsets{r::position_ring, r::rotation_ring, r::velocity_ring, r::spin_ring};
-    std::array<Ring, 4> headers{};
-    std::array<V4, 4> values{};
+    std::array<Ring, 4> headers{}; std::array<V4, 4> values{};
     for (std::size_t i = 0; i < offsets.size(); ++i) if (!ring(s, offsets[i], headers[i], values[i])) return false;
-    double norm{};
-    for (float v : values[1]) norm += static_cast<double>(v) * v;
+    double norm{}; for (float v : values[1]) norm += static_cast<double>(v) * v;
     if (norm < .9 || norm > 1.1) return false;
     for (std::size_t i = 2; i < 4; ++i) for (float v : values[i]) if (std::abs(v) > 100) return false;
-    V4 com{}, local{}, ratio{};
-    std::uintptr_t com_source{}, local_source{}, ratio_source{}, masses{};
-    float inverse{};
+    V4 com{}, local{}, ratio{}; std::uintptr_t com_source{}, local_source{}, ratio_source{}, masses{}; float inverse{};
     if (!array4(s.anchor.state, r::local_com, s.body.index, com, com_source) || com != V4{} ||
         !array4(s.anchor.state, r::local_rotation, s.body.index, local, local_source) || local != V4{1, 0, 0, 0} ||
         !array4(s.anchor.state, r::inertia_ratio_array, s.body.index, ratio, ratio_source) ||
@@ -539,31 +549,48 @@ bool observe(const Slot& s, Sample& out) noexcept {
         !peek(masses + std::uintptr_t{s.body.index} * 4, inverse) || !std::isfinite(inverse) || inverse <= 0) return false;
     for (unsigned pass = 0; pass < 2; ++pass) {
         for (std::size_t i = 0; i < offsets.size(); ++i) {
-            Ring again;
-            V4 value{};
-            if (!ring(s, offsets[i], again, value) || headers[i] != again || values[i] != value) return false;
+            Ring again; V4 value{}; if (!ring(s, offsets[i], again, value) || headers[i] != again || values[i] != value) return false;
         }
-        V4 value{};
-        std::uintptr_t source{};
+        V4 value{}; std::uintptr_t source{};
         if (!array4(s.anchor.state, r::local_com, s.body.index, value, source) || source != com_source || value != com ||
             !array4(s.anchor.state, r::local_rotation, s.body.index, value, source) || source != local_source || value != local || !configured(s)) return false;
-        std::uintptr_t inverse_source{};
-        float inverse_again{};
+        std::uintptr_t inverse_source{}; float inverse_again{};
         if (!array4(s.anchor.state, r::inertia_ratio_array, s.body.index, value, source) || source != ratio_source || value != ratio ||
             !peek(s.anchor.state + r::inverse_mass_array, inverse_source) || inverse_source != masses ||
             !peek(inverse_source + std::uintptr_t{s.body.index} * 4, inverse_again) || inverse_again != inverse) return false;
     }
-    Epoch after{};
-    after.world = service.world_generation;
-    after.body = s.handle.generation;
-    if (!fresh(s) || !clock(s.anchor, after) || after != before) return false;
-    out = {};
-    out.epoch = after;
+    Epoch after{}; after.world = service.world_generation; after.body = s.handle.generation;
+    if (!qualify(s) || !clock(s.anchor, after) || after != before) return false;
+    out = {}; out.epoch = after;
     for (std::size_t i = 0; i < 3; ++i) { out.position[i] = values[0][i]; out.velocity[i] = values[2][i]; out.angular_velocity[i] = values[3][i]; }
     out.rotation = {values[1][1], values[1][2], values[1][3], values[1][0]};
     out.mass = 1.f / inverse;
     for (std::size_t i = 0; i < 3; ++i) out.inertia[i] = 1.f / (inverse * ratio[i]);
     return true;
+}
+// Caller holds service.lock. This is the native callback admission, not the
+// client API: fresh()/eligible()/capture() can query a model or block.
+bool callback_source_current(const Slot& s) noexcept {
+    const auto now = GetTickCount64();
+    if (!service.hooked.load(std::memory_order_acquire) || service.api.base != service.base ||
+        !service.eligible || now < service.tick_at || now - service.tick_at >= 250 ||
+        !s.active || s.retained || s.quarantined || s.release_requested || !producer_owner(s, s.body)) return false;
+    std::uintptr_t generations{}, again{}, state{}; std::uint32_t generation{}, after{};
+    const auto offset = std::uintptr_t{s.body.index} * sizeof(std::uint32_t);
+    return peek(s.body.world + pb::store_offset, state) && state == s.anchor.state &&
+        peek(s.body.world + r::world_body_generations, generations) && pointer(generations) &&
+        peek(generations + offset, generation) && generation == s.body.generation &&
+        producer_owner(s, s.body) &&
+        peek(s.body.world + r::world_body_generations, again) && again == generations &&
+        peek(generations + offset, after) && after == generation &&
+        peek(s.body.world + pb::store_offset, state) && state == s.anchor.state;
+}
+bool observe_callback(const Slot& s, Sample& out) noexcept {
+    return observe_checked(s, out, [](const Slot& slot) noexcept { return callback_source_current(slot); });
+}
+// Client API retains its original full client/model admission checks.
+bool observe(const Slot& s, Sample& out) noexcept {
+    return observe_checked(s, out, [](const Slot& slot) noexcept { return fresh(slot); });
 }
 bool sample(Slot& s, Sample& out) noexcept {
     if (!observe(s, out)) return false;
@@ -712,9 +739,65 @@ bool reactivate(Slot& s, const Definition& request, const Anchor& fresh) noexcep
     s.retained = s.quarantined = false;
     s.parked_world = s.parked_serial = 0;
     s.active_world = service.world_generation;
+    // The new handle's own release state: a held release of the old handle is finished
+    // (no hold or dependency is left), and its park time belongs to the old handle.
+    s.release_requested = false;
+    s.parked_ms = 0;
     return true;
 }
 } // namespace
+
+const char* park_observation_check_name(ParkObservationCheck check) noexcept {
+    switch (check) {
+    case ParkObservationCheck::not_attempted: return "not_attempted";
+    case ParkObservationCheck::passed: return "passed";
+    case ParkObservationCheck::output_occupied: return "output_occupied";
+    case ParkObservationCheck::owner: return "owner";
+    case ParkObservationCheck::client_phase: return "client_phase";
+    case ParkObservationCheck::world_lock: return "world_lock";
+    case ParkObservationCheck::retained_identity: return "retained_identity";
+    case ParkObservationCheck::fresh_allocation: return "fresh_allocation";
+    case ParkObservationCheck::shape_identity: return "shape_identity";
+    case ParkObservationCheck::clock_unavailable: return "clock_unavailable";
+    case ParkObservationCheck::clock_serial: return "clock_serial";
+    case ParkObservationCheck::clock_time: return "clock_time";
+    case ParkObservationCheck::clock_after_fence: return "clock_after_fence";
+    case ParkObservationCheck::clock_after_park: return "clock_after_park";
+    case ParkObservationCheck::category_storage: return "category_storage";
+    case ParkObservationCheck::collision_storage: return "collision_storage";
+    case ParkObservationCheck::dynamic_storage: return "dynamic_storage";
+    case ParkObservationCheck::dynamic_bit: return "dynamic_bit";
+    case ParkObservationCheck::linear_read: return "linear_read";
+    case ParkObservationCheck::linear_zero: return "linear_zero";
+    case ParkObservationCheck::angular_read: return "angular_read";
+    case ParkObservationCheck::angular_zero: return "angular_zero";
+    case ParkObservationCheck::force_read: return "force_read";
+    case ParkObservationCheck::force_zero: return "force_zero";
+    case ParkObservationCheck::torque_read: return "torque_read";
+    case ParkObservationCheck::torque_zero: return "torque_zero";
+    case ParkObservationCheck::shape_category_read: return "shape_category_read";
+    case ParkObservationCheck::shape_category_zero: return "shape_category_zero";
+    case ParkObservationCheck::shape_collision_read: return "shape_collision_read";
+    case ParkObservationCheck::shape_collision_zero: return "shape_collision_zero";
+    case ParkObservationCheck::shape_current: return "shape_current";
+    case ParkObservationCheck::categories_unchanged: return "categories_unchanged";
+    case ParkObservationCheck::collisions_unchanged: return "collisions_unchanged";
+    case ParkObservationCheck::dynamic_unchanged: return "dynamic_unchanged";
+    case ParkObservationCheck::linear_header: return "linear_header";
+    case ParkObservationCheck::linear_values: return "linear_values";
+    case ParkObservationCheck::angular_header: return "angular_header";
+    case ParkObservationCheck::angular_values: return "angular_values";
+    case ParkObservationCheck::force_storage: return "force_storage";
+    case ParkObservationCheck::force_values: return "force_values";
+    case ParkObservationCheck::torque_storage: return "torque_storage";
+    case ParkObservationCheck::torque_values: return "torque_values";
+    case ParkObservationCheck::closing_clock: return "closing_clock";
+    case ParkObservationCheck::closing_epoch: return "closing_epoch";
+    case ParkObservationCheck::closing_stamp: return "closing_stamp";
+    case ParkObservationCheck::clock_freshness: return "clock_freshness";
+    }
+    return "unknown";
+}
 
 void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept {
     LastError error;
@@ -834,6 +917,7 @@ std::string create(std::uint64_t owner, const Definition& definition, Handle& ou
                     if (reuse_rank(why) > reuse_rank(miss)) miss = why;
                     continue;
                 }
+                if (s.dependency) { pending = true; continue; }
                 // Two native steps, so the keyframed park has been through a whole step before
                 // its state is read.
                 if (epoch.serial < s.parked_serial + 2) { pending = true; continue; }
@@ -885,10 +969,430 @@ std::string read(std::uint64_t owner, const Handle& handle, Sample& out) noexcep
         if (!eligible()) return "body observation unavailable in this client phase";
         Locked lock(service.lock);
         auto* s = lookup(owner, handle);
-        if (!s || !s->active || s->retained || s->quarantined) return "body owner or generation unavailable";
+        if (!s || !s->active || s->retained || s->quarantined || s->release_requested) return "body owner or generation unavailable";
         if (!sample(*s, out)) return "body snapshot or native epoch changed; no sample published";
         return {};
     } catch (...) { return "native body observation failed closed"; }
+}
+
+bool capture_source(std::uint64_t owner, const Handle& handle, MeasuredSource& out) noexcept {
+    LastError error; out = {};
+    try {
+        if (!eligible()) return false;
+        Locked lock(service.lock);
+        auto* s = lookup(owner, handle);
+        if (!s || !s->active || s->retained || s->quarantined || s->release_requested || !producer_owner(*s, s->body)) return false;
+        Epoch before{}; before.world = service.world_generation; before.body = handle.generation;
+        std::uint64_t observed{};
+        if (!clock(s->anchor, before, &observed)) return false;
+        Sample measured{};
+        // observe() does not publish latest or observe a mailbox successor.
+        if (!observe(*s, measured) || measured.epoch != before) return false;
+        Epoch after{}; after.world = service.world_generation; after.body = handle.generation;
+        std::uint64_t observed_after{};
+        if (!producer_owner(*s, s->body) || !clock(s->anchor, after, &observed_after) ||
+            after != before || observed_after != observed) return false;
+        const auto now = GetTickCount64();
+        if (!observed || now < observed || now - observed >= command_lifetime_ms) return false;
+        MeasuredSource value;
+        value.owner_ = owner; value.handle_ = handle; value.world_generation_ = service.world_generation;
+        value.sample_ = measured; value.clock_observed_ms_ = observed; value.captured_ms_ = now;
+        value.base_ = service.base; value.world_ = s->anchor.world; value.state_ = s->anchor.state;
+        value.body_index_ = s->body.index; value.body_generation_ = s->body.generation;
+        out = value;
+        return true;
+    } catch (...) { return false; }
+}
+bool try_measure_source(std::uint64_t owner, const MeasuredSource& identity, MeasuredSource& out) noexcept {
+    LastError error;
+    // Refuse aliases before clearing output: a persistent identity must not be
+    // silently overwritten with a newer pose by an in-place refresh call.
+    if (&identity == &out) return false;
+    out = {};
+    if (!owner || owner != identity.owner_ || !TryAcquireSRWLockShared(&service.lock)) return false;
+    struct Unlock { ~Unlock() { ReleaseSRWLockShared(&service.lock); } } unlock;
+    const auto* s = lookup(owner, identity.handle_);
+    if (!s || service.base != identity.base_ || service.world != identity.world_ ||
+        service.state != identity.state_ || service.world_generation != identity.world_generation_ ||
+        s->anchor.world != identity.world_ || s->anchor.state != identity.state_ ||
+        s->body.world != identity.world_ || s->body.index != identity.body_index_ ||
+        s->body.generation != identity.body_generation_ || !callback_source_current(*s)) return false;
+    Epoch before{}; before.world = service.world_generation; before.body = s->handle.generation;
+    std::uint64_t observed{};
+    if (!clock(s->anchor, before, &observed)) return false;
+    Sample measured{};
+    if (!observe_callback(*s, measured) || measured.epoch != before) return false;
+    Epoch after{}; after.world = service.world_generation; after.body = s->handle.generation;
+    std::uint64_t observed_after{};
+    if (!callback_source_current(*s) || !clock(s->anchor, after, &observed_after) ||
+        after != before || observed_after != observed) return false;
+    const auto now = GetTickCount64();
+    if (!observed || now < observed || now - observed >= command_lifetime_ms ||
+        now < service.tick_at || now - service.tick_at >= 250) return false;
+    // The old immutable measurement selected identity only. Its timestamps and
+    // pose are not restamped; this is a separate, newly observed value.
+    MeasuredSource value = identity;
+    value.sample_ = measured; value.clock_observed_ms_ = observed; value.captured_ms_ = now;
+    out = value;
+    return true;
+}
+RenewalProof check_renewal_proof(std::uint64_t owner, const MeasuredSource& identity, const Epoch& proof,
+    std::uint64_t& current_serial) noexcept {
+    LastError error; current_serial = 0;
+    // The client thread's own identity, not eligible(): that would query the model.
+    if (!owner || owner != identity.owner_ || !service.thread || GetCurrentThreadId() != service.thread)
+        return RenewalProof::body_unavailable;
+    // Shared, like try_measure_source, so a callback's measurement is never refused here.
+    if (!TryAcquireSRWLockShared(&service.lock)) return RenewalProof::busy;
+    struct Unlock { ~Unlock() { ReleaseSRWLockShared(&service.lock); } } unlock;
+    const auto* s = lookup(owner, identity.handle_);
+    if (!s || service.base != identity.base_ || service.world != identity.world_ ||
+        service.state != identity.state_ || service.world_generation != identity.world_generation_ ||
+        s->anchor.world != identity.world_ || s->anchor.state != identity.state_ ||
+        s->body.world != identity.world_ || s->body.index != identity.body_index_ ||
+        s->body.generation != identity.body_generation_ || !callback_source_current(*s)) return RenewalProof::body_unavailable;
+    // read() and a receipt's successor both publish through sample(), which
+    // records latest; release clears it. A replayed or older genuine sample fails.
+    if (s->latest.epoch != proof) return RenewalProof::not_latest;
+    Epoch current{}; current.world = service.world_generation; current.body = s->handle.generation;
+    std::uint64_t observed{};
+    // A physics step holding the feed is a busy lock to retry, not a stale clock.
+    bool clock_busy{};
+    if (!clock(s->anchor, current, &observed, &clock_busy))
+        return clock_busy ? RenewalProof::busy : RenewalProof::clock_stale;
+    const auto now = GetTickCount64();
+    if (!observed || now < observed || now - observed >= command_lifetime_ms) return RenewalProof::clock_stale;
+    current_serial = current.serial;
+    return RenewalProof::current;
+}
+SourceBorrow::~SourceBorrow() {
+    LastError error;
+    if (held_) ReleaseSRWLockShared(&service.lock);
+}
+const MeasuredSource* SourceBorrow::get() const noexcept {
+    LastError error;
+    if (!held_ || thread_ != GetCurrentThreadId()) return nullptr;
+    const auto& source = source_;
+    const auto now = GetTickCount64();
+    // The client tick's cached readiness is read under service.lock. It does
+    // not grant gameplay or native-write authority to the eventual consumer.
+    if (!service.hooked.load(std::memory_order_acquire) || !service.eligible ||
+        !source.owner_ || !source.clock_observed_ms_ || !source.captured_ms_ ||
+        now < service.tick_at || now - service.tick_at >= 250 ||
+        now < source.captured_ms_ || source.captured_ms_ < source.clock_observed_ms_ ||
+        now - source.clock_observed_ms_ >= command_lifetime_ms ||
+        service.base != source.base_ || service.world != source.world_ || service.state != source.state_ ||
+        service.world_generation != source.world_generation_) return nullptr;
+    const auto* s = lookup(source.owner_, source.handle_);
+    if (!s || !s->active || s->retained || s->quarantined || s->release_requested ||
+        s->body.world != source.world_ || s->anchor.world != source.world_ || s->anchor.state != source.state_ ||
+        s->body.index != source.body_index_ || s->body.generation != source.body_generation_ ||
+        source.sample_.epoch.world != source.world_generation_ ||
+        source.sample_.epoch.body != source.handle_.generation || !producer_owner(*s, s->body)) return nullptr;
+    Epoch before{}; before.world = service.world_generation; before.body = s->handle.generation;
+    std::uint64_t observed{};
+    if (!clock(s->anchor, before, &observed) || observed < source.clock_observed_ms_ ||
+        before.serial < source.sample_.epoch.serial ||
+        (before.serial == source.sample_.epoch.serial ? before.time != source.sample_.epoch.time :
+            before.time <= source.sample_.epoch.time)) return nullptr;
+    // A moving body may have a newer current clock. Never replace the retained
+    // sample's epoch, pose or original wall age with that clock or a new read.
+    Epoch after{}; after.world = service.world_generation; after.body = s->handle.generation;
+    std::uint64_t observed_after{};
+    if (!producer_owner(*s, s->body) || !clock(s->anchor, after, &observed_after) ||
+        after != before || observed_after != observed) return nullptr;
+    const auto finished = GetTickCount64();
+    if (finished < now || finished - source.clock_observed_ms_ >= command_lifetime_ms ||
+        finished - service.tick_at >= 250) return nullptr;
+    return &source;
+}
+const MeasuredSource* SourceBorrow::current() const noexcept {
+    LastError error;
+    const auto* source = get();
+    if (!source) return nullptr;
+    const auto* s = lookup(source->owner_, source->handle_);
+    Epoch before{}; before.world = source->world_generation_; before.body = source->handle_.generation;
+    std::uint64_t observed{};
+    Sample measured{};
+    if (!s || !callback_source_current(*s) || !clock(s->anchor, before, &observed) ||
+        before != source->sample_.epoch || observed != source->clock_observed_ms_ ||
+        !observe_callback(*s, measured) || !body_query::same_sample(measured, source->sample_)) return nullptr;
+    Epoch after{}; after.world = source->world_generation_; after.body = source->handle_.generation;
+    std::uint64_t observed_after{};
+    if (!get() || !callback_source_current(*s) || !clock(s->anchor, after, &observed_after) ||
+        after != before || observed_after != observed) return nullptr;
+    const auto finished = GetTickCount64();
+    if (finished < source->captured_ms_ || finished < source->clock_observed_ms_ ||
+        finished - source->clock_observed_ms_ >= command_lifetime_ms ||
+        finished < service.tick_at || finished - service.tick_at >= 250) return nullptr;
+    return &source_;
+}
+bool try_borrow_source(std::uint64_t owner, const MeasuredSource& source, SourceBorrow& out) noexcept {
+    LastError error;
+    if (out.held_) return false;
+    if (!owner || owner != source.owner_ || !TryAcquireSRWLockShared(&service.lock)) return false;
+    out.source_ = source; out.thread_ = GetCurrentThreadId(); out.held_ = true;
+    if (out.get()) return true;
+    out.held_ = false; out.source_ = {}; out.thread_ = 0;
+    ReleaseSRWLockShared(&service.lock);
+    return false;
+}
+
+bool acquire_release_hold(std::uint64_t owner, const MeasuredSource& source, BodyReleaseHold& out, BodyDependency& dependency) noexcept {
+    LastError error;
+    if (out.available() || dependency.available() || !owner || owner != source.owner_ || !eligible() ||
+        !TryAcquireSRWLockExclusive(&service.lock)) return false;
+    struct Unlock { ~Unlock() { ReleaseSRWLockExclusive(&service.lock); } } unlock;
+    auto* s = lookup(owner, source.handle_);
+    if (!s || s->release_hold || s->release_requested || !callback_source_current(*s) ||
+        service.release_generation == std::numeric_limits<std::uint64_t>::max() || source.base_ != service.base ||
+        source.world_generation_ != service.world_generation || source.world_ != s->anchor.world ||
+        source.state_ != s->anchor.state || source.body_index_ != s->body.index ||
+        source.body_generation_ != s->body.generation || !source.clock_observed_ms_ ||
+        source.captured_ms_ < source.clock_observed_ms_) return false;
+    Epoch before{}; before.world = service.world_generation; before.body = s->handle.generation;
+    std::uint64_t observed{};
+    Sample measured{};
+    if (!clock(s->anchor, before, &observed) || before != source.sample_.epoch ||
+        observed != source.clock_observed_ms_ || !observe_callback(*s, measured) ||
+        !body_query::same_sample(measured, source.sample_)) return false;
+    Epoch after{}; after.world = service.world_generation; after.body = s->handle.generation;
+    std::uint64_t observed_after{};
+    if (!callback_source_current(*s) || !clock(s->anchor, after, &observed_after) ||
+        after != before || observed_after != observed) return false;
+    const auto finished = GetTickCount64();
+    if (finished < source.captured_ms_ || finished < observed ||
+        finished - observed >= command_lifetime_ms || finished < service.tick_at ||
+        finished - service.tick_at >= 250) return false;
+    BodyReleaseHold value;
+    value.owner_ = owner; value.id_ = ++service.release_generation;
+    value.world_generation_ = service.world_generation; value.handle_ = s->handle;
+    value.base_ = service.base; value.world_ = s->anchor.world; value.state_ = s->anchor.state;
+    value.body_index_ = s->body.index; value.body_generation_ = s->body.generation;
+    s->release_hold = s->dependency = value.id_;
+    out = value;
+    dependency.owner_ = owner; dependency.id_ = value.id_; dependency.handle_ = s->handle;
+    return true;
+}
+bool end_body_dependency(BodyDependency& dependency) noexcept {
+    LastError error;
+    if (!dependency.owner_ || !dependency.id_ || GetCurrentThreadId() != service.thread) return false;
+    // Blocking, as release() is: a busy lock must not leave the pin behind for good.
+    Locked lock(service.lock);
+    auto* s = lookup(dependency.owner_, dependency.handle_);
+    if (!s || s->dependency != dependency.id_) return false;
+    s->dependency = 0;
+    dependency = {};
+    return true;
+}
+bool release_requested(std::uint64_t owner, const BodyReleaseHold& hold, bool& out) noexcept {
+    LastError error; out = false;
+    if (!owner || owner != hold.owner_ || !hold.id_ || !TryAcquireSRWLockShared(&service.lock)) return false;
+    struct Unlock { ~Unlock() { ReleaseSRWLockShared(&service.lock); } } unlock;
+    const auto* s = lookup(owner, hold.handle_);
+    if (service.base != hold.base_ || service.world_generation != hold.world_generation_ ||
+        service.world != hold.world_ || service.state != hold.state_ ||
+        !s || s->release_hold != hold.id_ || s->anchor.world != hold.world_ ||
+        s->anchor.state != hold.state_ || s->body.world != hold.world_ ||
+        s->body.index != hold.body_index_ || s->body.generation != hold.body_generation_) return false;
+    out = s->release_requested;
+    return true;
+}
+bool release_body_hold(std::uint64_t owner, BodyReleaseHold& hold) noexcept {
+    LastError error;
+    if (!owner || owner != hold.owner_ || !hold.id_ || !TryAcquireSRWLockExclusive(&service.lock)) return false;
+    struct Unlock { ~Unlock() { ReleaseSRWLockExclusive(&service.lock); } } unlock;
+    auto* s = lookup(owner, hold.handle_);
+    if (!s || s->release_hold != hold.id_ || s->anchor.world != hold.world_ ||
+        s->anchor.state != hold.state_ || s->body.world != hold.world_ ||
+        s->body.index != hold.body_index_ || s->body.generation != hold.body_generation_) return false;
+    // No callback into an actor service and no native write under this lock.
+    // The trusted holder already established its actual release precondition.
+    s->release_hold = 0;
+    hold = {};
+    return true;
+}
+
+bool request_held_release(std::uint64_t owner, const BodyReleaseHold& hold) noexcept {
+    LastError error;
+    if (!owner || owner != hold.owner_ || !hold.id_ || !TryAcquireSRWLockExclusive(&service.lock)) return false;
+    struct Unlock { ~Unlock() { ReleaseSRWLockExclusive(&service.lock); } } unlock;
+    auto* s = lookup(owner, hold.handle_);
+    if (!s || s->release_hold != hold.id_ || s->anchor.world != hold.world_ ||
+        s->anchor.state != hold.state_ || s->body.world != hold.world_ ||
+        s->body.index != hold.body_index_ || s->body.generation != hold.body_generation_) return false;
+    s->release_requested = true;
+    s->mailbox.cancel();
+    return true;
+}
+
+bool capture_retirement_basis(std::uint64_t owner, const MeasuredSource& source, RetirementBasis& out) noexcept {
+    LastError error;
+    if (out.available() || !owner || owner != source.owner_ || !eligible() ||
+        !TryAcquireSRWLockShared(&service.lock)) return false;
+    struct Unlock { ~Unlock() { ReleaseSRWLockShared(&service.lock); } } unlock;
+    const auto* s = lookup(owner, source.handle_);
+    if (!s || !s->active || s->retained || s->quarantined || !fresh(*s) ||
+        source.base_ != service.base || source.world_generation_ != service.world_generation ||
+        source.world_ != s->anchor.world || source.state_ != s->anchor.state ||
+        source.body_index_ != s->body.index || source.body_generation_ != s->body.generation ||
+        !s->made || s->made != s->definition.count || s->made > maximum_capsules) return false;
+    RetirementBasis value;
+    value.epoch_.world = service.world_generation; value.epoch_.body = s->handle.generation;
+    std::uint64_t observed{};
+    if (!clock(s->anchor, value.epoch_, &observed)) return false;
+    value.owner_ = owner; value.handle_ = s->handle; value.world_generation_ = service.world_generation;
+    value.base_ = service.base; value.world_ = s->anchor.world; value.state_ = s->anchor.state;
+    value.body_ = {s->body.world, s->body.index, s->body.generation}; value.made_ = s->made;
+    for (std::size_t i = 0; i < s->made; ++i)
+        value.shapes_[i] = {s->shapes[i].world, s->shapes[i].index, s->shapes[i].generation};
+    Epoch after{}; after.world = service.world_generation; after.body = s->handle.generation;
+    std::uint64_t observed_after{};
+    if (!fresh(*s) || !clock(s->anchor, after, &observed_after) || after != value.epoch_ || observed_after != observed) return false;
+    const auto finished = GetTickCount64();
+    if (!observed || finished < observed || finished - observed >= command_lifetime_ms) return false;
+    value.captured_ms_ = finished; out = value; return true;
+}
+
+bool observe_retained_park(std::uint64_t owner, const RetirementBasis& basis, RetainedParkReceipt& out) noexcept {
+    ParkObservationDiagnostic diagnostic;
+    return observe_retained_park(owner, basis, out, diagnostic);
+}
+bool observe_retained_park(std::uint64_t owner, const RetirementBasis& basis, RetainedParkReceipt& out,
+    ParkObservationDiagnostic& diagnostic) noexcept {
+    LastError error; diagnostic = {};
+    const auto failed = [&](ParkObservationCheck check, bool value) noexcept {
+        if (value && diagnostic.check == ParkObservationCheck::not_attempted) diagnostic.check = check;
+        return value;
+    };
+    const auto different = [&](ParkObservationCheck check, const V4& value, const V4& expected) noexcept {
+        if (value == expected) return false;
+        if (diagnostic.check == ParkObservationCheck::not_attempted) {
+            diagnostic.check = check; diagnostic.lanes_known = true;
+            for (std::size_t lane = 0; lane < value.size(); ++lane)
+                if (value[lane] != expected[lane]) diagnostic.failed_lanes |= static_cast<std::uint8_t>(1U << lane);
+            if (check == ParkObservationCheck::angular_zero) {
+                // ring() already qualified these finite lanes. Copy that read;
+                // do not reread a native value or infer the fourth lane's role.
+                diagnostic.angular_fourth_available = true;
+                diagnostic.angular_fourth_value = value[3];
+                diagnostic.angular_fourth_bits = std::bit_cast<std::uint32_t>(value[3]);
+            }
+        }
+        return true;
+    };
+    using Check = ParkObservationCheck;
+    if (failed(Check::output_occupied, out.available()) || failed(Check::owner, !owner || owner != basis.owner_) ||
+        failed(Check::client_phase, !eligible()) || failed(Check::world_lock, !TryAcquireSRWLockShared(&service.lock))) return false;
+    struct Unlock { ~Unlock() { ReleaseSRWLockShared(&service.lock); } } unlock;
+    const auto* s = lookup(owner, basis.handle_);
+    const auto identity = [&] {
+        if (failed(Check::retained_identity, !s || s->active || !s->retained || s->quarantined || !s->parked_ms ||
+            s->parked_ms < basis.captured_ms_ || basis.base_ != service.base ||
+            basis.world_generation_ != service.world_generation || basis.world_ != s->anchor.world ||
+            basis.state_ != s->anchor.state || basis.body_.world != s->body.world ||
+            basis.body_.index != s->body.index || basis.body_.generation != s->body.generation ||
+            !basis.made_ || basis.made_ != s->made || s->made > maximum_capsules) ||
+            failed(Check::fresh_allocation, !fresh(*s))) return false;
+        for (std::size_t i = 0; i < s->made; ++i)
+            if (failed(Check::shape_identity, basis.shapes_[i].world != s->shapes[i].world || basis.shapes_[i].index != s->shapes[i].index ||
+                basis.shapes_[i].generation != s->shapes[i].generation)) return false;
+        return true;
+    };
+    if (!identity()) return false;
+    Epoch before{}; before.world = service.world_generation; before.body = s->handle.generation;
+    std::uint64_t observed{};
+    if (failed(Check::clock_unavailable, !clock(s->anchor, before, &observed)) ||
+        failed(Check::clock_serial, before.serial <= basis.epoch_.serial) ||
+        failed(Check::clock_time, before.time <= basis.epoch_.time) ||
+        failed(Check::clock_after_fence, observed <= basis.captured_ms_) ||
+        failed(Check::clock_after_park, observed <= s->parked_ms)) return false;
+    std::uintptr_t categories{}, collides{}, dynamics{};
+    std::uint32_t dynamic_word{};
+    const auto word = std::uintptr_t{s->body.index >> 5} * sizeof(std::uint32_t);
+    const auto bit = 1U << (s->body.index & 31U);
+    if (failed(Check::category_storage, !peek(s->anchor.state + r::shape_categories, categories) || !pointer(categories)) ||
+        failed(Check::collision_storage, !peek(s->anchor.state + r::shape_collides, collides) || !pointer(collides)) ||
+        failed(Check::dynamic_storage, !peek(s->anchor.state + r::dynamic_bits, dynamics) || !pointer(dynamics) ||
+            !peek(dynamics + word, dynamic_word)) || failed(Check::dynamic_bit, (dynamic_word & bit) != 0)) return false;
+    Ring linear_header, angular_header; V4 linear{}, angular{}, force{}, torque{};
+    std::uintptr_t force_source{}, torque_source{};
+    // The native angular setter and its zero check compare XYZ. Keep the
+    // qualified fourth lane for the unchanged full-vector readback below.
+    if (failed(Check::linear_read, !ring(*s, r::velocity_ring, linear_header, linear)) || different(Check::linear_zero, linear, V4{}) ||
+        failed(Check::angular_read, !ring(*s, r::spin_ring, angular_header, angular)) || different(Check::angular_zero, angular, V4{0, 0, 0, angular[3]}) ||
+        failed(Check::force_read, !array4(s->anchor.state, r::pending_force, s->body.index, force, force_source)) || different(Check::force_zero, force, V4{}) ||
+        failed(Check::torque_read, !array4(s->anchor.state, r::pending_torque, s->body.index, torque, torque_source)) || different(Check::torque_zero, torque, V4{})) return false;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        for (std::size_t i = 0; i < s->made; ++i) {
+            std::uint32_t category{}, collision{};
+            const auto offset = std::uintptr_t{s->shapes[i].index} * sizeof(std::uint32_t);
+            if (failed(Check::shape_category_read, !peek(categories + offset, category)) || failed(Check::shape_category_zero, category != 0) ||
+                failed(Check::shape_collision_read, !peek(collides + offset, collision)) || failed(Check::shape_collision_zero, collision != 0) ||
+                failed(Check::shape_current, !shape_current(*s, i))) return false;
+        }
+        std::uintptr_t again{}; std::uint32_t bits{}; Ring header; V4 value{};
+        if (failed(Check::categories_unchanged, !peek(s->anchor.state + r::shape_categories, again) || again != categories) ||
+            failed(Check::collisions_unchanged, !peek(s->anchor.state + r::shape_collides, again) || again != collides) ||
+            failed(Check::dynamic_unchanged, !peek(s->anchor.state + r::dynamic_bits, again) || again != dynamics ||
+                !peek(dynamics + word, bits) || bits != dynamic_word) ||
+            failed(Check::linear_read, !ring(*s, r::velocity_ring, header, value)) || failed(Check::linear_header, header != linear_header) || different(Check::linear_values, value, linear) ||
+            failed(Check::angular_read, !ring(*s, r::spin_ring, header, value)) || failed(Check::angular_header, header != angular_header) || different(Check::angular_values, value, angular) ||
+            failed(Check::force_read, !array4(s->anchor.state, r::pending_force, s->body.index, value, again)) || failed(Check::force_storage, again != force_source) || different(Check::force_values, value, force) ||
+            failed(Check::torque_read, !array4(s->anchor.state, r::pending_torque, s->body.index, value, again)) || failed(Check::torque_storage, again != torque_source) || different(Check::torque_values, value, torque) ||
+            !identity()) return false;
+    }
+    Epoch after{}; after.world = service.world_generation; after.body = s->handle.generation;
+    std::uint64_t observed_after{};
+    if (!identity() || failed(Check::closing_clock, !clock(s->anchor, after, &observed_after)) ||
+        failed(Check::closing_epoch, after != before) || failed(Check::closing_stamp, observed_after != observed)) return false;
+    const auto finished = GetTickCount64();
+    if (failed(Check::clock_freshness, finished < observed || finished - observed >= command_lifetime_ms)) return false;
+    RetainedParkReceipt value; value.basis_ = basis; value.observed_epoch_ = before;
+    value.parked_ms_ = s->parked_ms; value.observed_ms_ = observed;
+    out = value; diagnostic.check = Check::passed; return true;
+}
+
+// Both callers already hold the World lock. This checks stored terminal
+// identities only; it does not recapture an actor, clock or native allocation.
+bool matches_retained_park_locked(std::uint64_t owner, const RetirementBasis& basis, const RetainedParkReceipt& receipt) noexcept {
+    if (!owner || owner != basis.owner_ || !receipt.available()) return false;
+    const auto* s = lookup(owner, basis.handle_);
+    const auto& recorded = receipt.basis_;
+    if (!s || s->body.world != basis.body_.world || s->body.index != basis.body_.index ||
+        s->body.generation != basis.body_.generation || s->made != basis.made_ || s->made > maximum_capsules) return false;
+    for (std::size_t i = 0; i < s->made; ++i)
+        if (s->shapes[i].world != basis.shapes_[i].world || s->shapes[i].index != basis.shapes_[i].index ||
+            s->shapes[i].generation != basis.shapes_[i].generation) return false;
+    // No fresh retirement observation or timestamp refresh. Fresh actor/input
+    // authority is separate from this immutable, irreversible terminal history.
+    return !s->active && s->retained && !s->quarantined && s->parked_ms == receipt.parked_ms_ &&
+        s->parked_ms >= basis.captured_ms_ && basis.base_ == service.base &&
+        basis.world_generation_ == service.world_generation && basis.world_ == s->anchor.world && basis.state_ == s->anchor.state &&
+        basis.owner_ == recorded.owner_ && basis.handle_ == recorded.handle_ && basis.world_generation_ == recorded.world_generation_ &&
+        basis.base_ == recorded.base_ && basis.world_ == recorded.world_ && basis.state_ == recorded.state_ &&
+        basis.body_ == recorded.body_ && basis.shapes_ == recorded.shapes_ && basis.made_ == recorded.made_ &&
+        basis.epoch_ == recorded.epoch_ && basis.captured_ms_ == recorded.captured_ms_ &&
+        receipt.observed_epoch_.world == basis.epoch_.world && receipt.observed_epoch_.body == basis.epoch_.body &&
+        receipt.observed_epoch_.serial > basis.epoch_.serial && receipt.observed_epoch_.time > basis.epoch_.time &&
+        receipt.observed_ms_ > s->parked_ms && receipt.observed_ms_ > basis.captured_ms_;
+}
+
+bool matches_retained_park(std::uint64_t owner, const RetirementBasis& basis, const RetainedParkReceipt& receipt) noexcept {
+    LastError error;
+    if (!TryAcquireSRWLockShared(&service.lock)) return false;
+    struct Unlock { ~Unlock() { ReleaseSRWLockShared(&service.lock); } } unlock;
+    return matches_retained_park_locked(owner, basis, receipt);
+}
+
+bool seal_parked_command_cleanup(std::uint64_t owner, const RetirementBasis& basis, const RetainedParkReceipt& receipt) noexcept {
+    LastError error;
+    if (GetCurrentThreadId() != service.thread || !TryAcquireSRWLockExclusive(&service.lock)) return false;
+    struct Unlock { ~Unlock() { ReleaseSRWLockExclusive(&service.lock); } } unlock;
+    if (!matches_retained_park_locked(owner, basis, receipt)) return false;
+    auto* s = lookup(owner, basis.handle_);
+    if (!s || s->active || !s->retained || s->quarantined || !s->release_requested || s->release_hold) return false;
+    return s->mailbox.seal_parked_without_successor(basis.epoch_, receipt.observed_epoch_);
 }
 
 body_query::Result probe_batch(std::uint64_t owner, const Handle& handle, const body_query::Request& request, unsigned allowance) noexcept {
@@ -904,7 +1408,7 @@ body_query::Result probe_batch(std::uint64_t owner, const Handle& handle, const 
         const auto* selected = lookup(owner, handle);
         const auto& canonical = request.observation;
         const auto& requested_epoch = canonical.epoch;
-        if (!selected || !selected->active || selected->retained || selected->quarantined || !fresh(*selected) ||
+        if (!selected || !selected->active || selected->retained || selected->quarantined || selected->release_requested || !fresh(*selected) ||
             !body_query::same_sample(canonical, selected->latest) || requested_epoch.world != service.world_generation ||
             requested_epoch.body != selected->handle.generation) {
             failed.failure = body_query::Failure::observation_changed;
@@ -917,7 +1421,7 @@ body_query::Result probe_batch(std::uint64_t owner, const Handle& handle, const 
         owners[0] = selected;
         for (std::size_t i = 0; i < request.exclusions; ++i) {
             const auto* other = lookup(owner, request.excluded[i]);
-            if (!other || !other->active || other->retained || other->quarantined || !fresh(*other) ||
+            if (!other || !other->active || other->retained || other->quarantined || other->release_requested || !fresh(*other) ||
                 !selected->anchor.same(other->anchor)) { failed.failure = body_query::Failure::observation_changed; return failed; }
             if (std::find(owners.begin(), owners.begin() + excluded_count, other) == owners.begin() + excluded_count)
                 owners[excluded_count++] = other;
@@ -1088,7 +1592,7 @@ std::string submit(std::uint64_t owner, const Handle& handle, const Command& com
         if (!eligible()) return "body commands require the current local client phase";
         Locked lock(service.lock);
         auto* s = lookup(owner, handle);
-        if (!s || !s->active || s->retained || s->quarantined || !fresh(*s)) return "body owner or generation changed";
+        if (!s || !s->active || s->retained || s->quarantined || s->release_requested || !fresh(*s)) return "body owner or generation changed";
         Epoch current{};
         // Fixed codes, so a plugin can tell a clock it should wait for from an epoch it
         // should read again without matching sentences. An epoch older than the latest
@@ -1115,7 +1619,7 @@ std::string receipt(std::uint64_t owner, const Handle& handle, std::uint64_t sel
             Command ignored;
             (void)s->mailbox.consume(s->mailbox.command.epoch, GetTickCount64(), ignored);
         }
-        if (s->active && !s->quarantined && s->mailbox.needs_successor()) { Sample observed; (void)sample(*s, observed); }
+        if (s->active && !s->quarantined && !s->release_requested && s->mailbox.needs_successor()) { Sample observed; (void)sample(*s, observed); }
         if (!s->mailbox.find(selected, out)) return "body receipt sequence unavailable for this owner and generation";
         out.retained = s->retained;
         out.quarantined = s->quarantined;
@@ -1129,6 +1633,10 @@ std::string release(std::uint64_t owner, const Handle& handle) noexcept {
         Locked lock(service.lock);
         auto* s = lookup(owner, handle);
         if (!s) return "body owner or generation unavailable";
+        if (s->release_hold) {
+            retire(*s, false);
+            return "body release deferred while native dependent work remains";
+        }
         if (!s->retained) retire(*s, eligible() && fresh(*s));
         return s->quarantined ? "body retained in quarantine; fresh owner unavailable, no native destruction attempted" : std::string{};
     } catch (...) { return "native body release failed closed"; }

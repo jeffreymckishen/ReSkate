@@ -1,4 +1,5 @@
 #include "Extension/Input/native_input_source.h"
+#include "Extension/Skater/native_input_pulse.h"
 #include "Extension/Input/native_input_capture.h"
 #include "Extension/Input/input_publication.h"
 #include "Extension/Input/pad_output_publication.h"
@@ -468,6 +469,8 @@ DWORD WINAPI captured_front(DWORD user, XINPUT_STATE* output) {
     const auto entry_error = GetLastError();
     native_input_source::Poll passive_poll;
     native_input_source::begin(outer, user, passive_poll);
+    native_input_pulse::Poll pulse_poll;
+    native_input_pulse::begin(outer, user, pulse_poll);
     note_prompt_read(prompt_xinput);
     DWORD result;
     { // It may go on to XInput's own entry point, which is hooked as well.
@@ -478,6 +481,7 @@ DWORD WINAPI captured_front(DWORD user, XINPUT_STATE* output) {
     const auto original_error = GetLastError();
     XINPUT_STATE raw{};
     const bool raw_known = result == ERROR_SUCCESS && passive_copy(output, raw);
+    const auto raw_observed_ms = GetTickCount64();
     const auto staged_revision = native_input_source::publication_revision();
     const bool capture = block_polled_input();
     const bool menu = suppress_challenge_menu();
@@ -504,9 +508,13 @@ DWORD WINAPI captured_front(DWORD user, XINPUT_STATE* output) {
     }();
     XINPUT_STATE returned{};
     const bool returned_known = returned_result == ERROR_SUCCESS && passive_copy(output, returned);
+    native_input_pulse::prepare_finish(pulse_poll);
     const auto published_result = native_input_source::finish_capture(passive_poll, result, raw_known,
         raw.dwPacketNumber, passive_pad(raw.Gamepad), returned_result, returned_known,
         returned.dwPacketNumber, passive_pad(returned.Gamepad), staged_revision, output, &capture_publish, authorship);
+    native_input_pulse::finish(pulse_poll, outer, user, result, raw_observed_ms,
+        raw.dwPacketNumber, raw.Gamepad, published_result, output,
+        authorship.source == input::PadSource::physical, staged_revision, raw_known);
     SetLastError(original_error);
     return published_result;
 }
@@ -975,6 +983,8 @@ DWORD WINAPI captured_xinput(DWORD user, XINPUT_STATE* output) {
     const auto entry_error = GetLastError();
     native_input_source::Poll passive_poll;
     native_input_source::begin(game_poll, user, passive_poll);
+    native_input_pulse::Poll pulse_poll;
+    native_input_pulse::begin(game_poll, user, pulse_poll);
     note_prompt_read(prompt_xinput);
     DWORD result;
     { // XInput exports can forward through another hooked XInput export.
@@ -985,6 +995,7 @@ DWORD WINAPI captured_xinput(DWORD user, XINPUT_STATE* output) {
     const auto original_error = GetLastError();
     XINPUT_STATE raw{};
     const bool raw_known = result == ERROR_SUCCESS && passive_copy(output, raw);
+    const auto raw_observed_ms = GetTickCount64();
     const auto staged_revision = native_input_source::publication_revision();
     const bool capture = block_polled_input();
     const auto hidden = overlay_input_access ? std::uint16_t{} : static_cast<std::uint16_t>(
@@ -1015,9 +1026,13 @@ DWORD WINAPI captured_xinput(DWORD user, XINPUT_STATE* output) {
     }();
     XINPUT_STATE returned{};
     const bool returned_known = returned_result == ERROR_SUCCESS && passive_copy(output, returned);
+    native_input_pulse::prepare_finish(pulse_poll);
     const auto published_result = native_input_source::finish_capture(passive_poll, result, raw_known,
         raw.dwPacketNumber, passive_pad(raw.Gamepad), returned_result, returned_known,
         returned.dwPacketNumber, passive_pad(returned.Gamepad), staged_revision, output, &capture_publish, authorship);
+    native_input_pulse::finish(pulse_poll, game_poll, user, result, raw_observed_ms,
+        raw.dwPacketNumber, raw.Gamepad, published_result, output,
+        authorship.source == input::PadSource::physical, staged_revision, raw_known);
     SetLastError(original_error);
     return published_result;
 }

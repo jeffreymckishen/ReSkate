@@ -1,5 +1,6 @@
 #include "plugin_game_runtime.h"
 #include "Extension/Input/native_input_source.h"
+#include "Extension/Skater/native_input_pulse.h"
 #include "Extension/Input/native_input_capture.h"
 #include "Extension/Input/pad_output_publication.h"
 #include "plugin_ui_values.h"
@@ -64,6 +65,7 @@
 #include "Extension/Travel/local_location_travel.h"
 #include "Extension/World/world_entities.h"
 #include "Extension/World/owned_bodies.h"
+#include "Extension/Skater/native_body_follow_service.h"
 #include "Extension/World/traffic_vehicles.h"
 #include "Extension/Skater/bone_cam.h"
 #include "Extension/Skater/pad_flight.h"
@@ -191,6 +193,16 @@ std::filesystem::path game_folder() {
 class RealGame final : public Game {
 public:
     explicit RealGame(std::uintptr_t base) : base_(base) {}
+    bool input_pulse_request(std::uint64_t owner, std::uint32_t user, std::uint16_t button,
+        game_input_pulse::Handle& handle, game_input_pulse::Reason& reason) override {
+        return native_input_pulse::request(owner, user, button, handle, reason);
+    }
+    bool input_pulse_read(std::uint64_t owner, game_input_pulse::Handle handle, game_input_pulse::Receipt& receipt) override {
+        return native_input_pulse::read(owner, handle, receipt);
+    }
+    bool input_pulse_cancel(std::uint64_t owner, game_input_pulse::Handle handle) override { return native_input_pulse::cancel(owner, handle); }
+    bool input_pulse_acknowledge(std::uint64_t owner, game_input_pulse::Handle handle) override { return native_input_pulse::acknowledge(owner, handle); }
+    void input_pulse_release_all(std::uint64_t owner) override { native_input_pulse::release_all(owner); }
     bool input_lease_request(std::uint64_t owner, std::uint32_t user, input_lease::Handle& h, input_lease::Reason& why) noexcept override { return native_input_source::lease_request(owner, user, h, why); }
     bool input_lease_read(std::uint64_t owner, input_lease::Handle h, input_lease::Snapshot& s, input_lease::Reason& why) noexcept override { return native_input_source::lease_read(owner, h, s, why); }
     bool input_lease_renew(std::uint64_t owner, input_lease::Handle h, const input_lease::Snapshot& s, input_lease::Reason& why) noexcept override { return native_input_source::lease_renew(owner, h, s, why); }
@@ -219,7 +231,80 @@ public:
     std::string body_receipt(std::uint64_t owner, const owned_body::Handle& h, std::uint64_t selected, owned_body::Receipt& r) override { return owned_bodies::receipt(owner, h, selected, r); }
     std::string body_acknowledge(std::uint64_t owner, const owned_body::Handle& h, std::uint64_t sequence) override { return owned_bodies::acknowledge(owner, h, sequence); }
     std::string body_release(std::uint64_t owner, const owned_body::Handle& h) override { return owned_bodies::release(owner, h); }
-    void body_release_all(std::uint64_t owner) override { owned_bodies::release_all(owner); }
+    void body_release_all(std::uint64_t owner) override {
+        body_follow_service::release_all(owner);
+        owned_bodies::release_all(owner);
+    }
+    bool body_follow_reserve(std::uint64_t owner, const owned_body::Handle& body,
+        const body_follow_api::Attachment& attachment, body_follow_api::Handle& handle, body_follow_api::Reason& reason) override {
+        handle = {}; reason = body_follow_api::Reason::unavailable;
+        if (!owner) { reason = body_follow_api::Reason::invalid_owner; return false; }
+        body_follow_native::Attachment native_attachment;
+        if (!body_follow_native::attachment_from_api(attachment, native_attachment)) return false;
+        owned_bodies::MeasuredSource source;
+        if (!owned_bodies::capture_source(owner, body, source)) return false;
+        body_follow_service::Handle native_handle;
+        const bool accepted = body_follow_service::reserve(owner, body, source, native_attachment,
+            body_follow_api::eligible, native_handle, reason);
+        // A partially acquired reservation keeps a cleanup handle on refusal.
+        handle.sequence = native_handle.sequence;
+        return accepted;
+    }
+    bool body_follow_publish(std::uint64_t owner, body_follow_api::Handle handle, body_follow_api::Reason& reason) override {
+        return body_follow_service::publish(owner, {handle.sequence}, reason);
+    }
+    body_follow_api::ReadStatus body_follow_read_status(std::uint64_t owner, body_follow_api::Handle handle,
+        body_follow_api::Receipt& out) override {
+        out = {};
+        body_follow_service::Receipt native;
+        const auto status = body_follow_service::read_status(owner, {handle.sequence}, native);
+        if (status != body_follow_api::ReadStatus::ok) return status;
+        body_follow_api::Phase phase;
+        switch (native.phase) {
+        case body_follow_service::Phase::reserved: phase = body_follow_api::Phase::reserved; break;
+        case body_follow_service::Phase::following: phase = body_follow_api::Phase::following; break;
+        case body_follow_service::Phase::stopping: phase = body_follow_api::Phase::stopping; break;
+        case body_follow_service::Phase::retained: phase = body_follow_api::Phase::retained; break;
+        case body_follow_service::Phase::abandoned: phase = body_follow_api::Phase::abandoned; break;
+        case body_follow_service::Phase::completed: phase = body_follow_api::Phase::completed; break;
+        default: return body_follow_api::ReadStatus::unavailable;
+        }
+        body_follow_api::Pending pending;
+        switch (native.pending) {
+        case actor_control::Barrier::none: pending = body_follow_api::Pending::none; break;
+        case actor_control::Barrier::body_parked: pending = body_follow_api::Pending::body_parked; break;
+        // Do not silently reinterpret the older dual-barrier contract.
+        default: return body_follow_api::ReadStatus::unavailable;
+        }
+        out.handle = handle; out.phase = phase; out.pending = pending;
+        out.reason = native.reason; out.park_reason = native.park_reason;
+        out.final_revision = native.final_revision; out.final_native_epoch = native.final_native_epoch;
+        out.returned_revision = native.returned_revision; out.in_flight = native.in_flight;
+        out.claim_known = native.claim_known; out.orphaned = native.orphaned;
+        out.park_observed = native.park_observed; out.native_retirement_known = native.native_retirement_known;
+        return body_follow_api::ReadStatus::ok;
+    }
+    bool body_follow_read(std::uint64_t owner, body_follow_api::Handle handle, body_follow_api::Receipt& out) override {
+        return body_follow_read_status(owner, handle, out) == body_follow_api::ReadStatus::ok;
+    }
+    bool body_follow_renew(std::uint64_t owner, body_follow_api::Handle handle, const owned_body::Handle& body,
+        const owned_body::Epoch& proof, std::uint64_t& remaining_ms, body_follow_lease::Refusal& refusal) override {
+        return body_follow_service::renew(owner, {handle.sequence}, body, proof, remaining_ms, refusal);
+    }
+    body_follow_api::ReadStatus body_follow_read_lease(std::uint64_t owner, body_follow_api::Handle handle,
+        body_follow_api::LeaseReceipt& out) override {
+        return body_follow_service::read_lease(owner, {handle.sequence}, out);
+    }
+    bool body_follow_stop(std::uint64_t owner, body_follow_api::Handle handle) override {
+        return body_follow_service::stop(owner, {handle.sequence});
+    }
+    bool body_follow_acknowledge(std::uint64_t owner, body_follow_api::Handle handle) override {
+        // Each internal ACK repeats its own exact live/history checks. A Lua
+        // receipt, phase string or boolean is never accepted as authority.
+        return body_follow_service::acknowledge_abandoned(owner, {handle.sequence}) ||
+            body_follow_service::acknowledge_completed(owner, {handle.sequence});
+    }
+
     std::string object_physics(std::string_view plugin, std::uint64_t id, const std::optional<ObjectPhysics>& options) override {
         return placement_physics::configure(base_, plugin, id, options);
     }
@@ -937,11 +1022,11 @@ public:
     std::string skater_push(std::string_view, const Vec3& velocity) override {
         if (!::dingosdk::skater_push::valid(velocity)) return "a push is horizontal (y 0) and at most 120 m/s";
         if (!competition_stock_physics()) return std::string("a push ") + needs_stock_physics;
-        ::dingosdk::skater_push::request(velocity);
+        if (!::dingosdk::skater_push::try_request(velocity)) return "skater motion is owned by another action";
         return {};
     }
     std::string skater_push_wait(std::string_view) override {
-        ::dingosdk::skater_push::wait();
+        if (!::dingosdk::skater_push::try_wait()) return "skater motion is owned by another action";
         return {};
     }
     std::string skater_push_reset(std::string_view) override {
@@ -950,10 +1035,10 @@ public:
     }
     std::string skater_hold(std::string_view plugin, bool on) override {
         if (on && !competition_stock_physics()) return std::string("a hold ") + needs_stock_physics;
+        if (!on && hold_owner_ != plugin) return {};
+        if (!::dingosdk::skater_push::try_hold(on)) return "skater motion is owned by another action";
         if (on) hold_owner_ = plugin;
-        else if (hold_owner_ != plugin) return {};
         else hold_owner_.clear();
-        ::dingosdk::skater_push::hold(on);
         return {};
     }
     void remove_throwdown_mode(std::string_view plugin, std::string_view id) override {
@@ -972,13 +1057,13 @@ public:
     std::string cruise(std::string_view, float speed, bool may_slow) override {
         if (speed > 0 && multiplayer_session_active() && !session_boosts_allowed()) return "the host has turned boosts off";
         if (speed > 0 && multiplayer::local_throwdown_active()) return "not while a throwdown runs";
-        set_plugin_cruise(speed, may_slow);
+        if (!try_set_plugin_cruise(speed, may_slow)) return "skater motion is owned by another action";
         return {};
     }
     std::string set_velocity(std::string_view, const Vec3& velocity, bool add) override {
         if (multiplayer_session_active() && !session_boosts_allowed()) return "the host has turned boosts off";
         if (multiplayer::local_throwdown_active() && !competition_stock_physics()) return "not while a throwdown runs";
-        set_plugin_velocity(velocity, add);
+        if (!try_set_plugin_velocity(velocity, add)) return "skater motion is owned by another action";
         return {};
     }
     // A flip's speed is a trick setting like the trainer's flip speed: the host's word and no throwdown.

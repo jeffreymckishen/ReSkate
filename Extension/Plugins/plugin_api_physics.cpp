@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <new>
 
 namespace dingosdk::plugins {
@@ -11,8 +12,15 @@ namespace {
 using namespace owned_body;
 constexpr char handle_type[] = "reskate.world.physics.body";
 constexpr char epoch_type[] = "reskate.world.physics.epoch";
+constexpr char follow_type[] = "reskate.world.physics.follow";
 struct BodyValue { std::uint64_t owner{}; Handle handle{}; };
 struct EpochValue { std::uint64_t owner{}; Handle handle{}; Sample sample{}; };
+// The body is copied at reserve, so a renewal's epoch can be bound to the
+// followed body here, before the backend. It grants nothing on its own.
+struct FollowValue {
+    std::uint64_t owner{}; body_follow_api::Handle handle{}; Handle body{};
+    body_follow_api::Lifetime lifetime{body_follow_api::Lifetime::fixed};
+};
 constexpr char hit_owner_type[] = "reskate.world.physics.hit_owner";
 // Equality only: two hit shapes with the same read-time owner slot, inside one
 // plugin instance, SDK world generation and measured epoch serial. It names no
@@ -112,6 +120,170 @@ void push_sample(lua_State* L, const BodyValue& b, const Sample& sample) {
     push_quaternion(L, sample.rotation);
     lua_setfield(L, -2, "rotation");
 }
+FollowValue follow_at(lua_State* L, Plugin& p, int at) {
+    const auto value = *static_cast<const FollowValue*>(luaL_checkudata(L, at, follow_type));
+    if (value.owner != p.instance()) luaL_error(L, "follow handle belongs to another plugin instance");
+    return value;
+}
+FollowValue follow(lua_State* L, Plugin& p) {
+    if (lua_gettop(L) != 1) luaL_error(L, "an opaque follow handle is the only argument");
+    return follow_at(L, p, 1);
+}
+body_follow_api::Attachment follow_attachment(lua_State* L, int at) {
+    fields(L, at, {"offset_from_com", "root_in_body", "cleanup", "motion_policy", "lifetime", "lead"});
+    body_follow_api::Attachment attachment;
+    attachment.offset_from_com = vec_field(L, at, "offset_from_com");
+    lua_getfield(L, at, "root_in_body"); luaL_checktype(L, -1, LUA_TTABLE);
+    if (lua_objlen(L, -1) != 4) luaL_error(L, "follow root_in_body has four Hamilton XYZW values");
+    array_fields(L, -1, 4);
+    for (int i = 0; i < 4; ++i) {
+        lua_rawgeti(L, -1, i + 1);
+        attachment.root_in_body[static_cast<std::size_t>(i)] = static_cast<float>(luaL_checknumber(L, -1));
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, at, "cleanup");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TSTRING) luaL_error(L, "follow cleanup is actor_lifetime or owned_body");
+        std::size_t length{};
+        const auto* text = lua_tolstring(L, -1, &length);
+        const std::string_view cleanup{text, length};
+        if (cleanup == "owned_body") attachment.cleanup = body_follow_api::CleanupPolicy::owned_body;
+        else if (cleanup != "actor_lifetime") luaL_error(L, "follow cleanup is actor_lifetime or owned_body");
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, at, "motion_policy");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TSTRING) luaL_error(L, "follow motion_policy is native_lifetime or callback_entry");
+        std::size_t length{};
+        const auto* text = lua_tolstring(L, -1, &length);
+        const std::string_view policy{text, length};
+        if (policy == "callback_entry") attachment.motion_policy = body_follow_api::MotionPolicy::callback_entry;
+        else if (policy != "native_lifetime") luaL_error(L, "follow motion_policy is native_lifetime or callback_entry");
+    }
+    lua_pop(L, 1);
+    // Omitted, nil or "fixed" keep the three-second lease. Each renewable
+    // mode is an exact opt-in string, checked against its permissions later.
+    lua_getfield(L, at, "lifetime");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TSTRING) luaL_error(L, "follow lifetime is fixed, renewable or session_renewable");
+        std::size_t length{};
+        const auto* text = lua_tolstring(L, -1, &length);
+        const std::string_view lifetime{text, length};
+        if (lifetime == "renewable") attachment.lifetime = body_follow_api::Lifetime::renewable;
+        else if (lifetime == "session_renewable") attachment.lifetime = body_follow_api::Lifetime::session_renewable;
+        else if (lifetime != "fixed") luaL_error(L, "follow lifetime is fixed, renewable or session_renewable");
+    }
+    lua_pop(L, 1);
+    // Lead changes only the target derived from the runtime's own measured
+    // sample. A plugin supplies no velocity and receives no new authority.
+    lua_getfield(L, at, "lead");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TTABLE) luaL_error(L, "follow lead is a table with steps and angular");
+        if (lua_getmetatable(L, -1)) luaL_error(L, "follow lead must be a plain table");
+        const int lead_at = lua_absindex(L, -1);
+        fields(L, lead_at, {"steps", "angular"});
+        lua_getfield(L, lead_at, "steps");
+        if (lua_type(L, -1) != LUA_TNUMBER) luaL_error(L, "follow lead steps is an integer 0 to 3");
+        const double steps = lua_tonumber(L, -1);
+        if (!std::isfinite(steps) || steps < 0 || steps > body_follow_api::maximum_lead_steps || std::floor(steps) != steps)
+            luaL_error(L, "follow lead steps is an integer 0 to 3");
+        attachment.lead.steps = static_cast<std::uint8_t>(steps);
+        lua_pop(L, 1);
+        lua_getfield(L, lead_at, "angular");
+        if (lua_type(L, -1) != LUA_TBOOLEAN) luaL_error(L, "follow lead angular is a boolean");
+        attachment.lead.angular = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    if (attachment.motion_policy == body_follow_api::MotionPolicy::callback_entry &&
+        attachment.cleanup != body_follow_api::CleanupPolicy::owned_body)
+        luaL_error(L, "follow callback_entry requires explicit cleanup=owned_body");
+    if (attachment.lifetime == body_follow_api::Lifetime::renewable &&
+        attachment.cleanup != body_follow_api::CleanupPolicy::owned_body)
+        luaL_error(L, "follow lifetime=renewable requires explicit cleanup=owned_body");
+    if (attachment.lifetime == body_follow_api::Lifetime::session_renewable &&
+        attachment.cleanup != body_follow_api::CleanupPolicy::owned_body)
+        luaL_error(L, "follow lifetime=session_renewable requires explicit cleanup=owned_body");
+    if (!body_follow_api::valid(attachment))
+        luaL_error(L, "follow attachment needs a finite COM offset within +/-10m and a unit Hamilton XYZW rotation");
+    return attachment;
+}
+bool follow_receipt(const body_follow_api::Receipt& receipt, body_follow_api::Handle handle) noexcept {
+    using namespace body_follow_api;
+    if (!handle.sequence || receipt.handle.sequence != handle.sequence || !phase_name(receipt.phase) ||
+        std::string_view(skater_action::reason_name(receipt.reason)) == "invalid" ||
+        std::string_view(skater_action::reason_name(receipt.park_reason)) == "invalid" ||
+        (receipt.pending != Pending::none && receipt.pending != Pending::body_parked) ||
+        receipt.in_flight > 255 || receipt.returned_revision > receipt.final_revision ||
+        ((!receipt.final_revision) != (!receipt.final_native_epoch)) || receipt.native_retirement_known) return false;
+    if (receipt.phase == Phase::reserved &&
+        (receipt.final_revision || receipt.park_observed || receipt.pending != Pending::none)) return false;
+    if (receipt.phase == Phase::abandoned && (receipt.final_revision || receipt.in_flight || receipt.park_observed ||
+        receipt.pending != Pending::none)) return false;
+    if (receipt.phase == Phase::completed && (!receipt.park_observed || receipt.in_flight ||
+        receipt.pending != Pending::none || receipt.returned_revision != receipt.final_revision)) return false;
+    return true;
+}
+void push_follow_receipt(lua_State* L, const body_follow_api::Receipt& receipt) {
+    lua_createtable(L, 0, 15);
+    lua_pushstring(L, body_follow_api::phase_name(receipt.phase)); lua_setfield(L, -2, "phase");
+    lua_pushstring(L, skater_action::reason_name(receipt.reason)); lua_setfield(L, -2, "reason");
+    lua_pushstring(L, skater_action::reason_name(receipt.park_reason)); lua_setfield(L, -2, "park_reason");
+    text_number(L, receipt.handle.sequence); lua_setfield(L, -2, "sequence");
+    text_number(L, receipt.final_revision); lua_setfield(L, -2, "final_revision");
+    text_number(L, receipt.final_native_epoch); lua_setfield(L, -2, "final_native_epoch");
+    text_number(L, receipt.returned_revision); lua_setfield(L, -2, "returned_revision");
+    lua_createtable(L, receipt.pending == body_follow_api::Pending::body_parked ? 1 : 0, 0);
+    if (receipt.pending == body_follow_api::Pending::body_parked) { lua_pushstring(L, "body_parked"); lua_rawseti(L, -2, 1); }
+    lua_setfield(L, -2, "pending");
+    lua_pushnumber(L, receipt.in_flight); lua_setfield(L, -2, "in_flight");
+    lua_pushboolean(L, receipt.claim_known); lua_setfield(L, -2, "claim_known");
+    lua_pushboolean(L, receipt.orphaned); lua_setfield(L, -2, "orphaned");
+    lua_pushboolean(L, receipt.park_observed); lua_setfield(L, -2, "park_observed");
+    lua_pushboolean(L, receipt.native_retirement_known); lua_setfield(L, -2, "native_retirement_known");
+    lua_pushboolean(L, body_follow_api::terminal(receipt.phase)); lua_setfield(L, -2, "terminal");
+}
+// Copied lease facts must agree with the SDK's fixed bounds and with each
+// other; anything else is refused rather than passed on as a lease.
+bool follow_lease(const body_follow_api::LeaseReceipt& lease, const FollowValue& value) noexcept {
+    const auto handle = value.handle;
+    const bool session = value.lifetime == body_follow_api::Lifetime::session_renewable;
+    namespace l = body_follow_lease;
+    if (!handle.sequence || lease.handle.sequence != handle.sequence || !l::revocation_name(lease.revocation) ||
+        lease.base_ms != l::base_ms || lease.renewal_ms != l::renewal_ms ||
+        lease.session_renewable != session || (lease.renewals == 0) != (lease.last_serial == 0)) return false;
+    if (session) {
+        if (!lease.renewable || lease.lifetime_ms || lease.lifetime_remaining_ms || lease.remaining_ms > l::base_ms) return false;
+    } else if (lease.lifetime_ms != (lease.renewable ? l::maximum_lifetime_ms : l::base_ms) ||
+        lease.remaining_ms > lease.lifetime_remaining_ms || lease.lifetime_remaining_ms > lease.lifetime_ms) return false;
+    if (!lease.renewable && (lease.renewals || lease.remaining_ms != lease.lifetime_remaining_ms)) return false;
+    if (lease.active && (lease.revocation != l::Revocation::none || !lease.remaining_ms)) return false;
+    if (lease.revocation != l::Revocation::none && (lease.remaining_ms || lease.lifetime_remaining_ms)) return false;
+    return true;
+}
+void push_follow_lease(lua_State* L, const body_follow_api::LeaseReceipt& lease) {
+    lua_createtable(L, 0, 13);
+    text_number(L, lease.handle.sequence); lua_setfield(L, -2, "sequence");
+    lua_pushboolean(L, lease.renewable); lua_setfield(L, -2, "renewable");
+    lua_pushboolean(L, lease.session_renewable); lua_setfield(L, -2, "session_renewable");
+    lua_pushboolean(L, lease.active); lua_setfield(L, -2, "active");
+    text_number(L, lease.renewals); lua_setfield(L, -2, "renewals");
+    text_number(L, lease.last_serial); lua_setfield(L, -2, "last_serial");
+    // Bounded by the checks above (at most 120000), so exact as Luau numbers.
+    lua_pushnumber(L, static_cast<double>(lease.remaining_ms)); lua_setfield(L, -2, "remaining_ms");
+    lua_pushnumber(L, static_cast<double>(lease.lifetime_remaining_ms)); lua_setfield(L, -2, "lifetime_remaining_ms");
+    lua_pushnumber(L, static_cast<double>(lease.base_ms)); lua_setfield(L, -2, "base_ms");
+    lua_pushnumber(L, static_cast<double>(lease.renewal_ms)); lua_setfield(L, -2, "renewal_ms");
+    lua_pushnumber(L, static_cast<double>(lease.lifetime_ms)); lua_setfield(L, -2, "lifetime_ms");
+    lua_pushstring(L, body_follow_lease::revocation_name(lease.revocation)); lua_setfield(L, -2, "revocation");
+    text_number(L, lease.dispatch_busy); lua_setfield(L, -2, "dispatch_busy");
+}
+int follow_result(lua_State* L, bool ok, const char* why) {
+    lua_pushboolean(L, ok);
+    if (ok) return 1;
+    lua_pushstring(L, why); return 2;
+}
 }
 
 struct PhysicsApi {
@@ -127,6 +299,130 @@ struct PhysicsApi {
         if (p.body_prepares_ >= 1) return result(L, "asked to prepare native bodies more than once in one tick");
         ++p.body_prepares_;
         return result(L, p.services_.game().body_prepare());
+    }
+    static Plugin& follow_plugin(lua_State* L) {
+        auto& p = plugin(L);
+        need(L, p, "world.physics.follow", "reskate.world.physics follow");
+        return p;
+    }
+    static int reserve_follow(lua_State* L) {
+        auto& p = follow_plugin(L);
+        if (lua_gettop(L) != 2) luaL_error(L, "reserve_follow takes one owned body and one attachment");
+        const auto b = body(L, p, 1); const auto attachment = follow_attachment(L, 2);
+        // Minutes of root control are more than three seconds of it, so a
+        // renewable lease has its own permission. It is checked after the
+        // attachment and before the quota: a denied call spends no reserve.
+        if (body_follow_api::renewable_lifetime(attachment.lifetime))
+            need(L, p, "world.physics.follow.renew", "reskate.world.physics renewable follow");
+        if (attachment.lifetime == body_follow_api::Lifetime::session_renewable)
+            need(L, p, "world.physics.follow.session", "reskate.world.physics session follow");
+        if (p.follow_reserves_ >= body_follow_api::reserve_limit) return failed(L, "asked to reserve follow more than once in one tick");
+        ++p.follow_reserves_;
+        // Allocate before native admission. There is deliberately no __gc:
+        // dropping userdata cannot release or acknowledge a native claim.
+        auto* value = new (lua_newuserdata(L, sizeof(FollowValue))) FollowValue{p.instance(), {}, b.handle, attachment.lifetime};
+        luaL_getmetatable(L, follow_type); lua_setmetatable(L, -2);
+        body_follow_api::Reason reason{body_follow_api::Reason::unavailable};
+        const bool accepted = p.services_.game().body_follow_reserve(p.instance(), b.handle, attachment, value->handle, reason);
+        const auto reason_name = skater_action::reason_name(reason);
+        const bool valid_reason = std::string_view(reason_name) != "invalid";
+        const char* why = !valid_reason ? "follow reserve returned an invalid reason" :
+            reason == body_follow_api::Reason::none ? "follow reserve was refused" : reason_name;
+        if (!value->handle.sequence) {
+            lua_pop(L, 1);
+            return failed(L, accepted ? "follow reserve did not return owned authority" : why);
+        }
+        // A nonzero refused reservation still owns cleanup duty. Returning nil
+        // here would hide it. The second result must be checked before publish.
+        if (accepted && valid_reason && reason == body_follow_api::Reason::none) lua_pushnil(L);
+        else lua_pushstring(L, why);
+        return 2;
+    }
+    static int publish_follow(lua_State* L) {
+        auto& p = follow_plugin(L); const auto value = follow(L, p);
+        if (p.follow_publishes_ >= body_follow_api::publish_limit) return follow_result(L, false, "asked to publish follow more than once in one tick");
+        ++p.follow_publishes_;
+        body_follow_api::Reason reason{body_follow_api::Reason::unavailable};
+        const bool ok = p.services_.game().body_follow_publish(p.instance(), value.handle, reason);
+        return follow_result(L, ok, skater_action::reason_name(reason));
+    }
+    static int read_follow(lua_State* L) {
+        auto& p = follow_plugin(L); const auto value = follow(L, p);
+        if (p.follow_reads_ >= body_follow_api::read_limit) return failed(L, "asked to read follow more than 8 times in one tick");
+        ++p.follow_reads_;
+        body_follow_api::Receipt receipt;
+        switch (p.services_.game().body_follow_read_status(p.instance(), value.handle, receipt)) {
+        case body_follow_api::ReadStatus::ok: break;
+        // A missed Try on the Service lock, apart from a foreign or reset receipt.
+        case body_follow_api::ReadStatus::busy: return failed(L, "follow receipt busy");
+        default: return failed(L, "follow receipt unavailable");
+        }
+        if (!follow_receipt(receipt, value.handle)) return failed(L, "follow receipt returned invalid observations");
+        push_follow_receipt(L, receipt); return 1;
+    }
+    static Plugin& renew_plugin(lua_State* L) {
+        auto& p = follow_plugin(L);
+        need(L, p, "world.physics.follow.renew", "reskate.world.physics follow renewal");
+        return p;
+    }
+    static int renew_follow(lua_State* L) {
+        auto& p = renew_plugin(L);
+        if (lua_gettop(L) != 2) luaL_error(L, "renew_follow takes one opaque follow handle and one measured body epoch");
+        const auto value = follow_at(L, p, 1);
+        if (value.lifetime == body_follow_api::Lifetime::session_renewable)
+            need(L, p, "world.physics.follow.session", "reskate.world.physics session follow");
+        // The epoch must be this VM's for the followed body. Whether it is still
+        // that body's latest issued sample is the runtime's check, not the binding's.
+        const auto& epoch = *static_cast<const EpochValue*>(luaL_checkudata(L, 2, epoch_type));
+        if (epoch.owner != p.instance() || epoch.handle != value.body)
+            luaL_error(L, "body epoch belongs to another body or plugin instance");
+        if (p.follow_renewals_ >= body_follow_api::renew_limit)
+            return follow_result(L, false, "asked to renew follow more than once in one tick");
+        ++p.follow_renewals_;
+        std::uint64_t remaining{};
+        auto refusal = body_follow_lease::Refusal::busy;
+        const bool ok = p.services_.game().body_follow_renew(p.instance(), value.handle, value.body, epoch.sample.epoch,
+            remaining, refusal);
+        if (ok) {
+            const auto maximum = value.lifetime == body_follow_api::Lifetime::session_renewable ?
+                body_follow_lease::base_ms : body_follow_lease::maximum_lifetime_ms;
+            if (refusal != body_follow_lease::Refusal::none || !remaining || remaining > maximum)
+                return follow_result(L, false, "follow renewal returned invalid observations");
+            lua_pushboolean(L, true); lua_pushnumber(L, static_cast<double>(remaining)); return 2;
+        }
+        const char* why = body_follow_lease::refusal_name(refusal);
+        if (!why || refusal == body_follow_lease::Refusal::none) return follow_result(L, false, "follow renewal returned invalid observations");
+        return follow_result(L, false, why);
+    }
+    static int read_follow_lease(lua_State* L) {
+        auto& p = renew_plugin(L); const auto value = follow(L, p);
+        if (value.lifetime == body_follow_api::Lifetime::session_renewable)
+            need(L, p, "world.physics.follow.session", "reskate.world.physics session follow");
+        if (p.follow_lease_reads_ >= body_follow_api::lease_read_limit)
+            return failed(L, "asked to read follow lease more than 8 times in one tick");
+        ++p.follow_lease_reads_;
+        body_follow_api::LeaseReceipt lease;
+        switch (p.services_.game().body_follow_read_lease(p.instance(), value.handle, lease)) {
+        case body_follow_api::ReadStatus::ok: break;
+        case body_follow_api::ReadStatus::busy: return failed(L, "follow lease busy");
+        default: return failed(L, "follow lease unavailable");
+        }
+        if (!follow_lease(lease, value)) return failed(L, "follow lease returned invalid observations");
+        push_follow_lease(L, lease); return 1;
+    }
+    static int stop_follow(lua_State* L) {
+        auto& p = follow_plugin(L); const auto value = follow(L, p);
+        if (p.follow_stops_ >= body_follow_api::stop_limit) return follow_result(L, false, "asked to stop follow more than once in one tick");
+        ++p.follow_stops_;
+        return follow_result(L, p.services_.game().body_follow_stop(p.instance(), value.handle), "follow cannot stop now");
+    }
+    static int acknowledge_follow(lua_State* L) {
+        auto& p = follow_plugin(L); const auto value = follow(L, p);
+        if (p.follow_acknowledgements_ >= body_follow_api::acknowledge_limit)
+            return follow_result(L, false, "asked to acknowledge follow more than once in one tick");
+        ++p.follow_acknowledgements_;
+        return follow_result(L, p.services_.game().body_follow_acknowledge(p.instance(), value.handle),
+            "follow cleanup is incomplete or receipt unavailable");
     }
     static int create(lua_State* L) {
         auto& p = plugin(L);
@@ -394,29 +690,25 @@ struct PhysicsApi {
         return 1;
     }
     static int receipt(lua_State* L) {
-        auto& p = plugin(L);
-        const auto b = body(L, p, 1);
-        Receipt receipt;
+        auto& p = plugin(L); const auto b = body(L, p, 1); Receipt receipt;
         const auto selected = lua_isnoneornil(L, 2) ? std::uint64_t{} : sequence(L, 2);
         const auto why = p.services_.game().body_receipt(p.instance(), b.handle, selected, receipt);
         if (!why.empty()) return failed(L, why);
-        lua_createtable(L, 0, 9);
-        lua_pushstring(L, name(receipt.outcome));
-        lua_setfield(L, -2, "outcome");
-        text_number(L, receipt.sequence);
-        lua_setfield(L, -2, "sequence");
-        text_number(L, receipt.requested.serial);
-        lua_setfield(L, -2, "requested_serial");
-        text_number(L, receipt.produced.serial);
-        lua_setfield(L, -2, "produced_serial");
-        lua_pushboolean(L, receipt.force_attempted);
-        lua_setfield(L, -2, "force_attempted");
-        lua_pushboolean(L, receipt.torque_attempted);
-        lua_setfield(L, -2, "torque_attempted");
-        lua_pushboolean(L, receipt.retained);
-        lua_setfield(L, -2, "retained");
-        lua_pushboolean(L, receipt.quarantined);
-        lua_setfield(L, -2, "quarantined");
+        const char* cleanup = name(receipt.cleanup_disposition);
+        if (!cleanup || (receipt.cleanup_disposition == CleanupDisposition::parked_without_successor &&
+            (receipt.outcome != Outcome::applied || receipt.successor_available || !receipt.retained ||
+                receipt.quarantined || !receipt.force_attempted || !receipt.torque_attempted)))
+            return failed(L, "body receipt cleanup disposition is invalid");
+        lua_createtable(L, 0, 10);
+        lua_pushstring(L, cleanup); lua_setfield(L, -2, "cleanup_disposition");
+        lua_pushstring(L, name(receipt.outcome)); lua_setfield(L, -2, "outcome");
+        text_number(L, receipt.sequence); lua_setfield(L, -2, "sequence");
+        text_number(L, receipt.requested.serial); lua_setfield(L, -2, "requested_serial");
+        text_number(L, receipt.produced.serial); lua_setfield(L, -2, "produced_serial");
+        lua_pushboolean(L, receipt.force_attempted); lua_setfield(L, -2, "force_attempted");
+        lua_pushboolean(L, receipt.torque_attempted); lua_setfield(L, -2, "torque_attempted");
+        lua_pushboolean(L, receipt.retained); lua_setfield(L, -2, "retained");
+        lua_pushboolean(L, receipt.quarantined); lua_setfield(L, -2, "quarantined");
         if (receipt.successor_available) { push_sample(L, b, receipt.successor); lua_setfield(L, -2, "successor"); }
         return 1;
     }
@@ -434,6 +726,7 @@ struct PhysicsApi {
 void install_physics_api(Plugin&, lua_State* L) {
     metatable(L, handle_type);
     metatable(L, epoch_type);
+    metatable(L, follow_type);
     luaL_newmetatable(L, hit_owner_type);
     lua_pushstring(L, "locked");
     lua_setfield(L, -2, "__metatable");
@@ -444,7 +737,10 @@ void install_physics_api(Plugin&, lua_State* L) {
     // reskate.world is read-only by now; add_functions opens it for the new field and closes it.
     lua_getfield(L, -1, "world");
     add_functions(L, "physics", {{"prepare", PhysicsApi::prepare}, {"create", PhysicsApi::create}, {"read", PhysicsApi::read}, {"submit", PhysicsApi::submit},
-        {"receipt", PhysicsApi::receipt}, {"acknowledge", PhysicsApi::acknowledge}, {"release", PhysicsApi::release}, {"probe_batch", PhysicsApi::probe_batch}});
+        {"receipt", PhysicsApi::receipt}, {"acknowledge", PhysicsApi::acknowledge}, {"release", PhysicsApi::release}, {"probe_batch", PhysicsApi::probe_batch},
+        {"reserve_follow", PhysicsApi::reserve_follow}, {"publish_follow", PhysicsApi::publish_follow},
+        {"read_follow", PhysicsApi::read_follow}, {"stop_follow", PhysicsApi::stop_follow}, {"acknowledge_follow", PhysicsApi::acknowledge_follow},
+        {"renew_follow", PhysicsApi::renew_follow}, {"read_follow_lease", PhysicsApi::read_follow_lease}});
     lua_pop(L, 1);
 }
 } // namespace dingosdk::plugins

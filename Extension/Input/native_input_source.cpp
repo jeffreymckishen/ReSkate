@@ -5,6 +5,7 @@
 #include "input_source_environment.h"
 #include "Engine/Game/Input/input_lease_policy.h"
 #include "Engine/Game/Input/plugin_input_policy.h"
+#include "Engine/Game/Input/pad_output.h"
 #include <array>
 #include <atomic>
 #include <limits>
@@ -86,6 +87,9 @@ struct State {
     std::array<Callback, callback_capacity> callbacks{};
     std::atomic<std::uint64_t> revision{1};
     std::atomic<std::uint64_t> menu_until{}, menu_observed_until{};
+    std::atomic<bool> pulse_reserved{};
+    std::uint64_t pulse_owner{}, pulse_sequence{};
+    std::uint32_t pulse_user{4};
     std::uint64_t next_ticket{1}, next_epoch{1}, next_ordinal{1};
     std::uint64_t context{}, last_now{}, eligible_at{};
     std::uintptr_t base{}, client{};
@@ -284,6 +288,33 @@ bool native_menu_observed(std::uint64_t now_ms) noexcept {
     const auto until = state().menu_observed_until.load(std::memory_order_acquire);
     return now_ms && until && now_ms < until && until - now_ms <= lease::maximum_age_ms;
 }
+bool pulse_output_reserved() noexcept { return state().pulse_reserved.load(std::memory_order_acquire); }
+bool pulse_output_current(std::uint64_t owner, std::uint64_t sequence) noexcept {
+    const auto& s = state();
+    return publication_held() && !s.failed && !s.callbacks_unknown && owner && sequence &&
+        s.pulse_owner == owner && s.pulse_sequence == sequence && s.pulse_user < 4 && !stream_in_flight(s.pulse_user);
+}
+bool reserve_pulse_output(std::uint64_t owner, std::uint64_t sequence, std::uint32_t user, std::uint64_t now_ms) noexcept {
+    if (!publication_held() || !owner || !sequence || user > 3 || !native_menu_closed(now_ms)) return false;
+    auto& s = state();
+    if (s.failed || s.callbacks_unknown || s.pulse_owner || capture_busy() || stream_in_flight(user) ||
+        input::pad_outputs().active(now_ms)) return false;
+    if (s.revision.load(std::memory_order_relaxed) == maximum) { s.failed = true; return false; }
+    s.pulse_owner = owner; s.pulse_sequence = sequence; s.pulse_user = user;
+    s.pulse_reserved.store(true, std::memory_order_release);
+    advance_revision(); invalidate(lease::Reason::interference);
+    return true;
+}
+bool release_pulse_output(std::uint64_t owner, std::uint64_t sequence) noexcept {
+    if (!publication_held() || !owner || !sequence) return false;
+    auto& s = state();
+    if (s.pulse_owner != owner || s.pulse_sequence != sequence) return false;
+    s.pulse_owner = s.pulse_sequence = 0;
+    s.pulse_user = 4;
+    s.pulse_reserved.store(false, std::memory_order_release);
+    advance_revision(); invalidate(lease::Reason::interference);
+    return true;
+}
 void tick(std::uintptr_t base, std::uintptr_t native_client, bool ready, NativeMenu menu) noexcept {
     const auto sampled = sample();
     PublicationScope scope;
@@ -442,6 +473,7 @@ bool capture_request(std::uint64_t owner, lease::Handle handle, const lease::Sna
     lease::Reason client_reason;
     if (!client(sampled, client_reason)) return false;
     auto& s = state(); const auto current = guard(sampled);
+    if (s.pulse_owner) { reason = capture::Reason::busy; return false; }
     s.leases.tick(current); capture_sync(current);
     lease::Receipt receipt;
     if (!owner || !s.leases.state(owner, handle, receipt) || receipt.status != lease::Status::active ||

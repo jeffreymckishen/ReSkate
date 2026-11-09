@@ -34,6 +34,14 @@ bool native_menu_closed(std::uint64_t now_ms) noexcept;
 // A fresh verified client tick observed the native menu, open or closed.
 bool native_menu_observed(std::uint64_t now_ms) noexcept;
 
+// Internal publication ownership, not a plugin handle. The pulse service holds
+// this reservation until its output debt and native actor claim are resolved.
+// Reserve/release require PublicationScope; the atomic query takes no other lock.
+bool reserve_pulse_output(std::uint64_t owner, std::uint64_t sequence, std::uint32_t user, std::uint64_t now_ms) noexcept;
+bool release_pulse_output(std::uint64_t owner, std::uint64_t sequence) noexcept;
+bool pulse_output_reserved() noexcept;
+bool pulse_output_current(std::uint64_t owner, std::uint64_t sequence) noexcept;
+
 // Existing XInput wrappers own the original call. The stack cookie is noncopyable;
 // abandonment drains exactly its own reservation and cannot issue a sample.
 class Poll final {

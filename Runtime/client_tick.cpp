@@ -1,4 +1,5 @@
 #include "Extension/Input/native_input_source.h"
+#include "Extension/Skater/native_input_pulse.h"
 #include "Extension/Rendering/plugin_effects.h"
 #include "runtime_internal.h"
 #include "Extension/Customization/developer_hoodie.h"
@@ -46,6 +47,11 @@
 #include "Extension/Skater/ai_skaters.h"
 #include "Extension/World/world_entities.h"
 #include "Extension/World/owned_bodies.h"
+#include "Extension/Skater/native_body_follow_service.h"
+#include "Extension/Skater/native_actions.h"
+#include "Extension/Skater/no_bail.h"
+#include "Extension/UI/Overlay/overlay.h"
+#include "Extension/UI/NativeMenu/throwdown_menu.h"
 #include "Extension/Skater/client_source_spawn.h"
 #include "Extension/Skater/skater_slot_override.h"
 #include "Extension/Throwdowns/native_throwdowns.h"
@@ -1190,7 +1196,13 @@ void update_model(std::uintptr_t client, TickState& frame) {
         dingosdk::effects::tick(r.base, client, !r.observer_failed && !loading && named_context_ready,
             r.debug_model.noclip, r.debug_model.park_editor);
     }
-    if (r.observer_failed) return; // Keep the bounded restore/telemetry path available after catalog failure.
+    if (r.observer_failed) {
+        // Lost readiness revokes retained motion before the normal plugin path is skipped.
+        dingosdk::owned_bodies::tick(r.base, client, false);
+        dingosdk::skater_action::tick(r.base, client, false);
+        dingosdk::body_follow_service::tick(false);
+        return;
+    }
     {
         // Every tick, not at the 500 ms customization pace: the item grids follow the highlight.
         DINGO_PROFILE_ZONE("tick/item browser");
@@ -1200,12 +1212,35 @@ void update_model(std::uintptr_t client, TickState& frame) {
         DINGO_PROFILE_ZONE("tick/plugins");
         // Before the plugins tick, so their owned bodies see this tick's client phase (debug_busy: a
         // level request is loading).
-        dingosdk::owned_bodies::tick(r.base, client, named_context_ready && !debug_busy);
+        bool loading{};
+        { std::lock_guard lock(r.mutex); loading = r.requests.loading(); }
+        const bool follow_ready = named_context_ready && !debug_busy && !loading;
+        dingosdk::owned_bodies::tick(r.base, client, follow_ready);
+        dingosdk::skater_action::tick(r.base, client, follow_ready);
         const auto input_menu = dingosdk::multiplayer::sample_game_ui_state(r.base, true);
-        dingosdk::native_input_source::tick(r.base, client, named_context_ready && !debug_busy,
+        dingosdk::native_input_source::tick(r.base, client, follow_ready,
             {input_menu.available, input_menu.in_menu});
+        dingosdk::native_input_pulse::tick(r.base, client, follow_ready);
         frame.input_ready_published = true;
         dingosdk::skater_movement::set_client(client);
+        // These observations can only revoke a lease. Unknown UI or actor state
+        // never counts as a closed menu or an upright actor.
+        const auto& game_ui = input_menu;
+        const auto actor_watch = dingosdk::watched_physics_state();
+        DWORD foreground_process{};
+        const auto foreground = GetForegroundWindow();
+        dingosdk::body_follow_service::LeaseGuard follow_guard;
+        follow_guard.ready = follow_ready && dingosdk::multiplayer::native_throwdown_gameplay_input_allowed();
+        follow_guard.focused = foreground && GetWindowThreadProcessId(foreground, &foreground_process) &&
+            foreground_process == GetCurrentProcessId();
+        follow_guard.menu_closed = !dingosdk::overlay::interface_open();
+        follow_guard.pause_menu_known = game_ui.available;
+        follow_guard.pause_menu_closed = game_ui.available && !game_ui.in_menu;
+        follow_guard.debug_control_clear = !r.debug_model.noclip && !r.debug_model.free_camera;
+        follow_guard.actor_upright = dingosdk::body_follow_lease::actor_upright(
+            actor_watch.valid, actor_watch.state, actor_watch.ragdoll_known, actor_watch.ragdoll);
+        follow_guard.sampled_ms = GetTickCount64();
+        dingosdk::body_follow_service::tick(follow_guard);
         dingosdk::plugins::on_client_tick();
         dingosdk::plugins::tick_plugin_settings();
     }
@@ -1622,8 +1657,12 @@ void tick(std::uintptr_t client, std::uintptr_t update) {
         {
             DINGO_PROFILE_ZONE("tick/update_model");
             update_model(client, tick_state);
-            if (!tick_state.input_ready_published && r.engine_thread.load() == GetCurrentThreadId())
+            if (!tick_state.input_ready_published && r.engine_thread.load() == GetCurrentThreadId()) {
+                dingosdk::skater_action::tick(r.base, client, false);
+                dingosdk::body_follow_service::tick(false);
                 dingosdk::native_input_source::tick(r.base, client, false);
+                dingosdk::native_input_pulse::tick(r.base, client, false);
+            }
         }
         if (r.engine_thread.load() != GetCurrentThreadId()) return;
         DWORD state{},game_type{};
@@ -1828,8 +1867,13 @@ void tick(std::uintptr_t client, std::uintptr_t update) {
         }
     }
     catch (const std::exception&) {
-        if (r.engine_thread.load() == GetCurrentThreadId())
+        if (r.engine_thread.load() == GetCurrentThreadId()) {
+            // A failed observation must revoke every control owner this tick.
+            dingosdk::skater_action::tick(r.base, client, false);
+            dingosdk::body_follow_service::tick(false);
             dingosdk::native_input_source::tick(r.base, client, false);
+            dingosdk::native_input_pulse::tick(r.base, client, false);
+        }
         if (!r.observer_failed.exchange(true)) activity_line(dingosdk::ConsoleSource::runtime,
             "Debug controller stopped after an observation error. See the runtime log.", dingosdk::ConsoleSeverity::error);
         std::lock_guard lock(r.mutex);

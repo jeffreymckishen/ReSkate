@@ -576,7 +576,10 @@ function Rec.lifecycle(st)
         returned_revision=tr and tr.returned_revision,
         source_phase=src.phase,source_lease_handle=src.lease_handle_present==true,
         source_cleanup_pending=src.cleanup_pending==true,source_cleanup_unknown=src.cleanup_unknown==true,
-        capture_phase=cap.phase,capture_report_debt=cap.report_debt,lease_status=lease.status,lease_report_debt=lease.report_debt,
+        capture_phase=cap.phase,capture_report_debt=cap.debt,capture_callbacks_unknown=cap.callbacks_unknown,
+        capture_polls_in_flight=cap.polls_in_flight,capture_quarantined=cap.quarantined,lease_status=lease.status,
+        lease_capture_reserved=lease.capture_reserved,lease_polls_in_flight=lease.polls_in_flight,
+        lease_source_released=lease.source_released,
         removals_attempted=attempted,removals_accepted=accepted,cleanup_unknown=st.cleanup_unknown==true,
         bike_cleanup_complete=st.bike_cleanup_complete==true,force_cleanup_clear=st.force_cleanup_clear==true,
         force_cleanup_unknown=st.force_cleanup_unknown==true,storage_fault=st.storage_fault==true,
@@ -618,7 +621,10 @@ function Rec.cleanup_checks(c)
         park_observed=c.park_observed==true,
         force_ledger_clear=c.force_cleanup_clear==true and not c.force_cleanup_unknown and (c.ride_pending or 0)==0,
         source_complete_no_debt=c.source_phase=="complete" and not c.source_lease_handle and not c.source_cleanup_pending
-            and not c.source_cleanup_unknown and c.capture_report_debt==false and c.lease_report_debt==false,
+            and not c.source_cleanup_unknown and c.capture_phase=="complete" and c.capture_report_debt==false
+            and c.capture_callbacks_unknown==false and c.capture_polls_in_flight==0 and c.capture_quarantined==false
+            and (c.lease_status=="released" or c.lease_status=="revoked" or c.lease_status=="expired")
+            and c.lease_capture_reserved==false and c.lease_polls_in_flight==0 and c.lease_source_released==true,
         eight_removals=c.removals_attempted==8 and c.removals_accepted==8,
     }
 end

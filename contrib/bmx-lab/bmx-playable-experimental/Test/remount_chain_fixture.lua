@@ -27,9 +27,28 @@ local function pad_zero(p)
     for _,k in ipairs(button_names) do if p.buttons[k] then return false end end
     return true
 end
+local function terminal(row) return row.status=="released" or row.status=="revoked" or row.status=="expired" end
+local function raw_pad(pad)
+    local out={buttons=0}
+    local button_bits={1,2,4,8,16,32,64,128,256,512,4096,8192,16384,32768}
+    for i,name in ipairs(button_names) do
+        if pad.buttons[name] then out.buttons=bit32.bor(out.buttons,button_bits[i]) end
+    end
+    for _,name in {"left_x","left_y","right_x","right_y"} do
+        out[name]=math.round(pad[name]*(pad[name]<0 and 32768 or 32767))
+    end
+    out.left_trigger=math.round(pad.left_trigger*255);out.right_trigger=math.round(pad.right_trigger*255)
+    return out
+end
+-- This fake publishes the SDK's raw rest fact; the plugin does not choose its thresholds.
+local function raw_rest(pad)
+    return pad.buttons==0 and pad.left_trigger<=30 and pad.right_trigger<=30 and
+        pad.left_x*pad.left_x+pad.left_y*pad.left_y<=7849*7849 and
+        pad.right_x*pad.right_x+pad.right_y*pad.right_y<=8689*8689
+end
 local function metadata(row,mode)
     row.transport,row.source_identity,row.physical_device_identity="xinput","observed_stream","unobserved"
-    row.mode,row.capturing,row.report_debt=mode or "observe",false,false
+    row.mode,row.native_consumption=mode or "observe","unobserved"
     return row
 end
 
@@ -79,44 +98,56 @@ function M.new(options)
     local function owns(h) return h~=nil and h==w.handle end
     local function sync()
         if not w.passive then return end
-        local retained=w.capture and not w.capture.terminal
+        local retained=w.capture and (w.capture.phase~="complete" or w.source_in_flight or w.capture.callbacks_unknown)
         w.passive.capture_reserved=retained==true
-        if w.passive.terminal then w.passive.source_released=not retained end
+        w.passive.polls_in_flight=w.source_in_flight and 1 or 0
+        if terminal(w.passive) then w.passive.source_released=not retained and not w.source_in_flight end
+        if w.capture then w.capture.polls_in_flight=w.source_in_flight and 1 or 0 end
     end
     function w.publish()
         w.serial+=1
+        local raw=raw_pad(w.pad)
         w.sample=metadata({sequence=w.seq,source_epoch="15",context_generation=w.context,observation_serial=str(w.serial),
-            observed_ms=str(w.now),user=0,packet=23,pad=copy(w.pad),neutral=pad_zero(w.pad)})
+            observed_ms=str(w.now),user=0,packet=23,pad=raw,neutral=raw_rest(raw)})
         if w.passive then w.passive.status,w.passive.observed_ms,w.passive.last_observation="active",str(w.now),str(w.serial) end
     end
     local function complete_capture()
         local c=w.capture
-        c.phase,c.terminal,c.capturing,c.report_debt="complete",true,false,false
+        w.capture_handbacks=w.capture_handbacks or {}
+        w.capture_handbacks[#w.capture_handbacks+1]={sequence=c.sequence,at=w.now,
+            controls_rest=raw_rest(raw_pad(w.pad)),polls_in_flight=w.source_in_flight and 1 or 0}
+        c.phase,c.debt="complete",false
         c.quarantined=false
         c.publications=str(tonumber(c.publications)+1);c.neutral_releases=str(tonumber(c.neutral_releases)+1)
         c.generation=str(tonumber(c.generation)+1);c.revision=str(tonumber(c.revision)+1)
         sync()
     end
     function api.lease(user)
+        if w.game_menu or w.interface_open or not w.focused then return nil,"menu_open" end
         if w.handle then return nil,"busy" end
         w.lease_n+=1;w.seq=str(10+w.lease_n)
         w.handle,w.sample=newproxy(),nil
         w.passive=metadata({sequence=w.seq,source_epoch="15",context_generation=w.context,user=user,status="warming",
-            reason="none",terminal=false,requested_ms=str(w.now),expires_ms=str(w.now+250),observed_ms="0",last_observation="0",
+            reason="none",polls_in_flight=0,requested_ms=str(w.now),expires_ms=str(w.now+250),observed_ms="0",last_observation="0",
             renewals="0",source_released=false,capture_reserved=false,orphaned=false})
         return w.handle
     end
     function api.lease_read(h)
-        if not owns(h) or not w.sample or w.passive.terminal then return nil,"unavailable" end
+        if not owns(h) or not w.sample or terminal(w.passive) then return nil,"unavailable" end
         local row,epoch=copy(w.sample),newproxy()
-        row.epoch=epoch;w.issued[epoch]=row.observation_serial
+        row.epoch=epoch;w.issued[epoch]=row.observation_serial;w.last_issued=epoch
         return row
     end
-    function api.lease_renew(h,epoch)
-        local serial=w.issued[epoch]
+    function api.lease_renew(h,issued)
+        if w.game_menu or w.interface_open or not w.focused then return false,"menu_open" end
+        local serial=type(issued)=="table" and getmetatable(issued)==nil and
+            issued.epoch==w.last_issued and w.issued[issued.epoch] or nil
         if not owns(h) or serial~=w.sample.observation_serial or w.renewed[serial] then return false,"stale_epoch" end
         w.renewed[serial]=true
         w.passive.renewals=str(tonumber(w.passive.renewals)+1);w.passive.expires_ms=str(w.now+250)
+        if w.capture and (w.capture.phase=="waiting_neutral" or w.capture.phase=="capturing") then
+            w.capture.expires_ms=w.passive.expires_ms
+        end
         return true
     end
     function api.lease_state(h)
@@ -124,64 +155,64 @@ function M.new(options)
         sync();return copy(w.passive)
     end
     function api.lease_release(h)
-        if not owns(h) or not w.passive or w.passive.terminal then return false,"unavailable" end
-        w.passive.status,w.passive.reason,w.passive.terminal="released","cancelled",true
-        if w.capture and not w.capture.terminal then
+        if not owns(h) or not w.passive or terminal(w.passive) then return false,"unavailable" end
+        w.passive.status,w.passive.reason="released","cancelled"
+        if w.capture and w.capture.phase~="complete" then
             if w.capture.phase~="releasing" then
                 w.capture.generation=str(tonumber(w.capture.generation)+1);w.capture.revision=str(tonumber(w.capture.revision)+1)
                 w.capture_release_at=w.now
             end
-            w.capture.phase,w.capture.capturing,w.capture.reason="releasing",false,"cancelled"
-            if not w.capture.report_debt then w.capture.phase,w.capture.terminal="complete",true end
+            w.capture.phase,w.capture.reason="releasing","cancelled"
+            if not w.capture.debt then w.capture.phase="complete" end
         end
         sync();return true
     end
     function api.lease_acknowledge(h)
         sync()
-        if not owns(h) or not w.passive or not w.passive.terminal or not w.passive.source_released
+        if not owns(h) or not w.passive or not terminal(w.passive) or not w.passive.source_released
             or w.passive.capture_reserved then return false,"busy" end
         w.passive,w.handle,w.sample=nil,nil,nil
         return true
     end
-    local function admit(h,epoch)
-        if not owns(h) or w.issued[epoch]~=w.sample.observation_serial then return false,"authority_lost" end
+    local function admit(h,issued)
+        if w.game_menu or w.interface_open or not w.focused then return false,"menu_open" end
+        if not owns(h) or type(issued)~="table" or getmetatable(issued)~=nil or
+            issued.epoch~=w.last_issued or w.issued[issued.epoch]~=w.sample.observation_serial then return false,"authority_lost" end
         if w.capture then return false,"busy" end
         w.captures_admitted+=1
         w.capture=metadata({sequence=w.seq,source_epoch="15",context_generation=w.context,user=0,phase="waiting_neutral",
-            reason="none",terminal=false,quarantined=false,generation="20",revision="22",expires_ms=str(w.now+60000),
+            reason="none",debt=false,quarantined=false,polls_in_flight=0,callbacks_unknown=false,orphaned=false,generation="20",revision="22",expires_ms=w.passive.expires_ms,
             publications="0",neutral_releases="0"},"capture")
-        w.capture.capture_scope,w.capture.publication_scope="selected_observed_xinput_stream","process_outer_xinput_buffer"
-        w.capture.consumption,w.capture.semantic_completion="unobserved","unobserved"
         sync();return true
     end
-    -- w.on_capture(n,h,epoch) answers the n-th capture request in place of the SDK when it returns a packed result.
+    -- w.on_capture(n,h,issued) answers the n-th capture request in place of the SDK when it returns a packed result.
     -- It may also raise, admit first (w.admit_capture) and then answer, or call Core's input proxy (w.source_api)
     -- again, as an SDK callback could.
     w.capture_calls,w.captures_admitted,w.admit_capture=0,0,admit
-    function api.lease_capture(h,epoch)
+    function api.lease_capture(h,issued)
         w.capture_calls+=1
         if w.on_capture then
-            local out=w.on_capture(w.capture_calls,h,epoch)
+            local out=w.on_capture(w.capture_calls,h,issued)
             if out then return table.unpack(out,1,out.n) end
         end
-        return admit(h,epoch)
+        return admit(h,issued)
     end
     function api.lease_capture_state(h)
         if not owns(h) or not w.capture then return nil,"unavailable" end
-        return copy(w.capture)
+        sync();return copy(w.capture)
     end
     function api.lease_release_capture(h)
-        if not owns(h) or not w.capture or w.capture.terminal then return false,"unavailable" end
+        if not owns(h) or not w.capture or w.capture.phase=="complete" then return false,"unavailable" end
         if w.capture.phase~="releasing" then
             w.capture.generation=str(tonumber(w.capture.generation)+1);w.capture.revision=str(tonumber(w.capture.revision)+1)
             w.capture_release_at=w.now
+            w.capture.reason="cancelled"
         end
-        w.capture.reason,w.capture.capturing="cancelled",false
-        if w.capture.report_debt then w.capture.phase="releasing" else w.capture.phase,w.capture.terminal="complete",true end
+        if w.capture.debt then w.capture.phase="releasing" else w.capture.phase="complete" end
         sync();return true
     end
     function api.lease_acknowledge_capture(h)
-        if not owns(h) or not w.capture or not w.capture.terminal or w.capture.report_debt or w.capture.quarantined then
+        if not owns(h) or not w.capture or w.capture.phase~="complete" or w.capture.debt or w.capture.quarantined or w.capture.callbacks_unknown or w.source_in_flight then
             return false,"busy"
         end
         w.capture=nil;sync();return true
@@ -522,13 +553,26 @@ function M.new(options)
     local last_entry,last_core,last_eq
     function w.world_tick()
         if w.on_tick then w.on_tick() end
-        if w.handle and w.passive and not w.passive.terminal then w.publish() end
+        if w.handle and w.passive and not terminal(w.passive) then
+            if w.game_menu or w.interface_open or not w.focused then
+                w.passive.status,w.passive.reason="revoked",w.focused and "menu_open" or "focus_lost"
+                local current=w.capture
+                if current and current.phase~="complete" and current.phase~="releasing" then
+                    current.phase,current.reason=current.debt and "releasing" or "complete",w.passive.reason
+                    current.generation=str(tonumber(current.generation)+1);current.revision=str(tonumber(current.revision)+1)
+                    w.capture_release_at=w.now
+                end
+                sync()
+            else w.publish() end
+        end
+        sync()
         local c=w.capture
-        if c and c.phase=="waiting_neutral" and pad_zero(w.pad) then
-            c.phase,c.capturing,c.report_debt="capturing",true,true
+        if c and c.phase=="waiting_neutral" and w.sample and w.sample.neutral then
+            c.phase,c.debt="capturing",true
             c.publications="1"
         elseif c and c.phase=="releasing" and w.now-(w.capture_release_at or w.now)>=w.release_ms
-            and not w.capture_hold then
+            and not w.capture_hold and not w.game_menu and not w.interface_open and w.focused
+            and raw_rest(raw_pad(w.pad)) and not w.source_in_flight and not c.callbacks_unknown then
             complete_capture()
         end
         local p=w.pulse

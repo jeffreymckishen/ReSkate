@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.24)
+project(ReSkateNativeBikeBuilder LANGUAGES C CXX)
+
+if(NOT WIN32 OR NOT MSVC)
+    message(FATAL_ERROR "This tool uses the Windows SDK and Visual Studio 2022")
+endif()
+get_filename_component(source_root "${CMAKE_CURRENT_LIST_DIR}/../../../.." ABSOLUTE)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+
+add_library(builder_miniz STATIC "${source_root}/External/miniz/miniz.c")
+target_include_directories(builder_miniz SYSTEM PUBLIC "${source_root}/External/miniz")
+target_compile_definitions(builder_miniz PUBLIC MINIZ_NO_ARCHIVE_WRITING_APIS MINIZ_NO_ZLIB_APIS MINIZ_NO_STDIO MINIZ_NO_TIME)
+add_library(builder_lz4 STATIC "${source_root}/External/lz4/lz4.c")
+target_include_directories(builder_lz4 SYSTEM PUBLIC "${source_root}/External/lz4")
+file(GLOB zstd_sources CONFIGURE_DEPENDS "${source_root}/External/zstd/lib/common/*.c"
+    "${source_root}/External/zstd/lib/compress/*.c" "${source_root}/External/zstd/lib/decompress/*.c")
+add_library(builder_zstd STATIC ${zstd_sources})
+target_include_directories(builder_zstd SYSTEM PUBLIC "${source_root}/External/zstd/lib")
+target_compile_definitions(builder_zstd PRIVATE ZSTD_LEGACY_SUPPORT=0 ZSTD_DISABLE_ASM)
+
+set(resource_sources binary_io binary_bundle cas_codec ebx_document ebx_fixup_repair ebx_merge material_grid
+    shader_lookup bundle_ref_table ebx_writer toc texture mesh_set skeleton_asset)
+list(TRANSFORM resource_sources PREPEND "${source_root}/Engine/Resource/")
+list(TRANSFORM resource_sources APPEND ".cpp")
+add_library(builder_formats STATIC ${resource_sources})
+target_include_directories(builder_formats SYSTEM PRIVATE "${source_root}/External/bcdec")
+target_link_libraries(builder_formats PRIVATE builder_lz4 builder_zstd builder_miniz)
+add_library(builder_native_db STATIC "${source_root}/Engine/Vfs/native_db.cpp")
+add_library(builder_game STATIC "${source_root}/Engine/Vfs/game_archives.cpp"
+    "${source_root}/Engine/Vfs/game_bundles.cpp" "${source_root}/Engine/Vfs/item_thumbnails.cpp"
+    "${source_root}/Engine/Vfs/game_textures.cpp")
+target_link_libraries(builder_game PUBLIC builder_native_db builder_formats)
+add_library(builder_supported_build STATIC "${source_root}/Engine/Game/Build/image_identity.cpp")
+target_link_libraries(builder_supported_build PUBLIC bcrypt)
+add_executable(dingosdk_bmx_native_pack_builder "${source_root}/contrib/bmx-lab/build_native_bike_pack.cpp")
+target_link_libraries(dingosdk_bmx_native_pack_builder PRIVATE builder_game builder_formats
+    builder_native_db builder_supported_build bcrypt)
+foreach(target builder_formats builder_native_db builder_game builder_supported_build dingosdk_bmx_native_pack_builder)
+    target_include_directories(${target} PRIVATE "${source_root}")
+    target_compile_options(${target} PRIVATE /W4 /WX /MP /permissive- /EHsc)
+endforeach()

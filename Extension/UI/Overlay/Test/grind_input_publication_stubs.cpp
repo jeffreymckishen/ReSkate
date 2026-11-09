@@ -2,6 +2,7 @@
 #include "Extension/UI/Overlay/input_capture.h"
 #include "Extension/UI/Overlay/scripted_pad.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
+#include "Extension/Skater/native_input_pulse.h"
 #include "Engine/Core/Log/logging.h"
 #include <cstdio>
 #include <cstdlib>
@@ -37,4 +38,10 @@ bool native_throwdown_gameplay_input_allowed() noexcept { unrelated_entry(); }
 }
 namespace dingosdk::throwdowns::kit {
 Match match() noexcept { unrelated_entry(); }
+}
+namespace dingosdk::native_input_pulse {
+void begin(bool, std::uint32_t, Poll&) noexcept { unrelated_entry(); }
+void prepare_finish(Poll&) noexcept { unrelated_entry(); }
+void finish(Poll&, bool, std::uint32_t, DWORD, std::uint64_t, DWORD, const XINPUT_GAMEPAD&,
+    DWORD, XINPUT_STATE*, bool, std::uint64_t, bool) noexcept { unrelated_entry(); }
 }

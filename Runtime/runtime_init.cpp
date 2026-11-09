@@ -42,6 +42,9 @@
 #include "Extension/Assets/map_download.h"
 #include "Extension/Boot/offline_boot.h"
 #include "Extension/Boot/offline_local_settings.h"
+#if defined(DINGOSDK_DEV_TOOLS)
+#include "Extension/Boot/native_settings_observer.h"
+#endif
 #include "Extension/Skater/skater_physics.h"
 #include "Extension/Skater/xray.h"
 #include "Extension/UI/hud_corner.h"
@@ -378,6 +381,11 @@ extern "C" __declspec(dllexport) BOOL WINAPI DingoSDKDebugInitialize() {
                 std::format("The offline hooks could not be installed (offline boot {}, progression guard {}).",
                     global_offline_hook ? "ready" : "failed", progression_guard_armed ? "armed" : "not armed"));
         }
+#if defined(DINGOSDK_DEV_TOOLS)
+        std::string settings_observation_failure;
+        if (!dingosdk::start_native_settings_observer(r.base, settings_observation_failure))
+            return startup_failed(settings_observation_failure);
+#endif
         std::string local_settings_failure;
         if (!dingosdk::start_offline_local_settings(r.base, local_settings_failure)) {
             record("{\"event\":\"launcher_readiness\",\"ready\":false,\"reason\":\"offline_local_settings\"}");

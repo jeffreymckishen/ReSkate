@@ -297,6 +297,7 @@ add_library(dingosdk_runtime SHARED
 # and `capture depth`. The rest are guarded where they are.
 if(DINGOSDK_DEV_TOOLS)
     target_sources(dingosdk_runtime PRIVATE
+        Extension/Boot/native_settings_observer.cpp
         Extension/UI/NativeMenu/native_menu_dump.cpp
         Extension/Rendering/Capture/capture_commands.cpp)
 endif()

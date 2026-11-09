@@ -329,11 +329,20 @@ public:
     // handles and epochs reach Lua only inside opaque userdata.
     // Generic deferred producer setup and readiness only; no owner or definition is kept.
     virtual std::string body_prepare() { return unavailable; }
+    // Per-VM manifest consent, never a Lua-supplied session flag. Legacy backends
+    // remain offline-only unless they explicitly implement this capability.
+    virtual std::string body_prepare(bool allow_multiplayer) {
+        return allow_multiplayer ? unavailable : body_prepare();
+    }
     virtual std::string body_create(std::uint64_t, const owned_body::Definition&, owned_body::Handle&) { return unavailable; }
     // create with options: true asks to re-activate one of this owner's own parked bodies before
     // allocating, and the report says which happened (owned_bodies::create).
     virtual std::string body_create_reusing(std::uint64_t, const owned_body::Definition&, owned_body::Handle&, bool, owned_body::CreateReport&) {
         return unavailable;
+    }
+    virtual std::string body_create_reusing(std::uint64_t owner, const owned_body::Definition& definition,
+        owned_body::Handle& handle, bool reuse, owned_body::CreateReport& report, bool allow_multiplayer) {
+        return allow_multiplayer ? unavailable : body_create_reusing(owner, definition, handle, reuse, report);
     }
     virtual std::string body_read(std::uint64_t, const owned_body::Handle&, owned_body::Sample&) { return unavailable; }
     // allowed is the VM's remaining native cast budget; the result counts every native call made.

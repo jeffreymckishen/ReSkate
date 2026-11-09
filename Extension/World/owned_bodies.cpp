@@ -13,6 +13,8 @@
 #include "Engine/Game/World/body_contact_read.h"
 #include "Engine/Game/World/body_shape_categories.h"
 #include "Extension/Multiplayer/Session/session.h"
+#include "Extension/Multiplayer/Session/local_physics_session.h"
+#include "Extension/World/level_loading.h"
 #include "Extension/Skater/no_bail.h"
 #include "Extension/Profile/local_profile_runtime.h"
 #include "Extension/Objects/ParkEditor/park_editor_surface.h"
@@ -86,6 +88,8 @@ struct Slot {
     Handle handle{};
     Definition definition{};
     Anchor anchor{};
+    owned_body_session::Snapshot session{};
+    bool allow_multiplayer{};
     NativeHandle body{};
     std::array<NativeHandle, maximum_capsules> shapes{};
     std::size_t made{};
@@ -112,6 +116,8 @@ struct Service {
     std::atomic<Synchronize> original{};
     std::atomic<bool> hooked{};
     bool hook_attempted{}, initialization_requested{};
+    bool initialization_multiplayer{};
+    owned_body_session::Snapshot session{};
     std::uintptr_t base{}, client{}, world{}, state{}, context{};
     DWORD thread{};
     bool eligible{};
@@ -348,9 +354,12 @@ bool anchor_current(const Anchor& a) noexcept {
     return watched(a) && client_context(a) && native_world(service.api.world, a.context, world) && world == a.world &&
         peek(world + pb::store_offset, state) && state == a.state && watched(a);
 }
-bool body_current(const Slot& s, bool dynamic = false) noexcept {
-    return s.body_observed && anchor_current(s.anchor) && s.body.world == s.anchor.world && allocated(s.anchor.state, s.body.index, dynamic) &&
-        valid_handle(service.api.body_valid, s.body) && anchor_current(s.anchor) && allocated(s.anchor.state, s.body.index, dynamic);
+bool session_current(const Slot& s) noexcept;
+bool cleanup_session_current(const Slot& s) noexcept;
+bool body_current(const Slot& s, bool dynamic = false, bool cleanup = false) noexcept {
+    const auto qualified = [&] { return cleanup ? cleanup_session_current(s) : session_current(s); };
+    return s.body_observed && qualified() && anchor_current(s.anchor) && s.body.world == s.anchor.world && allocated(s.anchor.state, s.body.index, dynamic) &&
+        valid_handle(service.api.body_valid, s.body) && anchor_current(s.anchor) && allocated(s.anchor.state, s.body.index, dynamic) && qualified();
 }
 bool array4(std::uintptr_t state, std::uintptr_t offset, std::uint32_t index, V4& value, std::uintptr_t& source) noexcept {
     std::uintptr_t check{};
@@ -371,9 +380,9 @@ bool configured(const Slot& s) noexcept {
         peek(s.anchor.state + r::inverse_mass_array, masses_again) && masses_again == masses &&
         peek(masses + std::uintptr_t{s.body.index} * 4, inverse_again) && inverse_again == inverse;
 }
-bool shape_current(const Slot& s, std::size_t i, bool masks = true) noexcept {
-    if (i >= s.made || !body_current(s) || s.shapes[i].world != s.anchor.world || !valid_handle(service.api.shape_valid, s.shapes[i])) return false;
-    if (!masks) return anchor_current(s.anchor);
+bool shape_current(const Slot& s, std::size_t i, bool masks = true, bool cleanup = false) noexcept {
+    if (i >= s.made || !body_current(s, false, cleanup) || s.shapes[i].world != s.anchor.world || !valid_handle(service.api.shape_valid, s.shapes[i])) return false;
+    if (!masks) return anchor_current(s.anchor) && (cleanup ? cleanup_session_current(s) : session_current(s));
     std::uintptr_t owners{}, categories{}, with{};
     std::uint32_t owner{}, category{}, collides{};
     const auto offset = std::uintptr_t{s.shapes[i].index} * 4;
@@ -381,12 +390,12 @@ bool shape_current(const Slot& s, std::size_t i, bool masks = true) noexcept {
         owner == r::unassigned_shape_owner &&
         peek(s.anchor.state + r::shape_categories, categories) && pointer(categories) && peek(categories + offset, category) && category == r::safe_categories &&
         peek(s.anchor.state + r::shape_collides, with) && pointer(with) && peek(with + offset, collides) &&
-        (collides == 0 || collides == r::safe_world_collisions) && body_current(s);
+        (collides == 0 || collides == r::safe_world_collisions) && body_current(s, false, cleanup);
 }
-bool pool_current(const Slot& s, bool dynamic = false) noexcept {
-    if (!body_current(s, dynamic) || s.made != s.definition.count || !configured(s)) return false;
-    for (std::size_t i = 0; i < s.made; ++i) if (!shape_current(s, i)) return false;
-    return body_current(s, dynamic);
+bool pool_current(const Slot& s, bool dynamic = false, bool cleanup = false) noexcept {
+    if (!body_current(s, dynamic, cleanup) || s.made != s.definition.count || !configured(s)) return false;
+    for (std::size_t i = 0; i < s.made; ++i) if (!shape_current(s, i, true, cleanup)) return false;
+    return body_current(s, dynamic, cleanup);
 }
 bool producer_owner(const Slot& s, const NativeHandle& incoming) noexcept {
     if (!pool_current(s, true) || incoming.world != s.anchor.world || !allocated(s.anchor.state, incoming.index) || !valid_handle(service.api.body_valid, incoming)) return false;
@@ -406,26 +415,27 @@ bool pending_zero(const Slot& s) noexcept {
 }
 bool park(Slot& s) noexcept {
     s.mailbox.cancel();
-    if (!body_current(s)) return false;
+    if (!body_current(s, false, true)) return false;
     for (std::size_t i = 0; i < s.made; ++i)
-        if (!shape_current(s, i) || !mask(service.api.categories, s.shapes[i], 0) || !shape_current(s, i) ||
-            !mask(service.api.collides, s.shapes[i], 0) || !shape_current(s, i)) return false;
+        if (!shape_current(s, i, true, true) || !mask(service.api.categories, s.shapes[i], 0) || !shape_current(s, i, true, true) ||
+            !mask(service.api.collides, s.shapes[i], 0) || !shape_current(s, i, true, true)) return false;
     for (std::size_t i = 0; i < s.made; ++i) {
         std::uintptr_t categories{}, with{};
         std::uint32_t category{}, collides{};
         const auto offset = std::uintptr_t{s.shapes[i].index} * 4;
-        if (!body_current(s) || !peek(s.anchor.state + r::shape_categories, categories) || !pointer(categories) ||
+        if (!body_current(s, false, true) || !peek(s.anchor.state + r::shape_categories, categories) || !pointer(categories) ||
             !peek(categories + offset, category) || category != 0 || !peek(s.anchor.state + r::shape_collides, with) || !pointer(with) ||
-            !peek(with + offset, collides) || collides != 0 || !shape_current(s, i)) return false;
+            !peek(with + offset, collides) || collides != 0 || !shape_current(s, i, true, true)) return false;
     }
     alignas(16) const V4 zero{};
-    if (allocated(s.anchor.state, s.body.index, true) && (!vector(service.api.clear_force, s.body, zero.data()) || !body_current(s) ||
-        !vector(service.api.clear_torque, s.body, zero.data()) || !body_current(s))) return false;
-    return pending_zero(s) && vector(service.api.linear, s.body, zero.data()) && body_current(s) &&
-        vector(service.api.angular, s.body, zero.data()) && body_current(s) && set_int(service.api.motion, s.body, 2) && body_current(s) && pending_zero(s);
+    if (allocated(s.anchor.state, s.body.index, true) && (!vector(service.api.clear_force, s.body, zero.data()) || !body_current(s, false, true) ||
+        !vector(service.api.clear_torque, s.body, zero.data()) || !body_current(s, false, true))) return false;
+    return pending_zero(s) && vector(service.api.linear, s.body, zero.data()) && body_current(s, false, true) &&
+        vector(service.api.angular, s.body, zero.data()) && body_current(s, false, true) && set_int(service.api.motion, s.body, 2) && body_current(s, false, true) && pending_zero(s);
 }
 void retire(Slot& s, bool may_park) noexcept {
     s.mailbox.cancel();
+    s.release_requested = true;
     // A dependent native service owns release ordering, including VM unload.
     // Retain active SDK allocation state for its cleanup-only basis capture.
     if (s.release_hold) { s.release_requested = true; return; }
@@ -436,7 +446,8 @@ void retire(Slot& s, bool may_park) noexcept {
     // its old handles are never adopted, even after a level reload. Only its own VM may
     // re-activate it, under a new handle, and only after a clean park in the world generation
     // it was activated in: a body held active across a generation change is never a candidate.
-    const bool reusable = parked && !s.quarantined && s.active_world && s.active_world == service.world_generation;
+    const bool reusable = parked && !s.quarantined && !s.reuse_barred && session_current(s) &&
+        s.active_world && s.active_world == service.world_generation;
     s.parked_world = reusable ? service.world_generation : 0;
     s.parked_serial = reusable ? clock_feed.sequence.load(std::memory_order_acquire) : 0;
 }
@@ -509,9 +520,43 @@ bool initialize() noexcept {
     service.hooked.store(true, std::memory_order_release);
     return true;
 }
-bool eligible() noexcept {
-    if (!service.eligible || GetCurrentThreadId() != service.thread || GetTickCount64() - service.tick_at >= 250) return false;
-    try { const auto mp = multiplayer::model(); return !mp.active && !mp.lobby_joining; } catch (...) { return false; }
+bool client_phase() noexcept {
+    const auto now = GetTickCount64();
+    return service.eligible && GetCurrentThreadId() == service.thread && now >= service.tick_at && now - service.tick_at < 250;
+}
+bool eligible(bool allow_multiplayer = false, owned_body_session::Snapshot* observed = nullptr) noexcept {
+    if (!client_phase()) return false;
+    owned_body_session::Snapshot current;
+    if (!multiplayer::observe_local_physics_session(current)) return false;
+    if (observed) *observed = current;
+    return owned_body_session::qualified(current, allow_multiplayer);
+}
+bool optin_observer_ready(bool allow_multiplayer) noexcept {
+    return !allow_multiplayer || level_transition_observer_ready();
+}
+bool allocation_eligible(bool allow_multiplayer, owned_body_session::Snapshot* observed = nullptr) noexcept {
+    // Consent may be used offline before joining. Such an allocation must not
+    // acquire the new cleanup fallback without the native-world loss observer.
+    return optin_observer_ready(allow_multiplayer) && eligible(allow_multiplayer, observed) &&
+        optin_observer_ready(allow_multiplayer);
+}
+bool session_current(const Slot& s) noexcept {
+    owned_body_session::Snapshot current;
+    return optin_observer_ready(s.allow_multiplayer) && multiplayer::try_local_physics_session(current) &&
+        owned_body_session::same(s.session, current, s.allow_multiplayer) &&
+        (!current.active || current.context == s.anchor.context) && optin_observer_ready(s.allow_multiplayer);
+}
+bool cleanup_session_current(const Slot& s) noexcept {
+    if (session_current(s)) return true;
+    // Revoked motion never revives. Only an already consented allocation with
+    // requested cleanup may be neutralized in the same proven native world.
+    // A real reload/travel invalidation changes native_revision even if every
+    // native address and pool generation later happens to recur.
+    if (!s.allow_multiplayer || !optin_observer_ready(true) || !s.release_requested || !client_phase() ||
+        !s.active_world || s.active_world != service.world_generation) return false;
+    owned_body_session::Snapshot current;
+    return multiplayer::try_local_physics_session(current) && current.known &&
+        current.native_revision && current.native_revision == s.session.native_revision && optin_observer_ready(true);
 }
 Slot* lookup(std::uint64_t owner, const Handle& handle) noexcept {
     if (!owner || !handle.generation || handle.slot >= service.slots.size()) return nullptr;
@@ -520,7 +565,18 @@ Slot* lookup(std::uint64_t owner, const Handle& handle) noexcept {
 }
 bool fresh(const Slot& s) noexcept {
     Anchor a;
-    return eligible() && capture(a) && s.anchor.same(a) && pool_current(s, s.active);
+    return eligible(s.allow_multiplayer) && session_current(s) && capture(a) && s.anchor.same(a) && pool_current(s, s.active) && session_current(s);
+}
+bool fresh_cleanup(const Slot& s) noexcept {
+    Anchor a;
+    return client_phase() && cleanup_session_current(s) && capture(a) && s.anchor.same(a) &&
+        pool_current(s, s.active, true) && cleanup_session_current(s);
+}
+void retire_session(Slot& s) noexcept {
+    s.reuse_barred = true;
+    s.parked_world = s.parked_serial = 0;
+    s.release_requested = true;
+    if (!s.retained) retire(s, fresh_cleanup(s));
 }
 // The native ring header, its bounds and its plane stride are body_contact_read's, which the
 // contact measurement reads too; the service adds the user-address check its pointers get.
@@ -574,7 +630,7 @@ bool callback_source_current(const Slot& s) noexcept {
     const auto now = GetTickCount64();
     if (!service.hooked.load(std::memory_order_acquire) || service.api.base != service.base ||
         !service.eligible || now < service.tick_at || now - service.tick_at >= 250 ||
-        !s.active || s.retained || s.quarantined || s.release_requested || !producer_owner(s, s.body)) return false;
+        !s.active || s.retained || s.quarantined || s.release_requested || !session_current(s) || !producer_owner(s, s.body)) return false;
     std::uintptr_t generations{}, again{}, state{}; std::uint32_t generation{}, after{};
     const auto offset = std::uintptr_t{s.body.index} * sizeof(std::uint32_t);
     return peek(s.body.world + pb::store_offset, state) && state == s.anchor.state &&
@@ -612,7 +668,7 @@ bool arm(Slot& s) noexcept {
     return true;
 }
 bool create_native(Slot& s) noexcept {
-    if (!anchor_current(s.anchor) || !allocate(service.api, s.anchor.world, s.body)) return false;
+    if (!session_current(s) || !anchor_current(s.anchor) || !allocate(service.api, s.anchor.world, s.body)) return false;
     s.body_observed = true;
     s.allocation.body_confirmed = true;
     // Do not configure an unexpected allocation or infer that a zero handle is a body.
@@ -656,7 +712,7 @@ bool create_native(Slot& s) noexcept {
 // about another owner's bodies; a slot that is not one of the caller's parked bodies is none_parked.
 ReuseMiss reuse_candidate(const Slot& s, std::uint64_t owner, const Definition& request, const Anchor& fresh) noexcept {
     if (!s.attempted || s.owner != owner || !s.retained || s.active) return ReuseMiss::none_parked;
-    if (s.active_world != service.world_generation || (s.parked_world && s.parked_world != service.world_generation) ||
+    if (!session_current(s) || s.active_world != service.world_generation || (s.parked_world && s.parked_world != service.world_generation) ||
         s.anchor.world != fresh.world || s.anchor.state != fresh.state || s.anchor.context != fresh.context || s.body.world != fresh.world)
         return ReuseMiss::world_changed;
     if (s.quarantined || s.creation_failed || s.reuse_barred || s.parked_world != service.world_generation ||
@@ -812,16 +868,18 @@ void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept {
         service.eligible = ready;
         // Until a plugin asks for the producer there is no hook, no slot (create needs the hook)
         // and no request to keep current, so the tick reads nothing more, not even the
-        // multiplayer state eligible() copies.
+        // session publication eligible() copies.
         if (!service.initialization_requested && !service.hooked.load(std::memory_order_acquire)) return;
-        if (!eligible()) {
+        if (!eligible(service.hooked.load(std::memory_order_acquire) || service.initialization_multiplayer)) {
             service.initialization_requested = false;
-            for (auto& s : service.slots) if (s.attempted && !s.retained) retire(s, false);
-            service.world = service.state = service.context = 0;
+            service.initialization_multiplayer = false;
+            for (auto& s : service.slots) if (s.attempted) retire_session(s);
+            if (!service.eligible) service.world = service.state = service.context = 0;
             return;
         }
         prepare = service.initialization_requested && !service.hook_attempted;
         service.initialization_requested = false;
+        service.initialization_multiplayer = false;
     }
     // Process-lifetime producer setup can suspend threads. It runs outside both
     // the plugin VM budget and this service lock, and never queues a definition
@@ -829,42 +887,57 @@ void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept {
     if (prepare) (void)initialize();
     Locked lock(service.lock);
     // Setup may be slow. Do not refresh tick_at to disguise stale readiness.
-    if (!eligible()) {
-        for (auto& s : service.slots) if (s.attempted && !s.retained) retire(s, false);
-        service.world = service.state = service.context = 0;
+    owned_body_session::Snapshot session;
+    if (!eligible(true, &session)) {
+        for (auto& s : service.slots) if (s.attempted) retire_session(s);
+        if (!service.eligible) service.world = service.state = service.context = 0;
         return;
     }
     if (!service.hooked.load(std::memory_order_acquire)) return;
     Anchor a;
-    if (!capture(a)) { for (auto& s : service.slots) if (s.active) retire(s, false); return; }
-    if (a.world != service.world || a.state != service.state || a.context != service.context) {
-        for (auto& s : service.slots) if (s.attempted && !s.retained) retire(s, false);
+    if (!capture(a) || (session.active && session.context != a.context)) {
+        for (auto& s : service.slots) if (s.active) retire(s, false);
+        return;
+    }
+    const bool native_changed = a.world != service.world || a.state != service.state || a.context != service.context ||
+        session.native_revision != service.session.native_revision;
+    if (native_changed || session != service.session) {
+        for (auto& s : service.slots) if (s.attempted) retire_session(s);
         service.world = a.world;
         service.state = a.state;
         service.context = a.context;
-        ++service.world_generation;
+        service.session = session;
+        if (native_changed) ++service.world_generation;
     }
     for (auto& s : service.slots) if (s.attempted && !s.retained) {
-        if (!s.anchor.same(a)) retire(s, false);
+        if (!s.anchor.same(a) || !session_current(s)) retire_session(s);
         else if (!s.active || s.quarantined) retire(s, fresh(s));
     }
 }
 std::string prepare() noexcept {
+    return prepare(false);
+}
+std::string prepare(bool allow_multiplayer) noexcept {
     LastError error;
     try {
-        if (!eligible()) return "owned bodies require the current local client phase outside multiplayer";
+        owned_body_session::Snapshot session;
+        if (!allocation_eligible(allow_multiplayer, &session)) return "owned bodies require the current local client phase outside multiplayer";
         Locked lock(service.lock);
         // The lock may have waited. Do not enqueue setup using stale or foreign
         // client readiness, even though preparation retains no body request.
-        if (!eligible()) return "owned bodies require the current local client phase outside multiplayer";
+        if (!allocation_eligible(allow_multiplayer, &session)) return "owned bodies require the current local client phase outside multiplayer";
         if (!service.hooked.load(std::memory_order_acquire)) {
             if (service.hook_attempted) return "native body ABI or producer hook unavailable; another producer may own it";
             service.initialization_requested = true;
+            service.initialization_multiplayer = service.initialization_multiplayer || allow_multiplayer;
             return "native body producer setup pending; call prepare again explicitly";
         }
         Anchor anchor;
         Epoch epoch;
         if (!capture(anchor) || !clock(anchor, epoch)) return "waiting for a fresh qualified 60 Hz physics step";
+        owned_body_session::Snapshot closing;
+        if (!optin_observer_ready(allow_multiplayer) || !multiplayer::observe_local_physics_session(closing) || closing != session ||
+            (session.active && session.context != anchor.context)) return "body_preallocation_unavailable";
         // Readiness is sampled only. In particular, do not reconcile worlds,
         // retire prior slots, retain a definition, reserve a slot or allocate.
         return {};
@@ -875,18 +948,25 @@ std::string create(std::uint64_t owner, const Definition& definition, Handle& ou
     return create(owner, definition, out, false, ignored);
 }
 std::string create(std::uint64_t owner, const Definition& definition, Handle& out, bool reuse_own_parked, CreateReport& report) noexcept {
+    return create(owner, definition, out, reuse_own_parked, report, false);
+}
+std::string create(std::uint64_t owner, const Definition& definition, Handle& out, bool reuse_own_parked,
+    CreateReport& report, bool allow_multiplayer) noexcept {
     LastError error;
     out = {};
     report = {};
     try {
         if (!owner || !valid(definition)) return "invalid body definition";
-        if (!eligible()) return "owned bodies require the current local client phase outside multiplayer";
+        if (!allocation_eligible(allow_multiplayer)) return "owned bodies require the current local client phase outside multiplayer";
         Locked lock(service.lock);
+        owned_body_session::Snapshot session;
+        if (!allocation_eligible(allow_multiplayer, &session)) return "owned bodies require the current local client phase outside multiplayer";
         if (!service.hooked.load(std::memory_order_acquire)) {
             if (service.hook_attempted) return "native body ABI or producer hook unavailable; another producer may own it";
             // Preparation is generic and process-lifetime: no owner, definition,
             // position or allocation request survives this refused call.
             service.initialization_requested = true;
+            service.initialization_multiplayer = service.initialization_multiplayer || allow_multiplayer;
             // This and the capture or clock refusal below share one fixed code. Nothing is
             // reserved or allocated yet, so a plugin may wait and ask again, and it should
             // compare a code rather than a sentence whose wording can change.
@@ -895,12 +975,18 @@ std::string create(std::uint64_t owner, const Definition& definition, Handle& ou
         Anchor anchor;
         Epoch epoch;
         if (!capture(anchor) || !clock(anchor, epoch)) return "body_preallocation_unavailable";
-        if (anchor.world != service.world || anchor.state != service.state || anchor.context != service.context) {
-            for (auto& s : service.slots) if (s.attempted && !s.retained) retire(s, false);
+        owned_body_session::Snapshot closing;
+        if (!optin_observer_ready(allow_multiplayer) || !multiplayer::observe_local_physics_session(closing) || closing != session ||
+            (session.active && session.context != anchor.context)) return "body_preallocation_unavailable";
+        const bool native_changed = anchor.world != service.world || anchor.state != service.state || anchor.context != service.context ||
+            session.native_revision != service.session.native_revision;
+        if (native_changed || session != service.session) {
+            for (auto& s : service.slots) if (s.attempted) retire_session(s);
             service.world = anchor.world;
             service.state = anchor.state;
             service.context = anchor.context;
-            ++service.world_generation;
+            service.session = session;
+            if (native_changed) ++service.world_generation;
         }
         for (const auto& prior : service.slots)
             if (prior.creation_failed && prior.anchor.world == anchor.world && prior.anchor.state == anchor.state && prior.anchor.context == anchor.context)
@@ -912,6 +998,10 @@ std::string create(std::uint64_t owner, const Definition& definition, Handle& ou
             // are for the process, so the caller is asked to wait and nothing is reserved.
             bool pending{};
             for (auto& s : service.slots) {
+                if (s.attempted && s.owner == owner && s.allow_multiplayer != allow_multiplayer) {
+                    miss = ReuseMiss::world_changed;
+                    continue;
+                }
                 const auto why = reuse_candidate(s, owner, definition, anchor);
                 if (why != ReuseMiss::none) {
                     if (reuse_rank(why) > reuse_rank(miss)) miss = why;
@@ -950,6 +1040,8 @@ std::string create(std::uint64_t owner, const Definition& definition, Handle& ou
         s.owner = owner;
         s.definition = definition;
         s.anchor = anchor;
+        s.session = session;
+        s.allow_multiplayer = allow_multiplayer;
         s.handle = {++service.generation, static_cast<std::uint32_t>(at - service.slots.begin())};
         if (!create_native(s)) {
             s.creation_failed = true;
@@ -966,7 +1058,7 @@ std::string read(std::uint64_t owner, const Handle& handle, Sample& out) noexcep
     LastError error;
     out = {};
     try {
-        if (!eligible()) return "body observation unavailable in this client phase";
+        if (!eligible(true)) return "body observation unavailable in this client phase";
         Locked lock(service.lock);
         auto* s = lookup(owner, handle);
         if (!s || !s->active || s->retained || s->quarantined || s->release_requested) return "body owner or generation unavailable";
@@ -978,7 +1070,7 @@ std::string read(std::uint64_t owner, const Handle& handle, Sample& out) noexcep
 bool capture_source(std::uint64_t owner, const Handle& handle, MeasuredSource& out) noexcept {
     LastError error; out = {};
     try {
-        if (!eligible()) return false;
+        if (!eligible(true)) return false;
         Locked lock(service.lock);
         auto* s = lookup(owner, handle);
         if (!s || !s->active || s->retained || s->quarantined || s->release_requested || !producer_owner(*s, s->body)) return false;
@@ -1140,7 +1232,7 @@ bool try_borrow_source(std::uint64_t owner, const MeasuredSource& source, Source
 
 bool acquire_release_hold(std::uint64_t owner, const MeasuredSource& source, BodyReleaseHold& out, BodyDependency& dependency) noexcept {
     LastError error;
-    if (out.available() || dependency.available() || !owner || owner != source.owner_ || !eligible() ||
+    if (out.available() || dependency.available() || !owner || owner != source.owner_ || !eligible(true) ||
         !TryAcquireSRWLockExclusive(&service.lock)) return false;
     struct Unlock { ~Unlock() { ReleaseSRWLockExclusive(&service.lock); } } unlock;
     auto* s = lookup(owner, source.handle_);
@@ -1228,11 +1320,11 @@ bool request_held_release(std::uint64_t owner, const BodyReleaseHold& hold) noex
 
 bool capture_retirement_basis(std::uint64_t owner, const MeasuredSource& source, RetirementBasis& out) noexcept {
     LastError error;
-    if (out.available() || !owner || owner != source.owner_ || !eligible() ||
+    if (out.available() || !owner || owner != source.owner_ || !client_phase() ||
         !TryAcquireSRWLockShared(&service.lock)) return false;
     struct Unlock { ~Unlock() { ReleaseSRWLockShared(&service.lock); } } unlock;
     const auto* s = lookup(owner, source.handle_);
-    if (!s || !s->active || s->retained || s->quarantined || !fresh(*s) ||
+    if (!s || !s->active || s->retained || s->quarantined || !fresh_cleanup(*s) ||
         source.base_ != service.base || source.world_generation_ != service.world_generation ||
         source.world_ != s->anchor.world || source.state_ != s->anchor.state ||
         source.body_index_ != s->body.index || source.body_generation_ != s->body.generation ||
@@ -1248,7 +1340,7 @@ bool capture_retirement_basis(std::uint64_t owner, const MeasuredSource& source,
         value.shapes_[i] = {s->shapes[i].world, s->shapes[i].index, s->shapes[i].generation};
     Epoch after{}; after.world = service.world_generation; after.body = s->handle.generation;
     std::uint64_t observed_after{};
-    if (!fresh(*s) || !clock(s->anchor, after, &observed_after) || after != value.epoch_ || observed_after != observed) return false;
+    if (!fresh_cleanup(*s) || !clock(s->anchor, after, &observed_after) || after != value.epoch_ || observed_after != observed) return false;
     const auto finished = GetTickCount64();
     if (!observed || finished < observed || finished - observed >= command_lifetime_ms) return false;
     value.captured_ms_ = finished; out = value; return true;
@@ -1283,7 +1375,7 @@ bool observe_retained_park(std::uint64_t owner, const RetirementBasis& basis, Re
     };
     using Check = ParkObservationCheck;
     if (failed(Check::output_occupied, out.available()) || failed(Check::owner, !owner || owner != basis.owner_) ||
-        failed(Check::client_phase, !eligible()) || failed(Check::world_lock, !TryAcquireSRWLockShared(&service.lock))) return false;
+        failed(Check::client_phase, !client_phase()) || failed(Check::world_lock, !TryAcquireSRWLockShared(&service.lock))) return false;
     struct Unlock { ~Unlock() { ReleaseSRWLockShared(&service.lock); } } unlock;
     const auto* s = lookup(owner, basis.handle_);
     const auto identity = [&] {
@@ -1293,7 +1385,7 @@ bool observe_retained_park(std::uint64_t owner, const RetirementBasis& basis, Re
             basis.state_ != s->anchor.state || basis.body_.world != s->body.world ||
             basis.body_.index != s->body.index || basis.body_.generation != s->body.generation ||
             !basis.made_ || basis.made_ != s->made || s->made > maximum_capsules) ||
-            failed(Check::fresh_allocation, !fresh(*s))) return false;
+            failed(Check::fresh_allocation, !fresh_cleanup(*s))) return false;
         for (std::size_t i = 0; i < s->made; ++i)
             if (failed(Check::shape_identity, basis.shapes_[i].world != s->shapes[i].world || basis.shapes_[i].index != s->shapes[i].index ||
                 basis.shapes_[i].generation != s->shapes[i].generation)) return false;
@@ -1329,7 +1421,7 @@ bool observe_retained_park(std::uint64_t owner, const RetirementBasis& basis, Re
             const auto offset = std::uintptr_t{s->shapes[i].index} * sizeof(std::uint32_t);
             if (failed(Check::shape_category_read, !peek(categories + offset, category)) || failed(Check::shape_category_zero, category != 0) ||
                 failed(Check::shape_collision_read, !peek(collides + offset, collision)) || failed(Check::shape_collision_zero, collision != 0) ||
-                failed(Check::shape_current, !shape_current(*s, i))) return false;
+                failed(Check::shape_current, !shape_current(*s, i, true, true))) return false;
         }
         std::uintptr_t again{}; std::uint32_t bits{}; Ring header; V4 value{};
         if (failed(Check::categories_unchanged, !peek(s->anchor.state + r::shape_categories, again) || again != categories) ||
@@ -1403,7 +1495,7 @@ body_query::Result probe_batch(std::uint64_t owner, const Handle& handle, const 
     bool ray_entered{};
     try {
         if (!body_query::valid(request, 1000)) { failed.failure = body_query::Failure::invalid; return failed; }
-        if (!eligible()) { failed.failure = body_query::Failure::client_phase_unavailable; return failed; }
+        if (!eligible(true)) { failed.failure = body_query::Failure::client_phase_unavailable; return failed; }
         Locked lock(service.lock);
         const auto* selected = lookup(owner, handle);
         const auto& canonical = request.observation;
@@ -1489,7 +1581,7 @@ body_query::Result probe_batch(std::uint64_t owner, const Handle& handle, const 
         const auto fence = [&] {
             Anchor current;
             Epoch epoch{};
-            if (!eligible() || service.world_generation != generation || !capture(current) || !anchor.same(current) ||
+            if (!eligible(true) || service.world_generation != generation || !capture(current) || !anchor.same(current) ||
                 !watched(anchor) || !watched(current) || !clock(current, epoch)) return false;
             epoch.world = generation;
             epoch.body = selected->handle.generation;
@@ -1589,7 +1681,7 @@ std::string submit(std::uint64_t owner, const Handle& handle, const Command& com
     LastError error;
     sequence = 0;
     try {
-        if (!eligible()) return "body commands require the current local client phase";
+        if (!eligible(true)) return "body commands require the current local client phase";
         Locked lock(service.lock);
         auto* s = lookup(owner, handle);
         if (!s || !s->active || s->retained || s->quarantined || s->release_requested || !fresh(*s)) return "body owner or generation changed";
@@ -1637,7 +1729,10 @@ std::string release(std::uint64_t owner, const Handle& handle) noexcept {
             retire(*s, false);
             return "body release deferred while native dependent work remains";
         }
-        if (!s->retained) retire(*s, eligible() && fresh(*s));
+        if (!s->retained) {
+            s->release_requested = true;
+            retire(*s, fresh_cleanup(*s));
+        }
         return s->quarantined ? "body retained in quarantine; fresh owner unavailable, no native destruction attempted" : std::string{};
     } catch (...) { return "native body release failed closed"; }
 }
@@ -1653,6 +1748,9 @@ void release_all(std::uint64_t owner) noexcept {
     LastError error;
     if (GetCurrentThreadId() != service.thread) return;
     Locked lock(service.lock);
-    for (auto& s : service.slots) if (s.attempted && s.owner == owner && !s.retained) retire(s, eligible() && fresh(s));
+    for (auto& s : service.slots) if (s.attempted && s.owner == owner && !s.retained) {
+        s.release_requested = true;
+        retire(s, fresh_cleanup(s));
+    }
 }
 } // namespace dingosdk::owned_bodies

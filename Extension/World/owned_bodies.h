@@ -17,6 +17,9 @@ void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept;
 // calls queue only deferred setup and refuse; a later explicit call can report
 // a freshly captured local client/clock. No owner, definition or slot is kept.
 std::string prepare() noexcept;
+// Permission authored by the plugin host, never by a native/session identity
+// supplied from Lua. Opt-in bodies stay local and belong to one real session.
+std::string prepare(bool allow_multiplayer) noexcept;
 // Cold create requests only process-lifetime producer setup on a later eligible
 // tick and refuses before allocation. No definition/body request is queued;
 // callers must make a separate explicit create after readiness is available.
@@ -30,6 +33,8 @@ std::string create(std::uint64_t owner, const owned_body::Definition&, owned_bod
 // report says which happened; it means nothing when create refuses.
 std::string create(std::uint64_t owner, const owned_body::Definition&, owned_body::Handle&, bool reuse_own_parked,
     owned_body::CreateReport& report) noexcept;
+std::string create(std::uint64_t owner, const owned_body::Definition&, owned_body::Handle&, bool reuse_own_parked,
+    owned_body::CreateReport& report, bool allow_multiplayer) noexcept;
 std::string read(std::uint64_t owner, const owned_body::Handle&, owned_body::Sample&) noexcept;
 body_query::Result probe_batch(std::uint64_t owner, const owned_body::Handle&, const body_query::Request&, unsigned allowance) noexcept;
 std::string submit(std::uint64_t owner, const owned_body::Handle&, const owned_body::Command&, std::uint64_t& sequence) noexcept;

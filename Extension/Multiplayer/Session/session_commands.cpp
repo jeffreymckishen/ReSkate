@@ -1036,6 +1036,9 @@ std::string command(std::string_view action, std::string_view argument, std::str
             }
             if (!s.transport.open())
                 return s.transport.status().detail;
+            // A failed asynchronous join may return to the same offline state
+            // without ever starting a Session; that must still end old physics.
+            invalidate_local_physics_session();
             if (action == "join-friend-lobby")
                 s.lobbies.join_friend(id, s.transport.status().local_id, now_us());
             else

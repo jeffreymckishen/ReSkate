@@ -12,6 +12,7 @@
 #include "Engine/Game/Build/20260929/engine.h"
 #include "Engine/Game/Build/20260929/level_loading.h"
 #include "Extension/Assets/map_download.h"
+#include "Extension/Multiplayer/Session/local_physics_session.h"
 #include "Extension/Boot/exit_watch.h"
 #include "Engine/Core/Debug/crash_report.h"
 #include <atomic>
@@ -241,6 +242,10 @@ bool observe(std::uintptr_t client, unsigned next, unsigned previous, std::uint6
 }
 void transition(std::uintptr_t client, std::uint32_t next, std::uint32_t previous) {
     const auto incoming_error = GetLastError();
+    // Stock/UI level exits bypass the SDK request queue. Fence them before any
+    // observer lock or native handler can miss a complete same-address reload.
+    if (next == 3 || next == 14 || next == 22 || next == 24 || next == 25)
+        multiplayer::note_local_physics_world_loss();
     auto& o = observer();
     const auto started = GetTickCount64();
     // Emit before forwarding so a stuck native handler leaves its stage in the log.
@@ -400,6 +405,9 @@ bool start_level_loading_logging(std::uintptr_t base, BeforeLevelTransition befo
         emit(Level::info, "Native level-loading stage logging enabled.");
         return true;
     } catch (...) { return false; }
+}
+bool level_transition_observer_ready() noexcept {
+    return observer().active.load(std::memory_order_acquire);
 }
 std::string last_level_destination() noexcept {
     try {

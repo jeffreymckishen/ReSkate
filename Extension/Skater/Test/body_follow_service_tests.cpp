@@ -52,6 +52,12 @@ struct Leaves {
     unsigned proof_checks{}, holds{}, held_release_requests{}, hold_releases{}, body_releases{}, fences{}, parks{}, completions{};
     bool duties_busy{}, hold_refusal{}, publish_refusal{}, prepare_refusal{}, release_known{true};
     bool measured_target{}, current_refusal{};
+    // A Session-only loss revokes new motion but leaves the exact World
+    // release hold/cleanup identity queryable. Native validation is tested by
+    // owned_body_source_tests; this leaf models its established result here.
+    bool motion_current{true}, park_refusal{}, record_cleanup{};
+    std::array<char, 32> cleanup_order{};
+    std::size_t cleanup_count{};
     unsigned target_measurements{};
     dingosdk::owned_body::Sample dispatch_sample{};
     dingosdk::body_follow_native::Attachment prepared_attachment{};
@@ -71,6 +77,11 @@ struct Leaves {
     std::function<void()> during_proof, during_publish, during_prepare, during_original;
 };
 Leaves leaf;
+void note_cleanup(char edge) {
+    if (!leaf.record_cleanup) return;
+    check(leaf.cleanup_count < leaf.cleanup_order.size(), "bounded cleanup edge record");
+    leaf.cleanup_order[leaf.cleanup_count++] = edge;
+}
 // Runs a scripted interleaving once; it is removed before it runs.
 void run_once(std::function<void()>& hook) {
     auto run = std::exchange(hook, {});
@@ -93,7 +104,7 @@ namespace dingosdk::owned_bodies {
 bool capture_source(std::uint64_t owner, const owned_body::Handle& handle, MeasuredSource& out) noexcept {
     auto& leaf = service_test::leaf;
     ++leaf.captures; out = {};
-    if (!owner || !handle.generation) return false;
+    if (!owner || !handle.generation || !leaf.motion_current) return false;
     out.owner_ = owner; out.handle_ = handle; out.world_generation_ = 23;
     out.sample_.epoch = {23, handle.generation, service_test::body_serial, 1.0, 1.f / 60.f};
     out.sample_.mass = 12;
@@ -107,7 +118,7 @@ bool capture_source(std::uint64_t owner, const owned_body::Handle& handle, Measu
 bool try_measure_source(std::uint64_t owner, const MeasuredSource& identity, MeasuredSource& out) noexcept {
     ++service_test::leaf.target_measurements;
     out = {};
-    if (!owner || owner != identity.owner_) return false;
+    if (!owner || owner != identity.owner_ || !service_test::leaf.motion_current) return false;
     out = identity;
     out.sample_ = service_test::leaf.dispatch_sample;
     return true;
@@ -120,6 +131,7 @@ RenewalProof check_renewal_proof(std::uint64_t owner, const MeasuredSource& iden
     leaf.proof_identity_reserved = identity.owner_ == owner && identity.handle_.generation == 17 &&
         identity.sample_.epoch.serial == service_test::body_serial && identity.body_index_ == 3;
     service_test::run_once(leaf.during_proof);
+    if (!leaf.motion_current) return RenewalProof::body_unavailable;
     if (leaf.proof_result != RenewalProof::current) return leaf.proof_result;
     current_serial = leaf.proof_current_serial ? leaf.proof_current_serial : proof.serial;
     return RenewalProof::current;
@@ -141,6 +153,7 @@ bool end_body_dependency(BodyDependency& dependency) noexcept {
     leaf.ended_dependency_owner = dependency.owner_;
     leaf.ended_dependency_body = dependency.handle_;
     if (!dependency.id_ || leaf.dependency_refusal) return false;
+    service_test::note_cleanup('A');
     dependency = {};
     return true;
 }
@@ -161,11 +174,13 @@ bool request_held_release(std::uint64_t owner, const BodyReleaseHold& hold) noex
 bool release_body_hold(std::uint64_t owner, BodyReleaseHold& hold) noexcept {
     ++service_test::leaf.hold_releases;
     if (!owner || owner != hold.owner_ || !hold.id_) return false;
+    service_test::note_cleanup('H');
     hold = {};
     return true;
 }
 std::string release(std::uint64_t, const owned_body::Handle&) noexcept {
     ++service_test::leaf.body_releases;
+    service_test::note_cleanup('B');
     return {};
 }
 bool observe_retained_park(std::uint64_t owner, const RetirementBasis&, RetainedParkReceipt& out) noexcept {
@@ -237,6 +252,7 @@ bool current_target(const Binding& binding, const NativeMotionEntry&, PreparedTa
 }
 bool capture_park_fence(const Binding& binding, ParkFence& fence, Reason& reason, Diagnostic&) noexcept {
     ++service_test::leaf.fences; reason = Reason::unavailable;
+    service_test::note_cleanup('F');
     if (fence.available() || !binding.stopped) return false;
     fence.owner_ = binding.owner; fence.sequence_ = binding.sequence; fence.actor_ = binding.actor; fence.cleanup_ = binding.cleanup;
     reason = Reason::none;
@@ -245,7 +261,8 @@ bool capture_park_fence(const Binding& binding, ParkFence& fence, Reason& reason
 bool observe_park(const Binding& binding, const ParkFence& fence, owned_bodies::RetainedParkReceipt& receipt,
     Reason& reason, Diagnostic&) noexcept {
     ++service_test::leaf.parks; reason = Reason::unavailable;
-    if (!fence.available() || fence.owner_ != binding.owner) return false;
+    service_test::note_cleanup('P');
+    if (!fence.available() || fence.owner_ != binding.owner || service_test::leaf.park_refusal) return false;
     if (!receipt.available() && !owned_bodies::observe_retained_park(binding.owner, fence.basis_, receipt)) return false;
     reason = Reason::none;
     return true;
@@ -258,6 +275,7 @@ bool seal_command_cleanup(const Binding&, const ParkFence&, const owned_bodies::
 bool complete_stop(Binding& binding, const ParkFence& fence, const owned_bodies::RetainedParkReceipt& receipt,
     Diagnostic&) noexcept {
     ++service_test::leaf.completions;
+    service_test::note_cleanup('C');
     if (!binding.stopped || !fence.available() || !receipt.available()) return false;
     binding.reserved = false;
     return true;
@@ -378,8 +396,10 @@ bool renew_one(Handle handle, std::uint64_t serial, std::uint64_t& remaining, bo
 }
 void original(std::uintptr_t, std::uintptr_t, const std::array<float, 16>* value, std::uint8_t) {
     ++leaf.originals;
+    service_test::note_cleanup('I');
     if (value) leaf.original_value = *value;
     service_test::run_once(leaf.during_original);
+    service_test::note_cleanup('R');
 }
 const std::array<float, 16> supplied_pose{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 bool dispatch_one() {
@@ -1430,6 +1450,93 @@ void session_renewable_guard_stops() {
         check(acknowledge_completed(owner, handle), "session cleanup still requires and permits the ordinary ACK");
     }
 }
+void session_loss_waits_for_return_and_exact_cleanup() {
+    using body_follow_lease::Refusal;
+    reset("session_loss_waits_for_return_and_exact_cleanup");
+    body_follow_native::Attachment attachment;
+    attachment.cleanup = body_follow_native::CleanupPolicy::owned_body;
+    attachment.motion_policy = body_follow_native::MotionPolicy::callback_entry;
+    attachment.lifetime = body_follow_native::Lifetime::session_renewable;
+    const auto handle = reserve_attachment(attachment);
+    Reason reason{};
+    check(publish(owner, handle, reason), "the session Follow publishes before its loss");
+    leaf.record_cleanup = true;
+    const auto order = [] { return std::string_view(leaf.cleanup_order.data(), leaf.cleanup_count); };
+    const auto exact_hold = leaf.hold_id;
+    leaf.during_original = [handle, exact_hold, order] {
+        check(service().edge.load(std::memory_order_acquire) == invoking_bit && service().final.revision == 1 &&
+            !service().returned_revision.load(std::memory_order_acquire), "the actual Service committed one still-invoking original");
+        // World's Session revision changed; native allocation/hold identity did
+        // not. Fresh motion and renewal proofs refuse independently of cleanup.
+        leaf.motion_current = false;
+        leaf.requested_hold = exact_hold;
+        owned_bodies::MeasuredSource fresh;
+        check(!owned_bodies::capture_source(owner, body, fresh) &&
+            !owned_bodies::try_measure_source(owner, service().binding.source, fresh),
+            "the constructed World Session loss refuses new source publication and callback measurement");
+        std::uint64_t remaining{99}; Refusal refusal{};
+        check(!renew_one(handle, 41, remaining, refusal) && !remaining && refusal == Refusal::body_unavailable &&
+            leaf.proof_checks == 1 && !service().lease.renewals,
+            "a renewal inside the original reaches strict World proof and cannot extend through Session loss");
+        tick(clear_guard());
+        const auto stopped = read_one(handle);
+        bool requested{};
+        check(stopped.phase == Phase::stopping && stopped.reason == Reason::owner_released &&
+            stopped.final_revision == 1 && !stopped.returned_revision && !stopped.park_observed &&
+            service().release_hold.available() && owned_bodies::release_requested(owner, service().release_hold, requested) && requested,
+            "actual tick latches release while the same exact World hold remains known");
+        check(!leaf.fences && !leaf.hold_releases && !leaf.body_releases && !leaf.parks && !leaf.completions && order() == "I",
+            "no park fence, hold release or body release may precede the original's normal return");
+        const auto prepares = leaf.prepares, proofs = leaf.proof_checks;
+        check(!dispatch_entry_one() && !renew_one(handle, 42, remaining, refusal) && refusal == Refusal::not_following &&
+            leaf.prepares == prepares && leaf.proof_checks == proofs && leaf.originals == 1,
+            "a stopped in-flight Follow grants no second target, original or renewal proof");
+        check(!acknowledge_completed(owner, handle) && !leaf.dependency_ends,
+            "release request and stop cannot acknowledge an invoking receipt");
+    };
+    check(dispatch_entry_one() && leaf.originals == 1 && order() == "IR" &&
+        service().edge.load(std::memory_order_acquire) == stopped_bit &&
+        service().returned_revision.load(std::memory_order_acquire) == 1,
+        "the committed original returns exactly once and the Service records its exact revision");
+    const auto first = first_stop();
+    check(first.origin == StopOrigin::release_query && first.reason == Reason::owner_released,
+        "World's held-release request retains the actual first stop cause");
+
+    // Unknown is not a successful release query, even after native return.
+    leaf.release_known = false;
+    tick(clear_guard());
+    check(read_one(handle).phase == Phase::stopping && service().release_hold.available() &&
+        !leaf.fences && !leaf.hold_releases && !leaf.body_releases && !leaf.parks && !leaf.completions &&
+        order() == "IR" && !acknowledge_completed(owner, handle),
+        "an unknown exact hold query retains every cleanup duty after the original drained");
+    leaf.release_known = true;
+    leaf.park_refusal = true;
+    tick(clear_guard());
+    check(read_one(handle).phase == Phase::stopping && !service().release_hold.available() &&
+        service().dependency.available() && service().park_fence.available() && !service().park_receipt.available() &&
+        leaf.fences == 1 && leaf.hold_releases == 1 && leaf.body_releases == 1 && leaf.parks == 1 && !leaf.completions &&
+        order() == "IRFHBP" && !acknowledge_completed(owner, handle),
+        "a known drained hold permits ordered fence/release, but refused park retains the receipt and dependency");
+    tick(clear_guard());
+    check(leaf.fences == 1 && leaf.hold_releases == 1 && leaf.body_releases == 1 && leaf.parks == 2 &&
+        !leaf.completions && order() == "IRFHBPP" && !acknowledge_completed(owner, handle),
+        "retrying a refused park cannot repeat fence or either release or manufacture completion");
+    leaf.park_refusal = false;
+    tick(clear_guard());
+    const auto completed = read_one(handle);
+    check(completed.phase == Phase::completed && completed.park_observed && completed.final_revision == 1 &&
+        completed.returned_revision == 1 && !completed.native_retirement_known && completed_ack_ready(service()) &&
+        leaf.parks == 3 && leaf.completions == 1 && !leaf.dependency_ends && order() == "IRFHBPPPC",
+        "a later positive exact park completes once after the genuine return, without claiming native retirement");
+    check(acknowledge_completed(owner, handle) && leaf.dependency_ends == 1 &&
+        leaf.ended_dependency == exact_hold && leaf.ended_dependency_owner == owner && leaf.ended_dependency_body == body &&
+        order() == "IRFHBPPPCA", "only the actual terminal ACK ends this receipt's exact dependency");
+    tick(clear_guard());
+    check(!acknowledge_completed(owner, handle) && !service().occupied && leaf.originals == 1 &&
+        leaf.fences == 1 && leaf.hold_releases == 1 && leaf.body_releases == 1 && leaf.parks == 3 &&
+        leaf.completions == 1 && leaf.dependency_ends == 1 && order() == "IRFHBPPPCA",
+        "post-ACK ticks and stale ACKs cannot repeat any native-original or cleanup edge");
+}
 // Each acknowledgement ends the receipt's dependency pin exactly once, with the
 // token reserve took with its hold: completed, abandoned and the orphan path the
 // tick takes after release_all. Nothing before the acknowledgement ends it, and a
@@ -1518,6 +1625,7 @@ constexpr Scenario scenarios[] = {
     {"lead_attachment", lead_attachment}, {"lead_dispatch", lead_dispatch}, {"lead_fallback", lead_fallback},
     {"session_renewable_continuation", session_renewable_continuation},
     {"session_renewable_guard_stops", session_renewable_guard_stops},
+    {"session_loss_waits_for_return_and_exact_cleanup", session_loss_waits_for_return_and_exact_cleanup},
     {"dependency_ack", dependency_ack},
 };
 } // namespace dingosdk::body_follow_service::test

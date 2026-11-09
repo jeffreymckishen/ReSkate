@@ -20,7 +20,15 @@ All methods are client phase only, including receipt and lease reads.
 
 Following grants no input replacement, equipment transition, recovery, velocity
 write, cosmetic access or progression write. Those capabilities are separate.
-The existing body service remains local and unavailable in multiplayer.
+The body service remains local. `world.physics` permits offline use by default;
+an approved `world.physics.multiplayer` permission additionally permits the
+plugin's own local bodies in a stable ReSkate multiplayer session. Follow still
+requires its permissions above and controls only the local actor. See
+[owned physics in multiplayer](plugin-owned-physics-session.md) for admission
+and session-change behavior.
+
+The `session_renewable` Follow lifetime describes its rolling lease. It does not
+grant multiplayer consent or refer to a particular multiplayer session.
 
 ## Reserve and publish
 

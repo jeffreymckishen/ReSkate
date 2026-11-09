@@ -298,7 +298,8 @@ struct PhysicsApi {
         if (lua_gettop(L) != 0) luaL_error(L, "prepare takes no arguments");
         if (p.body_prepares_ >= 1) return result(L, "asked to prepare native bodies more than once in one tick");
         ++p.body_prepares_;
-        return result(L, p.services_.game().body_prepare());
+        return result(L, p.has("world.physics.multiplayer") ? p.services_.game().body_prepare(true) :
+            p.services_.game().body_prepare());
     }
     static Plugin& follow_plugin(lua_State* L) {
         auto& p = plugin(L);
@@ -467,8 +468,12 @@ struct PhysicsApi {
         }
         Handle h;
         CreateReport report;
-        const auto why = options ? p.services_.game().body_create_reusing(p.instance(), d, h, reuse, report) :
-            p.services_.game().body_create(p.instance(), d, h);
+        // Consent comes only from this VM's approved manifest. Keep legacy routing
+        // without it, including the original no-options create backend and arity.
+        const auto why = p.has("world.physics.multiplayer") ?
+            p.services_.game().body_create_reusing(p.instance(), d, h, reuse, report, true) :
+            options ? p.services_.game().body_create_reusing(p.instance(), d, h, reuse, report) :
+                p.services_.game().body_create(p.instance(), d, h);
         if (!why.empty()) return failed(L, why);
         if (!h.generation || h.slot >= retained_capacity) return failed(L, "native body did not return an owned generation");
         opaque(L, BodyValue{p.instance(), h}, handle_type);

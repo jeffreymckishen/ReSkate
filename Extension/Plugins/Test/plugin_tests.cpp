@@ -138,6 +138,11 @@ struct FakeGame final : Game {
     unsigned body_prepares{};
     std::string body_prepare_error;
     std::string body_prepare() override { ++body_prepares; return body_prepare_error; }
+    std::vector<bool> body_prepare_multiplayer_requests;
+    std::string body_prepare(bool allow_multiplayer) override {
+        body_prepare_multiplayer_requests.push_back(allow_multiplayer);
+        return body_prepare();
+    }
     std::string test_body_create_refusal;
     unsigned body_create_calls{}, body_read_calls{};
     bool test_body_read_unavailable{};
@@ -181,6 +186,12 @@ struct FakeGame final : Game {
         const auto why = body_create(owner, definition, handle);
         if (why.empty()) report = reuse ? test_reuse_report : owned_body::CreateReport{};
         return why;
+    }
+    std::vector<std::pair<std::uint64_t, bool>> body_create_multiplayer_requests;
+    std::string body_create_reusing(std::uint64_t owner, const owned_body::Definition& definition, owned_body::Handle& handle, bool reuse,
+                                    owned_body::CreateReport& report, bool allow_multiplayer) override {
+        body_create_multiplayer_requests.emplace_back(owner, allow_multiplayer);
+        return body_create_reusing(owner, definition, handle, reuse, report);
     }
     OwnedBody* body_of(std::uint64_t owner, const owned_body::Handle& h) {
         const auto at = owned.find(h.generation);
@@ -2073,6 +2084,7 @@ void plugin_approval_follows_the_plugins_own_files() {
         auto requested = std::string("\"") + std::string(name) + "\"";
         if (name == "events.physics.geometry") requested = R"("events.physics", "events.physics.geometry")";
         if (name == "world.physics.reuse") requested = R"("world.physics", "world.physics.reuse")";
+        if (name == "world.physics.multiplayer") requested = R"("world.physics", "world.physics.multiplayer")";
         if (name == "world.physics.follow") requested = R"("world.physics", "world.physics.follow")";
         if (name == "world.physics.follow.renew")
             requested = R"("world.physics", "world.physics.follow", "world.physics.follow.renew")";
@@ -7249,6 +7261,7 @@ void thunderstore_says_which_packages_run_plugins() {
 }
 #include "measured_contact_host_fixture.inc"
 #include "body_prepare_host_fixture.inc"
+#include "body_multiplayer_host_fixture.inc"
 #include "shape_categories_host_fixture.inc"
 #include "exclusion_facts_host_fixture.inc"
 #include "input_lease_host_fixture.inc"
@@ -7279,6 +7292,7 @@ int main() {
         run(plugins_reuse_their_own_parked_bodies);
         run(native_body_permission_and_client_boundary_are_enforced);
         run(body_prepare_host_fixture_v1);
+        run(body_multiplayer_host_fixture_v1);
         run(owned_body_batches_are_permissioned_opaque_and_transactional);
         run(body_contact_details_are_known_and_epoch_bound);
         run(owned_body_batches_select_a_named_query_preset);

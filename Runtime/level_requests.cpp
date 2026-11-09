@@ -1,6 +1,7 @@
 #include "runtime_internal.h"
 #include "Engine/Game/World/location_travel.h"
 #include "Extension/Multiplayer/Net/protocol.h"
+#include "Extension/Multiplayer/Session/local_physics_session.h"
 #include "Extension/World/loading_screen.h"
 #include <algorithm>
 #include <cstdio>
@@ -47,6 +48,9 @@ void submit_local(std::uintptr_t base, std::uintptr_t client, const Request& req
     // The game's client-vtable +0x70 implementation selects SinglePlayer or a
     // local Hosted server, deep-copies the description and posts an owned message.
     dingosdk::loading_screen::prepare(client, request.asset, request.lm_level);
+    // A complete unload/reload can return the same native addresses before the
+    // next Session sample. Revoke cleanup authority before posting that work.
+    dingosdk::multiplayer::note_local_physics_world_loss();
     reinterpret_cast<LocalRequest>(base + rt::local_level_request)(client, description.bytes.data(), nullptr, 0);
 }
 dingosdk::multiplayer::MapLoadResult load_multiplayer_map(std::string_view destination, bool submitted,

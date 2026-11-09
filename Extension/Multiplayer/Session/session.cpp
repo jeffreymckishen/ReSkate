@@ -23,6 +23,7 @@
 #include "Extension/Profile/local_profile_runtime.h"
 #include "Extension/Customization/local_customization_runtime.h"
 #include "Extension/Objects/network_object_runtime.h"
+#include "Extension/World/level_loading.h"
 #include "Extension/Objects/ParkEditor/park_editor_runtime.h"
 #include "Extension/Multiplayer/Remote/native_audio.h"
 #include "Extension/Multiplayer/Remote/native_vfx.h"
@@ -45,7 +46,80 @@
 
 namespace dingosdk::multiplayer {
 using namespace session_detail;
+namespace {
+// Fixed storage: callback observation never calls session(), allocates or waits
+// for the Session/UI mutex. Only the client phase writes this publication.
+SRWLOCK local_physics_lock = SRWLOCK_INIT;
+constinit owned_body_session::Ledger local_physics_publication;
+std::uint64_t local_physics_sampled_ms{};
+constexpr std::uint64_t local_physics_maximum_age_ms = 250;
+}
+bool try_local_physics_session(LocalPhysicsSession& out) noexcept {
+    out = {};
+    if (!TryAcquireSRWLockShared(&local_physics_lock)) return false;
+    const auto value = local_physics_publication.current;
+    const auto sampled = local_physics_sampled_ms;
+    ReleaseSRWLockShared(&local_physics_lock);
+    const auto now = GetTickCount64();
+    if (!value.known || (value.active && (!sampled || now < sampled ||
+        now - sampled >= local_physics_maximum_age_ms))) return false;
+    out = value;
+    return true;
+}
+bool observe_local_physics_session(LocalPhysicsSession& out) noexcept {
+    return try_local_physics_session(out);
+}
+void note_local_physics_world_loss() noexcept {
+    session_detail::invalidate_local_physics_world();
+}
 namespace session_detail {
+void invalidate_local_physics_session() noexcept {
+    // The writer is the client phase. A callback holds this only for a plain
+    // copy, and Try never preserves a stale qualification after invalidation.
+    AcquireSRWLockExclusive(&local_physics_lock);
+    local_physics_publication.invalidate();
+    local_physics_sampled_ms = GetTickCount64();
+    ReleaseSRWLockExclusive(&local_physics_lock);
+}
+void invalidate_local_physics_world() noexcept {
+    AcquireSRWLockExclusive(&local_physics_lock);
+    local_physics_publication.invalidate_world();
+    local_physics_sampled_ms = GetTickCount64();
+    ReleaseSRWLockExclusive(&local_physics_lock);
+}
+void publish_local_physics_session(const Session& s, const NativeFrame* local) noexcept {
+    LocalPhysicsSession value;
+    value.known = true;
+    value.active = s.mode != Mode::off;
+    try {
+        const bool client_ready = s.gameplay_ready && !s.available_map.empty() && !s.lobbies.status().joining;
+        if (!value.active) {
+            // Offline context is independently measured by the body service.
+            value.ready = client_ready;
+        } else {
+            value.epoch = s.epoch; value.world = s.world; value.map = s.map;
+            value.context = local ? local->context : 0;
+            const auto& transport = s.transport.status();
+            const Peer* host{};
+            if (s.mode == Mode::join)
+                for (const auto& peer : active_peers(s))
+                    if (peer.member.id == s.host_id) { host = &peer; break; }
+            const bool connected = s.mode == Mode::host ?
+                transport.ready && transport.hosting && s.host_id && s.host_id == transport.local_id :
+                s.mode == Mode::join && transport.ready && transport.connected && s.roster_sequence &&
+                    s.join_map_authorized && host && host->handshaken && host->member.epoch && host->world_ready;
+            value.ready = dingosdk::level_transition_observer_ready() && client_ready && connected && local && local->ready && s.started_map &&
+                !s.travelling && !s.awaiting_map && !s.local_reload && !s.fetching_since && s.host_world_ready &&
+                s.context == value.context && s.map == map_hash(s.available_map);
+        }
+    } catch (...) {
+        value = {};
+    }
+    AcquireSRWLockExclusive(&local_physics_lock);
+    local_physics_publication.publish(value);
+    local_physics_sampled_ms = GetTickCount64();
+    ReleaseSRWLockExclusive(&local_physics_lock);
+}
 std::uint64_t nonce() {
     std::uint64_t value{};
     if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&value), sizeof(value),
@@ -80,6 +154,7 @@ void reset_peer(Session &s, std::size_t slot) {
     s.peers[slot] = {};
 }
 void stop(Session &s, std::string reason) {
+    invalidate_local_physics_session();
     s.local_typing_until = 0;
     s.next_presence = s.presence_for = 0;
     // A join that ends before the host's map was ready never got in.
@@ -216,6 +291,7 @@ void stop(Session &s, std::string reason) {
 // Release world-owned objects and buffered state, keeping Steam connections,
 // admission, password challenges and stable member slots intact.
 void clear_world(Session &s, std::uint64_t now) {
+    invalidate_local_physics_world();
     s.voice.reset();
     // The server starts its pose streams and message numbers over with the world.
     s.pose_streams.clear();
@@ -920,8 +996,16 @@ void host_map_change(std::string_view destination) {
 }
 bool begin_local_reload() {
     auto &s = session();
-    if (s.mode != Mode::host && s.mode != Mode::join) return true;
+    if (s.mode != Mode::host && s.mode != Mode::join) {
+        // A complete unload/reload can finish between observations and reuse
+        // every address. Invalidate before allowing even an offline reload.
+        invalidate_local_physics_world();
+        return true;
+    }
     if (!s.started_map || s.travelling || s.awaiting_map || !s.host_world_ready) return false;
+    // Cancellation cannot prove native consumers never began unloading. Keep
+    // this fence even when later observations return to the same ready world.
+    invalidate_local_physics_world();
     const auto now = now_us();
     s.local_reload = true;
     s.local_reload_started = s.reload_ready_due = false;
@@ -941,6 +1025,7 @@ bool begin_local_reload() {
 namespace {
 // The end of a local reload: back in the same world, as it was.
 void end_local_reload(Session &s, const NativeFrame &local, std::uint64_t now) {
+    invalidate_local_physics_session();
     s.local_reload = s.local_reload_started = false;
     s.travelling = false;
     s.context = local.context;
@@ -960,6 +1045,7 @@ void end_local_reload(Session &s, const NativeFrame &local, std::uint64_t now) {
 void cancel_local_reload() {
     auto &s = session();
     if (!s.local_reload || s.local_reload_started) return;
+    invalidate_local_physics_session();
     s.local_reload = false;
     s.travelling = false;
     if (s.mode == Mode::host) {
@@ -975,7 +1061,10 @@ bool observe_local_world(Session &s, const NativeFrame &local, std::string_view 
         // The map is unloaded and loaded again for the player's own reasons (begin_local_reload): no
         // map change, so nothing of the session changes while it loads.
         if (!s.local_reload_started) {
-            if (!local.ready || local.context != s.context) s.local_reload_started = true;
+            if (!local.ready || local.context != s.context || local.parent != s.parent) {
+                invalidate_local_physics_world();
+                s.local_reload_started = true;
+            }
             else if (now - s.travel_started > 20000000) {
                 // The load never began (it was refused): the session carries on as it was.
                 end_local_reload(s, local, now);
@@ -1035,6 +1124,10 @@ bool observe_local_world(Session &s, const NativeFrame &local, std::string_view 
         return false;
     }
     if (local.ready && !s.awaiting_map) {
+        if ((s.context && s.context != local.context) || (s.parent && s.parent != local.parent))
+            invalidate_local_physics_world();
+        else if (!s.started_map || s.map != map || s.context != local.context || s.parent != local.parent)
+            invalidate_local_physics_session();
         s.started_map = true;
         s.map = map;
         s.map_name = current;
@@ -1165,6 +1258,10 @@ bool prepare_join_map(Session &s, bool ready, std::string_view current, MapLoade
 }
 void tick(std::uintptr_t base, std::uintptr_t client, bool ready, std::string_view map_name, MapLoader loader) {
     auto &s = session();
+    if ((s.gameplay_ready && !ready) || (!s.available_map.empty() && s.available_map != map_name))
+        invalidate_local_physics_world();
+    else if (s.gameplay_ready != ready || s.available_map != map_name)
+        invalidate_local_physics_session();
     struct VoicePlaybackTick {
         VoiceChat &voice;
         std::uintptr_t base;
@@ -1226,6 +1323,7 @@ void tick(std::uintptr_t base, std::uintptr_t client, bool ready, std::string_vi
             } else if (!competition_stock_physics()) physics_tuning::release(base);
             if (solo.ready && (throwdowns::kit::match().input_lock || skater_push::holding()))
                 prepare_on_board_teleport(client, solo.entity);
+            publish_local_physics_session(s, &solo);
             // Without a session the UI model follows at the same 10 Hz as in one;
             // commands still publish at once.
             if (const auto now = now_us(); now >= s.next_publish) {
@@ -1294,6 +1392,7 @@ void tick(std::uintptr_t base, std::uintptr_t client, bool ready, std::string_vi
                     if (solo.ready) note_local_skater(solo.pose.root);
                 } catch (...) {}
             }
+            publish_local_physics_session(s);
             publish(s);
             return;
         }
@@ -1310,6 +1409,7 @@ void tick(std::uintptr_t base, std::uintptr_t client, bool ready, std::string_vi
         }
         if (!observe_local_world(s, local, map_name, now)) {
             s.voice.reset();
+            publish_local_physics_session(s);
             publish(s);
             return;
         }
@@ -1322,6 +1422,9 @@ void tick(std::uintptr_t base, std::uintptr_t client, bool ready, std::string_vi
         s.client_timing.record(ClientTiming::capture, now, receive_at);
         if (s.mode != Mode::echo)
             networking(s, local, receive_at);
+        // Networking may change world/readiness several times. Lifecycle edges
+        // invalidate immediately; this fresh publication is never UI-throttled.
+        publish_local_physics_session(s, &local);
         for (const auto &note : s.transport.take_direct_notes())
             logging::log(logging::Level::info, logging::Channel::runtime, "Multiplayer: {}", note);
         // A menu or respawn can suspend the pose capture while this world and

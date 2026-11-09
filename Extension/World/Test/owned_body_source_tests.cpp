@@ -45,6 +45,10 @@ namespace test_facts {
 std::atomic<unsigned> model_calls{}, world_calls{}, body_calls{}, shape_calls{}, mutations{}, forbidden_links{};
 std::atomic<bool> multiplayer_active{}, inspect_initializer_lock{}, initializer_unlocked{};
 std::atomic<ULONGLONG> initializer_elapsed{};
+SRWLOCK session_lock = SRWLOCK_INIT;
+dingosdk::owned_body_session::Snapshot local_session{true, false, true, 1, 0, 0, 0, 0};
+std::atomic<bool> session_busy{};
+std::atomic<bool> transition_ready{true};
 std::function<dingosdk::LocalSurfaceProbe(const std::array<float, 3>&, const std::array<float, 3>&, const dingosdk::LocalSurfaceQuery&)>
     probe_callback;
 std::vector<dingosdk::body_query::QueryPreset> probe_presets; // What the Service forwarded, per counted query.
@@ -56,11 +60,23 @@ MultiplayerModel model() {
     out.active = test_facts::multiplayer_active.load();
     return out;
 }
+bool try_local_physics_session(LocalPhysicsSession& out) noexcept {
+    out = {};
+    if (test_facts::session_busy || !TryAcquireSRWLockShared(&test_facts::session_lock)) return false;
+    out = test_facts::local_session;
+    ReleaseSRWLockShared(&test_facts::session_lock);
+    // Existing cases independently toggle multiplayer; no session identity is
+    // fabricated by that old flag, so even the opt-in path cannot admit it.
+    out.active = out.active || test_facts::multiplayer_active.load();
+    return true;
+}
+bool observe_local_physics_session(LocalPhysicsSession& out) noexcept { return try_local_physics_session(out); }
 }
 
 // Unrelated create/hook links fail closed and are counted. Only the named
 // contact-query cases install the counted, constructed native-query ABI stand-in.
 namespace dingosdk {
+bool level_transition_observer_ready() noexcept { return test_facts::transition_ready.load(); }
 HookStatus WINAPI hook_initialize() { ++test_facts::forbidden_links; return HookNotInitialized; }
 HookStatus WINAPI hook_prepare(void*, void*, void**) { ++test_facts::forbidden_links; return HookNotInitialized; }
 HookStatus WINAPI hook_enable(void*) { ++test_facts::forbidden_links; return HookNotInitialized; }
@@ -204,6 +220,9 @@ public:
         test_facts::shape_calls = 0;
         test_facts::mutations = 0;
         test_facts::multiplayer_active = false;
+        test_facts::session_busy = false;
+        test_facts::local_session = {true, false, true, 1, 0, 0, 0, 0};
+        test_facts::transition_ready = true;
         test_facts::probe_callback = {};
         // Only reserve address space up to the largest used RVA; commit two
         // data pages. No retail code/data is copied or executed.
@@ -291,6 +310,8 @@ public:
         service.context = context;
         service.generation = handle.generation;
         service.world_generation = 23;
+        service.session = test_facts::local_session;
+        service.initialization_multiplayer = false;
         service.eligible = true;
         service.tick_at = test_clock::now;
         service.hooked = true;
@@ -316,6 +337,7 @@ public:
         s.owner = owner;
         s.handle = handle;
         s.anchor = actual;
+        s.session = test_facts::local_session;
         s.definition.mass = 12;
         s.definition.inertia = {2, 3, 4};
         s.definition.count = 1;
@@ -1390,6 +1412,7 @@ void submit_refusal_codes_preserve_command_state() {
 #include "body_prepare_source_fixture.inc"
 #include "body_reuse_source_fixture.inc"
 #include "owned_body_cleanup_source_fixture.inc"
+#include "body_session_source_fixture.inc"
 
 template<class F> void run(const char* name, F function, unsigned expected_links = 0) {
     function();
@@ -1441,6 +1464,15 @@ int main() {
         run("a_failed_setter_bars_reuse_after_a_clean_park", a_failed_setter_bars_reuse_after_a_clean_park);
         run("a_body_parked_too_recently_is_pending_not_allocated", a_body_parked_too_recently_is_pending_not_allocated);
         run("reactivation_writes_hold_the_service_lock", reactivation_writes_hold_the_service_lock);
+        run("session_consent_preserves_legacy_denial_and_real_native_creation", session_consent_preserves_legacy_denial_and_real_native_creation);
+        run("offline_session_consent_requires_native_transition_observer", offline_session_consent_requires_native_transition_observer);
+        run("session_consent_never_substitutes_for_native_local_actor", session_consent_never_substitutes_for_native_local_actor);
+        run("session_unknown_or_busy_never_prepares_or_allocates", session_unknown_or_busy_never_prepares_or_allocates);
+        run("session_change_inside_native_allocation_refuses_further_setters", session_change_inside_native_allocation_refuses_further_setters);
+        run("session_change_revokes_borrow_before_another_client_tick", session_change_revokes_borrow_before_another_client_tick);
+        run("session_change_cancels_commands_and_preserves_held_cleanup", session_change_cancels_commands_and_preserves_held_cleanup);
+        run("session_native_world_loss_never_grants_neutral_cleanup", session_native_world_loss_never_grants_neutral_cleanup);
+        run("session_retained_allocation_never_reactivates_in_a_new_incarnation", session_retained_allocation_never_reactivates_in_a_new_incarnation);
         std::cout << cases << " actual-Service cases, " << checks << " checks passed; native mutations "
                   << test_facts::mutations.load() << '\n';
         return 0;

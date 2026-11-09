@@ -1,6 +1,7 @@
 #pragma once
 #include "Engine/Game/Multiplayer/chat_rate.h"
 #include "session.h"
+#include "local_physics_session.h"
 #include "Extension/Multiplayer/developer_identity.h"
 #include "Extension/Multiplayer/word_lists.h"
 #include "Engine/Core/Text/word_filter.h"
@@ -409,6 +410,11 @@ struct Session {
 };
 std::uint64_t nonce();
 Session &session();
+// These publish only client-owned Session facts. Invalidate before a lifecycle
+// mutation, including one that may return to the same values in this tick.
+void invalidate_local_physics_session() noexcept;
+void invalidate_local_physics_world() noexcept;
+void publish_local_physics_session(const Session&, const NativeFrame* local = nullptr) noexcept;
 // The slots below used_slots: every one that may hold a player.
 inline std::span<Peer> active_peers(Session &s) { return {s.peers.data(), s.used_slots}; }
 inline std::span<const Peer> active_peers(const Session &s) { return {s.peers.data(), s.used_slots}; }

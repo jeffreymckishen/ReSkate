@@ -11,6 +11,9 @@ using BeforeLevelTransition = void (*)(std::uintptr_t image_base, unsigned next)
 // including shutdown (24), which starts releasing the world's asset domains.
 bool start_level_loading_logging(std::uintptr_t image_base,
     BeforeLevelTransition before_transition = nullptr) noexcept;
+// Local multiplayer physics requires the exact transition hook, since a whole
+// unload/reload can begin and finish between sampled client observations.
+bool level_transition_observer_ready() noexcept;
 // Call around the native client tick. Samples initial state and long waits;
 // the transition hook also captures states entered and left within one tick.
 void poll_level_loading(std::uintptr_t client) noexcept;

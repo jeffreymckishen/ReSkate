@@ -52,6 +52,7 @@ constexpr Capability capabilities[] = {
     {"world.objects", "WORLD", Risk::red, "List, place, move and remove park objects"},
     // Red: real bodies in your game's physics world, pushed with forces, which the game cannot free until it restarts.
     {"world.physics", "WORLD", Risk::red, "Create physical bodies in your world and push them around"},
+    {"world.physics.multiplayer", "WORLD", Risk::red, "Use its own physical bodies during ReSkate multiplayer sessions"},
     {"world.physics.observe", "WORLD", Risk::red, "See what its rays hit, other skaters' shapes included"},
     {"world.physics.follow", "WORLD", Risk::red, "Move your skater with a physical body the plugin owns"},
     {"world.physics.follow.renew", "WORLD", Risk::red, "Extend that movement using renewable leases"},
@@ -290,6 +291,7 @@ std::string approval_prompt(const std::vector<PermissionGroup>& groups) {
         } else if (group.category == "WORLD") {
             if (has("world.objects")) actions.push_back("list and edit park objects");
             if (has("world.physics")) actions.push_back("create physical bodies in your world and push them around");
+            if (has("world.physics.multiplayer")) actions.push_back("use its own physical bodies during ReSkate multiplayer sessions");
             if (has("world.physics.observe")) actions.push_back("see what its rays hit, other skaters' shapes included");
             if (has("world.physics.follow.session"))
                 actions.push_back("move your skater with its own physical bodies without a fixed lifetime");

@@ -38,6 +38,9 @@ namespace {
 // spending another of the process's native allocations; it grants no slot choice, mask, force or
 // other owner's body. A manifest's "resident" list and "variants" are the merge's
 // (Engine/Vfs/mod_list.h ResidentAssets, Variants), not the plugin host's.
+// "world.physics.multiplayer" also needs "world.physics" and permits those local owned
+// bodies in a stable ReSkate multiplayer session. It adds no remote body or actor access;
+// moving the local actor still needs the separate Follow permissions.
 // "input.lease" reserves one observed XInput source for bounded passive reads
 // and renewal. It neither captures/changes reports nor controls a native actor.
 // "input.capture", together with "input.lease", captures one selected stream
@@ -66,10 +69,10 @@ namespace {
 // "replay" grants nothing yet: no API checks it. It stays known so a manifest that lists it still
 // loads (an unknown permission refuses the whole manifest).
 // Report pulses use separate consent from passive input reads and capture.
-constexpr std::array<std::string_view, 70> permissions{
+constexpr std::array<std::string_view, 71> permissions{
     "console", "storage", "overlay", "menu", "ui.screen", "input", "input.control", "input.lease", "input.capture", "input.write", "hud", "events.tricks", "events.skater",
     "skater.read", "skater.teleport", "skater.control", "skater.animation", "trainer", "camera",
-    "world.raycast", "world.vehicles", "world.physics", "world.physics.observe", "world.physics.follow", "world.physics.follow.renew", "world.physics.follow.session", "world.physics.reuse", "world.objects", "world.entities", "world.environment", "world.ai", "travel", "session.read",
+    "world.raycast", "world.vehicles", "world.physics", "world.physics.multiplayer", "world.physics.observe", "world.physics.follow", "world.physics.follow.renew", "world.physics.follow.session", "world.physics.reuse", "world.objects", "world.entities", "world.environment", "world.ai", "travel", "session.read",
     "session.skaters", "session.nametags", "net.session", "net.http", "voice.control", "chat.read",
     "chat.send", "chat.local", "chat.commands", "server", "server.parks", "throwdowns", "replay", "music", "progression.read", "settings.read", "audio.ui", "audio", "outfit", "board", "mods.read",
     "events.physics", "game.speed", "files", "variants", "settings.write", "room", "capture", "effects", "events.physics.geometry", "viewmodel", "strings", "outfit.stand_ins",
@@ -151,6 +154,8 @@ Manifest parse_manifest(std::string_view text) {
         throw std::runtime_error("events.physics.geometry also needs the events.physics permission");
     if (result.permissions.contains("world.physics.reuse") && !result.permissions.contains("world.physics"))
         throw std::runtime_error("world.physics.reuse also needs the world.physics permission");
+    if (result.permissions.contains("world.physics.multiplayer") && !result.permissions.contains("world.physics"))
+        throw std::runtime_error("world.physics.multiplayer also needs the world.physics permission");
     if (json.contains("effects")) {
         const auto& list = json.at("effects");
         if (!result.permissions.contains("effects") || !list.is_array() || list.size() > 128)

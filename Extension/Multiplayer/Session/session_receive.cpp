@@ -666,6 +666,9 @@ void networking(Session &s, const NativeFrame &local, std::uint64_t now) {
                 stop(s, "The host changed destinations without starting a new map transition.");
                 return;
             }
+            if (s.host_world_ready != p.world_ready ||
+                (!p.destination.empty() && (s.map != p.map || s.map_name != p.destination)))
+                invalidate_local_physics_session();
             s.world_state_sequence = p.sequence;
             if (!p.destination.empty()) {
                 s.join_destination = s.map_name = p.destination;

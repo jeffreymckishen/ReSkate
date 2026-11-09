@@ -8,10 +8,14 @@
 #include "Extension/Multiplayer/Session/session_party.cpp"
 #include "Engine/Game/World/park_randomization.h"
 #include <iostream>
+#include <atomic>
 #include <map>
 #include <set>
+#include <thread>
 
 namespace dingosdk {
+bool simulated_level_transition_ready = false;
+bool level_transition_observer_ready() noexcept { return simulated_level_transition_ready; }
 bool read_local_camera_transform(std::uintptr_t, std::uintptr_t, std::array<float, 16>&) noexcept { return false; }
 ParksModel simulated_parks;
 std::vector<std::pair<std::uint64_t, ParkChoices>>* simulated_park_receives{};
@@ -107,6 +111,7 @@ void set_local_values(const std::vector<std::pair<std::string, Json>>& values) n
 
 namespace dingosdk::multiplayer {
 // Voice capture and playback need audio devices; the mesh carries no voice here.
+void (*local_physics_teardown_probe)(){};
 struct VoiceChat::Impl {};
 VoiceChat::VoiceChat() = default;
 VoiceChat::~VoiceChat() = default;
@@ -115,7 +120,7 @@ VoiceModel VoiceChat::model() const { return {}; }
 void VoiceChat::mute(std::uint64_t, bool) {}
 void VoiceChat::volume(std::uint64_t, float) {}
 void VoiceChat::update(VoiceScene) {}
-void VoiceChat::reset() {}
+void VoiceChat::reset() { if (local_physics_teardown_probe) local_physics_teardown_probe(); }
 void VoiceChat::process_native(std::uintptr_t) noexcept {}
 void VoiceChat::receive(const Packet&) {}
 std::vector<VoiceData> VoiceChat::take_capture() { return {}; }
@@ -164,6 +169,7 @@ struct SteamTransport::Impl {
     void link(std::uint64_t id) {
         if (std::none_of(state.peers.begin(), state.peers.end(), [&](const auto &p) { return p.id == id; }))
             state.peers.push_back({id, true});
+        state.connected = true;
     }
 };
 SteamTransport::SteamTransport() : impl_(std::make_unique<Impl>()) {
@@ -223,8 +229,11 @@ void SteamTransport::disconnect(std::uint64_t id, const char *reason) {
     if (auto it = Impl::bus.find(id); it != Impl::bus.end())
         it->second->state.detail = reason;
     std::erase_if(impl_->state.peers, [&](const auto &p) { return p.id == id; });
-    if (auto it = Impl::bus.find(id); it != Impl::bus.end())
+    impl_->state.connected = !impl_->state.peers.empty();
+    if (auto it = Impl::bus.find(id); it != Impl::bus.end()) {
         std::erase_if(it->second->state.peers, [&](const auto &p) { return p.id == impl_->state.local_id; });
+        it->second->state.connected = !it->second->state.peers.empty();
+    }
 }
 void SteamTransport::stop() {
     auto peers = impl_->state.peers;
@@ -2486,6 +2495,7 @@ void ignore_checks() {
     check(heard(second, "and now"), "A player no longer ignored is still not heard");
     std::cout << "Ignoring: chat, typing, roster and unignore on one PC only passed.\n";
 }
+#include "local_physics_session_mesh_fixture.inc"
 } // namespace
 } // namespace dingosdk::multiplayer
 int main(int argc, char **argv) {
@@ -2500,6 +2510,8 @@ int main(int argc, char **argv) {
              {"bam_tod_1_morning", "TOD 1 Morning", "", dingosdk::WorldMap::bam, 1, 1, "Lighting"},
              {"bam_season_01", "Season 01", "", dingosdk::WorldMap::bam, 2, 2, "Seasonal"}}});
         dingosdk::simulated_host_layers = {};
+        dingosdk::multiplayer::local_physics_session_checks();
+        if (argc == 2 && std::string_view(argv[1]) == "--local-physics-only") return 0;
         dingosdk::multiplayer::join_tick_checks();
         dingosdk::multiplayer::tick_settings_checks();
         if (argc == 2 && std::string_view(argv[1]) == "--parks-only") {

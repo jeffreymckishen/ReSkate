@@ -249,14 +249,19 @@ void selected_stream_capture_host_fixture_v1(){
     host.apply({});check(e.fake.cap.used && e.fake.cap.receipt.callbacks_unknown && e.fake.cap.receipt.orphaned && e.fake.reserved(),"owner close cleared unknown callback duty");}
     // Independent known-lost-source DTO: this is not a transition clearing the
     // preceding record's sticky unknown duty, and no neutral witness is invented.
+    // It is the receipt the native service gives a capture whose stream ended,
+    // so a plugin must be able to read every field of it and acknowledge it.
     {f::Environment e;Host host(e,Side::client);host.apply({script("capture-quarantine",R"(
         local P=reskate.input;local h=assert(P.lease(0));assert(P.lease_capture(h,assert(P.lease_read(h))))
         reskate.console.command('capture-quarantine','',function()
-            local c=assert(P.lease_capture_state(h));assert(c.phase=='complete' and c.quarantined and not c.debt and not c.callbacks_unknown and c.neutral_releases=='0');reskate.log('capture-quarantine-complete')
+            local c=assert(P.lease_capture_state(h));assert(c.phase=='complete' and c.quarantined and not c.debt and not c.callbacks_unknown and c.neutral_releases=='0')
+            assert(c.reason=='source_changed' and c.publications=='1' and c.polls_in_flight==0 and not c.orphaned)
+            assert(P.lease_acknowledge_capture(h));local gone,why=P.lease_capture_state(h);assert(gone==nil and why=='unavailable');reskate.log('capture-quarantine-complete')
         end)
     )",commands)});passive_lease_fixture::running(host,"capture-quarantine");
     e.fake.cap.receipt.phase=capture::Phase::complete;e.fake.cap.receipt.debt=false;e.fake.cap.receipt.quarantined=true;e.fake.cap.receipt.publications=1;
-    check(host.run_console("capture-quarantine") && e.occurrences("capture-quarantine-complete")==1,"quarantine diagnostics were misreported as neutral witness");}++groups;
+    e.fake.cap.receipt.reason=capture::Reason::source_changed;
+    check(host.run_console("capture-quarantine") && e.occurrences("capture-quarantine-complete")==1 && !e.fake.cap.used,"quarantine diagnostics were misreported as neutral witness");}++groups;
     // 7. Partial/invalid request and startup errors preserve pending owner duty.
     for(int mode=0;mode<=3;++mode){f::Environment e;e.fake.bad_request=mode;e.fake.debt_on_request=true;Host host(e,Side::client);
     const auto source=std::string(R"(local P=reskate.input;local h=assert(P.lease(0));local s=assert(P.lease_read(h));local ok,why=P.lease_capture(h,s);)")+

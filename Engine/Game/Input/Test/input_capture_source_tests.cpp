@@ -74,6 +74,10 @@ capture::Receipt state(lease::Handle handle) {
         "receipt retains exact owner and lease identity");
     return receipt;
 }
+bool state_absent(lease::Handle handle) {
+    capture::Receipt receipt;
+    return !source::capture_state(1, handle, receipt);
+}
 lease::Handle start() {
     const auto handle = arm();
     check(state(handle).phase == capture::Phase::waiting_neutral, "request does not capture immediately");
@@ -93,6 +97,22 @@ void close(lease::Handle handle) {
     check(source::lease_state(1, handle, passive, reason), "passive receipt remains separate");
     if (!lease::terminal(passive.status)) check(source::lease_release(1, handle, reason), "end separate passive reservation");
     check(source::lease_acknowledge(1, handle, reason), "passive ACK after capture reservation cleared");
+}
+// What a capture reads as once its stream is over and its callbacks have
+// drained: closed, with the missing handback still on the receipt.
+bool ended(const capture::Receipt& receipt) {
+    return receipt.phase == capture::Phase::complete && !receipt.debt && receipt.quarantined &&
+        receipt.reason == capture::Reason::source_changed && !receipt.neutral_releases &&
+        !receipt.polls_in_flight && !receipt.callbacks_unknown && !receipt.orphaned;
+}
+// Both duties of an ended capture can be discharged by its owner.
+void close_ended(lease::Handle handle) {
+    lease::Reason reason; lease::Receipt passive;
+    check(source::lease_state(1, handle, passive, reason) && lease::terminal(passive.status) &&
+        !passive.capture_reserved && passive.source_released, "an ended capture no longer reserves its passive record");
+    check(source::capture_acknowledge(1, handle), "capture ACK is accepted once the stream has ended");
+    check(state_absent(handle), "an acknowledged ended capture leaves no record");
+    check(source::lease_acknowledge(1, handle, reason), "passive ACK follows the ended capture");
 }
 void denial() {
     const auto handle = lease_only(); const auto snapshot = sample(handle);
@@ -187,19 +207,20 @@ void replacement() {
     const auto handle = start(); const auto identity = state(handle).key;
     check(source::capture_release(1, handle), "release before stream replacement");
     (void)report({}, {}, 1167, false);
-    (void)report(); // reconnect creates another observed stream epoch
+    const auto before = writes;
+    const auto arrived = report(); // reconnect creates another observed stream epoch
     auto receipt = state(handle);
-    check(receipt.key == identity && receipt.phase == capture::Phase::releasing && receipt.debt &&
-        receipt.quarantined && !receipt.neutral_releases,
-        "replacement stream neutral cannot prove release for old selected epoch");
+    check(arrived.packet == 7 && writes == before && receipt.key == identity && ended(receipt),
+        "a replacement stream's neutral report is not the old epoch's release; the old capture ends without one");
     facts.now_ms += capture::Capture::maximum_release_ms;
-    receipt = state(handle);
-    check(receipt.phase == capture::Phase::releasing && receipt.quarantined && receipt.debt &&
-        !receipt.neutral_releases && !source::capture_acknowledge(1, handle),
-        "1s replacement boundary retains unknown old-stream duty and cannot authorize ACK");
-    lease::Reason reason; lease::Receipt passive;
-    check(source::lease_state(1, handle, passive, reason) && passive.capture_reserved && !passive.source_released &&
-        !source::lease_acknowledge(1, handle, reason), "replacement cannot bypass the retained capture through passive ACK");
+    check(ended(state(handle)), "the 1s boundary neither reopens an ended capture nor turns it into a handback");
+    close_ended(handle);
+    // The pad back in the slot is a stream of its own, with its own full cycle.
+    const auto next = start(); receipt = state(next);
+    check(receipt.key.source_epoch != identity.source_epoch && !receipt.quarantined,
+        "a capture on the replacement stream carries that stream's identity, not the ended one");
+    close(next);
+    check(state_absent(next), "the replacement stream's capture finishes by its own confirmed handback");
 }
 void context_release() {
     const auto handle = start(); const auto identity = state(handle).key;
@@ -338,16 +359,30 @@ void failed_write() {
     close(handle);
 }
 void transport() {
-    const auto handle = start(); const auto before = writes;
+    const auto handle = start(); const auto identity = state(handle).key;
+    const auto before = writes; const auto publications = state(handle).publications;
     report({}, {}, 1167, false);
     auto receipt = state(handle);
-    check(receipt.phase == capture::Phase::releasing && receipt.debt && writes == before,
+    check(writes == before && receipt.key == identity && receipt.publications == publications,
         "failed original is not invented success or output");
+    check(ended(receipt), "a stream the game saw fail is over: its capture closes with no handback claimed");
     facts.now_ms += capture::Capture::maximum_release_ms;
     receipt = state(handle);
-    check(receipt.phase == capture::Phase::releasing && receipt.debt && receipt.quarantined &&
-        !receipt.neutral_releases && !source::capture_acknowledge(1, handle),
-        "lost-source 1s boundary retains unknown duty, never neutral consumption or ACK");
+    check(ended(receipt) && receipt.publications == publications,
+        "lost-source 1s boundary changes nothing and never becomes neutral consumption");
+    lease::Reason reason; lease::Receipt passive;
+    check(source::lease_state(1, handle, passive, reason) && passive.status == lease::Status::revoked &&
+        passive.reason == lease::Reason::source_unavailable, "the passive lease keeps its own stop reason");
+    close_ended(handle);
+    source::tick(1, 2, true, {true, false}); report({}, {}, 1167, false);
+    lease::Handle empty;
+    check(!source::lease_request(1, 0, empty, reason) && reason == lease::Reason::source_unavailable,
+        "an empty slot is refused as unavailable, no longer as busy behind the ended capture");
+    // The same owner can lease and capture the slot again once a pad is seen there.
+    const auto next = start();
+    check(next.sequence != handle.sequence && state(next).key.source_epoch != identity.source_epoch,
+        "a returned pad is admitted as a new lease on a new stream");
+    close(next);
 }
 void raw_final() {
     const auto handle = start(); lease::Pad authored{}; authored.buttons = 0x8000;
@@ -630,11 +665,127 @@ void replacement_no_write() {
     const auto handle = start(); check(source::capture_release(1, handle), "request old-stream release");
     (void)report({}, {}, 1167, false); const auto before = writes;
     lease::Pad press{}; press.buttons = 1;
-    for (unsigned i = 0; i != 3; ++i) (void)report(press, press);
+    for (unsigned i = 0; i != 3; ++i) {
+        const auto buffer = report(press, press);
+        check(buffer.pad == press && buffer.packet == 7, "a replacement report reaches the game as it arrived");
+    }
     facts.now_ms += capture::Capture::maximum_release_ms;
     const auto receipt = state(handle);
-    check(writes == before && receipt.phase == capture::Phase::releasing && receipt.debt && receipt.quarantined &&
-        !source::capture_acknowledge(1, handle), "replacement is neither normalized/suppressed nor old-stream handback proof");
+    check(writes == before && ended(receipt),
+        "replacement is neither normalized nor suppressed, and its pressed reports are no handback proof");
+    close_ended(handle);
+    for (unsigned i = 0; i != 3; ++i) (void)report(press, press);
+    check(writes == before, "nothing is written for the ended capture after its ACK either");
+}
+// The cases below must stay retained: ending a capture is for a stream that is
+// gone, with nothing left that could act for it.
+void held_live_stream() {
+    const auto handle = start(); const auto identity = state(handle).key;
+    check(source::capture_release(1, handle), "release with a control still down");
+    lease::Pad pressed{}; pressed.buttons = 0x1000; pressed.right_trigger = 255;
+    (void)report(pressed, pressed);
+    // Well past the limit, polled or not: the stream is the one captured, so
+    // its held control is still this capture's to keep from the game.
+    for (unsigned i = 0; i != 5; ++i) {
+        facts.now_ms += capture::Capture::maximum_release_ms;
+        source::tick(1, 2, true, {true, false});
+        if (i & 1) (void)report(pressed, pressed);
+        const auto receipt = state(handle);
+        check(receipt.key == identity && receipt.phase == capture::Phase::releasing && receipt.debt &&
+            receipt.quarantined && !receipt.neutral_releases && !receipt.polls_in_flight &&
+            !source::capture_acknowledge(1, handle), "a control held on the live stream never ends its capture by time");
+    }
+    lease::Receipt passive; lease::Reason reason; lease::Handle other;
+    check(source::lease_state(1, handle, passive, reason) && passive.capture_reserved && !passive.source_released &&
+        !source::lease_acknowledge(1, handle, reason), "the live held tail still reserves the passive record");
+    check(!source::lease_request(2, 0, other, reason) && reason == lease::Reason::busy,
+        "the live held tail still refuses another lease");
+    source::tick(1, 2, true, {true, false});
+    const auto masked = report(pressed, pressed);
+    check(masked.pad == lease::Pad{}, "the held control is still withheld on its own stream");
+    (void)report(); const auto receipt = state(handle);
+    check(receipt.phase == capture::Phase::complete && !receipt.debt && !receipt.quarantined &&
+        receipt.neutral_releases == 1 && receipt.reason != capture::Reason::source_changed,
+        "only rest and a confirmed handback finish a capture whose stream is live");
+    close(handle);
+}
+void lost_in_flight() {
+    const auto handle = start(); const auto identity = state(handle).key;
+    source::Poll older; source::begin(true, 0, older);
+    (void)report({}, {}, 1167, false);
+    auto receipt = state(handle);
+    check(receipt.key == identity && receipt.phase == capture::Phase::releasing && receipt.debt &&
+        receipt.quarantined && receipt.polls_in_flight == 1 && !receipt.neutral_releases &&
+        !source::capture_acknowledge(1, handle), "a lost stream stays retained while one of its originals is still out");
+    lease::Pad press{}; press.buttons = 0x2000; const auto before = writes;
+    (void)report(press, press); // the pad is back while that original is still out
+    facts.now_ms += capture::Capture::maximum_release_ms;
+    receipt = state(handle);
+    check(receipt.phase == capture::Phase::releasing && receipt.debt && receipt.polls_in_flight == 1 &&
+        !source::capture_acknowledge(1, handle), "neither a replacement report nor the 1s boundary drains that original");
+    lease::Receipt passive; lease::Reason reason;
+    check(source::lease_state(1, handle, passive, reason) && passive.capture_reserved && !passive.source_released &&
+        !source::lease_acknowledge(1, handle, reason), "passive ACK waits for the same original");
+    // With the menu known closed again, only the ended stream keeps this report raw.
+    source::tick(1, 2, true, {true, false});
+    const auto late = finish(older, press, press);
+    check(late.pad == press && late.packet == 7 && writes == before,
+        "the late original belongs to no live capture stream and is passed as it arrived");
+    receipt = state(handle);
+    check(receipt.key == identity && ended(receipt), "the capture ends only after its last bound original drained");
+    close_ended(handle);
+}
+void lost_unknown_callbacks() {
+    const auto handle = start(); const auto identity = state(handle).key;
+    {
+        std::array<source::Poll, 129> calls;
+        for (auto& call : calls) source::begin(true, 0, call);
+        (void)finish(calls.back());
+    }
+    check(state(handle).callbacks_unknown, "callback capacity failure leaves unknown duty");
+    (void)report({}, {}, 1167, false);
+    lease::Pad press{}; press.buttons = 1; const auto before = writes;
+    const auto arrived = report(press, press);
+    facts.now_ms += capture::Capture::maximum_release_ms;
+    source::tick(1, 2, true, {true, false});
+    const auto receipt = state(handle);
+    check(arrived.pad == press && writes == before, "unknown duty writes nothing on a replacement stream");
+    check(receipt.key == identity && receipt.phase == capture::Phase::releasing && receipt.debt &&
+        receipt.quarantined && receipt.callbacks_unknown && !receipt.polls_in_flight && !receipt.neutral_releases &&
+        receipt.reason == capture::Reason::exhausted && !source::capture_acknowledge(1, handle),
+        "a lost stream cannot end a capture whose callbacks are not all known");
+    lease::Receipt passive; lease::Reason reason;
+    check(source::lease_state(1, handle, passive, reason) && passive.capture_reserved && !passive.source_released &&
+        !source::lease_acknowledge(1, handle, reason), "unknown callbacks keep the passive record reserved after the loss");
+}
+void lost_failed_service() {
+    const auto handle = start(); const auto identity = state(handle).key;
+    {
+        // Another slot runs out of callback records. That leaves this capture's
+        // own callbacks known, but the service can no longer vouch for itself.
+        std::array<source::Poll, 129> calls;
+        for (auto& call : calls) source::begin(true, 1, call);
+        (void)finish(calls.back());
+    }
+    check(!state(handle).callbacks_unknown, "another slot's capacity failure is not this capture's unknown callback");
+    (void)report({}, {}, 1167, false);
+    facts.now_ms += capture::Capture::maximum_release_ms;
+    const auto receipt = state(handle);
+    check(receipt.key == identity && receipt.phase == capture::Phase::releasing && receipt.debt &&
+        receipt.quarantined && !receipt.polls_in_flight && !receipt.neutral_releases &&
+        !source::capture_acknowledge(1, handle), "a failed service does not end a capture on a lost stream");
+}
+void lost_owner_close() {
+    const auto handle = start();
+    (void)report({}, {}, 1167, false);
+    // The plugin goes away before it ever read the ended receipt.
+    source::lease_release_all(1);
+    source::tick(1, 2, true, {true, false});
+    check(state_absent(handle), "an orphaned capture on a lost stream is reclaimed without its owner");
+    (void)report(); lease::Handle next; lease::Reason reason;
+    check(source::lease_request(2, 0, next, reason) && next.sequence != handle.sequence,
+        "another owner gets a fresh lease on the returned pad");
+    source::lease_release_all(2);
 }
 void menu_unknown_callbacks() {
     const auto handle = start();
@@ -705,6 +856,11 @@ int main(int argc, char** argv) {
     else if (mode == "handback_collision") handback_collision(); else if (mode == "handback_partial") handback_partial();
     else if (mode == "handback_race") handback_race(); else if (mode == "post_ack") post_ack();
     else if (mode == "replacement_no_write") replacement_no_write();
+    else if (mode == "held_live_stream") held_live_stream();
+    else if (mode == "lost_in_flight") lost_in_flight();
+    else if (mode == "lost_unknown_callbacks") lost_unknown_callbacks();
+    else if (mode == "lost_failed_service") lost_failed_service();
+    else if (mode == "lost_owner_close") lost_owner_close();
     else if (mode == "packet_only_failure") packet_only_failure();
     else if (mode == "handback_equal_pad") handback_equal_pad();
     else if (mode == "menu_admission") menu_admission();

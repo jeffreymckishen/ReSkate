@@ -211,6 +211,23 @@ void capture_sync(const lease::Guard& guard) noexcept {
     }
     if (s.callbacks_unknown && receipt.phase != capture::Phase::idle)
         (void)s.capture.retain_neutralization(receipt.key);
+    // A newest game poll of this slot saw its connection change, which gave the
+    // slot another epoch; issue() only counts up, so the captured epoch never
+    // returns. Every capture write, mask and packet translation in finalize()
+    // requires that exact epoch, so nothing can act for this key again and no
+    // report can be its handback: a pad back in the slot is another stream and
+    // already passes untouched. Holding the record would refuse every lease,
+    // capture and pulse until the process ends, for a duty that cannot be
+    // served. It closes only once that is all that is left: the service has not
+    // failed, callbacks are known and none bound to the key is still out. A
+    // stream that is merely unpolled, slow or held keeps its epoch and stays
+    // retained. The translator's ownership ends with the stream it numbered.
+    if (receipt.phase == capture::Phase::releasing && receipt.key.user < 4 && !s.failed &&
+        !s.callbacks_unknown && s.sources[receipt.key.user].epoch != receipt.key.source_epoch &&
+        !captured_callbacks(receipt.key)) {
+        auto& packets = s.sources[receipt.key.user].packets;
+        if (s.capture.source_ended(receipt.key)) packets.active = false;
+    }
     reclaim_orphans();
 }
 capture::Input capture_input(const Source& source, const lease::Guard& guard,
@@ -695,8 +712,9 @@ std::uint32_t finalize(std::uint64_t ticket, std::uint32_t fallback_user,
     if (!trusted_capture) final.buttons = input::preserve_menu_button(raw.buttons, final.buttons);
     const auto revision = s.revision.load(std::memory_order_relaxed);
     auto packet = returned_packet;
-    // A replacement stream is not ours to normalize. Its old capture retains
-    // unknown debt, rather than exporting held controls or synthetic numbering.
+    // A replacement stream is not ours to normalize. Its old capture exports no
+    // held controls or synthetic numbering here; capture_sync closes that
+    // capture as ended once its own callbacks have drained.
     if (has_output && (exact_stream || !source.packets.active)) {
         // Inactive pass-through updates history only; it never owns a write.
         packet = plan.release ? raw_packet : source.packets.translate(source.epoch, revision,

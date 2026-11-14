@@ -51,7 +51,8 @@ struct Input {
 };
 struct Ticket { std::uint64_t generation{}; };
 // held stays owned by this same capture until physical rest AND the provider's
-// confirmed raw handback. It is never detached into an acknowledged tail.
+// confirmed raw handback, or until its stream ends (Capture::source_ended). It
+// is never detached into an acknowledged tail.
 struct Plan {
     Pad pad{};
     std::uint64_t generation{}, revision{}, observation_serial{};
@@ -191,12 +192,32 @@ public:
     }
 
     // The original 1s boundary remains observable, but cannot discard output
-    // duty. Lost/replaced streams and residual tails stay reserved and unknown.
+    // duty. A residual tail on a live stream stays reserved and unknown; only
+    // source_ended() closes a release whose stream is over.
     void sync(std::uint64_t now_ms, bool source_present) noexcept {
         if (receipt_.phase == Phase::releasing) {
             if (!source_present) receipt_.quarantined = true;
             if (release_due(now_ms)) receipt_.quarantined = true;
         }
+    }
+
+    // The selected stream is over for good: the provider issues each stream
+    // identity once, so no later report can be the same-stream handback this
+    // release waits for, and plan() already passes every other stream through
+    // untouched. Waiting longer could only hold the reservation until the
+    // process ends. So the release closes here, and says what it did not see:
+    // it stays quarantined, reads source_changed and counts no neutral release.
+    // The caller must know the stream identity is gone, not merely unpolled or
+    // late, and that no callback can still act for this key.
+    bool source_ended(Key key) noexcept {
+        if (key != receipt_.key || receipt_.phase != Phase::releasing) return false;
+        receipt_.debt = false;
+        receipt_.phase = Phase::complete;
+        receipt_.quarantined = true;
+        receipt_.reason = Reason::source_changed;
+        held_ = {}; pending_ = {}; release_started_ms_ = 0;
+        bump(receipt_.generation); bump(receipt_.revision);
+        return true;
     }
 
     Plan plan(Ticket ticket, const Input& in) noexcept {

@@ -1241,9 +1241,10 @@ local function available()
 end
 
 -- Frozen: a facts table is never changed after it is read, and the snapshot
--- then shares it rather than copying it each tick.
-facts=function()
-    local f=Admission.facts(call,lookup)
+-- then shares it rather than copying it each tick. A table passed in is filled with which of the game's answers
+-- could be read (bike_admission.lua facts), for a caller that has to tell no skater from an answer not given.
+facts=function(diagnostic)
+    local f=Admission.facts(call,lookup,diagnostic)
     if type(f)=="table" then table.freeze(f) end
     return f
 end
@@ -2262,6 +2263,28 @@ local function cycle_ready(expected,after_attempt,observed_onfoot)
     end
     return true,e.attempt
 end
+-- What cycle_checkpoint answers when the old ride is proven and the game's answers were read, in the old ride's
+-- level, and only the rider is not standing ready: down, in the air, being placed, in the other stock state, not
+-- there to read, or with the game not in front or not in play. It is over in a moment, where every other refusal
+-- here is not. Entry tells the two apart by this text (mount_gate in bmx_playable_entry.lua), so it changes there too
+-- or not at all. In t12 (2026-11-14) a rider run over after a stopped mount pressed Mount lying on the road: the
+-- on-foot gate (can_onfoot) read them ragdolled, answered as for a cleanup it could not prove, and the HUD said the
+-- bike was stuck and to restart the game.
+local RIDER_NOT_READY="Rider is not standing ready"
+-- Whether a failed read of the rider is that case. It only names a refusal: what a checkpoint needs is unchanged.
+-- Another level stays with the other refusals, as rides do not carry on past a level change in this launch. So does
+-- an answer the game did not give, or gave in another shape, with one exception: every answer in its shape and
+-- skater.get nil, which is what the SDK answers while the game has no live skater (plugin_api.cpp skater_get), as
+-- between one skater and the next. read is what facts() noted of that read.
+local function rider_not_ready(f,read,expected,version)
+    local no_skater=f==nil and read.stage=="shape_contract" and read.skater_table==false and read.focus_table==true
+        and read.allowed_boolean==true and read.menu_open_boolean==true and read.telemetry_table==true
+        and read.watch_table==true and read.level_name_valid==true
+    return (no_skater or type(f)=="table" and (not T.level or f.level==T.level)
+            and not (base_ready(f,true) and f.grounded and f.state==expected))
+        and T.cancel_version==version and not T.unloaded and not T.session_retired
+        and not T.storage_fault and not T.clock_unknown
+end
 local function cycle_checkpoint(expected,after_attempt,key,retire,observed_onfoot)
     local ok,attempt=cycle_ready(expected,after_attempt,observed_onfoot)
     if not ok then return false,attempt end
@@ -2272,9 +2295,12 @@ local function cycle_checkpoint(expected,after_attempt,key,retire,observed_onfoo
     T.busy=true
     local version=T.cancel_version
     local now=clock()
-    local f=now and facts() or nil
+    local read={}
+    local f=now and facts(read) or nil
     local valid=now and f and base_ready(f,true) and f.grounded and f.state==expected
         and T.cancel_version==version and not T.unloaded and not T.session_retired
+    -- Nothing is stored for a rider who is not standing ready, so this is the whole of that refusal.
+    local waiting=not valid and now~=nil and rider_not_ready(f,read,expected,version)
     if valid and observed_onfoot then
         row.successor_admission={kind="observed_onfoot",state=504,level=f.level,observed_ms=now,
             equipment_transition_claimed=false}
@@ -2294,18 +2320,21 @@ local function cycle_checkpoint(expected,after_attempt,key,retire,observed_onfoo
     valid=valid and T.cancel_version==version and not T.unloaded and not T.session_retired
         and not T.storage_fault and not T.clock_unknown
     T.busy=false
-    if not valid then return false,"Cycle archive/readiness changed or storage failed" end
+    if not valid then return false,waiting and RIDER_NOT_READY or "Cycle archive/readiness changed or storage failed" end
     local still,why=cycle_ready(expected,after_attempt,observed_onfoot)
     if not still then return false,why end
     if observed_onfoot then
         -- Storage callbacks can change the rider. Re-read after them before an
         -- old owner becomes inert; a cached on-foot sample admits nothing.
         T.busy=true
-        local again=clock() and facts() or nil
+        local reread={}
+        local again=clock() and facts(reread) or nil
         local fresh=again and base_ready(again,true) and again.grounded and again.state==504
             and T.cancel_version==version and not T.unloaded and not T.session_retired
+        -- A rider who went down or left the ground between the two reads is the same passing refusal.
+        local left=not fresh and rider_not_ready(again,reread,504,version)
         T.busy=false
-        if not fresh then return false,"Observed on-foot context changed during checkpoint" end
+        if not fresh then return false,left and RIDER_NOT_READY or "Observed on-foot context changed during checkpoint" end
         local clean,issue=cycle_ready(expected,after_attempt,true)
         if not clean then return false,issue end
     end

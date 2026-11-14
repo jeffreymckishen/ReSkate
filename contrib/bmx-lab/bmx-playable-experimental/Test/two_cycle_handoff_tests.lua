@@ -10,7 +10,59 @@ function Tests.run()
     check(not legacy:request_mount(f.user),"a legacy Core cannot bypass the consumed VM attempt")
     local old_stop=f.T.stop_at
     check(not f.owner:can_archive_onfoot(),"a board state is not a direct on-foot observation")
+    -- t12 (2026-11-14): a rider run over after a stopped mount pressed Mount lying on the road and was told the bike
+    -- was stuck. The on-foot gate reads the rider as they are now, and until then it answered a rider who was only not
+    -- standing ready in the same words as an old ride it cannot prove. The two have their own reasons, and a refusal
+    -- of either kind stores and retires nothing.
+    local NOT_READY="Rider is not standing ready"
+    local CHANGED="Cycle archive/readiness changed or storage failed"
+    local saves=#f.saves
+    local function refused(ask)
+        local ok,why=f.owner[ask or "can_archive_onfoot"](f.owner)
+        check(ok==false and #f.saves==saves and not f.T.session_retired and f.T.busy~=true,"refused, with nothing stored or retired")
+        return why
+    end
+    check(refused()==NOT_READY,"on the board the rider is not where a mount on foot starts")
     f.stock=504
+    local R=f.R
+    local telemetry,get,focus,level=R.skater.telemetry,R.skater.get,R.input.focus,R.level.current
+    local function with(change,want,name)
+        change()
+        check(refused()==want,name..": the gate says "..tostring(refused()))
+        check(refused("archive_onfoot")==want,name..": and so does the archive")
+        R.skater.telemetry,R.skater.get,R.input.focus,R.level.current=telemetry,get,focus,level
+    end
+    with(function() R.skater.telemetry=function() local t=telemetry();t.watch.ragdoll=true;return t end end,NOT_READY,"down")
+    with(function() R.skater.telemetry=function() local t=telemetry();t.airborne=true;return t end end,NOT_READY,"in the air")
+    with(function() R.skater.get=function() local a=get();a.airborne=true;return a end end,NOT_READY,"off the ground")
+    with(function() R.skater.telemetry=function() local t=telemetry();t.teleport_pending=true;return t end end,NOT_READY,"being placed")
+    with(function() R.skater.telemetry=function() local t=telemetry();t.skater=false;return t end end,NOT_READY,"no skater to read")
+    -- What the SDK answers while the game has no live skater: skater.get nil, every other answer in its shape.
+    with(function()
+        R.skater.get=function() return nil end
+        R.skater.telemetry=function() local t=telemetry();t.skater=false;t.watch.valid=false;return t end
+    end,NOT_READY,"no live skater")
+    with(function() R.input.focus=function() local s=focus();s.gameplay=false;return s end end,NOT_READY,"not in play")
+    with(function() R.input.focus=function() local s=focus();s.focused=false;return s end end,NOT_READY,"not in front")
+    -- Not the rider's: another level than the old ride's, or answers the game did not give.
+    with(function() R.level.current=function() return {name="elsewhere"} end end,CHANGED,"another level")
+    with(function()
+        R.level.current=function() return {name="elsewhere"} end
+        R.skater.telemetry=function() local t=telemetry();t.watch.ragdoll=true;return t end
+    end,CHANGED,"down in another level")
+    with(function() R.skater.telemetry=function() error("constructed telemetry fault",0) end end,CHANGED,"an unreadable rider")
+    with(function() R.skater.get=function() return nil,"constructed second value" end end,CHANGED,"a skater answer of another arity")
+    with(function() R.skater.get=function() return nil end;R.input.focus=function() return nil end end,CHANGED,
+        "no skater and no focus answer either")
+    with(function() R.skater.get=function() return nil end;R.level.current=function() return {name=""} end end,CHANGED,
+        "no skater and no level name")
+    -- Nor an old ride that cannot be proven clean, whether the rider stands ready or not.
+    f.T.completed_ack=false
+    check(refused()=="Prior lifecycle is not fully clean","an unproven old ride has its own reason")
+    with(function() R.skater.telemetry=function() local t=telemetry();t.watch.ragdoll=true;return t end end,
+        "Prior lifecycle is not fully clean","down over an unproven old ride")
+    f.T.completed_ack=true
+    check(f.owner:can_archive_onfoot()==true and #f.saves==saves,"standing ready over a proven old ride, the gate opens and stores nothing")
     local pulse_count=f.pulse_number
     check(f.owner:archive_onfoot(),"clean later owner can archive an observed on-foot start")
     local observed=f.records.bmx_bike_cycle_observed_onfoot_v1

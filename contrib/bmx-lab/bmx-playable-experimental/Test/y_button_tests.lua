@@ -1211,6 +1211,56 @@ function T.run()
         check(w.phase()=="riding" and w.mounts==2 and w.stock==504 and w.pulse_n==pulses,
             "later on-foot ride makes no equipment request: "..w.phase())
     end)
+    case(function() -- t12 in bike mode: shoved as the bike gets ready on foot, then down, and Y pressed lying there.
+        -- In t12 (2026-11-14, with LB + A) a rider run over after a stopped mount pressed Mount lying on the road and
+        -- was told the bike was stuck and to restart the game. In bike mode Y is that Mount. What Y does to the mask
+        -- is as it was before the wording changed: a rider who is down or in the air there has Y back with the game,
+        -- and one standing again has it kept for the bike.
+        local GET_UP="Press A to get up, then press Y."
+        local STAND="Stand still on the ground with menus closed, then press Y."
+        local MOVED="Stand still while the bike gets ready. Press Y again."
+        local STUCK="The bike is stuck: restart the game to ride again."
+        local w=chain(check,{onfoot=true})
+        w.first_ride_and_back()
+        local at=vector.create(0,.5,0)
+        w.R.skater.get=function() return {airborne=w.airborne,position=at,heading=0} end
+        w.stock=504;w.tick(3)
+        check(w.entry:next_start_state()==504 and w.mask==Y_BIT,"later on foot, Y is kept for the bike")
+        check(w.press_y(100),"Y on foot")
+        check(w.until_true(function() return w.phase()=="stepping_off" end,60),"the Mount starts: "..w.phase())
+        at=vector.create(.6,.5,0);w.tick()
+        check(w.phase()=="blocked" and w.hud()==MOVED,"shoved, the mount stops: "..w.phase().." "..tostring(w.hud()))
+        local used,mounts=w.entry:status().attempts_used,w.mounts
+        -- Run over: down on foot, as a bail reads.
+        w.ragdoll=true;w.tick(2)
+        check(w.mask==0 and w.entry:next_start_state()==nil,"down, no ride can start and Y is the game's")
+        w.tick(300)
+        check(w.hud()=="Press A to get up.","the HUD says to get up: "..tostring(w.hud()))
+        -- Y lying there. The game has it too, and does nothing with it for a rider who is down.
+        local function y_ignored_by_game()
+            w.pad.buttons.y=true
+            local out=w.y:press()
+            w.tick(7);w.pad.buttons.y=false;w.tick()
+            return out
+        end
+        check(y_ignored_by_game()==true and w.mounts==mounts+1,"Y asks the Entry, which says why no ride can start")
+        check(w.hud()==GET_UP,"to get up first, and then Y: "..tostring(w.hud()))
+        check(w.hud()~=STUCK and w.y:status().pending==nil and w.mask==0 and w.phase()=="blocked"
+            and w.entry:status().attempts_used==used,"and nothing else changes")
+        w.tick(300)
+        check(w.hud()=="Press A to get up." and w.mask==0,"then the HUD's own line again, Y still the game's")
+        -- Up, and off the ground for a moment: the same press says where to be.
+        w.ragdoll=false;w.airborne=true;w.tick(20)
+        check(w.mask==0 and w.entry:next_start_state()==nil,"in the air, no ride can start and Y is the game's")
+        check(y_ignored_by_game()==true and w.hud()==STAND,"Y in the air says to stand on the ground: "..tostring(w.hud()))
+        check(w.phase()=="blocked" and w.entry:status().attempts_used==used,"and nothing else changes")
+        w.airborne=false;w.tick(20)
+        check(w.mask==Y_BIT and w.entry:next_start_state()==504,"standing again, Y is kept for the bike")
+        local pulses=w.pulse_n
+        check(w.press_y(100) and w.until_true(function() return w.phase()=="riding" end,1500),"Y, and the mount goes: "..w.phase())
+        check(w.phase()=="riding" and w.stock==504 and w.pulse_n==pulses and w.entry:status().attempts_used==used+1,
+            "it rides from where the rider stands, with no board: "..w.phase().." "..tostring(w.entry:status().detail))
+    end)
     case(function() -- A real native-pad leak keeps the original target for the next Y.
         local w=chain(check,{onfoot=true})
         w.first_ride_and_back();w.leaky=true

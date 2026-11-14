@@ -156,7 +156,9 @@ function Entry.new(R,Runtime,Survey,options)
     -- the bike stopped and they can ride again once back on the board. With auto_return the ride's end starts a Return
     -- on the same tick, and a Mount is refused until that reaches the board, so the notice says where the rider is
     -- going instead (RIDE_RETURNING), as a fall with no mount left does. moved is a first ride's survey that the rider
-    -- moved away from before the bike was asked for.
+    -- moved away from before the bike was asked for. get_up and not_standing answer a Mount that Core refuses only for
+    -- how the rider is at the press (RIDER_NOT_READY below): get_up for a rider the game has down, in the words of the
+    -- HUD's own "Press A to get up.", and not_standing for one in the air or with the game not in front or in play.
     local WORDS={
         lb_a={ride_stopped="The ride stopped. Hold LB and press A to ride again.",
             step_off="Step off your skateboard with Y, then hold LB and press A.",
@@ -167,6 +169,8 @@ function Entry.new(R,Runtime,Survey,options)
             let_go="Let go of every control for a moment, then hold LB and press A.",
             close_menus="Close menus and let go of the controls, then hold LB and press A.",
             controller="Check the controller is connected and let go of the controls, then hold LB and press A.",
+            get_up="Press A to get up, then hold LB and press A.",
+            not_standing="Stand still on the ground with menus closed, then hold LB and press A.",
             help={fallen="The ride ended. Hold LB and press A to ride again.",
                 preflight_refused="No room here or too steep: move, then hold LB and press A.",
                 blocked="That didn't finish. Get on your skateboard, then hold LB and press A.",
@@ -180,6 +184,8 @@ function Entry.new(R,Runtime,Survey,options)
             let_go="Let go of every control for a moment, then press Y.",
             close_menus="Close menus and let go of the controls, then press Y.",
             controller="Check the controller is connected and let go of the controls, then press Y.",
+            get_up="Press A to get up, then press Y.",
+            not_standing="Stand still on the ground with menus closed, then press Y.",
             -- In bike mode a second Y is the likely mistake. y_button.lua keeps Y from the game while a Mount waits with
             -- nothing asked of the game's input, but it cannot while the step-off's own Y or the mount is under way,
             -- and a Y the game sees then steps the rider off or brings out the board and ends the attempt. So these
@@ -420,6 +426,12 @@ function Entry.new(R,Runtime,Survey,options)
         -- The second answer: the game still has the rider down, ragdolled or in the air, which Core's switch refuses
         -- until it is over (bike_admission.lua upright, bike_runtime_core.lua request_stock_toggle).
         return w.watch.state,w.watch.ragdoll==true or w.airborne==true,get_up
+    end
+    -- Whether the game has the rider ragdolled, read now. The HUD's "Press A to get up." and what a Mount pressed by
+    -- a rider who is down is told both come from this one read, so they agree.
+    local function ragdolled()
+        local out=call(R.skater and R.skater.telemetry)
+        return out[1] and out.n==2 and plain(out[2]) and plain(out[2].watch) and out[2].watch.ragdoll==true
     end
     local function fresh_namespace()
         local out=call(R.storage and R.storage.keys)
@@ -1139,11 +1151,21 @@ function Entry.new(R,Runtime,Survey,options)
         end
         return "The bike is stuck: restart the game to ride again."
     end
+    -- Core's reason when the old ride is proven clean and only the rider, read at that moment, is not standing ready
+    -- (RIDER_NOT_READY in bike_runtime_core.lua, passed on by bike_runtime.lua). The two are the same text, and
+    -- Test/remount_routes_tests.lua runs them together. Only a mount on foot is refused this way: the board's gate
+    -- reads nothing of the rider.
+    local RIDER_NOT_READY="Rider is not standing ready"
     -- What decides a Mount outside a terrain retry before anything is asked of the rider: whether a ride that ended
     -- can be reopened, whether a mount is left, whether the mod is free, and which state the ride starts from. It
     -- changes nothing, so next_start_state() can ask it every tick, and mount() acts on its answers: nil and the
-    -- start state, or a refusal, "waiting" (cleanup has not finished), "stuck" (no clean successor), "spent" (no
-    -- mount left) or "busy". The third answer says the phase is one a Mount reopens.
+    -- start state, or a refusal, "waiting" (cleanup has not finished), "stuck" (no clean successor), "not_ready" (a
+    -- clean successor, and a rider who is down, in the air or out of play for the moment), "spent" (no mount left)
+    -- or "busy". The third answer says the phase is one a Mount reopens. The fourth, with "stuck" and "not_ready", is
+    -- the lifecycle's own reason, for mount() to log.
+    -- Until t12 (2026-11-14) every refusal of a reopened ride was "stuck". There a mount on foot had stopped because
+    -- the rider was shoved, they were then run over, and LB + A pressed lying on the road under "Press A to get up."
+    -- said to restart the game: Core's on-foot gate had read them ragdolled and refused.
     local function mount_gate()
         local start=attempts_used>=1 and 100 or 504
         if attempts_used>=1 and direct_onfoot and state()==504 then start=504 end
@@ -1151,7 +1173,11 @@ function Entry.new(R,Runtime,Survey,options)
         if reopen then
             if not known or not clean(latest) then return "waiting" end
             local ready=call(owner.can_prepare_next_mount,owner,start)
-            if not ready[1] or ready[2]~=true then return "stuck" end
+            if not ready[1] or ready[2]~=true then
+                local why=ready[1] and text(ready[3],"no reason given") or "readiness check raised: "..text(ready[2],"unknown error")
+                -- Only a plain refusal with exactly that reason is the rider's: anything else stays stuck.
+                return ready[1] and ready[2]==false and ready[3]==RIDER_NOT_READY and "not_ready" or "stuck",nil,reopen,why
+            end
         end
         if not mount_left() then return "spent",nil,reopen end
         if unloaded or ticking or cancelled or not namespace_clear
@@ -1215,9 +1241,18 @@ function Entry.new(R,Runtime,Survey,options)
             return true
         end
         -- A Return that could not finish leaves a cleaned-up ride: Mount from the board may go again.
-        local refused,start,reopen=mount_gate()
+        local refused,start,reopen,why=mount_gate()
         if refused=="waiting" then return tell(waiting_text()) end
-        if refused=="stuck" then return tell(no_body() or "The bike is stuck: restart the game to ride again.") end
+        if refused=="stuck" or refused=="not_ready" then
+            -- The log keeps the lifecycle's reason, once for this press: next_start_state() asks the same gate every
+            -- tick and logs nothing. In t12 the log said only what the rider was told, and not why.
+            trace("Mount cannot start: "..why)
+            if refused=="stuck" then return tell(no_body() or "The bike is stuck: restart the game to ride again.") end
+            -- Nothing is wrong with the bike, and nothing of the stopped ride changes: its phase, its mounts and its
+            -- help line stay, and the same Mount goes once the rider stands. A rider the game has down has to get
+            -- up first, which only they can do; anyone else is told where to be.
+            return tell(ragdolled() and words.get_up or words.not_standing)
+        end
         local reopened=reopen and phase or nil
         if reopen then phase="skateboard" end
         if refused=="spent" then return tell("All "..attempt_limit.." mounts are used: restart the game to ride again.") end
@@ -1279,7 +1314,10 @@ function Entry.new(R,Runtime,Survey,options)
     -- The state a Mount pressed now starts from: 504 on foot for the first ride and terrain retries, and the current
     -- stock state for a later ride with direct-on-foot support. Older callers need 100 for later rides.
     -- nil when mount() would refuse for a reason other than where the
-    -- rider is. It is mount()'s own rule (mount_gate, retry_open) and changes nothing, so y_button.lua asks it every
+    -- rider is. That includes a rider Core reads as not standing ready (mount_gate's "not_ready"), as it did when
+    -- that refusal was told as "stuck": bike mode then gives Y back to the game exactly where it did before, and a Y
+    -- pressed there is handed to mount(), which says what the rider has to do (y_button.lua press).
+    -- It is mount()'s own rule (mount_gate, retry_open) and changes nothing, so y_button.lua asks it every
     -- tick; the proofs mount() runs once the rider is in that state stay mount()'s. A later cycle's terrain retry
     -- answers 504 though mount() also takes the board there, ending that step-off for a new one: 504 keeps it.
     function object:next_start_state()
@@ -1510,8 +1548,10 @@ function Entry.new(R,Runtime,Survey,options)
             local now=clock()
             if now and (not down_read_at or now<down_read_at or now-down_read_at>=250) then
                 down_read_at=now
-                local out=call(R.skater and R.skater.telemetry)
-                rider_down=out[1] and out.n==2 and plain(out[2]) and plain(out[2].watch) and out[2].watch.ragdoll==true
+                rider_down=ragdolled()
+                -- A Mount pressed lying down is told to get up first (mount). Once the rider is up that notice is
+                -- stale, and the phase's own line says what comes next.
+                if not rider_down and (notice==WORDS.lb_a.get_up or notice==WORDS.y.get_up) then notice=nil end
             end
         else rider_down,down_read_at=false,nil end
         if not advanced then known=false;fail("Entry step failed; cleanup remains required.")

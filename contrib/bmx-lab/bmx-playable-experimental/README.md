@@ -378,6 +378,13 @@ offline the game does not keep it, so set it again each launch.
   ride again." In bike mode it says "That didn't finish. Press Y to ride again." On the first ride
   of a launch a few failures cannot be tried again, and the HUD then says "The bike is stuck: restart the game to
   ride again." The reason the mod stopped, in its own words, is in the ReSkate log and on the BMX page.
+- A Mount pressed on foot after such a stop needs the rider standing on the ground with the game in play. Pressed
+  while the rider is knocked down, the HUD says "Press A to get up, then hold LB and press A." (in bike mode, "Press
+  A to get up, then press Y."); pressed in the air, in a menu or with the game not in front, it says "Stand still on
+  the ground with menus closed, then hold LB and press A." Nothing is used up, and the same Mount goes once the rider
+  stands. Before, both said the bike was stuck and to restart the game, though nothing was. When a Mount does say the
+  bike is stuck, the log now has the reason on a line that starts "Mount cannot start:". This has constructed tests
+  and still needs a trial in the game.
 - A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
   stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
 - Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll

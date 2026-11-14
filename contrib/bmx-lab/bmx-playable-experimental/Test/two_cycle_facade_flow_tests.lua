@@ -74,6 +74,13 @@ function T.run()
     local foot_at=math.floor(foot.now)
     check(foot.manager:observed_onfoot_policy()=="observed_onfoot_v1","only explicit renewable facade offers current-on-foot preparation")
     check(foot.manager:can_prepare_next_mount(504),"clean current504 can prepare without a board")
+    -- Core's reason for refusing reaches the caller as it is. Entry tells a rider who is only not standing ready from
+    -- an old ride that cannot be proven clean by that reason (t12, 2026-11-14).
+    foot.on_can_onfoot=function() return false,"constructed Core reason" end
+    local gate=table.pack(foot.manager:can_prepare_next_mount(504))
+    check(gate.n==2 and gate[1]==false and gate[2]=="constructed Core reason","the facade passes Core's on-foot refusal on unchanged")
+    foot.on_can_onfoot=nil
+    check(foot.manager:can_prepare_next_mount(504)==true,"and its admission too")
     check(foot.manager:prepare_next_onfoot(0,foot_at),"facade archives a direct on-foot preparation")
     check(foot.stock_requests==0 and foot.archives==0,"direct preparation never requests or claims a stock switch")
     local foot_ready,foot_proof=foot.manager:second_preflight_ready(foot_at)

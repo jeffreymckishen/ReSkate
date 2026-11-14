@@ -33,7 +33,10 @@ function M.new(check,options)
         local owner={}
         function owner:first(_,_,t)f.old=t;return core(t)end
         function owner:can_archive_return()return not f.aborted end
-        function owner:can_archive_onfoot()return not f.aborted and f.state==504 end
+        function owner:can_archive_onfoot()
+            if f.on_can_onfoot then return f.on_can_onfoot() end
+            return not f.aborted and f.state==504
+        end
         function owner:archive_onfoot()
             event("archiveObserved");f.observed_onfoot=true
             return self:can_archive_onfoot()

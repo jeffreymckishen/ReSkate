@@ -177,6 +177,8 @@ local function new_runtime(services,options,two_cycle)
         end
         return admission("mount",slot,grade)
     end
+    -- Core's answer goes back as it is, reason and all: Entry reads the reason to tell a rider who is only not standing
+    -- ready from an old ride that cannot be proven clean (RIDER_NOT_READY in bike_runtime_core.lua).
     function object:can_prepare_next_mount(expected)
         if not two_cycle or running or pending or T.unloaded or T.startup_closed or mounts_burned<1
             or next_preparation or not session_owner then return false,"No clean successor available" end

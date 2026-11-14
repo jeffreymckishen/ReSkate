@@ -920,6 +920,216 @@ function T.run()
         local reached,detail=w.until_phase("riding")
         check(reached and w.lease_n==2 and w.captures_admitted==2,"and rides: "..tostring(detail))
     end)
+    -- t12 (2026-11-14 00:53 to 00:55, BmxBeta_20261114_t12): a ride ended with an explicit Return, the rider stepped off
+    -- the board in a road junction, and LB + A started a mount where they stood. A truck beside them shoved them 500 ms
+    -- later, so that mount stopped as "moved", which was right. They were then run over, and LB + A pressed while they
+    -- lay on the road under the HUD's own "Press A to get up." said the bike was stuck and to restart the game.
+    -- Nothing was stuck. Core's gate for a mount on foot reads the rider as they are now (cycle_checkpoint in
+    -- bike_runtime_core.lua), and a rider who was down got the answer of an old ride that cannot be proven clean.
+    local STUCK="The bike is stuck: restart the game to ride again."
+    local MOVED_STOP="Moved more than half a metre while preparing the on-foot mount."
+    local MOUNT={lb_a="hold LB and press A",y="press Y"}
+    local function moved_line(kind)
+        return "Stand still while the bike gets ready. "..(kind=="y" and "Press Y again." or "Hold LB and press A again.")
+    end
+    local function get_up_line(kind) return "Press A to get up, then "..MOUNT[kind].."." end
+    local function stand_line(kind) return "Stand still on the ground with menus closed, then "..MOUNT[kind].."." end
+    -- What the log keeps for a Mount that could not start: Core's own reason, here the one for a rider who is only
+    -- not standing ready.
+    local CANNOT="Mount cannot start: "
+    local NOT_READY=CANNOT.."Rider is not standing ready"
+    -- A ride and an explicit Return that reaches the board, with the controls of `kind` named. w.at is where the
+    -- rider is, so a case can move them.
+    local function back_on_board(kind,options)
+        local lines={}
+        options=options or {}
+        options.create=reusing_sdk;options.log=function(line) lines[#lines+1]=line end
+        local w=start(options)
+        check(w.entry:set_controls(kind),"controls: "..kind)
+        w.at=vector.create(0,.5,0)
+        w.R.skater.get=function()
+            if w.no_skater then return nil end
+            return {airborne=w.airborne,position=w.at,heading=0}
+        end
+        local telemetry=w.R.skater.telemetry
+        w.R.skater.telemetry=function()
+            local t=telemetry()
+            if w.no_skater then t.skater=false;t.watch.valid=false end
+            return t
+        end
+        check(w.entry:return_to_skateboard(),"Return accepted")
+        until_board_or_blocked(w)
+        local s=w.entry:status()
+        check(s.phase=="skateboard" and w.stock==100 and s.attempts_used==1,"the Return reaches the board: "..tostring(s.phase).." "..tostring(s.detail))
+        return w,lines
+    end
+    -- The rider steps off the board by themselves and presses Mount on foot, and is shoved 0.6 m: "quiet" is t12's
+    -- own timing, 500 ms after the press with the chord still held, inside the 600 ms the mount waits for the
+    -- controls at rest and before anything was asked of the old ride. "prepared" is later, once the old ride has
+    -- been archived for the new one (prepare_next_onfoot accepted) and the bike is getting ready.
+    local function shoved(w,lines,kind,when)
+        w.stock=504;w.tick(70)
+        check(w.entry:next_start_state()==504,"on foot the next ride starts where the rider stands")
+        local from=w.entry:status().attempts_used
+        check(w.entry:mount() and w.entry:status().phase=="stepping_off","Mount on foot starts: "..when)
+        if when=="quiet" then
+            w.pad.buttons.lb,w.pad.buttons.a=true,true;w.tick(31);w.pad.buttons.lb,w.pad.buttons.a=false,false
+            check(w.entry:status().phase=="stepping_off" and w.records.bmx_bike_cycle_observed_onfoot_v1==nil,
+                "half a second on, with the chord held, nothing has been asked of the old ride")
+        else
+            for _=1,200 do w.tick();if w.entry:status().phase~="stepping_off" then break end end
+            check(w.entry:status().phase=="preparing" and w.records.bmx_bike_cycle_observed_onfoot_v1~=nil,
+                "the old ride is archived for the new one and the bike is getting ready: "..tostring(w.entry:status().phase))
+            local ok,why=w.manager:can_prepare_next_mount(504)
+            check(ok==false and why=="No clean successor available",
+                "while that preparation is open the facade offers no other: "..tostring(why))
+        end
+        w.at=vector.create(w.at.x+.6,.5,0);w.tick()
+        local s=w.entry:status()
+        check(s.phase=="blocked" and s.attempts_used==from and s.detail==MOVED_STOP,
+            "shoved, the mount stops and costs no ride: "..tostring(s.phase).." "..tostring(s.detail))
+        check(told(lines,"Stopped: "..MOVED_STOP) and told(lines,moved_line(kind)) and w.entry:help_line()==moved_line(kind),
+            "and the rider is told to stand still and mount again: "..tostring(w.entry:help_line()))
+    end
+    case(function() -- t12: shoved while the mount on foot waits, run over, and Mount pressed lying on the road.
+        for _,kind in ipairs({"lb_a","y"}) do
+            local w,lines=back_on_board(kind)
+            local pulses=w.pulse_n
+            shoved(w,lines,kind,"quiet")
+            -- Run over: down on foot, which reads as a bail does, state 504 with the ragdoll set. 47 s in t12.
+            w.ragdoll=true;w.tick(300)
+            check(w.entry:help_line()=="Press A to get up.","lying on the road the HUD says to get up: "..tostring(w.entry:help_line()))
+            check(w.entry:next_start_state()==nil,"and no Mount can start from there")
+            local mounted,why=w.entry:mount()
+            check(not mounted and why==get_up_line(kind),kind..": Mount says to get up first: "..tostring(why))
+            check(not told(lines,"told: "..STUCK),kind..": and never that the bike is stuck")
+            check(told(lines,"told: "..get_up_line(kind)) and w.entry:help_line()==get_up_line(kind),
+                "the HUD and the log say the same: "..tostring(w.entry:help_line()))
+            local s=w.entry:status()
+            check(s.phase=="blocked" and s.attempts_used==1 and s.detail==MOVED_STOP,
+                "the stopped mount is as it was: "..tostring(s.phase).." "..tostring(s.detail))
+            check(times_told(lines,NOT_READY)==1,"the log says why Core refused, once: "..times_told(lines,NOT_READY))
+            w.tick(300)
+            check(times_told(lines,NOT_READY)==1 and times_told(lines,"told: "..get_up_line(kind))==1,
+                "and nothing more on the ticks after, which ask the same gate")
+            check(w.entry:help_line()=="Press A to get up.","after the notice's 4 s the HUD's own line again")
+            -- A second press is a second refusal: told and logged again. Then the rider gets up inside its 4 s.
+            mounted,why=w.entry:mount()
+            check(not mounted and why==get_up_line(kind) and times_told(lines,NOT_READY)==2,"a second press says it again")
+            w.ragdoll=false;w.tick(20)
+            check(w.entry:help_line()==moved_line(kind),
+                "up again, the HUD no longer says to get up but what the stopped mount needs: "..tostring(w.entry:help_line()))
+            check(w.entry:next_start_state()==504,"and a Mount can start where the rider stands")
+            mounted,why=w.entry:mount()
+            check(mounted,kind..": standing, Mount is accepted: "..tostring(why))
+            local reached,detail=w.until_phase("riding")
+            s=w.entry:status()
+            check(reached and s.attempts_used==2 and w.stock==504 and w.pulse_n==pulses,
+                kind..": and rides from where the rider stands, with no board brought out: "..tostring(detail))
+            check(not told(lines,"told: "..STUCK),kind..": the bike was never said to be stuck")
+        end
+    end)
+    case(function() -- Shoved, then Mount straight away standing still: nothing of the stopped mount is left in the way.
+        -- A guess after t12 was that the facade's open preparation (next_preparation in bike_runtime.lua) outlives
+        -- the "moved" stop and refuses every later Mount. It does not: the stop goes through request_stop, which
+        -- closes it, and before the old ride is archived it was never open.
+        for _,when in ipairs({"quiet","prepared"}) do
+            local w,lines=back_on_board("lb_a")
+            local pulses=w.pulse_n
+            shoved(w,lines,"lb_a",when)
+            local ok,why=w.manager:can_prepare_next_mount(504)
+            check(ok==true,when..": the stopped mount leaves the facade's and Core's gate open: "..tostring(why))
+            check(w.entry:next_start_state()==504,when..": a Mount can start where the rider now stands")
+            local mounted,told_why=w.entry:mount()
+            check(mounted,when..": Mount pressed on the same tick is accepted: "..tostring(told_why))
+            local reached,detail=w.until_phase("riding")
+            local s=w.entry:status()
+            check(reached and s.attempts_used==2 and w.stock==504 and w.pulse_n==pulses,
+                when..": and rides, on foot all along: "..tostring(detail))
+            check(not told(lines,"told: "..STUCK) and times_told(lines,NOT_READY)==0,when..": with nothing refused on the way")
+        end
+    end)
+    case(function() -- The same Mount with the rider in the air, or the game not in play or not in front.
+        -- Core's gate needs the rider on the ground and the game in front and in play, and each of those is over in a
+        -- moment. None of them is a rider who is down, so the line says where to be rather than to get up.
+        local away={{"in the air",function(w,on) w.airborne=on end},
+            {"not in play",function(w,on) w.gameplay=not on end},
+            {"not in front",function(w,on) w.focused=not on end},
+            -- Between one skater and the next the SDK answers skater.get with nil, and the last state read stays.
+            {"no live skater",function(w,on) w.no_skater=on end}}
+        for _,kind in ipairs({"lb_a","y"}) do
+            for _,row in ipairs(away) do
+                local name=kind..", "..row[1]
+                local w,lines=back_on_board(kind)
+                shoved(w,lines,kind,"quiet")
+                row[2](w,true);w.tick(5)
+                check(w.entry:next_start_state()==nil,name..": no Mount can start")
+                local mounted,why=w.entry:mount()
+                check(not mounted and why==stand_line(kind),name..": Mount says what it needs: "..tostring(why))
+                check(not told(lines,"told: "..STUCK) and times_told(lines,NOT_READY)==1,name..": not that the bike is stuck, and the log says why")
+                local s=w.entry:status()
+                check(s.phase=="blocked" and s.attempts_used==1,name..": the stopped mount is as it was: "..tostring(s.phase))
+                row[2](w,false);w.tick(5)
+                mounted,why=w.entry:mount()
+                check(mounted,name..": standing on the ground in play, Mount is accepted: "..tostring(why))
+                local reached,detail=w.until_phase("riding")
+                check(reached and w.entry:status().attempts_used==2,name..": and rides: "..tostring(detail))
+            end
+        end
+    end)
+    case(function() -- A refusal that is not the rider's: the old ride cannot be proven clean, and the bike is stuck.
+        -- The Follow's acknowledgement gone from Core's own record, as a cleanup that never finished would leave it.
+        local w,lines=back_on_board("lb_a")
+        shoved(w,lines,"lb_a","quiet")
+        w.T.completed_ack=false
+        check(w.entry:next_start_state()==nil,"no Mount can start")
+        local mounted,why=w.entry:mount()
+        check(not mounted and why==STUCK,"standing ready, Mount still says the bike is stuck: "..tostring(why))
+        check(times_told(lines,CANNOT.."Prior lifecycle is not fully clean")==1 and times_told(lines,NOT_READY)==0,
+            "and the log says what could not be proven")
+        -- The rider down as well changes nothing: what is missing is not theirs to give.
+        w.ragdoll=true;w.tick(20)
+        mounted,why=w.entry:mount()
+        check(not mounted and why==STUCK and times_told(lines,CANNOT.."Prior lifecycle is not fully clean")==2,
+            "down too, it is still stuck: "..tostring(why))
+        w.ragdoll=false;w.T.completed_ack=true;w.tick(5)
+        check(w.entry:mount() and w.until_phase("riding"),"with that one proof back the same Mount rides")
+        -- Another level than the old ride's: rides do not carry on past a level change in this launch.
+        local v,vl=back_on_board("lb_a")
+        shoved(v,vl,"lb_a","quiet")
+        v.level="elsewhere";v.tick(5)
+        mounted,why=v.entry:mount()
+        check(not mounted and why==STUCK,"in another level the bike is stuck: "..tostring(why))
+        check(times_told(vl,CANNOT.."Cycle archive/readiness changed or storage failed")==1 and times_told(vl,NOT_READY)==0,
+            "and Core's reason is not the rider's")
+        v.ragdoll=true;v.tick(20)
+        mounted,why=v.entry:mount()
+        check(not mounted and why==STUCK,"down in another level, still stuck: "..tostring(why))
+    end)
+    case(function() -- A rider down where the next ride starts from the board: that gate reads no rider, so it is never "stuck".
+        -- The board's gate (can_archive_return, Core's cycle_ready) proves the old ride from Core's own records and
+        -- the equipment's, and reads nothing of the rider. Fallen (state 300) is neither stock state, so the next
+        -- ride starts from the board.
+        local w,lines=back_on_board("lb_a")
+        shoved(w,lines,"lb_a","quiet")
+        w.stock,w.ragdoll=300,true;w.tick(20)
+        check(w.manager:can_prepare_next_mount(100)==true,"the board's gate holds with the rider fallen")
+        local mounted,why=w.entry:mount()
+        check(not mounted and why~=STUCK and not told(lines,"told: "..STUCK) and times_told(lines,NOT_READY)==0,
+            "fallen, Mount asks for the board and does not say stuck: "..tostring(why))
+        check(w.entry:status().phase=="blocked","and the stopped mount is as it was")
+        -- An SDK without the on-foot lane starts every later ride from the board, however the rider reads. Its
+        -- step-off stopped by the rider's own Y, then the rider down on foot as a bail reads.
+        local v,vl=back_on_board("lb_a",{observed_onfoot=false})
+        v.tick(70)
+        check(v.entry:mount() and v.entry:status().phase=="stepping_off","the step-off starts")
+        v.stock=504;v.tick(5)
+        check(v.entry:status().phase=="blocked" and v.entry:next_start_state()==100,"stopped on foot, the next ride starts from the board")
+        v.ragdoll=true;v.tick(20)
+        check(v.manager:can_prepare_next_mount(100)==true,"the board's gate holds with the rider down")
+        mounted,why=v.entry:mount()
+        check(not mounted and why~=STUCK and not told(vl,"told: "..STUCK),"down, Mount asks for the board and does not say stuck: "..tostring(why))
+    end)
     case(function() -- Nothing else going wrong: the mod remounts by itself.
         local w=start();w.tilt_stop(59.7)
         for _=1,3000 do w.tick();if riding(w,1) then break end end

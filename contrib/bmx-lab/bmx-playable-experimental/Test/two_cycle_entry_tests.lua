@@ -101,7 +101,10 @@ function Tests.run()
             f.experimental_factory=true
             return old_new(services,config)
         end
-        function owner:can_prepare_next_mount()return not f.failed_cycle end
+        function owner:can_prepare_next_mount(expected)
+            if f.on_can_prepare then return f.on_can_prepare(expected) end
+            return not f.failed_cycle
+        end
         function owner:prepare_next_mount(slot,admitted_at_ms)
             f.stepoffs=(f.stepoffs or 0)+1;f.events[#f.events+1]="prepare504"
             f.second_admitted_at=admitted_at_ms
@@ -1351,6 +1354,21 @@ function Tests.run()
         sp.latest=cleaned();sp.stock=100;sp.tick()
         check(sp.entry:status().phase=="spent","spent")
         after_notice(sp);lines.spent=sp.entry:help_line();up.spent=sp
+        -- A ride that ended whose next Mount Core refuses only for how the rider is now (t12, 2026-11-14): down, then
+        -- up but not standing ready.
+        local nr=pick(fixture({two=true}));nr.riding();nr.failed_cycle=true
+        check(nr.entry:return_to_skateboard(),"Return")
+        nr.latest=cleaned();nr.stock=100;nr.tick()
+        check(nr.entry:status().phase=="spent","spent")
+        nr.on_can_prepare=function() return false,"Rider is not standing ready" end
+        nr.ragdoll=true
+        mounted,why=nr.entry:mount()
+        check(not mounted and why==nr.entry:help_line() and nr.entry:status().phase=="spent","down, Mount says why")
+        lines.get_up=why
+        nr.ragdoll=false
+        mounted,why=nr.entry:mount()
+        check(not mounted and why==nr.entry:help_line() and nr.entry:status().phase=="spent","not standing ready, Mount says why")
+        lines.not_standing=why
         -- A fall's own remount whose step-off finds the rider down on foot, then standing, and still there at 60 s.
         local h=pick(fixture({two=true,auto_return=true}));h.riding();fall(h,"rider was knocked down")
         h.latest=cleaned();h.tick();h.latest=cleaned();h.stock=100;h.tick()
@@ -1390,7 +1408,9 @@ function Tests.run()
         remount_on_foot="Stepping off the board: stand still and let go of the controls.",
         remount_y="Press Y for your skateboard, then let go of the controls.",
         off_board_notice="Press Y for your skateboard, then hold LB and press A.",
-        off_board="Press Y for your skateboard, then hold LB and press A."}
+        off_board="Press Y for your skateboard, then hold LB and press A.",
+        get_up="Press A to get up, then hold LB and press A.",
+        not_standing="Stand still on the ground with menus closed, then hold LB and press A."}
     local Y_LINES={step_off="Press Y to get on the bike.",
         refused_step_off_notice="Press Y to get on the bike.",
         refused_step_off="Press Y to get on the bike.",
@@ -1413,7 +1433,9 @@ function Tests.run()
         remount_on_foot="Getting back on the bike.",
         remount_y="Press Y for your skateboard, then let go of the controls.",
         off_board_notice="Press Y to ride again.",
-        off_board="Press Y to ride again."}
+        off_board="Press Y to ride again.",
+        get_up="Press A to get up, then press Y.",
+        not_standing="Stand still on the ground with menus closed, then press Y."}
     local function same_lines(lines,want,label)
         for name,line in pairs(want) do
             check(lines[name]==line,label..": "..name.." said '"..tostring(lines[name]).."'")
@@ -1470,6 +1492,78 @@ function Tests.run()
             "eleven metres of slope drift cannot silently move the mount to flat ground")
         check(f.entry:help_line()=="Stand still while the bike gets ready. Hold LB and press A again.",
             "drift asks for a fresh mount instead of claiming success at another point")
+    end)
+    case("a Mount refused only for how the rider is now says what to do, and any other refusal says stuck",function()
+        -- t12 (2026-11-14): a rider run over after a stopped mount pressed Mount lying on the road and was told the
+        -- bike was stuck and to restart the game. The lifecycle's answer here is constructed: Core's one reason for a
+        -- rider who is only not standing ready, then others.
+        local STUCK="The bike is stuck: restart the game to ride again."
+        local GET_UP="Press A to get up, then hold LB and press A."
+        local STAND="Stand still on the ground with menus closed, then hold LB and press A."
+        local MOVED="Stand still while the bike gets ready. Hold LB and press A again."
+        local f=fixture({two=true,playable=true,onfoot=true})
+        local lines={}
+        f.R.log=function(line) lines[#lines+1]=line end
+        local function count(line)
+            local found=0
+            for _,l in lines do if l=="[BMX] "..line then found+=1 end end
+            return found
+        end
+        first_return(f)
+        f.stock=504;check(f.entry:mount(),"on-foot intent starts")
+        f.position=vector.create(.6,.5,0);f.tick()
+        check(f.entry:status().phase=="blocked" and f.entry:help_line()==MOVED,"shoved, the mount stops")
+        f.latest=cleaned();f.tick() -- the stop asked of the constructed lifecycle finishes clean
+        local asked={}
+        f.on_can_prepare=function(expected) asked[#asked+1]=expected;return false,"Rider is not standing ready" end
+        f.ragdoll=true;f.tick(20)
+        check(f.entry:help_line()==MOVED,"the stop's own notice has its 4 s")
+        f.now+=4001;f.tick()
+        check(f.entry:help_line()=="Press A to get up.","then, down, the HUD says to get up")
+        local logged,told_before=#lines,f.entry:help_line()
+        for _=1,50 do check(f.entry:next_start_state()==nil,"down, no Mount can start") end
+        check(#lines==logged and f.entry:help_line()==told_before and f.entry:status().phase=="blocked",
+            "asking where the next ride starts logs and tells nothing")
+        local mounted,why=f.entry:mount()
+        check(not mounted and why==GET_UP and f.entry:help_line()==GET_UP,"down, Mount says to get up first: "..tostring(why))
+        check(asked[#asked]==504,"the lifecycle was asked about a mount on foot")
+        check(count("Mount cannot start: Rider is not standing ready")==1 and count("told: "..GET_UP)==1 and count("told: "..STUCK)==0,
+            "the log keeps the lifecycle's reason and what the rider was told, once")
+        local s=f.entry:status()
+        check(s.phase=="blocked" and s.attempts_used==1 and f.mounts==1 and not f.direct_preps,"and the stopped mount is as it was")
+        f.tick(20)
+        check(count("Mount cannot start: Rider is not standing ready")==1 and f.entry:help_line()==GET_UP,"ticks add nothing while the notice is up")
+        -- The rider gets up inside the notice's 4 s: the line that says to get up goes with the reason for it.
+        f.ragdoll=false;f.tick(20)
+        check(f.entry:help_line()==MOVED,"up again, the HUD says what the stopped mount needs: "..tostring(f.entry:help_line()))
+        -- Up but not standing ready (in the air, a menu, out of focus: the lifecycle does not say which).
+        mounted,why=f.entry:mount()
+        check(not mounted and why==STAND and f.entry:help_line()==STAND,"not down, Mount says where to be: "..tostring(why))
+        check(count("Mount cannot start: Rider is not standing ready")==2 and count("told: "..STAND)==1,"logged once for that press too")
+        f.tick(20)
+        check(f.entry:help_line()==STAND,"a rider who is up keeps that line for its 4 s")
+        -- Any other refusal is the old ride's, down or not: stuck, with the reason in the log.
+        for _,row in {{function() return false,"Prior lifecycle is not fully clean" end,"Prior lifecycle is not fully clean"},
+            {function() return false end,"no reason given"},
+            {function() return nil,"Rider is not standing ready" end,"Rider is not standing ready"},
+            {function() return "Rider is not standing ready" end,"no reason given"},
+            {function() error("constructed gate fault",0) end,"readiness check raised: constructed gate fault"}} do
+            for _,down in {false,true} do
+                f.on_can_prepare=row[1];f.ragdoll=down
+                local before=count("Mount cannot start: "..row[2])
+                check(f.entry:next_start_state()==nil,"no Mount can start: "..row[2])
+                mounted,why=f.entry:mount()
+                check(not mounted and why==STUCK,"anything but a plain refusal with that reason is stuck: "..row[2].." said "..tostring(why))
+                check(count("Mount cannot start: "..row[2])==before+1,"and the log says why: "..row[2])
+                check(f.entry:status().phase=="blocked" and f.entry:status().attempts_used==1,"nothing else changes: "..row[2])
+            end
+        end
+        check(count("told: "..GET_UP)==1 and count("told: "..STAND)==1,"none of those was told as the rider's to fix")
+        -- The lifecycle's yes, and the same Mount goes.
+        f.ragdoll=false;f.on_can_prepare=function() return true end;f.on_ready504=function() return true,"observed_onfoot" end
+        check(f.entry:next_start_state()==504 and f.entry:mount(),"standing ready over a clean old ride, Mount is accepted")
+        f.await_mount();f.tick()
+        check(f.mounts==2 and f.direct_preps==1 and f.entry:status().phase=="riding","and rides")
     end)
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false,gameplay=false}
 end

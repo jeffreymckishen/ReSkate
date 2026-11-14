@@ -1565,6 +1565,17 @@ local function create_ride(frame)
         after_call,stop_all,
         function() T.ride_unknown=true end)
     api.submit=transport.submit;api.receipt=transport.receipt;api.acknowledge=transport.acknowledge
+    -- What the SDK's command inbox holds, for Ride to read once (ride_runtime.lua inbox_depth). Only a runtime
+    -- with the two-deep inbox has reskate.world.physics.limits; on one without, Ride gets no limits and keeps to
+    -- one pending command. It is not among the calls a mount requires.
+    local limits=lookup("world.physics.limits")
+    if limits then
+        api.limits=function()
+            local r=call("ride.limits",limits)
+            if not r[1] then error("force limits unavailable",0) end
+            return table.unpack(r,2,r.n)
+        end
+    end
     table.freeze(api)
     -- Ride and its models were bound by prepare_backend from staged modules, so
     -- this first following tick resolves no module. No trick adapter: it refuses

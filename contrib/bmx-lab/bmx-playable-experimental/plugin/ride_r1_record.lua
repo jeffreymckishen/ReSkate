@@ -588,6 +588,7 @@ function Rec.lifecycle(st)
         ride_submitted=ride.submitted,ride_acknowledged=ride.acknowledged,ride_pending=ride.pending_count,
         ride_unknown=ride.unknown==true,ride_observed_steps=ride.observed_steps,ride_model_steps=ride.model_steps,
         ride_backpressure_steps=ride.backpressure_steps,
+        ride_inbox_depth=ride.inbox_depth,ride_sent_behind_queued=ride.sent_behind_queued,
         ride_skipped=type(ride.continuity)=="table" and ride.continuity.skipped_steps or nil,
         applied=metrics.applied_count,applied_delay_one=metrics.applied_delay_one,applied_delay_other=metrics.applied_delay_other,
         submitted_count=metrics.submitted_count,max_inflight=metrics.max_inflight,

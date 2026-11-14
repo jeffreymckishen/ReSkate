@@ -65,10 +65,32 @@ sample. These repeated reads are not an engine-wide atomic snapshot.
 sequence is a decimal string, unique for the process. `command` has optional `force`, `torque`
 and `impulse` vectors (zero when left out) and, for a nonzero one-shot impulse, a positive 32-bit
 `impulse_id`. The bounds are 40000 N of force, 4000 Nm of torque, 600 Ns of impulse and 40000 N
-for `force + impulse / h` together: safety limits, not tuning. Each body has one pending inbox and
-a ring of four receipts. Publishing reserves a ring slot before any native setter; a pending
+for `force + impulse / h` together: safety limits, not tuning. Each body has an inbox of pending
+commands (one, or two where `P.limits` says so; see below) and a ring of four receipts, queued ones
+included. Publishing reserves a ring slot before any native setter; a pending
 inbox is never replaced, and a full ring refuses without spending the caller's serial or impulse.
 Two of `submit`'s refusals are fixed codes; see [refusal codes](#refusal-codes).
+
+`P.limits()` takes no arguments, needs `"world.physics"` and returns a new table
+`{pending_commands = 2}`: how many commands a body's inbox holds. A runtime whose inbox holds one
+has no `limits` at all, so look for the function before calling it:
+
+```
+local depth = (type(P.limits) == "function") and P.limits().pending_commands or 1
+```
+
+Where it is 2, with one command still queued for the sample with serial **N**, `submit` also
+takes the command for exactly the next sample: serial **N+1**, the same body and world, the same
+step length and a time exactly one step later. It refuses a third pending command, a second for
+the same sample, a second that skips a step, and a second whose `impulse_id` is not greater than
+the queued command's and the last one produced. Each pending command is produced only by the step
+after its own sample and has its own record, its own 100 ms and its own verdict: the first can
+expire and the second still be applied. In some rides the plugin's tick comes before the game's
+synchronizer in every frame (seen in game, 2026-11-14), and a command is then still queued when the
+next sample is read; with an inbox of one such a plugin can send only every other step. On a
+runtime without `limits` a second `submit` behind a queued command is refused. The two-deep inbox
+(runtime a6f6f1ea) is tested against its own mailbox and by the BMX mod against a model of it; it
+has not been run in the game.
 
 A command computed from sample epoch **N** targets only native step **N+1**, with the same step
 length and time `sample.time + h`. A step still at N waits; a missed N+1 or 100 ms of wall time
@@ -78,7 +100,8 @@ skater's physics-step serial and accumulated step seconds since its current owne
 world clock, and each step's copy is bound to that step's game context, native world and world
 state.
 
-`P.receipt(body)` returns the oldest unacknowledged record (outcome `none` when there is none).
+`P.receipt(body)` returns the oldest unacknowledged record (outcome `none` when there is none),
+which with two commands pending is the first one's and not the latest's.
 `P.receipt(body, sequence)` selects that body's retained record; an absent, freed or other body's
 sequence returns `nil, why`, and the selector must be the exact string `submit` returned:
 
@@ -99,7 +122,11 @@ motion from the command; the plugin reads what actually happened.
 command also needs its measured successor. Selecting a later record never allows acknowledging out
 of order. The same observed body can publish for steps N+1, N+2 and N+3 while earlier records
 wait, so a plugin that reads and publishes every step can drive the body at 60 Hz; the ring
-applies backpressure when receipts are not drained.
+applies backpressure when receipts are not drained. A plugin that reads, acknowledges and submits
+every tick holds at most two records after each submit, with one command pending or two.
+
+An impulse that expired can be overtaken by a later `impulse_id` and is then refused for good: send
+it again under a new, higher one, or drop it.
 
 A partial or uncertain setter fails the body for good. Its record stays selectable even when an
 older applied record never got a successor, and quarantine does not make up that missing proof.

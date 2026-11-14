@@ -21,8 +21,83 @@ local h=Forces.native_seconds
 local R=Geometry.wheel_radius
 local function roll_of(angle) return {0,0,math.sin(angle/2),math.cos(angle/2)} end
 local function pitch_of(angle) return {math.sin(angle/2),0,0,math.cos(angle/2)} end
+-- The SDK's command inbox and receipt ring, rule for rule as its Mailbox has them (Engine/Game/World/owned_body.h at
+-- runtime a6f6f1ea, read 2026-11-14): `depth` pending commands (2 there, 1 in the runtimes before it), a ring of four
+-- receipts, the second pending command taken only for exactly the step after the first's, each produced only by a
+-- call that reads the step after its own epoch, each with its own 100 ms and its own verdict, acknowledged oldest
+-- first and an applied one only with its successor. An epoch is {serial=,time=}. Not here: a native setter that
+-- fails (partial, and the body quarantined), release and unload. Written from the header: none of it has been run
+-- against the game or the runtime.
+local function inbox(depth)
+    local m={rows={},pending={},last_submitted=0,last_impulse=0,sequence=5000}
+    local function target(e) return {serial=e.serial+1,time=e.time+h} end
+    local function same(a,b) return a.serial==b.serial and a.time==b.time end
+    -- The sequence it gives the command, or nil: refused, and nothing changed.
+    function m.submit(command,observed,now)
+        local e,first=command.epoch,m.pending[1]
+        if #m.pending>=depth or #m.rows==4 or not same(e,observed) or e.serial<=m.last_submitted
+            or (command.impulse_id and command.impulse_id<=m.last_impulse) or (m.last_time and e.time<=m.last_time) then return nil end
+        if first and (not same(e,target(first.command.epoch))
+            or (command.impulse_id and command.impulse_id<=(first.command.impulse_id or 0))) then return nil end
+        m.sequence+=1
+        local row={outcome="queued",sequence=m.sequence,requested=e}
+        m.rows[#m.rows+1]=row
+        m.pending[#m.pending+1]={command=command,deadline=now+100,row=row}
+        m.last_submitted,m.last_time=e.serial,e.time
+        return m.sequence
+    end
+    function m.expire(now)
+        while m.pending[1] and now>=m.pending[1].deadline do table.remove(m.pending,1).row.outcome="expired" end
+    end
+    -- The command this reading of the clock produces, if any. One that ends here unproduced leaves the next to be
+    -- judged at once against the same clock.
+    function m.consume(current,now)
+        while m.pending[1] do
+            local p=m.pending[1]
+            local due=target(p.command.epoch)
+            if now>=p.deadline or current.serial>due.serial then p.row.outcome="expired"
+            elseif same(current,p.command.epoch) then return nil
+            elseif not same(current,due) then p.row.outcome="rejected"
+            else
+                table.remove(m.pending,1)
+                p.row.outcome,p.row.produced="applied",current
+                if p.command.impulse_id then m.last_impulse=p.command.impulse_id end
+                return p.command
+            end
+            table.remove(m.pending,1)
+        end
+        return nil
+    end
+    function m.needs_successor()
+        for _,row in ipairs(m.rows) do if row.outcome=="applied" and not row.successor then return true end end
+        return false
+    end
+    function m.observe_successor(at,raw)
+        for _,row in ipairs(m.rows) do
+            if row.outcome=="applied" and not row.successor and at.serial>row.produced.serial and at.time>row.produced.time then
+                row.successor=raw
+            end
+        end
+    end
+    -- With no sequence, the oldest unacknowledged receipt, which is not the latest command's when two are held.
+    function m.find(selected)
+        if selected==nil then return m.rows[1] or {outcome="none",sequence=0,requested={serial=0}} end
+        for _,row in ipairs(m.rows) do if row.sequence==selected then return row end end
+        return nil
+    end
+    function m.acknowledge(selected)
+        local row=m.rows[1]
+        if not row or row.sequence~=selected or row.outcome=="queued" or (row.outcome=="applied" and not row.successor) then return false end
+        table.remove(m.rows,1)
+        return true
+    end
+    return m
+end
 -- ground(from,to) answers each ray with a row or {status="clear"}.
-local function harness(ground)
+-- sdk, when given, puts the SDK's own inbox (inbox above) behind Ride in place of the receipts written out below, and
+-- the ride is then driven a frame at a time (w.frame). sdk.depth is what the runtime's inbox holds; sdk.limits is its
+-- reskate.world.physics.limits, by default the function a runtime with two has and none on one with one.
+local function harness(ground,sdk)
     local body,incarnation,lease,epoch=newproxy(),newproxy(),newproxy(),newproxy()
     local w={serial=1000,time=1,submits={},requested={},samples={},ground=ground,by_serial={},held={}}
     local api={}
@@ -62,6 +137,54 @@ local function harness(ground)
             torque_attempted=true,retained=false,quarantined=false,cleanup_disposition="none",successor=w.samples[at+2]}
     end
     function api.acknowledge() return true end
+    local box=sdk and inbox(sdk.depth)
+    if box then
+        -- The service's calls around the inbox (Extension/World/owned_bodies.cpp submit, receipt, acknowledge) and the
+        -- Lua binding's shapes (Extension/Plugins/plugin_api_physics.cpp). w.epochs: each sample's epoch. w.refused:
+        -- every submit the SDK refused. w.rows: the most receipts the ring held after a submit. w.produced[serial]:
+        -- the command produced while the clock read that serial, which acts over the step after it. w.acknowledged:
+        -- the sequences acknowledged, in order. w.receipt_reads: receipt calls made without a sequence.
+        -- w.limit_reads: calls of limits.
+        w.box,w.now,w.epochs,w.refused,w.rows,w.produced,w.acknowledged,w.receipt_reads,w.limit_reads=box,0,{},{},0,{},{},0,0
+        function api.submit(got,value)
+            local e=w.epochs[got]
+            local why=(not e or e.serial~=w.serial) and "body_epoch_expired" or nil
+            local assigned=not why and box.submit({epoch=e,value=value,impulse_id=value.impulse_id},{serial=w.serial,time=w.time},w.now)
+            if not assigned then
+                why=why or "body command invalid, repeated, stopped, pending or receipt ring full"
+                w.refused[#w.refused+1]={serial=w.serial,why=why}
+                return false,why
+            end
+            w.submits[#w.submits+1]=value
+            w.by_serial[w.serial]=value
+            w.rows=math.max(w.rows,#box.rows)
+            return true,nil,tostring(assigned)
+        end
+        function api.receipt(got)
+            box.expire(w.now)
+            if box.needs_successor() then box.observe_successor({serial=w.serial,time=w.time},w.samples[w.serial]) end
+            if got==nil then w.receipt_reads+=1 end
+            local row=box.find(got~=nil and tonumber(got) or nil)
+            if not row then return nil,"body receipt sequence unavailable for this owner and generation" end
+            local applied=row.outcome=="applied"
+            return {sequence=tostring(row.sequence),requested_serial=tostring(row.requested.serial),
+                produced_serial=tostring(row.produced and row.produced.serial or 0),outcome=row.outcome,force_attempted=applied,
+                torque_attempted=applied,retained=false,quarantined=false,cleanup_disposition="none",successor=row.successor}
+        end
+        function api.acknowledge(got)
+            if not box.acknowledge(tonumber(got)) then return false,"receipt unavailable, already acknowledged or awaiting a measured successor" end
+            w.acknowledged[#w.acknowledged+1]=got
+            return true
+        end
+        if sdk.limits~=nil then api.limits=sdk.limits or nil
+        elseif sdk.depth==2 then
+            function api.limits(...)
+                assert(select("#",...)==0,"limits takes no arguments")
+                w.limit_reads+=1
+                return {pending_commands=2}
+            end
+        end
+    end
     local pad={left_x=0,left_y=0,right_x=0,right_y=0,left_trigger=0,right_trigger=0,playstation=false,
         buttons={a=false,b=false,right_stick=false,lb=false,rb=false}}
     local source={input_ok=true,phase="capturing",generation=1,lease_handle=lease,
@@ -101,10 +224,10 @@ local function harness(ground)
         fresh=fresh or {serial=80}
         fresh.pad=moved
     end
-    -- The whole pad at once: buttons a, b and R3, and both sticks.
+    -- The whole pad at once: buttons a, b, R3 and LB, and both sticks.
     function w.set(p)
         local moved=table.clone(pad)
-        moved.buttons={a=p.a==true,b=p.b==true,right_stick=p.r3==true,lb=false,rb=false}
+        moved.buttons={a=p.a==true,b=p.b==true,right_stick=p.r3==true,lb=p.lb==true,rb=false}
         moved.right_y=p.right_y or 0;moved.left_x=p.left_x or 0
         fresh=fresh or {serial=80}
         fresh.pad=moved
@@ -114,7 +237,10 @@ local function harness(ground)
         w.serial+=1;w.time+=h
         local v,a=pose.velocity or {0,0,0},pose.angular_velocity or {0,0,0}
         local p=pose.position
-        local raw={epoch=epoch,serial=tostring(w.serial),time=w.time,seconds=h,mass=Geometry.mass,
+        -- The SDK's epoch is each sample's own.
+        local at=box and newproxy() or epoch
+        if box then w.epochs[at]={serial=w.serial,time=w.time} end
+        local raw={epoch=at,serial=tostring(w.serial),time=w.time,seconds=h,mass=Geometry.mass,
             position=vector.create(p[1],p[2],p[3]),velocity=vector.create(v[1],v[2],v[3]),
             angular_velocity=vector.create(a[1],a[2],a[3]),inertia=vector.create(26,32,10),rotation=pose.rotation}
         w.samples[w.serial]=raw
@@ -122,14 +248,54 @@ local function harness(ground)
     end
     -- A body step no tick saw: the game moves on and Ride is not called.
     function w.unseen(pose) sample(pose) end
-    function w.step(pose)
+    local function observe(raw)
         if fresh then
             fresh.serial+=1
             source={input_ok=true,phase="capturing",generation=1,lease_handle=lease,
                 sample={user=0,sequence="77",source_epoch="78",context_generation="79",observation_serial=tostring(fresh.serial),
                     observed_ms=tostring(1000+math.floor((fresh.serial-80)*h*1000+.5)),packet=fresh.serial,pad=fresh.pad}}
         end
-        return ride:observe(source,sample(pose),{now_ms=1000,focused=true,menu_open=false,loaded=true})
+        return ride:observe(source,raw,{now_ms=1000,focused=true,menu_open=false,loaded=true})
+    end
+    function w.step(pose) return observe(sample(pose)) end
+    -- One frame of the game on the SDK's inbox, its events in the order given, each a letter. C: the physics clock
+    -- steps, and the body b moves on under the command produced while the clock read the step that ends, or under
+    -- none (without b, the bike is posed where `pose` says). S: the synchronizer's calls on the body, which
+    -- produce the command whose step this is (owned_bodies.cpp produce: deadlines first, then the clock). T: the
+    -- plugin's tick, where Core reads the body, which attaches a successor, and Ride observes. "CSTS" is a frame of
+    -- a ride at full rate; "CTS" is one whose synchronizer runs only after the tick, as in the rides game trial t19
+    -- (2026-11-14) showed going every other step. The frame takes w.frame_ms of the wall clock the 100 ms run on
+    -- (16 unless set). Returns the last tick's result, and b moved.
+    function w.frame(order,b,pose)
+        local out
+        w.now+=w.frame_ms or 16
+        for i=1,#order do
+            local event=string.sub(order,i,i)
+            if event=="C" then
+                -- The ride's first step only reads the body where it was put.
+                if b and w.samples[w.serial] then
+                    local sent=w.produced[w.serial]
+                    local packet={force={0,0,0},torque={0,0,0},hop_impulse={0,0,0}}
+                    if sent then
+                        packet.force={sent.force.x,sent.force.y,sent.force.z}
+                        packet.torque={sent.torque.x,sent.torque.y,sent.torque.z}
+                        if sent.impulse then packet.hop_impulse={sent.impulse.x,sent.impulse.y,sent.impulse.z} end
+                    end
+                    b=World.integrate(b,packet,Forces.tuning().gravity,h)
+                end
+                if b then pose={position=b.center_of_mass,velocity=b.linear_velocity,angular_velocity=b.angular_velocity,rotation=b.orientation} end
+                sample(pose)
+            elseif event=="S" then
+                if box.pending[1] then box.expire(w.now) end
+                local command=box.consume({serial=w.serial,time=w.time},w.now)
+                if command then w.produced[w.serial]=command.value end
+            else
+                assert(event=="T","a frame is made of C, S and T")
+                box.observe_successor({serial=w.serial,time=w.time},w.samples[w.serial])
+                out=observe(w.samples[w.serial])
+            end
+        end
+        return out,b
     end
     -- A step of a body that moves: Ride observes b, and b moves on by the packet Ride sent the step before, so a
     -- packet made from one sample acts between the next two, as the game applies it. Returns Ride's result and b moved.
@@ -3691,8 +3857,8 @@ function T.run()
         check(every.linear_velocity[3]<4 and math.abs(other.linear_velocity[3]-every.linear_velocity[3])<.25,
             string.format("B leaves %.2f m/s after half a second every other step, %.2f every step",other.linear_velocity[3],every.linear_velocity[3]))
         -- Full lock for 3 s at 5 m/s: the corner leans as far as with a command every step, to 3 degrees. Before
-        -- command_steps the bike fell 1.8 s into this turn. The game trials have not shown the turn in a ride that
-        -- runs every other step, so this harness is all there is for it.
+        -- command_steps the bike fell 1.8 s into this turn. In game, trial t19 showed one full-lock turn in a ride
+        -- that ran every other step, 1.5 s from 2.98 m/s up a rise; for a turn at 5 m/s this harness is all there is.
         local turned,_,lean=ride(true,5,{left_x=1},180)
         local turned_other,_,lean_other=ride(false,5,{left_x=1},180)
         check(not turned.stop_requested and not turned_other.stop_requested and lean>15 and lean<30 and math.abs(lean_other-lean)<3,
@@ -3854,6 +4020,311 @@ function T.run()
         steps,out=tick(64)
         check(steps==1 and out.submitted==22,string.format("65 samples after the last command stands for one: %s, %d commands",tostring(steps),out.submitted))
     end)
+    -- Rides on the SDK's own inbox (harness sdk, w.frame). FULL is a frame of a ride at full rate: the synchronizer's
+    -- calls come before the tick as well as after it. AFTER is a frame whose calls come only after the tick, the
+    -- order game trial t19 (2026-11-14) showed in the ride that went every other step. All of it is this file's
+    -- model of the SDK, written from its header: nothing here has run in the game.
+    local FULL,AFTER="CSTS","CTS"
+    -- One ride of o.frames frames from 0 m/s (or o.speed) on flat ground (or o.ground), on an inbox of o.depth.
+    -- o.order: every frame's events, or a function of the frame's number giving them and, when it is not 16, the
+    -- frame's wall time in ms. o.pads: {{frame,pad},...}, each pad set from its frame on. Returns r. r.out: the last
+    -- tick's result. r.frames: frames run. r.bodies[frame]: the body the frame's tick read. r.steps[frame]: the
+    -- command_steps of the frame's command, or false when its tick sent none. r.twos, r.unsent, r.impulses: commands
+    -- that stood for two steps, ticks that sent none, commands with a hop. r.holds[reason]: ticks held back, by the
+    -- reason Ride gave. r.told[frame]: what Ride's result said that frame of the score, the trick, the hop and the
+    -- drawn bars, as one string.
+    local function inbox_ride(o)
+        local w=harness(o.ground or flat,{depth=o.depth,limits=o.limits})
+        local b=World.place(World.terrain.flat(),{speed=o.speed or 0})
+        w.set({})
+        local r={w=w,bodies={},steps={},told={},twos=0,unsent=0,impulses=0,holds={}}
+        for frame=1,o.frames do
+            for _,row in ipairs(o.pads or {}) do if row[1]==frame then w.set(row[2]) end end
+            local order,ms=o.order,nil
+            if type(order)=="function" then order,ms=order(frame) end
+            w.frame_ms=ms
+            local sent=#w.submits
+            w.controls=nil
+            r.out,b=w.frame(order,b)
+            r.frames,r.bodies[frame]=frame,b
+            local score,hop,pose=r.out.mod_score or {},r.out.hop_disposition or {},r.out.presentation_pose or {}
+            r.told[frame]=string.format("score %s/%s/%s/%s %s landing %s trick %s/%s hop %s/%s bars %.17g/%.17g",tostring(score.pending_score),
+                tostring(score.banked_total),tostring(score.landed_combos),tostring(score.tricks),tostring(r.out.mod_score_issue),
+                tostring(r.out.mod_landing_phase),tostring(r.out.model.barspin_issue),tostring(r.out.presentation_trick~=nil),
+                tostring(hop.id),tostring(hop.disposition),pose.barspin or 0/0,pose.steer or 0/0)
+            if #w.submits>sent then
+                r.steps[frame]=w.controls.command_steps
+                if w.controls.command_steps==2 then r.twos+=1 end
+                if w.submits[#w.submits].impulse_id then r.impulses+=1 end
+            else
+                r.steps[frame]=false
+                r.unsent+=1
+                local why=tostring(r.out.backpressure)
+                r.holds[why]=(r.holds[why] or 0)+1
+            end
+            if r.out.stop_requested then break end
+        end
+        return r
+    end
+    -- The same ride on the receipts this file had before the inbox (harness without sdk): a command every step with
+    -- prompt, every other step without. Its bodies are the ones each step left, one step on from the one it read.
+    local function plain_ride(prompt,frames,pads)
+        local w=harness(flat)
+        w.prompt=prompt
+        local b=World.place(World.terrain.flat(),{})
+        w.set({})
+        local r={w=w,bodies={[1]=b},frames=frames}
+        for frame=1,frames do
+            for _,row in ipairs(pads) do if row[1]==frame then w.set(row[2]) end end
+            r.out,b=w.ride_step(b)
+            r.bodies[frame+1]=b
+        end
+        return r
+    end
+    -- Where two rides differ, or nil: the frames they ran, the body each frame's tick read, number for number, what
+    -- Ride told of the score, trick, hop and bars each frame (inbox rides), and the packet sent from each sample.
+    local function differ(a,b)
+        if a.frames~=b.frames then return string.format("%d frames against %d",a.frames,b.frames) end
+        for frame=1,a.frames do
+            for _,name in ipairs({"center_of_mass","linear_velocity","angular_velocity","orientation"}) do
+                for i,x in ipairs(a.bodies[frame][name]) do
+                    local y=b.bodies[frame][name][i]
+                    if x~=y then return string.format("frame %d: %s[%d] is %.17g against %.17g",frame,name,i,x,y) end
+                end
+            end
+            if a.told and b.told and a.told[frame]~=b.told[frame] then
+                return string.format("frame %d: Ride tells %s against %s",frame,tostring(a.told[frame]),tostring(b.told[frame]))
+            end
+        end
+        for serial=1001,math.max(a.w.serial,b.w.serial) do
+            local p,q=a.w.by_serial[serial],b.w.by_serial[serial]
+            if (p==nil)~=(q==nil) then return string.format("sample %d: one ride sent a command and the other none",serial) end
+            if p and (p.force~=q.force or p.torque~=q.torque or p.impulse~=q.impulse or p.impulse_id~=q.impulse_id) then
+                return string.format("sample %d: the packets differ",serial)
+            end
+        end
+        return nil
+    end
+    -- Commands the SDK took that were not produced while the clock read the step after their own sample. The last
+    -- sample's has not had its step yet.
+    local function misplaced(r)
+        local count=0
+        for serial,value in pairs(r.w.by_serial) do
+            if serial<r.w.serial and r.w.produced[serial+1]~=value then count+=1 end
+        end
+        return count
+    end
+    -- Whether every receipt was acknowledged in the order its command was sent, none skipped: sequences run from 5001.
+    local function in_order(w)
+        for i,sequence in ipairs(w.acknowledged) do if tonumber(sequence)~=5000+i then return false end end
+        return true
+    end
+    -- The ride of the cases below: hands off at rest for half a second, A for 2 s, a manual for 1 s, a hop, full
+    -- lock for 1 s, B for half a second.
+    local RIDE_PADS={{1,{}},{31,{a=true}},{151,{right_y=-.53}},{211,{}},{221,{r3=true}},{228,{}},{261,{left_x=1}},{321,{b=true}},{351,{}}}
+    local RIDE_FRAMES=370
+    case(function() -- Two commands in the SDK's inbox: a command on every step whichever way the frame runs, and the same ride.
+        -- With an inbox of one, a ride whose synchronizer runs only after the tick sends a command every other step
+        -- (the case below). With two, Ride sends each step's command behind the one still queued, the SDK produces
+        -- each on the step after its own sample, and the ride is the one a full-rate ride has: the same packet from
+        -- every sample and the same body at every step, to the last bit. What differs in Ride's result is only when
+        -- it learns of it: a receipt reads applied one tick later (receipt, pending_commands and the metrics' applied
+        -- counts), and sent_behind_queued counts the commands sent that way.
+        local function nose(b) return math.deg(math.asin(math.clamp(M.turn(M.normalized(b.orientation),{0,0,1})[2],-1,1))) end
+        local function yaw(b) local z=M.turn(M.normalized(b.orientation),{0,0,1}) return math.deg(math.atan2(z[1],z[3])) end
+        local function every_step(what,r,behind,ended)
+            local out,w=r.out,r.w
+            local sent=ended and r.frames-1 or r.frames
+            check(out.submitted==sent and out.backpressure_steps==0 and r.unsent==r.frames-sent,
+                string.format("%s: a command went on every step: %d of %d, %d held back",what,out.submitted,sent,out.backpressure_steps))
+            check(r.twos==0,string.format("%s: every command stands for one step: %d stood for two",what,r.twos))
+            check(#w.refused==0,string.format("%s: the SDK refused nothing: %d (%s)",what,#w.refused,tostring(w.refused[1] and w.refused[1].why)))
+            check(w.rows==2,string.format("%s: at most two receipts are held after a submit, of the ring's four: %d",what,w.rows))
+            check(misplaced(r)==0,string.format("%s: each command was produced on the step after its sample: %d were not",what,misplaced(r)))
+            check(w.receipt_reads==0 and in_order(w) and #w.acknowledged==sent-2,
+                string.format("%s: every receipt was read by its sequence and acknowledged in order: %d unselected reads, %d acknowledged",
+                    what,w.receipt_reads,#w.acknowledged))
+            check(out.metrics.applied_delay_other==0 and out.metrics.applied_delay_one>=sent-2,
+                string.format("%s: each was applied one step after its sample: %d, and %d otherwise",what,out.metrics.applied_delay_one,out.metrics.applied_delay_other))
+            check(out.inbox_depth==2 and w.limit_reads==1,
+                string.format("%s: Ride read the inbox's depth once, 2: %s in %d reads",what,tostring(out.inbox_depth),w.limit_reads))
+            check(out.sent_behind_queued==behind,string.format("%s: %d commands went behind a queued one: %s",what,behind,tostring(out.sent_behind_queued)))
+        end
+        local after=inbox_ride({depth=2,order=AFTER,frames=RIDE_FRAMES,pads=RIDE_PADS})
+        check(not after.out.stop_requested,"the ride whose synchronizer runs after the tick goes on: "..tostring(after.out.issue))
+        every_step("synchronizer after the tick",after,RIDE_FRAMES-1)
+        -- The ride did what the pad asked, so the comparison below is of a ride and not of a bike standing still.
+        local b=after.bodies
+        local lifted,top=0,0
+        for frame=151,215 do lifted=math.max(lifted,nose(b[frame])) end
+        for frame=221,260 do top=math.max(top,b[frame].center_of_mass[2]-b[220].center_of_mass[2]) end
+        check(M.length(b[150].linear_velocity)>4 and lifted>20 and after.impulses==1 and top>.3
+            and math.abs(yaw(b[320])-yaw(b[260]))>40 and M.length(b[350].linear_velocity)<M.length(b[320].linear_velocity)-1,
+            string.format("it pedalled to %.2f m/s, lifted the nose %.1f degrees, hopped %.2f m with %d pop, turned %.1f degrees and braked %.2f to %.2f m/s",
+                M.length(b[150].linear_velocity),lifted,top,after.impulses,yaw(b[320])-yaw(b[260]),M.length(b[320].linear_velocity),M.length(b[350].linear_velocity)))
+        local full=inbox_ride({depth=2,order=FULL,frames=RIDE_FRAMES,pads=RIDE_PADS})
+        check(not full.out.stop_requested,"the full-rate ride goes on: "..tostring(full.out.issue))
+        every_step("full rate",full,0)
+        check(differ(after,full)==nil,"the two orders give the same ride, packet for packet and step for step: "..tostring(differ(after,full)))
+        -- An inbox of two changes nothing in a full-rate ride: the second place is never used.
+        local one=inbox_ride({depth=1,order=FULL,frames=RIDE_FRAMES,pads=RIDE_PADS})
+        check(one.out.inbox_depth==1 and one.out.sent_behind_queued==0 and #one.w.refused==0 and differ(full,one)==nil,
+            "a full-rate ride is the same ride on an inbox of one: "..tostring(differ(full,one)))
+        -- And it is the full-rate ride this file's own receipts have always given.
+        local plain=plain_ride(true,RIDE_FRAMES,RIDE_PADS)
+        check(differ(one,plain)==nil,"and the same as on the receipts written out here: "..tostring(differ(one,plain)))
+        -- The order changing mid-ride, every 7 frames as the SDK's own frame simulation flips it, and every frame.
+        for _,row in ipairs({{"flipped every 7 frames",function(frame) return (frame//7)%2==1 and FULL or AFTER end},
+            {"flipped every frame",function(frame) return frame%2==1 and FULL or AFTER end}}) do
+            local mixed=inbox_ride({depth=2,order=row[2],frames=RIDE_FRAMES,pads=RIDE_PADS})
+            check(not mixed.out.stop_requested and mixed.out.backpressure_steps==0 and #mixed.w.refused==0 and mixed.w.rows==2
+                and mixed.out.sent_behind_queued>150 and mixed.out.sent_behind_queued<220,
+                string.format("%s: a command every step, %d of them behind a queued one: %s",row[1],mixed.out.sent_behind_queued,tostring(mixed.out.issue)))
+            check(differ(mixed,full)==nil,row[1]..": the same ride: "..tostring(differ(mixed,full)))
+        end
+        -- A trick: pedal, hop, and LB with the right stick down in the air. The bars' spin, the catch, the landing
+        -- and the points are told on the same frames in both orders, though a receipt reads applied a tick later.
+        local trick={{1,{}},{31,{a=true}},{151,{}},{161,{r3=true}},{168,{}},{176,{lb=true}},{180,{lb=true,right_y=-1}},{191,{}}}
+        local trick_after=inbox_ride({depth=2,order=AFTER,frames=300,pads=trick})
+        local trick_full=inbox_ride({depth=2,order=FULL,frames=300,pads=trick})
+        local points=trick_full.out.mod_score
+        check(not trick_full.out.stop_requested and points and points.landed_combos==1 and points.banked_total>0,
+            string.format("at full rate the trick lands and scores: %s combo, %s points, %s",tostring(points and points.landed_combos),
+                tostring(points and points.banked_total),tostring(trick_full.out.issue)))
+        check(trick_after.out.backpressure_steps==0 and #trick_after.w.refused==0 and differ(trick_after,trick_full)==nil,
+            "the trick is the same in both orders, its points and its frames too: "..tostring(differ(trick_after,trick_full)))
+        -- Into a wall across the road at 7.4 m/s: the hit, the going over the bars and the step the ride ends on.
+        local wall_after=inbox_ride({depth=2,order=AFTER,frames=300,ground=face(NOSE+6),speed=7.4,pads={{1,{}}}})
+        local wall_full=inbox_ride({depth=2,order=FULL,frames=300,ground=face(NOSE+6),speed=7.4,pads={{1,{}}}})
+        check(wall_full.out.stop_requested and wall_full.frames<120 and string.match(wall_full.out.issue,"^hit something at %d+%.%d m/s$")~=nil,
+            string.format("a wall at 7.4 m/s at full rate ends the ride: %s after %d frames",tostring(wall_full.out.issue),wall_full.frames))
+        every_step("a wall, synchronizer after the tick",wall_after,wall_after.frames-2,true)
+        check(wall_after.out.issue==wall_full.out.issue and differ(wall_after,wall_full)==nil,
+            string.format("the wall is the same crash in both orders: %s, %s, %s",tostring(wall_after.out.issue),tostring(wall_full.out.issue),tostring(differ(wall_after,wall_full))))
+    end)
+    case(function() -- One command in the SDK's inbox, a runtime with no limits: every other step, as it was.
+        -- The ride above on an inbox of one whose synchronizer runs only after the tick. Ride sends nothing behind
+        -- the queued command, which that inbox would refuse, and the ride is the every-other-step one this file's
+        -- own receipts give (harness without prompt), command_steps standing for the unsent steps.
+        local after=inbox_ride({depth=1,order=AFTER,frames=RIDE_FRAMES,pads=RIDE_PADS})
+        local out,w=after.out,after.w
+        check(not out.stop_requested and #w.refused==0,string.format("the ride goes on and the SDK refused nothing: %s, %d",tostring(out.issue),#w.refused))
+        check(out.submitted==RIDE_FRAMES/2 and out.backpressure_steps==RIDE_FRAMES/2 and after.holds.native_inbox_queued==RIDE_FRAMES/2,
+            string.format("a command went every other step: %d sent, %d held back",out.submitted,out.backpressure_steps))
+        check(after.twos==out.submitted-1 and w.rows==1,string.format("each after the first stands for two steps: %d, with %d receipt held",after.twos,w.rows))
+        check(out.inbox_depth==1 and out.sent_behind_queued==0 and w.limit_reads==0,
+            string.format("Ride takes the inbox to hold one and sends none behind a queued one: %s, %s",tostring(out.inbox_depth),tostring(out.sent_behind_queued)))
+        local plain=plain_ride(false,RIDE_FRAMES,RIDE_PADS)
+        check(differ(after,plain)==nil,"the same ride as on the receipts written out here: "..tostring(differ(after,plain)))
+        -- The order flipped every 7 frames: the frames at full rate get a command each, the others every second one.
+        local mixed=inbox_ride({depth=1,order=function(frame) return (frame//7)%2==1 and FULL or AFTER end,frames=RIDE_FRAMES,pads=RIDE_PADS})
+        check(not mixed.out.stop_requested and #mixed.w.refused==0 and mixed.out.backpressure_steps>90 and mixed.out.backpressure_steps<120
+            and mixed.out.sent_behind_queued==0,
+            string.format("flipped every 7 frames on an inbox of one: %d held back, nothing refused: %s",mixed.out.backpressure_steps,tostring(mixed.out.issue)))
+    end)
+    case(function() -- What limits answers decides the inbox's depth: only the number 2 is two.
+        -- Each of these on an SDK whose inbox does hold two, the synchronizer after the tick: Ride keeps to one
+        -- pending command, a command every other step, and the ride goes on. A runtime before the two-deep inbox
+        -- refuses a second pending command and a refused submit ends the ride, so a wrong guess of two costs the
+        -- ride and a wrong guess of one costs only the cadence.
+        for _,row in ipairs({
+            {"throws",function() error("limits unavailable") end},
+            {"answers nothing",function() return nil end},
+            {"answers the number 2 and no table",function() return 2 end},
+            {"answers a string",function() return "pending_commands=2" end},
+            {"answers an empty table",function() return {} end},
+            {"says 3",function() return {pending_commands=3} end},
+            {"says 1",function() return {pending_commands=1} end},
+            {"says the string 2",function() return {pending_commands="2"} end},
+            {"is no function",2},
+        }) do
+            local r=inbox_ride({depth=2,limits=row[2],order=AFTER,frames=40,speed=3})
+            check(not r.out.stop_requested and r.out.inbox_depth==1 and r.out.sent_behind_queued==0 and r.out.backpressure_steps==20
+                and r.out.submitted==20 and #r.w.refused==0,
+                string.format("limits that %s: an inbox of one, a command every other step: depth %s, %d sent, %d held back, %s",
+                    row[1],tostring(r.out.inbox_depth),r.out.submitted,r.out.backpressure_steps,tostring(r.out.issue)))
+        end
+        -- Asked once for the ride, with no argument (the SDK's limits raises on any).
+        local reads,arguments=0,0
+        local r=inbox_ride({depth=2,limits=function(...) reads+=1;arguments+=select("#",...);return {pending_commands=2} end,order=AFTER,frames=40,speed=3})
+        check(r.out.inbox_depth==2 and reads==1 and arguments==0 and r.out.backpressure_steps==0 and r.out.sent_behind_queued==39,
+            string.format("limits that says 2: asked %d time with %d arguments, depth %s, %d behind a queued one",reads,arguments,tostring(r.out.inbox_depth),r.out.sent_behind_queued))
+    end)
+    case(function() -- Two commands in the inbox, a frame out of step: Ride sends only what the SDK takes, and reads each command's own receipt.
+        -- One ride each, hands off at 3 m/s, its frames `steady` but for the ones given.
+        local function disturbed(steady,frames,pads,depth)
+            return inbox_ride({depth=depth or 2,speed=3,frames=60,pads=pads,order=function(frame)
+                local row=frames[frame]
+                if type(row)=="table" then return row[1],row[2] end
+                return row or steady
+            end})
+        end
+        -- A frame in which the clock steps twice, the synchronizer calling after each step or between them: the
+        -- command in the inbox is still produced on its own step, the step no tick saw goes without one, and the
+        -- next command stands for two (command_steps, as on an inbox of one). The ride goes on.
+        for _,row in ipairs({{"full rate, two steps in a frame",FULL,"CSCSTS",0},{"synchronizer after the tick, two steps with a call between",AFTER,"CSCTS",58}}) do
+            local r=disturbed(row[2],{[40]=row[3]})
+            local ones=0
+            for frame=1,60 do if r.steps[frame]==1 then ones+=1 end end
+            check(not r.out.stop_requested and #r.w.refused==0 and r.out.backpressure_steps==0 and r.steps[40]==2 and ones==59
+                and r.out.sent_behind_queued==row[4],
+                string.format("%s: the command after the unseen step stands for two and the rest for one: %s, %d ones, %s behind, %s",
+                    row[1],tostring(r.steps[40]),ones,tostring(r.out.sent_behind_queued),tostring(r.out.issue)))
+        end
+        -- A command whose step the synchronizer never read is expired by the SDK, and an expired command ends the
+        -- ride, as it always has ("force command expired"): the frames below end a full-rate ride on an inbox of one
+        -- the same way (the last rows). What two pending commands must not add: a submit the SDK refuses, a receipt
+        -- read for the wrong command, an acknowledgement out of order, or a ride left with a receipt it cannot clear.
+        -- sent: what the SDK produced of the two commands pending at the frame out of step, first and second.
+        local function ended(what,r,expired,first,second,sent)
+            local out,w=r.out,r.w
+            check(out.stop_requested and out.issue=="force command expired" and out.metrics.stop_counts["force command expired"]==expired,
+                string.format("%s: the ride ends on its %d expired command(s): %s, %s",what,expired,tostring(out.issue),tostring(out.metrics.stop_counts["force command expired"])))
+            check(#w.refused==0,string.format("%s: the SDK refused no submit: %d (%s)",what,#w.refused,tostring(w.refused[1] and w.refused[1].why)))
+            check(out.unknown==false and out.pending_count==0 and #w.box.rows==0 and w.receipt_reads==0 and in_order(w),
+                string.format("%s: every receipt was read by its sequence, acknowledged in order and cleared: %d left, %d in the ring",what,out.pending_count,#w.box.rows))
+            check((w.produced[first+1]==w.by_serial[first])==sent[1] and (second==nil or (w.produced[second+1]==w.by_serial[second])==sent[2]),
+                string.format("%s: of the pending commands the SDK produced %s and %s",what,tostring(sent[1]),tostring(sent[2])))
+        end
+        -- A frame with no synchronizer call: the command sent that frame goes behind the one the frame should have
+        -- produced, and at the next tick both read queued, so Ride holds that step back: a third is refused.
+        local r=disturbed(AFTER,{[40]="CT"})
+        check(r.steps[40]==1 and r.steps[41]==false and r.out.backpressure_steps==1 and r.out.backpressure=="native_inbox_queued",
+            "two commands queued hold the next step back: "..tostring(r.steps[41]))
+        ended("the first expires and the second is applied",r,1,1039,1040,{false,true})
+        -- Then a frame of two clock steps: both miss their steps.
+        r=disturbed(AFTER,{[40]="CT",[41]="CCTS"})
+        ended("both expire",r,2,1039,1040,{false,false})
+        -- Or a late call and then two clock steps: the first is produced and acknowledged, the second is one queued
+        -- command made two samples back, and Ride holds: the SDK takes a second only for exactly the next sample.
+        r=disturbed(AFTER,{[40]="CT",[41]="SCCTS"})
+        check(r.steps[41]==false and r.out.backpressure_steps==1 and r.out.backpressure=="native_inbox_queued","a command queued from two samples back holds the step back: "..tostring(r.steps[41]))
+        ended("the first is applied and the second expires",r,1,1039,1040,{true,false})
+        -- Two clock steps in a frame with no call between them: the one pending command misses its step.
+        r=disturbed(AFTER,{[40]="CCTS"})
+        check(r.steps[40]==false and r.out.backpressure_steps==1 and r.out.backpressure=="native_inbox_queued","one queued from two samples back, again held: "..tostring(r.steps[40]))
+        ended("one pending command expires",r,1,1039,nil,{false})
+        -- A frame of 120 ms: the queued command's 100 ms run out.
+        r=disturbed(AFTER,{[40]={AFTER,120}})
+        ended("a command 100 ms old expires",r,1,1039,nil,{false})
+        -- A hop whose command expires is dropped, not sent again under its old number: Mapping is told it was
+        -- cancelled. (The SDK refuses for good an impulse number that a later one has overtaken.)
+        r=disturbed(AFTER,{[41]="CT",[42]="CCTS"},{{40,{r3=true}}})
+        local hop=r.out.hop_disposition
+        check(r.w.by_serial[1040].impulse_id==1 and hop and hop.id==1 and hop.disposition=="cancelled" and hop.confirmed==true,
+            "the expired hop is retired as cancelled: "..tostring(hop and hop.disposition))
+        ended("a hop expires",r,2,1040,1041,{false,false})
+        -- The same frames end a full-rate ride, on an inbox of one as well: two pending commands add no new end.
+        for _,depth in ipairs({1,2}) do
+            for _,row in ipairs({{"no call in a frame",{[40]="CT"}},{"two steps and one call",{[40]="CCSTS"}},{"a frame of 120 ms",{[40]={FULL,120}}}}) do
+                r=disturbed(FULL,row[2],nil,depth)
+                check(r.out.stop_requested and r.out.issue=="force command expired" and #r.w.refused==0,
+                    string.format("full rate, an inbox of %d, %s: the ride ends on the expired command: %s",depth,row[1],tostring(r.out.issue)))
+            end
+        end
+    end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end
+-- The harness, for a probe outside the suites.
+T.harness=harness
 return T

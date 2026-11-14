@@ -115,6 +115,8 @@ local function fixture(session,options)
     function P.stop_follow(handle) assert(handle==f.follow);f.stops+=1;return true end
     function P.acknowledge_follow(handle) assert(handle==f.follow);f.acks+=1;return true end
     function P.release(body) assert(body==f.body);return true end
+    -- options.limits: this runtime's reskate.world.physics.limits. A runtime before the two-deep inbox has none.
+    if options.limits then P.limits=options.limits end
     local function frame()
         local buttons={};for _,name in {"up","down","left","right","start","back","left_stick","right_stick","lb","rb","a","b","x","y"} do buttons[name]=false end
         f.source_serial+=1
@@ -168,6 +170,7 @@ local function fixture(session,options)
     function spawn:stop() self.phase="closed";return true end
     local FakeRide={}
     function FakeRide.new(api)
+        f.ride_api=api
         local ride={stopped=false}
         function ride:status() return {phase=self.stopped and "stopped" or "running",force_pending=false,
             unknown=false,stop_requested=self.stopped,submitted=0,acknowledged=0,presentation_pose=f.presentation_pose} end
@@ -732,6 +735,24 @@ function Tests.run()
             local ok=pcall(f.spawn_api.world.raycast,from,to)
             check(not ok and f.floor_queries==row.limit,"the next query is refused before reaching the SDK-shaped callback")
         end
+    end)
+    case("the SDK's inbox limits reach Ride as its force api's, unread by Core, and only on a runtime that has them",function()
+        -- Ride reads them once to learn whether the inbox holds a second command (ride_runtime.lua inbox_depth).
+        local f=fixture(true)
+        f.start();f.tick()
+        check(type(f.ride_api)=="table" and type(f.ride_api.submit)=="function" and f.ride_api.limits==nil,
+            "a runtime with no limits gives Ride none: "..type(f.ride_api and f.ride_api.limits))
+        local reads,arguments=0,0
+        f=fixture(true,{limits=function(...) reads+=1;arguments+=select("#",...);return {pending_commands=2} end})
+        f.start();f.tick()
+        check(type(f.ride_api.limits)=="function" and reads==0,"Core hands limits to Ride and does not call it itself: "..reads)
+        local row=f.ride_api.limits()
+        check(type(row)=="table" and row.pending_commands==2 and reads==1 and arguments==0,
+            string.format("Ride's call reaches the SDK's limits with no argument: %s, %d reads, %d arguments",tostring(type(row)=="table" and row.pending_commands),reads,arguments))
+        check(f.T.counts["ride.limits"]==1,"and is in Core's call ledger once: "..tostring(f.T.counts["ride.limits"]))
+        f=fixture(true,{limits=function() error("limits unavailable") end})
+        f.start();f.tick()
+        check(not pcall(f.ride_api.limits) and not f.tick().stop_latched,"a limits that throws raises to Ride, which takes it for one, and stops nothing")
     end)
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false}
 end

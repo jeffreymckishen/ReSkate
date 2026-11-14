@@ -19,6 +19,11 @@ local Ride, Object = {}, {}
 local states = setmetatable({}, {__mode="kv"})
 local HOLDER = {}
 local MAX_SAFE = 9007199254740991
+-- The most commands Ride holds whose receipts it has not acknowledged. The SDK's receipt ring has four rows, queued
+-- ones included, and Core takes no fourth of its own (bike_runtime_core.lua FORCE_PIPELINE_CAPACITY), so with three
+-- here no submit meets a full ring. In ride_fall_tests' model of the SDK's inbox a steady ride holds two after each
+-- submit, whichever way its frames run: the command just sent and the one before it, whose receipt cannot be
+-- acknowledged before the sample after its step has been read.
 local MAX_PENDING = 3
 -- The rider tripwire's cadence in measured epochs: every second one.
 local TRIPWIRE_EVERY = 2
@@ -620,7 +625,11 @@ end
 -- torque (sent) leaves in the 4000 N*m a packet may carry, and never under one
 -- step's: hit in a manual, the kernel brings the nose down as well with all
 -- its 2000, and packet() refused the whole command, once or twice a hit.
--- Harness only: no game trial has had this torque for two steps.
+-- Harness only: no game trial has had this torque for two steps. And head-on
+-- only: of 27 hits on a face turned 30 to 65 degrees, at 6 to 12 m/s in that
+-- harness, 13 ended more than 6 steps apart between the two cadences, 4 with
+-- the every-other-step bike left nose down on CRASH_STEPS where the other went
+-- over the bars and 3 the other way about.
 local function crash_torque(s,body,steps,sent)
     local over=M.mul(M.turn(M.normalized(body.orientation),{1,0,0}),s.crash.way)
     local rate=math.min(s.crash.speed*CRASH_RATE,CRASH_RATE_LIMIT)
@@ -1320,6 +1329,7 @@ local function status(s)
         pending_sequence=p and p.sequence,ack_attempted=p and p.ack_attempted==true or false,
         pending_count=#s.pending,pending_commands=sequences,pending_limit=MAX_PENDING,
         backpressure=s.backpressure,backpressure_steps=s.backpressure_steps,last_backpressure_serial=s.last_backpressure_serial,
+        inbox_depth=s.inbox_depth,sent_behind_queued=s.sent_behind_queued,
         continuity={pending=s.continuity_pending,skipped_steps=s.continuity_skipped_steps,
             invalidations=s.continuity_invalidations,body_read_recoveries=s.body_read_recoveries,
             gap_wheels="torque_free_coast",native_wheel_state_known=false},
@@ -1459,12 +1469,28 @@ local function mark_backpressure(s,reason,serial)
     -- The absent command applies no modeled axle torque. Keep virtual wheel
     -- spin as an explicit coast assumption; this is not native wheel evidence.
 end
-local function command_backpressure(s)
+-- Why this step's command must wait, or nil when it may go; with nil, true as well when it goes behind a command
+-- that is still queued.
+-- A queued command is one the SDK has not yet produced. With an inbox of one (inbox_depth 1) any queued command
+-- holds this step's back, as it always has. With an inbox of two the SDK also takes the command for exactly the next
+-- sample behind one queued command, so this step's goes when one receipt alone reads queued and its command was made
+-- from the sample one serial before this one. Two queued, or one queued from further back (a tick that saw two body
+-- steps), still wait: the SDK refuses a third pending command and one that skips a step, and a refused submit ends
+-- the ride. The receipts are this tick's, read by poll_pending just before; the SDK can only have produced or
+-- expired a command since, which leaves room and never takes it. A command the SDK expires still ends the ride,
+-- each on its own receipt (poll_pending, "force command expired"), as with an inbox of one. Model only:
+-- ride_fall_tests' inbox follows the SDK's Mailbox header (runtime a6f6f1ea), and no ride has yet sent a command
+-- behind a queued one in the game. In that model the frames that expire a command of such a ride are the ones that
+-- expire a full-rate ride's: a frame with no synchronizer call, two clock steps with no call between, 100 ms.
+local function command_backpressure(s,serial)
     if #s.pending>=MAX_PENDING then return "receipt_capacity" end
+    local queued,last=0,nil
     for _,p in ipairs(s.pending) do
-        if not p.acknowledged and p.outcome=="queued" then return "native_inbox_queued" end
+        if not p.acknowledged and p.outcome=="queued" then queued+=1;last=p end
     end
-    return nil
+    if queued==0 then return nil end
+    if s.inbox_depth==2 and queued==1 and Identity.bounded_delta(serial,last.serial,1)==1 then return nil,true end
+    return "native_inbox_queued"
 end
 local function companion_result(s,frame,contact,actions)
     local out = {rotation_reserved=false,requests={},events={}}
@@ -2155,7 +2181,8 @@ local function observe(s,source_frame,raw,context)
     -- Every coherent observed model step happens before the command gate.
     poll_pending(s,frame,contact,authored_steer)
     if s.stopped or s.unknown then return end
-    s.backpressure=command_backpressure(s)
+    local behind_queued
+    s.backpressure,behind_queued=command_backpressure(s,sample.serial)
     if s.backpressure then
         -- This measured step is visible but uncommanded. Never replay it or
         -- advance a force preview as though a packet had been accepted.
@@ -2308,8 +2335,13 @@ local function observe(s,source_frame,raw,context)
         force_controls.contact_rotation_reserved=true
         force_controls.hop_event_id,force_controls.hop_strength=0,0
     end
-    -- The steps this command stands for: itself, and the step before it when that one had no command. The SDK's
-    -- inbox holds one command. In some rides the receipt of the last one still reads queued when this tick reads
+    -- The steps this command stands for: itself, and the step before it when that one had no command. This is
+    -- now the fallback. On a runtime whose inbox holds two commands (inbox_depth 2, command_backpressure above) a
+    -- command goes on every step whichever way the frame runs, and this is 1 throughout: that is what
+    -- ride_fall_tests' model of that inbox shows, and it has not been run in the game. This still counts on a
+    -- runtime whose inbox holds one, where some rides go every other step, and on either for a single step that
+    -- went unsent.
+    -- On an inbox of one, in some rides the receipt of the last command still reads queued when this tick reads
     -- the next sample; the gate above then sends nothing (native_inbox_queued), every second step goes without a
     -- command, and each command's force acts for one step in two. In game t14 (2026-11-14) the third ride ran
     -- like that from its mount: its commands came 30 a second where the first two rides' came 60, A gave 1.1
@@ -2326,17 +2358,24 @@ local function observe(s,source_frame,raw,context)
     -- full-lock turn and brake; one was knocked down standing and two hit something before the brake. In t19,
     -- on the committed files, one more ride ran every other step, 26 s from its mount to an explicit return, and
     -- the cause was seen directly: in such a ride no synchronizer call comes between the clock edge and the tick.
-    -- Not seen in game in a ride that runs every other step: B and a full-lock turn at speed, which only
-    -- ride_fall_tests' harness has, and the crash torque for both steps, which is newer than both trials.
+    -- That ride had two more clean presses of A from a standstill, 0.08 to 1.77 m/s in 1 s up a 7 percent rise
+    -- and 0.08 to 3.39 m/s in 2 s up an 8 percent rise, and a full-lock turn up the same rise: held 1.5 s from
+    -- 2.98 m/s, it swung the heading about 58 degrees and took the speed down to 0.20 m/s, the y of the bike's
+    -- left axis reading 0.10, 0.19 and then 0.03 on the log's half-second lines. (Coasting up that rise after
+    -- the first press the bike lost 0.8 m/s a second, 1.77 to 0.16 m/s in 2 s.)
+    -- Not seen in game in a ride that runs every other step: B above a standstill (both trials pressed it
+    -- stopped), a turn entered above 3 m/s, and the crash torque for both steps, which is newer than both trials.
     -- The kernel takes the rider's couple on the ground, the pedal and the brake twice for such a command
     -- (forces.lua command_steps), and Ride the crash torque (crash_torque above). Nothing else: air drag, the
     -- pump, a stop's or a kerb's push, the pegs' force and the air turn still act one step in two there.
-    -- Known in that harness and left as they are: a full-lock weave loses speed about 1.7 times as fast as with
-    -- a command every step, the cause not found; a hop popped from a manual has its one-step shove counted twice
-    -- and kept to ForceStage's 2000 N*m, and lands a few degrees flatter; pedalling into a wall goes about 6 cm
-    -- deeper, the pedal counted twice and the stop's push once. The inbox is the SDK's and is being changed
-    -- there, so that these rides get a command every step: all of this then matters only on a runtime without
-    -- that change.
+    -- Known in that harness and left as they are. A coasting full-lock weave loses speed faster than with a
+    -- command every step, the cause not found: from 5 m/s over 6 s, 1.45 times the speed with the stick flipped
+    -- every 2 s and 1.96 times every second, and flipped every half or quarter second the bike is stopped after
+    -- 6 s or 4 s, where the other still rolls at 3.2 and 3.8 m/s; from 7.5 m/s flipped every second it is
+    -- stopped after 14 s, and from 3 m/s it is at 0.17 m/s after 6 s; at half lock, 1.0 to 1.4 times. A hop
+    -- popped from a manual has its one-step shove counted twice and kept to ForceStage's 2000 N*m, and lands a
+    -- few degrees flatter. Pedalling into a wall goes about 6 cm deeper, the pedal counted twice and the stop's
+    -- push once. A glancing hit can end differently (crash_torque above).
     -- Two samples from the last accepted command any other way count the same: after a command the SDK refused,
     -- or on a tick that saw two body steps, which neither trial showed. Three or more are a hitch, and count once.
     do
@@ -2402,6 +2441,7 @@ local function observe(s,source_frame,raw,context)
             stop(s,"force admission sequence did not advance");return
         end
         p.sequence=sequence;s.last_sequence=sequence;s.submitted+=1
+        if behind_queued then s.sent_behind_queued+=1 end
         s.commanded_serial=p.serial
         if curb_paid then s.curb_loss-=curb_paid end
         metrics_serial(s,"submitted",p.serial)
@@ -2491,6 +2531,19 @@ local function observe(s,source_frame,raw,context)
     end
 end
 
+-- How many commands the SDK's inbox holds for a body: 2 on a runtime whose reskate.world.physics has limits and
+-- whose limits() answers {pending_commands = 2}, and 1 otherwise. Core hands the SDK's limits over as the force
+-- api's (bike_runtime_core.lua create_ride) and Ride reads it here, once for the ride. A runtime before the
+-- two-deep inbox (the beta's 8eb8cb00) has no limits at all, and there a second command behind a queued one is
+-- refused, which ends the ride: so anything but exactly the number 2, and a limits that throws or answers no
+-- table, is 1, the gate as it was. Not run in the game on either kind of runtime.
+local function inbox_depth(force_api)
+    local ok,depth=pcall(function()
+        local limits=force_api.limits
+        return type(limits)=="function" and limits().pending_commands or 1
+    end)
+    return ok and depth==2 and 2 or 1
+end
 function Ride.new(force_api,models,options)
     models,options=models or {},options or {}
     local accepted_barspin=TrickAdapter.new()
@@ -2506,6 +2559,7 @@ function Ride.new(force_api,models,options)
         wheels=Forces.proposed_wheels(),phase="inert",issue="native qualification required",generation=0,
         pose=freeze(NEUTRAL_POSE),trick_fallbacks=0,manual_active=false,nose_manual_active=false,
         submitted=0,acknowledged=0,pending={},metrics=new_metrics(),backpressure_steps=0,
+        inbox_depth=1,sent_behind_queued=0,
         continuity_pending=false,continuity_skipped_steps=0,continuity_invalidations=0,body_read_recoveries=0,
         input_queue={},input_staged=0,input_consumed=0,observed_steps=0,model_steps=0,
         score_sequences={},score_issue=models.scoring==false and "disabled" or "waiting_for_mod_catch",score_landing_phase="unavailable"}
@@ -2565,7 +2619,9 @@ function Ride.new(force_api,models,options)
                 if type(force_api[name])~="function" then valid=false end
             end
         end
-        if valid then s.phase,s.issue="observing","waiting for exact Core samples"
+        if valid then
+            s.inbox_depth=inbox_depth(force_api)
+            s.phase,s.issue="observing","waiting for exact Core samples"
         else stop(s,"restricted force capability or private binding unavailable") end
     end
     states[object]=s;meta[HOLDER]=s

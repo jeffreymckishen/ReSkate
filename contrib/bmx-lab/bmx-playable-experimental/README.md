@@ -364,18 +364,28 @@ offline the game does not keep it, so set it again each launch.
 - Riding into a kerb costs some speed as each tyre strikes it, more for a taller one. Hop clear of its top to keep
   your speed: a hop that falls short still strikes it.
 - A stopped bike holds on a street grade, so hold A for a moment to start down a gentle hill. Ramps steeper than about 15% roll back.
-- Hands off, the bike stays upright, standing still as well. In some rides the game takes the mod's commands on
-  every second physics step only, from the mount to the end of the ride. There the bike used to roll over hands off
-  in about 14 s and pedal at half strength; now the rider's balance, A, B and the pitch over the bars of a head-on
-  crash count for both steps. What the game has shown of such rides (2026-11-14) is three of them: two stood hands
-  off for 12.5 and 13 s without leaning, and one ran 26 s to its return to the skateboard. One press of A for a
-  second took one from a standstill to 2.3 m/s, as in other rides; a later 2 s press up a rise gave only about
-  0.7 m/s2. Stopped leaning, it took 6 s to come upright, where a ride with a command on every step took 1 s from
-  a smaller lean. B, a full-lock turn at speed and the crash in such a ride have been seen only in the tests.
-  Known there and not fixed: weaving at full lock loses speed about 1.7 times as fast as in other rides, a hop
-  popped from a manual lands a few degrees flatter, and pedalling into a wall goes about 6 cm deeper. The SDK is
-  being changed so that these rides get a command on every step as well; all of this then matters only on a
-  runtime without that change.
+- Hands off, the bike stays upright, standing still as well. In some rides the game runs the mod's tick ahead of
+  its own physics synchronizer in every frame. On a ReSkate whose command inbox holds one command, such a ride takes
+  the mod's commands on every second physics step only, from the mount to the end of the ride. There the bike used
+  to roll over hands off in about 14 s and pedal at half strength; now the rider's balance, A, B and the pitch over
+  the bars of a head-on crash count for both steps. What the game has shown of such rides (2026-11-14) is three of
+  them: two stood hands off for 12.5 and 13 s without leaning, and one ran 26 s to its return to the skateboard.
+  Three presses of A from a standstill took such rides to 2.3 m/s in a second, as in other rides, to 1.8 m/s in a
+  second up a 7% rise and to 3.4 m/s in 2 s up an 8% rise. A fourth, 2 s up a rise after a drop in speed the log
+  does not explain, gave only about 0.7 m/s2. Full lock held 1.5 s from 3 m/s, up that 8% rise, swung the bike
+  about 58 degrees and left it at 0.2 m/s. Stopped leaning, one took 6 s to come upright, where a ride with a command on
+  every step took 1 s from a smaller lean. B above a standstill, a turn entered faster than 3 m/s and the crash in
+  such a ride have been seen only in the tests. Known there and not fixed: weaving at full lock loses speed 1.5 to
+  2 times as fast as in other rides with the stick flipped every second or two, and flipped every half second or
+  quicker the bike is stopped within 6 s from 5 m/s; a hop popped from a manual lands a few degrees flatter;
+  pedalling into a wall goes about 6 cm deeper; and a glancing hit, on a face turned 30 to 65 degrees, can end
+  differently, the bike left nose down where it would have gone over the bars or the other way about.
+  On a ReSkate whose inbox holds two commands the mod sends such a ride a command on every step, as in the others.
+  It asks once a ride (`reskate.world.physics.limits`, which only such a ReSkate has, answering
+  `pending_commands = 2`) and then sends each step's command behind the one still queued: one at most, only for the
+  very next sample, each receipt read by its own sequence and acknowledged in the order sent. A ReSkate without
+  `limits` refuses a second pending command, so there the mod keeps to one. In the tests' model of that inbox the
+  ride is then the full-rate ride, step for step; none of this has been run in the game.
 - After a crash (the bike going over, a hit at speed, or the rider being knocked off), press A to get up and
   release the controls for the return to the skateboard. The bike stays at the last measured position, then rests
   on its side along consistent ground, including banks up to 35 degrees. Missing, uneven or steeper ground keeps

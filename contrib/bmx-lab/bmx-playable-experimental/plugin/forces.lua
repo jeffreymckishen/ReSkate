@@ -1481,8 +1481,11 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     if not out.pump.valid then return result() end
     out.pump_force={0,-measured.mass*out.pump.down_acceleration,0}
     prediction.linear_velocity=M.add(prediction.linear_velocity,M.mul(out.pump_force,h/measured.mass))
-    -- A command that stands for two steps (command_steps, which Ride sets in a ride whose commands go every other
-    -- step) carries the rider's couple for both: the balance spring and the manual laws are forces that act all
+    -- A command that stands for two steps carries the rider's couple for both. Ride sets command_steps for a
+    -- command that follows a step with none, and that is now the fallback: every command of a ride that goes
+    -- every other step, on a runtime whose inbox holds one command, and the command after a single unsent step on
+    -- any runtime. A steady ride on an inbox of two has a command every step and never sets it (ride_runtime.lua
+    -- command_backpressure; model only). The balance spring and the manual laws are forces that act all
     -- the time, and a command that reaches the body one step in two gave half of them. The spring then held 800
     -- N*m a radian against the 904 gravity tips the bike with, and a hands-off bike rolled over: in game t14
     -- (2026-11-14) at 0.466 a second from standing through 0.64 m/s, down 13.6 s after its mount, and in
@@ -1490,10 +1493,14 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     -- couple taken twice, the two rides that ran every other step stood hands off 12.5 and 13 s with no lean to
     -- read (the y of the bike's left axis -0.01 on the second's first line and 0.00 after it). Stopped leaning
     -- 0.18, full lock held for the first 1.5 s, the second was back to 0.01 in 6 s, where a ride with a command
-    -- every step in the same trial came back from 0.11 in 1 s: slower, and the log does not say why. A full-lock
-    -- turn at speed in such a ride has not been seen in game, only in ride_fall_tests' harness. There a
-    -- full-lock weave loses speed about 1.7 times as fast as with a command every step (the work below; the
-    -- cause is not found), and a hop popped from a manual has its one-step shove counted twice and kept to
+    -- every step in the same trial came back from 0.11 in 1 s: slower, and the log does not say why. In t19 one
+    -- more such ride held full lock for 1.5 s from 2.98 m/s, up a 7 to 8 percent rise: the heading swung about 58
+    -- degrees, the left axis's y read 0.10, 0.19 and then 0.03 on the log's half-second lines, and the speed fell
+    -- to 0.20 m/s. A turn entered faster in such a ride has not been seen in game, only in ride_fall_tests'
+    -- harness. There a coasting full-lock weave loses speed faster than with a command every step (the work
+    -- below; the cause is not found): 1.45 to 1.96 times over 6 s from 5 m/s with the stick flipped every 2 s to
+    -- every second, and flipped every half second or quicker the bike is stopped in 6 s or less; at half lock, 1.0
+    -- to 1.4 times. A hop popped from a manual has its one-step shove counted twice and kept to
     -- ForceStage's 2000 N*m, landing a few degrees flatter. Only on the ground, one tyre or two: in the air the
     -- turn's brake stops the turn in one step, and taken twice it would turn it back. So in the air such a ride
     -- still gets the couple one step in two, which no trial has looked at.
@@ -1581,11 +1588,12 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
         -- Rolling resistance and the rear brake's grip limit read the last load, which already carries both
         -- steps' weight: 2079 N for the 1039 N bike and rider in ride_fall_tests' harness. In game t14 A gave
         -- 1.1 m/s2 in the ride that ran every other step and 2.2 to 2.4 in the others; in t18, with this, one
-        -- press of A for a second took such a ride from a standstill, 0.08 to 2.27 m/s. That press is the only
-        -- clean one the game has: a later one of 2 s, on ground rising 2.7 to 8.8 percent after a drop in speed
-        -- the log does not explain, gave only about 0.7 m/s2. B in such a ride has not been pressed at speed in
-        -- game: in that harness it leaves the bike within 0.25 m/s of a command every step after half a second
-        -- from 5 m/s.
+        -- press of A for a second took such a ride from a standstill, 0.08 to 2.27 m/s, and in t19 two more took
+        -- another from a standstill, 0.08 to 1.77 m/s in 1 s up a 7 percent rise and 0.08 to 3.39 m/s in 2 s up
+        -- an 8 percent rise. One t18 press of 2 s, on ground rising 2.7 to 8.8 percent after a drop in speed the
+        -- log does not explain, gave only about 0.7 m/s2. B in such a ride has been pressed only at a standstill
+        -- in game, in both trials: in that harness it leaves the bike within 0.25 m/s of a command every step
+        -- after half a second from 5 m/s.
         local b,w=Tire.axle_couple(prediction,out.wheels[i],wheel_axes[i],(i==2 and pedal*t.pedal_torque*drive_cover or 0)*h+rolling)
         if not b then return result() end prediction=b out.wheels[i]=w
     end

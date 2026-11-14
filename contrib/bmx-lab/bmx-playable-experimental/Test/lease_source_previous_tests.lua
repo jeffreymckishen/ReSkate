@@ -550,6 +550,9 @@ function Tests.run()
         row=Record.lifecycle({source={capture_state={},lease_state={}}})
         check(row.capture_report_debt==nil and row.capture_callbacks_unknown==nil and row.lease_capture_reserved==nil,
             "missing lifecycle facts remain absent rather than becoming false cleanup claims")
+        row=Record.lifecycle({ride={backpressure_steps=3,inbox_depth=2,sent_behind_queued=5}})
+        check(row.ride_backpressure_steps==3 and row.ride_inbox_depth==2 and row.ride_sent_behind_queued==5,
+            "the ride's inbox depth and the commands it sent behind a queued one are recorded beside its held steps")
     end
     do
         cases += 1

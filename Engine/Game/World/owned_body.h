@@ -244,7 +244,10 @@ struct Mailbox {
     // first pending command ends here without being produced, the second is judged at once by
     // the same rule against the same clock: it is never expired for the first's missed step, and
     // never produced at any reading but its own target.
-    bool consume(const Epoch& current, std::uint64_t now, Command& out) noexcept {
+    // The reading is taken by value. advance() rewrites command, and a caller may have read the
+    // epoch it passes from command itself; by reference the reading would then change under the
+    // loop to the second command's own epoch, and the second would be judged against that.
+    bool consume(Epoch current, std::uint64_t now, Command& out) noexcept {
         while (pending && !failed) {
             auto& record = receipts[inbox];
             const Epoch target = target_of(command.epoch);
@@ -266,7 +269,9 @@ struct Mailbox {
         return false;
     }
     // Deadlines alone, for a caller with no clock reading to offer: each pending command
-    // expires by its own.
+    // expires by its own. Such a caller must not hand consume the pending command's own epoch
+    // in place of a reading: consume would take it for the clock, and past the first command's
+    // deadline it would reject the second for not being at its epoch or its step.
     void expire(std::uint64_t now) noexcept {
         while (pending && !failed && now >= deadline) {
             pending = false;

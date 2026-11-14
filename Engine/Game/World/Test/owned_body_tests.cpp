@@ -485,7 +485,7 @@ void deadlines_alone_expire_each_pending_command_by_its_own() {
     box.expire(1100);
     check(box.pending && !box.failed && box.find(1, a) && box.find(2, b) && a.outcome == Outcome::expired &&
         b.outcome == Outcome::queued && box.command.epoch == second.epoch && box.deadline == 1190,
-        "the first command's deadline did not expire it alone, or the second was judged by a clock nobody read");
+        "the first command's deadline did not expire it alone, or expire gave the second a verdict before its own deadline");
     check(box.consume(next(second.epoch), 1189, out) && out.epoch == second.epoch && box.finish(true, true, true),
         "the second command was not produced in its own step after the first expired");
     Mailbox both;
@@ -506,6 +506,49 @@ void deadlines_alone_expire_each_pending_command_by_its_own() {
     stopped.expire(5000);
     check(stopped.find(1, a) && stopped.find(2, b) && a.outcome == Outcome::rejected && b.outcome == Outcome::rejected,
         "a released command was relabelled as expired");
+}
+// consume judges by the clock reading it was handed, whatever object the caller read it from.
+// Before expire() existed the service's receipt path passed the pending command's own epoch
+// member (box.command.epoch) to expire it by deadline. Promoting the second command rewrites
+// that member, so a consume that kept a reference to it went on to judge the second against the
+// second's own epoch, and the second waited: a verdict against a reading no caller passed. The
+// reading is taken by value, so the member gives exactly what a copy of it gives.
+void consume_judges_by_the_reading_it_was_handed() {
+    const auto first = request(), second = after(first, 2);
+    Command out;
+    Receipt a, b, c, d;
+    const auto two = [&] {
+        Mailbox box;
+        check(box.submit(first, first.epoch, 1000) && box.submit(second, second.epoch, 1090), "two pending commands were not queued");
+        return box;
+    };
+    // One pending command and its own epoch: it waits before its deadline and expires at it.
+    Mailbox single;
+    check(single.submit(first, first.epoch, 1000) && !single.consume(single.command.epoch, 1099, out) && single.pending &&
+        single.oldest().outcome == Outcome::queued, "a command did not wait at a reading of its own epoch");
+    check(!single.consume(single.command.epoch, 1100, out) && !single.pending && !single.failed &&
+        single.oldest().outcome == Outcome::expired, "a command did not expire at its deadline at a reading of its own epoch");
+    // Two pending, the first still in time: the reading is the first's own epoch, and both wait.
+    auto waiting = two();
+    check(!waiting.consume(waiting.command.epoch, 1099, out) && waiting.pending && waiting.next_pending &&
+        waiting.find(1, a) && waiting.find(2, b) && a.outcome == Outcome::queued && b.outcome == Outcome::queued,
+        "two commands did not wait at a reading of the first's epoch");
+    // Two pending, the first past its deadline. The reading is step N both times: once read from
+    // the member the call is about to rewrite, once from a copy.
+    auto member = two(), copied = two();
+    const Epoch reading = copied.command.epoch;
+    const bool by_member = member.consume(member.command.epoch, 1100, out);
+    const bool by_copy = copied.consume(reading, 1100, out);
+    check(member.find(1, a) && member.find(2, b) && copied.find(1, c) && copied.find(2, d), "a receipt row was lost");
+    check(by_member == by_copy && a.outcome == c.outcome && b.outcome == d.outcome && member.pending == copied.pending &&
+        member.failed == copied.failed, "the reading changed under consume when it was read from the pending command itself");
+    // The clock reads N. The first expires by its deadline. The second, measured at N+1 and due
+    // at N+2, is neither waiting at its own epoch nor at its step: it is rejected and never retried.
+    check(!by_member && a.outcome == Outcome::expired && b.outcome == Outcome::rejected && b.produced == Epoch{} &&
+        !member.pending && !member.next_pending && !member.failed && member.last_impulse == 0 &&
+        !member.consume(next(second.epoch), 1101, out), "a reading of step N did not expire the first command and reject the second");
+    check(!member.acknowledge(2) && member.acknowledge(1) && member.acknowledge(2) && !member.count,
+        "the two verdicts could not be acknowledged in order");
 }
 // The cleanup seal is for a stopped inbox. A second pending command is in flight like the first.
 void cleanup_seal_refuses_a_second_pending_command() {
@@ -665,6 +708,7 @@ int main() {
         release_rejects_both_pending_commands();
         each_pending_command_gets_its_own_verdict();
         deadlines_alone_expire_each_pending_command_by_its_own();
+        consume_judges_by_the_reading_it_was_handed();
         cleanup_seal_refuses_a_second_pending_command();
         impulse_events_are_never_replayed_across_two_pending_commands();
         two_pending_commands_are_acknowledged_in_the_order_they_were_submitted();

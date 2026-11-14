@@ -159,6 +159,8 @@ function Entry.new(R,Runtime,Survey,options)
     -- moved away from before the bike was asked for. get_up and not_standing answer a Mount that Core refuses only for
     -- how the rider is at the press (RIDER_NOT_READY below): get_up for a rider the game has down, in the words of the
     -- HUD's own "Press A to get up.", and not_standing for one in the air or with the game not in front or in play.
+    -- "Down" there is the game's ragdoll flag, which is wider than knocked down (ragdolled below, t17): a rider
+    -- hanging from a ledge reads the same, and get_up's words still fit, as A is what stands them up there too.
     local WORDS={
         lb_a={ride_stopped="The ride stopped. Hold LB and press A to ride again.",
             step_off="Step off your skateboard with Y, then hold LB and press A.",
@@ -429,6 +431,11 @@ function Entry.new(R,Runtime,Survey,options)
     end
     -- Whether the game has the rider ragdolled, read now. The HUD's "Press A to get up." and what a Mount pressed by
     -- a rider who is down is told both come from this one read, so they agree.
+    -- The flag is not only for a rider lying on the ground. In t17 (2026-11-14 08:38) a rider hanging from a planter
+    -- ledge read state 504 with ragdoll true, under the game's own prompt "A Climb". A Mount pressed there logged
+    -- "Mount cannot start: Rider is not standing ready" and was told "Press A to get up, then hold LB and press A.",
+    -- and the next Mount, pressed once they stood, was accepted. A climbs, so the words held; a line written for
+    -- this flag should not assume the rider is lying down.
     local function ragdolled()
         local out=call(R.skater and R.skater.telemetry)
         return out[1] and out.n==2 and plain(out[2]) and plain(out[2].watch) and out[2].watch.ragdoll==true

@@ -992,8 +992,13 @@ function T.run()
             "and the rider is told to stand still and mount again: "..tostring(w.entry:help_line()))
     end
     case(function() -- t12: shoved while the mount on foot waits, run over, and Mount pressed lying on the road.
-        for _,kind in ipairs({"lb_a","y"}) do
-            local w,lines=back_on_board(kind)
+        -- The third run has the Entry as main.lua ships it, with auto_recover=false: a fall leaves the bike parked and
+        -- waits for the rider's own Mount. The chain builds its Entry without that option (make_entry in
+        -- remount_chain_fixture.lua), and this route has no fall in it, so the answers are the same.
+        for _,row in ipairs({{"lb_a"},{"y"},{"lb_a",{entry={auto_recover=false}}}}) do
+            local kind=row[1]
+            local name=row[2] and kind.." as shipped" or kind
+            local w,lines=back_on_board(kind,row[2])
             local pulses=w.pulse_n
             shoved(w,lines,kind,"quiet")
             -- Run over: down on foot, which reads as a bail does, state 504 with the ragdoll set. 47 s in t12.
@@ -1001,8 +1006,8 @@ function T.run()
             check(w.entry:help_line()=="Press A to get up.","lying on the road the HUD says to get up: "..tostring(w.entry:help_line()))
             check(w.entry:next_start_state()==nil,"and no Mount can start from there")
             local mounted,why=w.entry:mount()
-            check(not mounted and why==get_up_line(kind),kind..": Mount says to get up first: "..tostring(why))
-            check(not told(lines,"told: "..STUCK),kind..": and never that the bike is stuck")
+            check(not mounted and why==get_up_line(kind),name..": Mount says to get up first: "..tostring(why))
+            check(not told(lines,"told: "..STUCK),name..": and never that the bike is stuck")
             check(told(lines,"told: "..get_up_line(kind)) and w.entry:help_line()==get_up_line(kind),
                 "the HUD and the log say the same: "..tostring(w.entry:help_line()))
             local s=w.entry:status()
@@ -1021,12 +1026,12 @@ function T.run()
                 "up again, the HUD no longer says to get up but what the stopped mount needs: "..tostring(w.entry:help_line()))
             check(w.entry:next_start_state()==504,"and a Mount can start where the rider stands")
             mounted,why=w.entry:mount()
-            check(mounted,kind..": standing, Mount is accepted: "..tostring(why))
+            check(mounted,name..": standing, Mount is accepted: "..tostring(why))
             local reached,detail=w.until_phase("riding")
             s=w.entry:status()
             check(reached and s.attempts_used==2 and w.stock==504 and w.pulse_n==pulses,
-                kind..": and rides from where the rider stands, with no board brought out: "..tostring(detail))
-            check(not told(lines,"told: "..STUCK),kind..": the bike was never said to be stuck")
+                name..": and rides from where the rider stands, with no board brought out: "..tostring(detail))
+            check(not told(lines,"told: "..STUCK),name..": the bike was never said to be stuck")
         end
     end)
     case(function() -- Shoved, then Mount straight away standing still: nothing of the stopped mount is left in the way.
@@ -1105,6 +1110,16 @@ function T.run()
         v.ragdoll=true;v.tick(20)
         mounted,why=v.entry:mount()
         check(not mounted and why==STUCK,"down in another level, still stuck: "..tostring(why))
+        -- No live skater in another level is another level too. Before this was pinned that Mount was told to stand
+        -- still, and that the bike was stuck only once the skater was back.
+        v.ragdoll=false;v.no_skater=true;v.tick(5)
+        mounted,why=v.entry:mount()
+        check(not mounted and why==STUCK,"with no skater in another level, stuck as well: "..tostring(why))
+        v.no_skater=false;v.tick(5)
+        mounted,why=v.entry:mount()
+        check(not mounted and why==STUCK,"and with the skater back there: "..tostring(why))
+        check(times_told(vl,CANNOT.."Cycle archive/readiness changed or storage failed")==4 and times_told(vl,NOT_READY)==0,
+            "each time for Core's own reason and never the rider's")
     end)
     case(function() -- A rider down where the next ride starts from the board: that gate reads no rider, so it is never "stuck".
         -- The board's gate (can_archive_return, Core's cycle_ready) proves the old ride from Core's own records and

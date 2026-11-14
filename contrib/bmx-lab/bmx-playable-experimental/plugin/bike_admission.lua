@@ -111,7 +111,13 @@ function Admission.bind(T,R,qualification_only)
     end
     return api
 end
-function Admission.facts(call,lookup,diagnostic)
+-- diagnostic, when given, is filled with which of the game's answers could be read and in what shape. The first
+-- ride's is kept in the stored startup record (api.facts above, Admission.snapshot), which stays as it was. noted,
+-- when given, gets the two things Core's on-foot gate needs beyond that of a read that stops at the shapes
+-- (rider_not_ready in bike_runtime_core.lua): whether skater.get answered nil, which is what the SDK answers while
+-- the game has no live skater where any other answer that is no table is one out of its shape, and the level's
+-- name, which is read whether or not there is a skater.
+function Admission.facts(call,lookup,diagnostic,noted)
     local f=call("input.focus",lookup("input.focus"))
     local a=call("input.allowed",lookup("input.allowed"))
     local m=call("menu.game",lookup("menu.game"))
@@ -137,6 +143,10 @@ function Admission.facts(call,lookup,diagnostic)
         diagnostic.watch_table=type(w)=="table" and type(w.watch)=="table"
         diagnostic.level_table=type(l)=="table"
         diagnostic.level_name_valid=type(l)=="table" and type(l.name)=="string" and #l.name>0 and #l.name<=200
+    end
+    if noted then
+        noted.skater_nil=p==nil
+        noted.level_name=type(l)=="table" and type(l.name)=="string" and #l.name>0 and #l.name<=200 and l.name or nil
     end
     if type(f)~="table" or type(a)~="boolean" or type(m)~="table" or type(m.open)~="boolean"
         or type(p)~="table" or type(w)~="table" or type(w.watch)~="table" or type(l)~="table"

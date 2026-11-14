@@ -1241,9 +1241,10 @@ end
 
 -- Frozen: a facts table is never changed after it is read, and the snapshot
 -- then shares it rather than copying it each tick. A table passed in is filled with which of the game's answers
--- could be read (bike_admission.lua facts), for a caller that has to tell no skater from an answer not given.
+-- could be read, and with whether skater.get answered nil and the level's name (bike_admission.lua facts), for a
+-- caller that has to tell no skater from an answer not given, and in which level.
 facts=function(diagnostic)
-    local f=Admission.facts(call,lookup,diagnostic)
+    local f=Admission.facts(call,lookup,diagnostic,diagnostic)
     if type(f)=="table" then table.freeze(f) end
     return f
 end
@@ -2274,11 +2275,15 @@ local RIDER_NOT_READY="Rider is not standing ready"
 -- Another level stays with the other refusals, as rides do not carry on past a level change in this launch. So does
 -- an answer the game did not give, or gave in another shape, with one exception: every answer in its shape and
 -- skater.get nil, which is what the SDK answers while the game has no live skater (plugin_api.cpp skater_get), as
--- between one skater and the next. read is what facts() noted of that read.
+-- between one skater and the next. Only nil is that answer: false, a number or a string from skater.get is an answer
+-- in another shape. The exception holds in the old ride's level alone, as the rest does. The level's name is read
+-- even with no skater, and until the tests pinned this the exception did not look at it: with no skater in another
+-- level a Mount was told to stand still, and that the bike was stuck only once the skater was back. read is what
+-- facts() noted of that read.
 local function rider_not_ready(f,read,expected,version)
-    local no_skater=f==nil and read.stage=="shape_contract" and read.skater_table==false and read.focus_table==true
+    local no_skater=f==nil and read.stage=="shape_contract" and read.skater_nil==true and read.focus_table==true
         and read.allowed_boolean==true and read.menu_open_boolean==true and read.telemetry_table==true
-        and read.watch_table==true and read.level_name_valid==true
+        and read.watch_table==true and read.level_name_valid==true and (not T.level or read.level_name==T.level)
     return (no_skater or type(f)=="table" and (not T.level or f.level==T.level)
             and not (base_ready(f,true) and f.grounded and f.state==expected))
         and T.cancel_version==version and not T.unloaded and not T.session_retired
@@ -2298,7 +2303,10 @@ local function cycle_checkpoint(expected,after_attempt,key,retire,observed_onfoo
     local f=now and facts(read) or nil
     local valid=now and f and base_ready(f,true) and f.grounded and f.state==expected
         and T.cancel_version==version and not T.unloaded and not T.session_retired
-    -- Nothing is stored for a rider who is not standing ready, so this is the whole of that refusal.
+    -- At this first read nothing has been stored yet, and a rider who is not standing ready ends the checkpoint
+    -- before anything is, so here this is the whole of that refusal. That does not hold for the second read below:
+    -- when a record was asked for (archive_onfoot) it is stored between the two, so a rider refused there leaves
+    -- that record in storage, with the old ride not retired, and the next archive writes over it.
     local waiting=not valid and now~=nil and rider_not_ready(f,read,expected,version)
     if valid and observed_onfoot then
         row.successor_admission={kind="observed_onfoot",state=504,level=f.level,observed_ms=now,
@@ -2330,7 +2338,9 @@ local function cycle_checkpoint(expected,after_attempt,key,retire,observed_onfoo
         local again=clock() and facts(reread) or nil
         local fresh=again and base_ready(again,true) and again.grounded and again.state==504
             and T.cancel_version==version and not T.unloaded and not T.session_retired
-        -- A rider who went down or left the ground between the two reads is the same passing refusal.
+        -- A rider who went down or left the ground between the two reads is the same passing refusal. A clock
+        -- that gave no answer, a cancel, an unload or a storage failure by then is not, and keeps this read's own
+        -- reason (Test/two_cycle_handoff_tests.lua changes each inside the read).
         local left=not fresh and rider_not_ready(again,reread,504,version)
         T.busy=false
         if not fresh then return false,left and RIDER_NOT_READY or "Observed on-foot context changed during checkpoint" end

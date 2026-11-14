@@ -26,11 +26,16 @@ function Tests.run()
     f.stock=504
     local R=f.R
     local telemetry,get,focus,level=R.skater.telemetry,R.skater.get,R.input.focus,R.level.current
+    local allowed,menu=R.input.allowed,R.menu.game
+    local function restore()
+        R.skater.telemetry,R.skater.get,R.input.focus,R.level.current=telemetry,get,focus,level
+        R.input.allowed,R.menu.game=allowed,menu
+    end
     local function with(change,want,name)
         change()
         check(refused()==want,name..": the gate says "..tostring(refused()))
         check(refused("archive_onfoot")==want,name..": and so does the archive")
-        R.skater.telemetry,R.skater.get,R.input.focus,R.level.current=telemetry,get,focus,level
+        restore()
     end
     with(function() R.skater.telemetry=function() local t=telemetry();t.watch.ragdoll=true;return t end end,NOT_READY,"down")
     with(function() R.skater.telemetry=function() local t=telemetry();t.airborne=true;return t end end,NOT_READY,"in the air")
@@ -56,6 +61,78 @@ function Tests.run()
         "no skater and no focus answer either")
     with(function() R.skater.get=function() return nil end;R.level.current=function() return {name=""} end end,CHANGED,
         "no skater and no level name")
+    -- The other four answers that exception needs in their shape, each out of it with skater.get nil. Telemetry that
+    -- is no table has no watch either, so that one case is held by both of those checks together.
+    local function no_skater() R.skater.get=function() return nil end end
+    with(function() no_skater();R.input.allowed=function() return 1 end end,CHANGED,
+        "no skater and an allowed answer that is not yes or no")
+    with(function() no_skater();R.menu.game=function() return {} end end,CHANGED,
+        "no skater and a menu answer that does not say open or closed")
+    with(function() no_skater();R.skater.telemetry=function() return nil end end,CHANGED,"no skater and no telemetry answer")
+    with(function() no_skater();R.skater.telemetry=function() local t=telemetry();t.watch=nil;return t end end,CHANGED,
+        "no skater and telemetry without its watch")
+    -- No skater in another level than the old ride's is another level, as it is with a skater: the level's name is
+    -- read whether or not there is one. Until this was pinned, a Mount there was told to stand still, and that the
+    -- bike was stuck only once the skater was back.
+    with(function() no_skater();R.level.current=function() return {name="elsewhere"} end end,CHANGED,"no skater in another level")
+    -- Only nil is the SDK's answer for no live skater. Anything else that is not a table is an answer out of shape.
+    for _,answer in {false,0,"none"} do
+        with(function() R.skater.get=function() return answer end end,CHANGED,"a skater answer of "..type(answer))
+    end
+    -- The gate reads the rider twice (cycle_checkpoint in bike_runtime_core.lua): once before anything is stored, and
+    -- again after, for a mount on foot, since a storage callback can change the rider. Each read asks the six answers
+    -- once, input.focus first and level.current last, so the test counts reads by the first and changes what it has to
+    -- inside the last. The gate stores nothing; the archive stores its record between the two reads, and a refusal
+    -- at the second read leaves that record stored and the old ride not retired.
+    local AGAIN="Observed on-foot context changed during checkpoint"
+    local reads=0
+    local function counting() R.input.focus=function() reads+=1;return focus() end end
+    local function down_from(read)
+        R.skater.telemetry=function() local t=telemetry();if reads>=read then t.watch.ragdoll=true end;return t end
+    end
+    local function during(read,change)
+        R.level.current=function()
+            if reads==read then change() end
+            return level()
+        end
+    end
+    -- One ask with the answers set up by change, which may leave Core's own state altered: `undo` puts it back.
+    local function asked(which,read,change,undo)
+        reads=0;counting();change()
+        local before=#f.saves
+        local ok,why=f.owner[which](f.owner)
+        local stored=which=="archive_onfoot" and read==2 and 1 or 0
+        check(ok==false and reads==read and #f.saves==before+stored and f.T.busy~=true,
+            which..": refused at read "..read..", after "..reads.." reads and "..(#f.saves-before).." stored")
+        if undo then undo() end
+        check(not f.T.session_retired,"and the old ride is not retired")
+        restore()
+        return why
+    end
+    for _,which in {"can_archive_onfoot","archive_onfoot"} do
+        -- A rider who goes down between the two reads is the same passing refusal as one down at the first.
+        check(asked(which,2,function() down_from(2) end)==NOT_READY,which..": down between the two reads is the rider's")
+        -- A cancel that arrives during the second read is not the rider's, standing or down.
+        local version=f.T.cancel_version
+        local function cancel() f.T.cancel_version+=1 end
+        local function uncancel() f.T.cancel_version=version end
+        check(asked(which,2,function() during(2,cancel) end,uncancel)==AGAIN,which..": a cancel at the second read keeps its reason")
+        check(asked(which,2,function() down_from(2);during(2,cancel) end,uncancel)==AGAIN,
+            which..": and so does one that finds the rider down")
+        -- What else has to hold for the refusal to be the rider's, each changed by a callback inside the read that
+        -- finds the rider down: at the first read and at the second.
+        for _,field in {"unloaded","session_retired","storage_fault","clock_unknown"} do
+            local was=f.T[field]
+            for read,want in {CHANGED,AGAIN} do
+                local why=asked(which,read,function() down_from(read);during(read,function() f.T[field]=true end) end,
+                    function() f.T[field]=was end)
+                check(why==want,which..": "..field.." set during read "..read.." keeps its reason: "..tostring(why))
+            end
+        end
+        check(asked(which,1,function() down_from(1);during(1,cancel) end,uncancel)==CHANGED,
+            which..": a cancel during the first read that finds the rider down keeps its reason")
+        saves=#f.saves
+    end
     -- Nor an old ride that cannot be proven clean, whether the rider stands ready or not.
     f.T.completed_ack=false
     check(refused()=="Prior lifecycle is not fully clean","an unproven old ride has its own reason")
@@ -76,7 +153,9 @@ function Tests.run()
     f.T.completed_ack=false;check(not f.owner:ready(),"on-foot observation cannot bypass prior Follow ACK")
     f.T.completed_ack=true
     f.on_store=function(key)if key=="bmx_bike_cycle_observed_onfoot_v1" then f.stock=100 end end
-    check(not f.owner:archive_onfoot() and not f.T.session_retired,"a rider changed by an archive callback cannot retire the old owner")
+    local kept,kept_why=f.owner:archive_onfoot()
+    check(not kept and not f.T.session_retired,"a rider changed by an archive callback cannot retire the old owner")
+    check(kept_why==NOT_READY,"and that refusal is the rider's, who is on the board now: "..tostring(kept_why))
     f.on_store=nil;f.stock=504
     check(f.owner:archive_onfoot(),"a new explicit clean on-foot preparation can be observed again")
     f.stock=100
@@ -154,6 +233,23 @@ function Tests.run()
     g_old:step(16);g_old:request_stop("late observed-onfoot callback");g_old:unload()
     check(#g.calls==g_calls and #g.saves==g_saves,"direct-retired callbacks cannot issue SDK operations or overwrite ledgers")
     check(next_g:prepare_backend() and next_g:request_mount(g.user),"successor mounts from actual504 after all old ownership is retired")
+    -- A clock that gives no answer at the second read is not the rider's. Core then stops everything it owns and
+    -- trusts no later time (clock in bike_runtime_core.lua), so this is the last thing asked of its own VM.
+    for _,which in {"can_archive_onfoot","archive_onfoot"} do
+        local c=Fixture.new(check,{session_renewable=true,core=BuildCore(require)})
+        c.stock=504
+        check(c.owner:can_archive_onfoot()==true,"an independent VM's gate is open with the rider standing ready")
+        local c_focus,c_reads=c.R.input.focus,0
+        c.R.input.focus=function() c_reads+=1;return c_focus() end
+        c.R.time.now=function()
+            if c_reads>=1 then return nil end
+            return c.now
+        end
+        local ok,why=c.owner[which](c.owner)
+        check(ok==false and why=="Observed on-foot context changed during checkpoint" and c_reads==1,
+            which..": no clock at the second read keeps its reason: "..tostring(why).." after "..c_reads.." reads")
+        check(c.T.clock_unknown==true and not c.T.session_retired and c.T.busy~=true,"the clock is no longer trusted and nothing is retired")
+    end
     return {cases=2,assertions=n,native_authority=false,constructed=true}
 end
 return Tests

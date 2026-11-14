@@ -32,7 +32,17 @@ namespace dingosdk::overlay::detail {
 // Only the overlay's own Win32 backend and binding reader may bypass these gates.
 thread_local HRAWINPUT noted_raw_input = nullptr;
 std::atomic<ULONGLONG> mode_input_paused_until{};
+std::atomic<bool> plugin_capture_active{};
 std::atomic<std::uint16_t> mode_hidden_buttons{}, mode_held_buttons{};
+std::uint16_t gameplay_hidden_buttons() noexcept {
+    return native_input_pulse::native_menu_closed(GetTickCount64()) ?
+        mode_hidden_buttons.load(std::memory_order_relaxed) : std::uint16_t{};
+}
+bool gameplay_input_paused() noexcept {
+    const auto now = GetTickCount64();
+    return native_input_pulse::native_menu_closed(now) &&
+        now < mode_input_paused_until.load(std::memory_order_relaxed);
+}
 std::atomic<int> mode_mouse_wheel{};
 std::atomic<bool> challenge_menu_capture{};
 std::atomic<bool> challenge_native_panel{};
@@ -76,11 +86,19 @@ PromptReads take_prompt_reads() noexcept {
 bool bmx_private_pad_reserved() noexcept;
 bool mode_input_capture_active() noexcept {
     if(overlay_input_access)return false;
-    const auto hidden=mode_hidden_buttons.load(std::memory_order_relaxed);
+    const auto hidden=gameplay_hidden_buttons();
     return game::owned_menu_countdown_capture(throwdowns::kit::match().input_lock,challenge_panel_owns_input()) ||
-        GetTickCount64()<mode_input_paused_until.load(std::memory_order_relaxed) ||
+        gameplay_input_paused() ||
+        (plugin_capture_active.load(std::memory_order_relaxed)&&native_input_pulse::native_menu_closed(GetTickCount64())) ||
         (hidden & mode_held_buttons.load(std::memory_order_relaxed)) ||
         (hidden && bmx_private_pad_reserved());
+}
+bool trusted_polled_capture() noexcept {
+    const auto& s = state();
+    return !overlay_input_access && (owns_menu_cursor(s) ||
+        s.freecam_controller_active.load(std::memory_order_relaxed) ||
+        s.prompt_input_active.load(std::memory_order_relaxed) ||
+        game::owned_menu_countdown_capture(throwdowns::kit::match().input_lock, challenge_panel_owns_input()));
 }
 input::BmxNativeCapture polled_capture() {
     const auto error = GetLastError();
@@ -361,14 +379,18 @@ bool block_polled_input() {
 }
 bool bmx_input_capture_active() noexcept {
     const auto& s = state();
-    return input::bmx_capture_live(bmx_capture_until.load(std::memory_order_acquire), GetTickCount64(),
+    const auto now = GetTickCount64();
+    return native_input_pulse::native_menu_closed(now) &&
+        input::bmx_capture_live(bmx_capture_until.load(std::memory_order_acquire), now,
         s.started.load(std::memory_order_relaxed) && !s.stop.load(std::memory_order_relaxed) &&
         !s.failed.load(std::memory_order_relaxed));
 }
 bool bmx_interaction_capture_active() noexcept {
     const auto& s=state();
-    return input::bmx_north_capture_live(bmx_interaction_until.load(std::memory_order_acquire),
-        bmx_quick_switch_until.load(std::memory_order_acquire),GetTickCount64(),
+    const auto now = GetTickCount64();
+    return native_input_pulse::native_menu_closed(now) &&
+        input::bmx_north_capture_live(bmx_interaction_until.load(std::memory_order_acquire),
+        bmx_quick_switch_until.load(std::memory_order_acquire),now,
         s.started.load(std::memory_order_relaxed)&&!s.stop.load(std::memory_order_relaxed)&&
         !s.failed.load(std::memory_order_relaxed));
 }
@@ -424,31 +446,42 @@ std::atomic<dingosdk::overlay::GamepadFilter>& gamepad_filter() {
 void neutral_hid(const InputCaptureHooks::HidRead& read, DWORD size) {
     const auto capture=polled_capture();
     const bool menu=suppress_challenge_menu();
-    if ((capture==input::BmxNativeCapture::none&&!menu) || !read.buffer || size > read.capacity) return;
+    if ((capture==input::BmxNativeCapture::none&&!menu) || !read.buffer || !size || size > read.capacity) return;
     auto* bytes = static_cast<std::uint8_t*>(read.buffer);
-    // USB or Bluetooth decides where the buttons are in a report with id 1. It is the device's
-    // report length that tells them apart, and Windows pads every read to that length, so it
-    // is how many bytes were read: not how large a buffer the game happens to read into. A
-    // game reading a USB DualSense into a larger buffer had its d-pad byte written as "up"
-    // here, and placed a session marker whenever a menu took the input. (Nothing is asked of
-    // the game's handle for this: 2.0.4 did, as the pad was first read.)
+    // Long USB reads and padded Bluetooth simple reports share id 1. Every writer uses the
+    // parser's content-based layout, so a menu cannot turn an extended USB D-pad into Up.
     const bool bluetooth = playstation_bluetooth(size);
+    const auto physical = parse_playstation_report(read.kind, bluetooth, bytes, size);
+    if (!physical) return;
+    const bool sense_full=read.kind==PlayStationPad::dualsense&&
+        (bytes[0]==0x31||(bytes[0]==1&&dualsense_usb_layout(bytes,size,bluetooth)));
     if(!input::bmx_filter_playstation_report(read.kind,bluetooth,bytes,size,capture))return;
+    if(capture!=input::BmxNativeCapture::none&&!trusted_polled_capture()) {
+        // Gameplay capture cannot take away the physical button that opens settings.
+        // Keep the pre-write layout: captured sensors can now be all zero.
+        const unsigned offset=bytes[0]==0x31?2:bytes[0]==0x11?3:1;
+        auto& shoulder = bytes[offset+(sense_full?8:5)];
+        shoulder = static_cast<std::uint8_t>((shoulder & ~0x20u) |
+            ((physical->buttons & XINPUT_GAMEPAD_START) ? 0x20u : 0));
+    }
     if(menu) {
-        const bool sense_full=read.kind==PlayStationPad::dualsense&&(bytes[0]==0x31||(bytes[0]==1&&!bluetooth));
         const unsigned offset=bytes[0]==0x31?2:bytes[0]==0x11?3:1;
         bytes[offset+(sense_full?8:5)]&=std::uint8_t{0xdf}; // Options/Start only.
     }
     refresh_playstation_bluetooth_crc(bytes, size);
     static std::atomic<bool> reported{};
     if (capture!=input::BmxNativeCapture::none && !reported.exchange(true)) logging::printf(logging::Level::info, logging::Channel::input,
-        "Native PlayStation HID report neutralized; overlay retains its independent input stream. (%s over %s, report 0x%02x of %lu bytes, "
-        "the game's buffer %lu.)", read.kind == PlayStationPad::dualsense ? "DualSense" : "DualShock 4",
-        bluetooth ? "Bluetooth" : "USB", bytes[0], size, read.capacity);
+        "Native PlayStation HID report neutralized; overlay retains its independent input stream. (%s, report 0x%02x of %lu bytes "
+        "in the %s layout, the game's buffer %lu.)", read.kind == PlayStationPad::dualsense ? "DualSense" : "DualShock 4",
+        bytes[0], size, sense_full ? "DualSense" : "DualShock 4", read.capacity);
 }
 // Raw HID uses a device handle, not the ReadFile enumeration handle. Only the
-// already supported Sony report layouts may pass; unknown devices stay blocked.
+// supported Sony layouts are rewritten; gameplay capture leaves unknown pads alone.
 enum class RawHidFilter { unrecognized, filtered, invalid };
+bool gameplay_raw_capture(input::BmxNativeCapture capture) noexcept {
+    return capture==input::BmxNativeCapture::controls ||
+        (capture==input::BmxNativeCapture::all&&!trusted_polled_capture());
+}
 RawHidFilter filter_bmx_raw_hid(RAWINPUT& raw,UINT available,input::BmxNativeCapture capture) noexcept {
     struct Error {DWORD value=GetLastError();~Error(){SetLastError(value);}} error;
     constexpr auto payload=offsetof(RAWINPUT,data)+offsetof(RAWHID,bRawData);
@@ -462,20 +495,47 @@ RawHidFilter filter_bmx_raw_hid(RAWINPUT& raw,UINT available,input::BmxNativeCap
        info.hid.dwVendorId>0xffff||info.hid.dwProductId>0xffff)return RawHidFilter::unrecognized;
     const auto kind=playstation_pad(static_cast<std::uint16_t>(info.hid.dwVendorId),static_cast<std::uint16_t>(info.hid.dwProductId));
     if(kind==PlayStationPad::none)return RawHidFilter::unrecognized;
-    for(DWORD i=0;i<raw.data.hid.dwCount;++i)
+    // Unsupported reports must remain untouched when gameplay capture declines
+    // them: their device-specific menu button may be the player's only escape.
+    for(DWORD i=0;i<raw.data.hid.dwCount;++i) {
+        std::array<std::uint8_t,547> candidate{};
+        std::memcpy(candidate.data(),raw.data.hid.bRawData+i*raw.data.hid.dwSizeHid,raw.data.hid.dwSizeHid);
         if(!input::bmx_filter_playstation_report(kind,playstation_bluetooth(raw.data.hid.dwSizeHid),
-            raw.data.hid.bRawData+i*raw.data.hid.dwSizeHid,raw.data.hid.dwSizeHid,capture))return RawHidFilter::invalid;
+            candidate.data(),raw.data.hid.dwSizeHid,capture))return RawHidFilter::invalid;
+    }
+    const bool keep_menu=capture==input::BmxNativeCapture::all&&!trusted_polled_capture()&&!suppress_challenge_menu();
+    for(DWORD i=0;i<raw.data.hid.dwCount;++i) {
+        auto* bytes=raw.data.hid.bRawData+i*raw.data.hid.dwSizeHid;
+        const auto length=raw.data.hid.dwSizeHid;
+        const bool bluetooth=playstation_bluetooth(length);
+        const auto physical=parse_playstation_report(kind,bluetooth,bytes,length);
+        const bool sense_full=physical&&kind==PlayStationPad::dualsense&&
+            (bytes[0]==0x31||(bytes[0]==1&&dualsense_usb_layout(bytes,length,bluetooth)));
+        if(!input::bmx_filter_playstation_report(kind,bluetooth,bytes,length,capture))return RawHidFilter::invalid;
+        if(keep_menu&&physical) {
+            // Raw Input must retain the same physical escape as the ReadFile route.
+            const unsigned offset=bytes[0]==0x31?2:bytes[0]==0x11?3:1;
+            auto& shoulder=bytes[offset+(sense_full?8:5)];
+            shoulder=static_cast<std::uint8_t>((shoulder&~0x20u)|
+                ((physical->buttons&XINPUT_GAMEPAD_START)?0x20u:0));
+            refresh_playstation_bluetooth_crc(bytes,length);
+        }
+    }
     return RawHidFilter::filtered;
 }
 bool bmx_dpad_raw_message(HRAWINPUT handle) noexcept {
     const auto error=GetLastError();
     const auto permitted=[&] {
-        if(polled_capture()!=input::BmxNativeCapture::controls)return false;
+        const auto capture=polled_capture();
+        if(!gameplay_raw_capture(capture))return false;
         alignas(RAWINPUT) std::array<std::byte,4096> bytes{};UINT size=static_cast<UINT>(bytes.size());
         UINT got{};
         {OverlayInputAccess access;got=GetRawInputData(handle,RID_INPUT,bytes.data(),&size,sizeof(RAWINPUTHEADER));}
         if(got==UINT(-1)||got>bytes.size()||got<sizeof(RAWINPUTHEADER))return false;
-        return filter_bmx_raw_hid(*reinterpret_cast<RAWINPUT*>(bytes.data()),got,input::BmxNativeCapture::controls)==RawHidFilter::filtered;
+        // The polled adapter filters supported reports. An unsupported pad must
+        // still receive its message so its unknown menu button can reach the game.
+        (void)filter_bmx_raw_hid(*reinterpret_cast<RAWINPUT*>(bytes.data()),got,capture);
+        return true;
     }();
     SetLastError(error);return permitted;
 }
@@ -487,7 +547,8 @@ void hide_hid_dpad(const InputCaptureHooks::HidRead& read, DWORD size) {
     auto* bytes = static_cast<std::uint8_t*>(read.buffer);
     const bool bluetooth = playstation_bluetooth(size);
     if (!parse_playstation_report(read.kind, bluetooth, bytes, size)) return;
-    const bool sense_full = read.kind == PlayStationPad::dualsense && (bytes[0] == 0x31 || (bytes[0] == 1 && !bluetooth));
+    const bool sense_full = read.kind == PlayStationPad::dualsense &&
+        (bytes[0] == 0x31 || (bytes[0] == 1 && dualsense_usb_layout(bytes, size, bluetooth)));
     const unsigned offset = bytes[0] == 0x31 ? 2 : bytes[0] == 0x11 ? 3 : 1;
     auto* data = bytes + offset;
     auto& hat = data[sense_full ? 7 : 4];
@@ -495,6 +556,15 @@ void hide_hid_dpad(const InputCaptureHooks::HidRead& read, DWORD size) {
     dark_pop_hide_hat(hat);
     if (hat == before) return;
     refresh_playstation_bluetooth_crc(bytes, size);
+}
+// The buttons a plugin keeps from the game (reskate.input.game_buttons, hide_game_buttons): let go in a
+// native PlayStation report the game read too, as they are in its XInput reads. Without this a
+// DualShock 4 or DualSense read natively still reached the game with them (D-pad right opened Quick
+// Drop while the Filmer had it).
+void hide_hid_buttons(const InputCaptureHooks::HidRead& read, DWORD size) {
+    const auto hidden = gameplay_hidden_buttons();
+    if (!hidden || overlay_input_access || !read.buffer || size > read.capacity || read.kind == PlayStationPad::none) return;
+    (void)hide_playstation_buttons(read.kind, playstation_bluetooth(size), static_cast<std::uint8_t*>(read.buffer), size, hidden);
 }
 // The gamepad filter (DingoSDKOverlaySetGamepadFilter) on the game's own native PlayStation
 // reads, as filter_pad applies it to XInput: a DualShock 4 or DualSense read without Steam Input
@@ -567,6 +637,12 @@ void handle_hid(const InputCaptureHooks::HidRead& read, DWORD size) noexcept {
         neutral_hid(read,size);
     }
 }
+// A successful immediate read and an overlapped completion must apply the same button policy.
+void finish_hid_report(const InputCaptureHooks::HidRead& read, DWORD size) noexcept {
+    handle_hid(read, size);
+    hide_hid_dpad(read, size);
+    hide_hid_buttons(read, size);
+}
 void complete_hid(OVERLAPPED* request, DWORD bytes, bool success, bool finished) {
     auto& h = input_hooks();
     InputCaptureHooks::HidRead read{};
@@ -577,8 +653,7 @@ void complete_hid(OVERLAPPED* request, DWORD bytes, bool success, bool finished)
         read = found->second;
         if (finished) h.hid_reads.erase(found);
     }
-    if (success) handle_hid(read, bytes);
-    if (success) hide_hid_dpad(read, bytes);
+    if (success) finish_hid_report(read, bytes);
 }
 BOOL WINAPI captured_read_file(HANDLE file, LPVOID buffer, DWORD size, LPDWORD bytes, LPOVERLAPPED request) {
     auto& h = input_hooks();
@@ -614,7 +689,16 @@ BOOL WINAPI captured_read_file(HANDLE file, LPVOID buffer, DWORD size, LPDWORD b
     const auto result = original<decltype(&ReadFile)>(h.read_file)(file, buffer, size, bytes, request);
     const auto error = GetLastError();
     if (read.kind != PlayStationPad::none) {
-        if (result) handle_hid(read, bytes ? *bytes : request ? static_cast<DWORD>(request->InternalHigh) : 0);
+        if (result) {
+            // An immediate overlapped success has already consumed its report.
+            // Retiring it here prevents a later completion from filtering it twice.
+            // Without a byte count, retain it for the completion that supplies one;
+            // OVERLAPPED's reserved fields are not a report-length contract.
+            if (bytes) {
+                if (request) complete_hid(request, *bytes, true, true);
+                else finish_hid_report(read, *bytes);
+            }
+        }
         if (!result && error != ERROR_IO_PENDING && request) complete_hid(request, 0, false, true);
     }
     SetLastError(error);
@@ -765,7 +849,7 @@ bool input_pulse_available() noexcept {
     return s.started.load() && s.input_attached.load() && !s.stop.load() && !s.failed.load() &&
         s.window.load() && !s.selected_window_destroyed.load() &&
         !overlay_input_access && polled_capture() == input::BmxNativeCapture::none &&
-        !mode_hidden_buttons.load(std::memory_order_relaxed) &&
+        !gameplay_hidden_buttons() &&
         !mode_held_buttons.load(std::memory_order_relaxed) &&
         !mode_input_capture_active() && !suppress_challenge_menu() &&
         !bmx_private_pad_reserved() && !block_polled_input() && !overlay::interface_open() &&
@@ -817,7 +901,7 @@ DWORD finish_game_pad(native_input_pulse::Poll& poll, bool outer, DWORD user,
         if (snapshot.owns()) {
             snapshot_known = true;
             capture = polled_capture();
-            hidden = static_cast<std::uint16_t>(mode_hidden_buttons.load(std::memory_order_relaxed) |
+            hidden = static_cast<std::uint16_t>(gameplay_hidden_buttons() |
                 (suppress_challenge_menu() ? XINPUT_GAMEPAD_START : 0));
             private_reserved = bmx_private_pad_reserved();
             authored_deadline = native_pad_deadline();
@@ -833,6 +917,7 @@ DWORD finish_game_pad(native_input_pulse::Poll& poll, bool outer, DWORD user,
                 discard_held_pad_outputs(capture);
                 if (capture == input::BmxNativeCapture::interaction) filter_pad(true, user, output);
                 input::bmx_filter_native_pad(output->Gamepad, capture);
+                if (!trusted_polled_capture()) output->Gamepad.wButtons |= raw_pad.wButtons & XINPUT_GAMEPAD_START;
             } else game_pad_read(user, output);
             if (hidden) output->Gamepad.wButtons &= static_cast<WORD>(~hidden);
             output->dwPacketNumber ^= input::bmx_native_packet_tag(capture, hidden);
@@ -855,6 +940,7 @@ DWORD finish_game_pad(native_input_pulse::Poll& poll, bool outer, DWORD user,
             if (snapshot_known) discard_held_pad_outputs(capture);
             if (capture == input::BmxNativeCapture::interaction) filter_pad(true, user, &candidate);
             input::bmx_filter_native_pad(candidate.Gamepad, capture);
+            if (!trusted_polled_capture()) candidate.Gamepad.wButtons |= raw_pad.wButtons & XINPUT_GAMEPAD_START;
         } else game_pad_read(user, &candidate);
         if (hidden) candidate.Gamepad.wButtons &= static_cast<WORD>(~hidden);
         candidate.dwPacketNumber ^= input::bmx_native_packet_tag(capture, hidden);
@@ -957,8 +1043,8 @@ UINT WINAPI captured_raw_data(HRAWINPUT input, UINT command, LPVOID data, PUINT 
             (capture==input::BmxNativeCapture::interaction&&(mouse||keyboard))) {
             if ((mouse || keyboard) && !overlay_input_access) held_input().seen(*raw);
         } else if(capture==input::BmxNativeCapture::interaction) {
-            if(raw->header.dwType==RIM_TYPEHID&&result>=offsetof(RAWINPUT,data)+8&&
-                filter_bmx_raw_hid(*raw,result,capture)==RawHidFilter::invalid)raw->data.hid.dwCount=0;
+            if(raw->header.dwType==RIM_TYPEHID&&result>=offsetof(RAWINPUT,data)+8)
+                (void)filter_bmx_raw_hid(*raw,result,capture);
         } else if ((mouse || keyboard) && held_input().release_only(*raw)) {
             // A key or button the game holds still comes up; presses stay blocked.
         } else if (mouse)
@@ -969,8 +1055,8 @@ UINT WINAPI captured_raw_data(HRAWINPUT input, UINT command, LPVOID data, PUINT 
             raw->data.keyboard.Flags = RI_KEY_BREAK;
             raw->data.keyboard.Message = WM_KEYUP;
         } else if (raw->header.dwType == RIM_TYPEHID && result >= offsetof(RAWINPUT, data) + 8) {
-            if(capture!=input::BmxNativeCapture::controls||
-                filter_bmx_raw_hid(*raw,result,capture)!=RawHidFilter::filtered)raw->data.hid.dwCount=0;
+            if(gameplay_raw_capture(capture)) (void)filter_bmx_raw_hid(*raw,result,capture);
+            else raw->data.hid.dwCount=0;
         }
     }
     return result;
@@ -1038,7 +1124,7 @@ void note_input_record(const RAWINPUT& record) noexcept {
         last.mouse_at.store(GetTickCount64(), std::memory_order_relaxed);
         note_controls();
         if ((record.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) &&
-            GetTickCount64() < mode_input_paused_until.load(std::memory_order_relaxed))
+            gameplay_input_paused())
             mode_mouse_wheel.fetch_add(static_cast<SHORT>(record.data.mouse.usButtonData) / WHEEL_DELTA, std::memory_order_relaxed);
     }
 }
@@ -1110,11 +1196,9 @@ UINT WINAPI captured_raw_buffer(PRAWINPUT data, PUINT size, UINT header_size) {
             }
             if(capture==input::BmxNativeCapture::interaction) {
                 if((mouse||keyboard)&&!overlay_input_access)held_input().seen(*record);
-                if(record->header.dwType!=RIM_TYPEHID||
-                    filter_bmx_raw_hid(*record,bytes,capture)!=RawHidFilter::invalid) {
-                    if(write!=reinterpret_cast<std::uintptr_t>(record))std::memmove(reinterpret_cast<void*>(write),record,bytes);
-                    write=align(write+bytes);++kept;
-                }
+                if(record->header.dwType==RIM_TYPEHID)(void)filter_bmx_raw_hid(*record,bytes,capture);
+                if(write!=reinterpret_cast<std::uintptr_t>(record))std::memmove(reinterpret_cast<void*>(write),record,bytes);
+                write=align(write+bytes);++kept;
             } else if (capture==input::BmxNativeCapture::none) {
                 if ((mouse || keyboard) && !overlay_input_access) held_input().seen(*record);
             } else if ((mouse || keyboard) && held_input().release_only(*record)) {
@@ -1123,8 +1207,8 @@ UINT WINAPI captured_raw_buffer(PRAWINPUT data, PUINT size, UINT header_size) {
                     std::memmove(reinterpret_cast<void*>(write), record, bytes);
                 write = align(write + bytes);
                 ++kept;
-            } else if(capture==input::BmxNativeCapture::controls&&
-                filter_bmx_raw_hid(*record,bytes,capture)==RawHidFilter::filtered) {
+            } else if(gameplay_raw_capture(capture)&&record->header.dwType==RIM_TYPEHID) {
+                (void)filter_bmx_raw_hid(*record,bytes,capture);
                 if(write!=reinterpret_cast<std::uintptr_t>(record))std::memmove(reinterpret_cast<void*>(write),record,bytes);
                 write=align(write+bytes);++kept;
             }
@@ -1406,11 +1490,37 @@ template<std::size_t I>
 DWORD WINAPI captured_keystroke(DWORD user, DWORD reserved, PXINPUT_KEYSTROKE output) {
     const auto result = original<DWORD(WINAPI*)(DWORD, DWORD, PXINPUT_KEYSTROKE)>(
         input_hooks().xinput_keystroke[I])(user, reserved, output);
-    if (result == ERROR_SUCCESS && output && !input::bmx_native_dpad_keystroke(output->VirtualKey,polled_capture())) {
+    if (result == ERROR_SUCCESS && output &&
+        !(output->VirtualKey == VK_PAD_START && !trusted_polled_capture()) &&
+        !input::bmx_native_dpad_keystroke(output->VirtualKey,polled_capture())) {
         *output = {}; return ERROR_EMPTY;
     }
     if(result==ERROR_SUCCESS && output && suppress_challenge_menu() && output->VirtualKey==VK_PAD_START) {
         *output={};return ERROR_EMPTY;
+    }
+    // A hidden press or release must stay hidden when the game reads keystrokes instead of pad state.
+    if (result == ERROR_SUCCESS && output && !overlay_input_access) {
+        if (const auto hidden = gameplay_hidden_buttons()) {
+            WORD bit = 0;
+            switch (output->VirtualKey) {
+            case VK_PAD_A: bit = XINPUT_GAMEPAD_A; break;
+            case VK_PAD_B: bit = XINPUT_GAMEPAD_B; break;
+            case VK_PAD_X: bit = XINPUT_GAMEPAD_X; break;
+            case VK_PAD_Y: bit = XINPUT_GAMEPAD_Y; break;
+            case VK_PAD_RSHOULDER: bit = XINPUT_GAMEPAD_RIGHT_SHOULDER; break;
+            case VK_PAD_LSHOULDER: bit = XINPUT_GAMEPAD_LEFT_SHOULDER; break;
+            case VK_PAD_DPAD_UP: bit = XINPUT_GAMEPAD_DPAD_UP; break;
+            case VK_PAD_DPAD_DOWN: bit = XINPUT_GAMEPAD_DPAD_DOWN; break;
+            case VK_PAD_DPAD_LEFT: bit = XINPUT_GAMEPAD_DPAD_LEFT; break;
+            case VK_PAD_DPAD_RIGHT: bit = XINPUT_GAMEPAD_DPAD_RIGHT; break;
+            case VK_PAD_START: bit = XINPUT_GAMEPAD_START; break;
+            case VK_PAD_BACK: bit = XINPUT_GAMEPAD_BACK; break;
+            case VK_PAD_LTHUMB_PRESS: bit = XINPUT_GAMEPAD_LEFT_THUMB; break;
+            case VK_PAD_RTHUMB_PRESS: bit = XINPUT_GAMEPAD_RIGHT_THUMB; break;
+            default: break;
+            }
+            if (bit & hidden) { *output = {}; return ERROR_EMPTY; }
+        }
     }
     // Preserve BMX's native D-pad route; Dark Pop owns these only outside that lease.
     if (result == ERROR_SUCCESS && output && !overlay_input_access && !bmx_input_capture_active() &&
@@ -1445,12 +1555,20 @@ HRESULT STDMETHODCALLTYPE captured_device_format(void* device, const DIDATAFORMA
     }
     return result;
 }
+input::BmxNativeCapture direct_input_capture() noexcept {
+    const auto capture=polled_capture();
+    if(capture==input::BmxNativeCapture::none||trusted_polled_capture())return capture;
+    // DirectInput gives buttons device-specific numbers, not a general Start
+    // identifier. Do not capture this transport on a plugin's behalf: even an
+    // object format without a POV may belong to a pad needed to open settings.
+    return input::BmxNativeCapture::none;
+}
 template<std::size_t I>
 HRESULT STDMETHODCALLTYPE captured_device_state(void* device, DWORD size, LPVOID data) {
     const auto result = original<HRESULT(STDMETHODCALLTYPE*)(void*, DWORD, LPVOID)>(
         input_hooks().device_state[I])(device, size, data);
     note_prompt_read(prompt_direct);
-    const auto capture=polled_capture();
+    const auto capture=direct_input_capture();
     if (SUCCEEDED(result) && data && capture!=input::BmxNativeCapture::none) {
         std::lock_guard lock(input_hooks().formats_mutex);
         const auto found = input_hooks().formats.find(device);
@@ -1517,7 +1635,7 @@ HRESULT STDMETHODCALLTYPE captured_device_state(void* device, DWORD size, LPVOID
 }
 template<std::size_t I>
 HRESULT STDMETHODCALLTYPE captured_device_data(void* device, DWORD size, LPDIDEVICEOBJECTDATA data, LPDWORD count, DWORD flags) {
-    const auto capture = polled_capture();
+    const auto capture = direct_input_capture();
     const auto capacity=count?*count:0;
     const auto result = original<HRESULT(STDMETHODCALLTYPE*)(void*, DWORD, LPDIDEVICEOBJECTDATA, LPDWORD, DWORD)>(
         input_hooks().device_data[I])(device, size, data, count,
@@ -1809,6 +1927,8 @@ bool interface_open() noexcept {
     return detail::interactive_visible(s) || s.hub_pointer.load() || menu_open_flag().load();
 }
 void hide_game_buttons(std::uint16_t buttons) noexcept {
+    // Plugins may hide gameplay controls, but cannot hide the route into settings.
+    buttons &= static_cast<std::uint16_t>(~XINPUT_GAMEPAD_START);
     native_input_pulse::PublicationScope publication;
     if (!publication.owns()) return;
     if (detail::mode_hidden_buttons.exchange(buttons, std::memory_order_relaxed) != buttons)
@@ -1846,6 +1966,13 @@ void pause_game_input(bool paused) noexcept {
     const auto until = paused ? GetTickCount64() + 500 : 0;
     if (detail::mode_input_paused_until.exchange(until, std::memory_order_relaxed) != until)
         native_input_pulse::publication_changed(publication, native_input_pulse::PublicationChange::paused);
+}
+void set_plugin_input_capture(bool active) noexcept {
+    native_input_pulse::PublicationScope publication;
+    if (!publication.owns()) return;
+    active = active && native_input_pulse::native_menu_closed(GetTickCount64());
+    if (detail::plugin_capture_active.exchange(active, std::memory_order_relaxed) != active)
+        native_input_pulse::publication_changed(publication);
 }
 bool key_down(int virtual_key) noexcept { detail::OverlayInputAccess access; return (GetAsyncKeyState(virtual_key) & 0x8000) != 0; }
 int take_mouse_wheel() noexcept { return detail::mode_mouse_wheel.exchange(0, std::memory_order_relaxed); }

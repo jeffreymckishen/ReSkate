@@ -983,6 +983,14 @@ void update_model(std::uintptr_t client, TickState& frame) {
     dingosdk::multiplayer::apply_throwdown_strings(r.base);
     dingosdk::text_overrides::apply_text_overrides(r.base);
     const bool named_context_ready = (state == 13 || state == 21) && native_context_ready();
+    const auto refresh_input_menu = [&] {
+        const auto menu = dingosdk::multiplayer::read_game_ui_state(r.base);
+        bool ready{};
+        { std::lock_guard lock(r.mutex); ready = !r.observer_failed && named_context_ready && !r.requests.loading(); }
+        dingosdk::native_input_pulse::observe_native_menu(ready && menu.available, menu.in_menu, GetTickCount64());
+    };
+    // Capture admission and every later plugin callback see a current native menu read.
+    refresh_input_menu();
     {
         std::lock_guard lock(r.mutex);
         r.named_context_ready = named_context_ready;
@@ -1192,8 +1200,8 @@ void update_model(std::uintptr_t client, TickState& frame) {
     controller_busy = controller_busy || placement_flight;
     // Capture belongs to the freecam state itself. Keep it active across brief
     // request/loading phases instead of opening a path back to player input.
-    DingoSDKOverlaySetFreecamInputCapture((dingosdk::client_free_camera_active() && freecam_controller) ||
-        dingosdk::plugins::plugin_input_capture());
+    DingoSDKOverlaySetFreecamInputCapture(dingosdk::client_free_camera_active() && freecam_controller);
+    dingosdk::overlay::set_plugin_input_capture(dingosdk::plugins::plugin_input_capture());
     dingosdk::ControllerInput controller;
     if (freecam_controller_combo || freecam_combo || tp_to_freecam_combo || noclip_combo || forward_velocity_combo || up_velocity_combo || offboard_up_velocity_combo ||
         vote_yes_combo || vote_no_combo || poll_answers || map_prompt || map_vote || message_up || question_up ||
@@ -1248,6 +1256,8 @@ void update_model(std::uintptr_t client, TickState& frame) {
             if (pressed & (0x0008 | 1u << 21)) dingosdk::overlay::question_pick(false);
             if (pressed & (0x1000 | 1u << 22)) dingosdk::overlay::question_answer(dingosdk::overlay::question_picked());
             else if (pressed & (0x2000 | 1u << 23)) dingosdk::overlay::question_answer(dingosdk::overlay::question_back());
+            // The plugins asked about one after another: LB or Backspace goes to the one before.
+            else if (pressed & (0x0100 | 1u << 24)) dingosdk::overlay::question_step_back();
         }
         question_before = question_up;
         // The vote's popup: left and right move the pick, A votes for it, B closes it.
@@ -1290,8 +1300,8 @@ void update_model(std::uintptr_t client, TickState& frame) {
     if (r.freecam_controller_bind_latch.update(freecam_controller_combo, controller, dingosdk::bmx::mounted() || r.observer_failed || controller_busy || !r.debug_model.free_camera)) {
         if (dingosdk::set_local_freecam_controller(!freecam_controller))
             freecam_controller = !freecam_controller;
-        DingoSDKOverlaySetFreecamInputCapture((dingosdk::client_free_camera_active() && freecam_controller) ||
-        dingosdk::plugins::plugin_input_capture());
+        DingoSDKOverlaySetFreecamInputCapture(dingosdk::client_free_camera_active() && freecam_controller);
+        dingosdk::overlay::set_plugin_input_capture(dingosdk::plugins::plugin_input_capture());
         record("{\"event\":\"controller_binding_triggered\",\"action\":\"freecam_controller\"}");
     }
     
@@ -1395,8 +1405,8 @@ void update_model(std::uintptr_t client, TickState& frame) {
             phase_issue == nullptr,
             debug_request ? &*debug_request : nullptr, &flight_input);
         // Input ownership must follow the live camera even with every overlay closed.
-        DingoSDKOverlaySetFreecamInputCapture((dingosdk::client_free_camera_active() && freecam_controller) ||
-        dingosdk::plugins::plugin_input_capture());
+        DingoSDKOverlaySetFreecamInputCapture(dingosdk::client_free_camera_active() && freecam_controller);
+        dingosdk::overlay::set_plugin_input_capture(dingosdk::plugins::plugin_input_capture());
         // A debug action, or a mode the tick ended by itself (host policy, lost
         // camera), can have replaced the native camera: validate it again.
         if (debug_request || debug.free_camera != r.debug_model.free_camera ||
@@ -1586,6 +1596,7 @@ void update_model(std::uintptr_t client, TickState& frame) {
     dingosdk::native_input_trace::tick(r.base, client,
         !r.observer_failed && named_context_ready && !debug_busy && !r.requests.loading() &&
         !r.debug_model.noclip && !r.debug_model.free_camera);
+    refresh_input_menu();
     dingosdk::native_input_pulse::tick(r.base, client,
         !r.observer_failed && named_context_ready && !debug_busy && !r.requests.loading() &&
         !r.debug_model.noclip && !r.debug_model.free_camera);
@@ -1963,6 +1974,7 @@ void update_model(std::uintptr_t client, TickState& frame) {
     frame.camera_issue.reset();
     const bool restored = dingosdk::restore_client_debug(r.base, client, camera_phase_ready());
     DingoSDKOverlaySetFreecamInputCapture(false);
+    dingosdk::overlay::set_plugin_input_capture(false);
     frame.camera_issue.reset();
     if (!restored) {
         std::lock_guard lock(r.mutex);

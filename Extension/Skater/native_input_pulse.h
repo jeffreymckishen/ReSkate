@@ -17,6 +17,11 @@ bool acknowledge(std::uint64_t owner, game_input_pulse::Handle handle) noexcept;
 void release_all(std::uint64_t owner) noexcept;
 void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept;
 
+// The client thread supplies a current native menu read. Polling threads never
+// take the UI model lock, and an unknown or old observation cannot hide controls.
+void observe_native_menu(bool known, bool open, std::uint64_t now_ms) noexcept;
+bool native_menu_closed(std::uint64_t now_ms) noexcept;
+
 // Passive selected-source observations. These calls never reserve the actor,
 // suppress native controls, or confirm native input consumption.
 bool lease_request(std::uint64_t owner, std::uint32_t user,

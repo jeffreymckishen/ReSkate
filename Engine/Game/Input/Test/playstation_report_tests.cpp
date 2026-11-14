@@ -29,8 +29,105 @@ std::uint32_t stored_crc(const std::uint8_t* report) {
     return std::uint32_t{report[74]} | std::uint32_t{report[75]} << 8 | std::uint32_t{report[76]} << 16 |
         std::uint32_t{report[77]} << 24;
 }
+void hidden_buttons_preserve_native_reports() {
+    struct Transport {
+        PlayStationPad kind;
+        bool bluetooth;
+        unsigned id, size, sticks, face, left, right;
+        bool simple, crc;
+    };
+    constexpr std::array formats{
+        Transport{PlayStationPad::dualshock4, false, 1, 64, 1, 5, 8, 9, false, false},
+        Transport{PlayStationPad::dualshock4, true, 0x11, 78, 3, 7, 10, 11, false, true},
+        Transport{PlayStationPad::dualshock4, true, 0x11, 547, 3, 7, 10, 11, false, true},
+        Transport{PlayStationPad::dualshock4, true, 1, 10, 1, 5, 8, 9, true, false},
+        Transport{PlayStationPad::dualshock4, true, 1, 78, 1, 5, 8, 9, true, false},
+        Transport{PlayStationPad::dualshock4, true, 1, 547, 1, 5, 8, 9, true, false},
+        Transport{PlayStationPad::dualsense, false, 1, 64, 1, 8, 5, 6, false, false},
+        Transport{PlayStationPad::dualsense, true, 1, 78, 1, 8, 5, 6, false, false},
+        Transport{PlayStationPad::dualsense, true, 0x31, 78, 2, 9, 6, 7, false, true},
+        Transport{PlayStationPad::dualsense, true, 1, 10, 1, 5, 8, 9, true, false},
+        Transport{PlayStationPad::dualsense, true, 1, 78, 1, 5, 8, 9, true, false},
+        Transport{PlayStationPad::dualsense, true, 1, 547, 1, 5, 8, 9, true, false}};
+    constexpr std::array<std::uint8_t, 8> same_hat{0, 1, 2, 3, 4, 5, 6, 7};
+    struct Mask {
+        std::uint16_t hidden;
+        std::uint8_t face, shoulder;
+        std::array<std::uint8_t, 8> hats;
+    };
+    constexpr std::array masks{
+        Mask{0, 0xff, 0xff, same_hat}, Mask{0x1000, 0xdf, 0xff, same_hat},
+        Mask{0x2000, 0xbf, 0xff, same_hat}, Mask{0x4000, 0xef, 0xff, same_hat},
+        Mask{0x8000, 0x7f, 0xff, same_hat}, Mask{0x0100, 0xff, 0xfe, same_hat},
+        Mask{0x0200, 0xff, 0xfd, same_hat}, Mask{0x0020, 0xff, 0xef, same_hat},
+        Mask{0x0010, 0xff, 0xdf, same_hat}, Mask{0x0040, 0xff, 0xbf, same_hat},
+        Mask{0x0080, 0xff, 0x7f, same_hat},
+        Mask{0x0001, 0xff, 0xff, {8, 2, 2, 3, 4, 5, 6, 6}},
+        Mask{0x0008, 0xff, 0xff, {0, 0, 8, 4, 4, 5, 6, 7}},
+        Mask{0x0009, 0xff, 0xff, {8, 8, 8, 4, 4, 5, 6, 6}},
+        Mask{0xffff, 0x0f, 0x0c, {8, 8, 8, 8, 8, 8, 8, 8}}};
+    for (const auto format : formats) for (unsigned hat = 0; hat < 8; ++hat)
+        for (const auto& mask : masks) for (const bool physical_start : {false, true}) {
+        std::array<std::uint8_t, 551> memory{};
+        memory.fill(0x5a);
+        auto* bytes = memory.data() + 2;
+        bytes[0] = static_cast<std::uint8_t>(format.id);
+        // Simple reports have zero padding; nonzero sensors distinguish the long USB report.
+        if (format.simple) std::fill(bytes + 10, bytes + format.size, std::uint8_t{});
+        bytes[format.sticks] = 2; bytes[format.sticks + 1] = 231;
+        bytes[format.sticks + 2] = 43; bytes[format.sticks + 3] = 205;
+        bytes[format.left] = 137; bytes[format.right] = 219;
+        bytes[format.face] = static_cast<std::uint8_t>(0xf0u | hat);
+        bytes[format.face + 1] = static_cast<std::uint8_t>(physical_start ? 0xff : 0xdf);
+        if (format.crc) {
+            const auto crc = bluetooth_crc(bytes, 74);
+            for (unsigned at = 0; at < 4; ++at) bytes[74 + at] = static_cast<std::uint8_t>(crc >> (8 * at));
+        }
+        const auto before = memory;
+        auto expected = memory;
+        auto* wanted = expected.data() + 2;
+        wanted[format.face] = static_cast<std::uint8_t>((0xf0u & mask.face) | mask.hats[hat]);
+        wanted[format.face + 1] &= mask.shoulder;
+        const bool changed = expected != before;
+        if (changed && format.crc) {
+            const auto crc = bluetooth_crc(wanted, 74);
+            for (unsigned at = 0; at < 4; ++at) wanted[74 + at] = static_cast<std::uint8_t>(crc >> (8 * at));
+        }
+        const auto raw = parse_playstation_report(format.kind, format.bluetooth, bytes, format.size);
+        check(raw.has_value(), "Button-mask fixture uses a supported native report layout");
+        check(hide_playstation_buttons(format.kind, format.bluetooth, bytes, format.size, mask.hidden) == changed,
+              "Button hiding reports exactly whether the requested native buttons changed");
+        check(memory == expected, "Button hiding preserves sticks, triggers, sensors, sequence, padding and guard bytes");
+        const auto filtered = parse_playstation_report(format.kind, format.bluetooth, bytes, format.size);
+        check(filtered && filtered->buttons == static_cast<std::uint16_t>(raw->buttons & ~mask.hidden) &&
+              filtered->left_x == raw->left_x && filtered->left_y == raw->left_y &&
+              filtered->right_x == raw->right_x && filtered->right_y == raw->right_y &&
+              filtered->left_trigger == raw->left_trigger && filtered->right_trigger == raw->right_trigger,
+              "Hiding keeps the surviving part of a diagonal and all unowned parsed controls");
+        check(((filtered->buttons & 0x0010u) != 0) == (physical_start && !(mask.hidden & 0x0010u)),
+              "Each native layout retains or hides only the physical Start bit and never creates one");
+        if (format.crc) check(stored_crc(bytes) == bluetooth_crc(bytes, 74), "Hidden Bluetooth buttons carry an independently checked CRC");
+        const auto once = memory;
+        check(!hide_playstation_buttons(format.kind, format.bluetooth, bytes, format.size, mask.hidden) && memory == once,
+              "Hiding already released buttons is a byte-identical no-op");
+    }
+    for (const auto kind : {PlayStationPad::none, PlayStationPad::dualshock4, PlayStationPad::dualsense}) {
+        std::array<std::uint8_t, 80> bytes{};
+        bytes.fill(0x5a);
+        bytes[0] = 0x7f;
+        const auto before = bytes;
+        check(!hide_playstation_buttons(kind, true, bytes.data(), bytes.size(), 0xffff) && bytes == before,
+              "An unknown report is never changed by button hiding");
+        bytes[0] = 1;
+        const auto short_report = bytes;
+        check(!hide_playstation_buttons(kind, false, bytes.data(), 5, 0xffff) && bytes == short_report,
+              "A truncated report is never changed by button hiding");
+        check(!hide_playstation_buttons(kind, false, nullptr, 64, 0xffff), "An absent report cannot be written");
+    }
+}
 int main() {
     try {
+        hidden_buttons_preserve_native_reports();
         check(playstation_pad(0x054c, 0x09cc) == PlayStationPad::dualshock4, "DualShock 4 v2 is recognised");
         check(playstation_pad(0x054c, 0x0ce6) == PlayStationPad::dualsense, "DualSense is recognised");
         check(playstation_pad(0x045e, 0x0ce6) == PlayStationPad::none, "Other vendors are ignored");
@@ -93,6 +190,24 @@ int main() {
         pad = parse_playstation_report(PlayStationPad::dualsense, true, simple.data(), simple.size());
         check(pad && pad->buttons == (0x1000 | 0x200), "DualSense Bluetooth simple report uses the DS4 layout");
         check(!parse_playstation_report(PlayStationPad::dualsense, false, simple.data(), 5), "Short reports are rejected");
+
+        // A DualSense whose reads over USB are longer than 64 bytes (a DualSense Edge returned to the
+        // session marker while a menu held the input): its report 0x01 is the USB one all the same,
+        // told by what follows the buttons, and the D-pad is where the USB report has it.
+        {
+            std::array<std::uint8_t, 78> edge{0x01, 128, 128, 128, 128, 0, 90, 0x17, 0x48, 0x12};
+            edge[12] = 0x33;   // (the report's counter: something after the buttons)
+            check(dualsense_usb_layout(edge.data(), edge.size(), true), "A USB report read longer than 64 bytes is still told as one");
+            pad = parse_playstation_report(PlayStationPad::dualsense, true, edge.data(), edge.size());
+            check(pad && pad->buttons == (0x2000 | 0x20 | 0x200) && pad->right_trigger == 90, "and is read in the USB layout");
+            auto* buttons = playstation_button_bytes(PlayStationPad::dualsense, true, edge.data(), edge.size());
+            check(buttons == edge.data() + 8, "its buttons are where the USB report has them");
+            check(hide_playstation_buttons(PlayStationPad::dualsense, true, edge.data(), edge.size(), 0x2000) && !(edge[8] & 0x40) &&
+                  (edge[8] & 0x0f) == 8, "a hidden button goes from there, and the D-pad stays let go");
+            check(!dualsense_usb_layout(simple.data(), simple.size(), true), "The padded simple report is not taken for one");
+            check(dualsense_usb_layout(ds5.data(), ds5.size(), false) && !dualsense_usb_layout(ds5.data(), 10, false),
+                  "A report with nothing after its buttons goes by the length of the read");
+        }
 
         // A changed full Bluetooth report needs a new CRC, or the game's reader discards it. A
         // DualShock 4 read over Bluetooth is padded to 547 bytes: its CRC was left stale.

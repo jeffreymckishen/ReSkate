@@ -12,7 +12,8 @@ Game& real_game(std::uintptr_t image_base, const std::filesystem::path& storage)
 void apply_plugin_camera(std::uintptr_t image_base, std::uintptr_t client, bool ready, bool phase) noexcept;
 // Whether a plugin holds the skater still: noclip's input is then none.
 bool plugin_freeze_active() noexcept;
-// Whether a plugin's flight holds the controller (reskate.input.capture): the game gets none of it.
+// Whether a plugin camera holds gameplay controls (reskate.input.capture).
+// Native menus revoke it; physical menu escape and unsupported transports pass through.
 bool plugin_input_capture() noexcept;
 // Each client tick: the local skater for plugins' clips (reskate.animation).
 void tick_plugin_animation(std::uintptr_t image_base, std::uintptr_t client) noexcept;

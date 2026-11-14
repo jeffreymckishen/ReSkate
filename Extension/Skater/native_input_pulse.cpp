@@ -63,6 +63,11 @@ struct Shared {
     bool ready{}, capture_orphaned{};
 };
 Shared shared;
+// Keep the timestamp and closed bit in one publication. An older delayed read
+// cannot replace a newer open/unknown observation and hide menu controls again.
+constexpr std::uint64_t native_menu_closed_bit = std::uint64_t{1} << 63;
+constexpr std::uint64_t native_menu_time_mask = native_menu_closed_bit - 1;
+std::atomic<std::uint64_t> native_menu_observation{};
 struct Publication {
     SRWLOCK lock = SRWLOCK_INIT;
     std::atomic<bool> failed{};
@@ -943,6 +948,33 @@ void finish_private(Poll& poll, bool outer, std::uint32_t user, DWORD original_r
     PublicationScope scope; if (!scope.owns()) return;
     (void)finish_core(poll, scope, outer, user, original_result, original_ms, raw_packet, raw,
         returned_result, candidate, publication_revision(scope), output, false, original_output_known, false, true);
+}
+
+void observe_native_menu(bool known, bool open, std::uint64_t now_ms) noexcept {
+    LastError error;
+    PublicationScope scope;
+    if (!scope.owns()) return;
+    const bool clock_known = now_ms < native_menu_time_mask;
+    const auto stamp = clock_known ? now_ms + 1 : native_menu_time_mask;
+    const auto next = stamp | (clock_known && known && !open ? native_menu_closed_bit : 0);
+    auto previous = native_menu_observation.load(std::memory_order_acquire);
+    do {
+        const auto previous_stamp = previous & native_menu_time_mask;
+        if (previous_stamp > stamp || (previous_stamp == stamp && !(previous & native_menu_closed_bit))) return;
+    } while (!native_menu_observation.compare_exchange_weak(previous, next,
+        std::memory_order_acq_rel, std::memory_order_acquire));
+    if ((previous & native_menu_closed_bit) && !(next & native_menu_closed_bit)) {
+        // Opening or losing the native menu read retires old ownership, but a
+        // refreshed closed read must not revoke a lease on every client tick.
+        publication_changed(scope);
+    }
+}
+
+bool native_menu_closed(std::uint64_t now_ms) noexcept {
+    const auto observation = native_menu_observation.load(std::memory_order_acquire);
+    const auto stamp = observation & native_menu_time_mask;
+    return (observation & native_menu_closed_bit) && stamp && now_ms >= stamp - 1 &&
+        now_ms - (stamp - 1) <= input_lease::maximum_age_ms;
 }
 
 void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept {

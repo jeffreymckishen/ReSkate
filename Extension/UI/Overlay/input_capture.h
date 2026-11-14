@@ -26,8 +26,8 @@ bool mode_input_capture_active() noexcept;
 bool bmx_input_capture_active() noexcept;
 // Raw BMX lease status; other overlay capture owners remain independent.
 bool bmx_interaction_capture_active() noexcept;
-// Allows only recognized raw PS D-pad reports through the window-message gate;
-// the polled raw/HID hooks still remove every non-D-pad riding control.
+// Gameplay Raw Input reaches the polled filter. Known Sony controls are filtered;
+// unknown pads stay untouched because their menu escape has no general button index.
 bool bmx_dpad_raw_message(HRAWINPUT handle) noexcept;
 bool challenge_menu_key(int key) noexcept;
 // A key kept from the game now (hide_game_keys); never for ReSkate's own reads.

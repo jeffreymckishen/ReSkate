@@ -163,21 +163,27 @@ void native_dpad_capture_priority() {
         const bool bypass=(gates&1)!=0,menu=(gates&2)!=0,freecam=(gates&4)!=0,prompt=(gates&8)!=0,bmx=(gates&16)!=0;
         const auto mode=bmx_native_capture(bypass,menu,freecam,prompt,bmx);
         check(block_owned_input(bypass,menu,freecam,prompt,bmx)==(mode!=Capture::none),"new pad policy preserves existing keyboard/mouse capture ownership");
-        for(auto dpad:std::array<std::uint16_t,10>{0,1,9,8,10,2,6,4,5,15}) {
-            Pad pad{static_cast<std::uint16_t>(0xfff0|dpad),123,245,-32768,32767,-12345,23456};
+        for(auto dpad:std::array<std::uint16_t,10>{0,1,9,8,10,2,6,4,5,15})for(const bool physical_start:{false,true}) {
+            const auto escape=static_cast<std::uint16_t>(physical_start?0x10u:0u);
+            Pad pad{static_cast<std::uint16_t>(0xffe0|dpad|escape),123,245,-32768,32767,-12345,23456};
             const auto before=pad;bmx_filter_native_pad(pad,mode);
             if(bypass||(!menu&&!freecam&&!prompt&&!bmx))
                 check(std::memcmp(&pad,&before,sizeof(pad))==0,"unowned/bypass XInput payload is byte-identical");
             else {
-                check(pad.wButtons==(!menu&&!freecam&&!prompt?dpad:0),"BMX-only retains native D-pad cardinals/diagonals; overlapping UI/freecam/prompt clears them");
+                check(pad.wButtons==(!menu&&!freecam&&!prompt?(dpad|escape):0),
+                    "BMX-only retains native D-pad and physical Start; stronger UI/freecam/prompt ownership clears both");
+                check((pad.wButtons&0x10u)==(!menu&&!freecam&&!prompt?escape:0u),
+                    "native capture never manufactures Start when the player did not press it");
                 check(!pad.bLeftTrigger&&!pad.bRightTrigger&&!pad.sThumbLX&&!pad.sThumbLY&&!pad.sThumbRX&&!pad.sThumbRY,
                     "preserving D-pad cannot leak BMX sticks, triggers or face/shoulder buttons into skating");
             }
         }
     }
     for(auto key:std::array<std::uint16_t,4>{0x5810,0x5811,0x5812,0x5813})
-        check(bmx_native_dpad_keystroke(key,Capture::controls)&&!bmx_native_dpad_keystroke(key,Capture::all),"only native D-pad key down/up events survive BMX-exclusive capture");
-    for(auto key:std::array<std::uint16_t,5>{0x5800,0x5814,0x5815,0x5824,0x5834})
+        check(bmx_native_dpad_keystroke(key,Capture::controls)&&!bmx_native_dpad_keystroke(key,Capture::all),"native D-pad key down/up events survive BMX-exclusive capture");
+    check(bmx_native_dpad_keystroke(0x5814,Capture::controls)&&!bmx_native_dpad_keystroke(0x5814,Capture::all),
+        "physical Start keystrokes can open a menu while riding but do not leak through stronger capture");
+    for(auto key:std::array<std::uint16_t,4>{0x5800,0x5815,0x5824,0x5834})
         check(!bmx_native_dpad_keystroke(key,Capture::controls)&&bmx_native_dpad_keystroke(key,Capture::none),"menu, face and thumb diagonal keystrokes are not confused with D-pad");
     for(std::uint32_t value:{0u,4500u,9000u,13500u,18000u,22500u,27000u,31500u,35999u,36000u,65535u,0xffffffffu}) {
         check(bmx_native_pov(value,Capture::controls)==(value<36000?value:0xffffffffu),"DirectInput POV preserves valid directions/diagonals and releases malformed or centered hats");
@@ -202,21 +208,26 @@ void playstation_dpad_reports() {
         {dingosdk::PlayStationPad::dualshock4,true,0x11,547},
         {dingosdk::PlayStationPad::dualsense,true,1,547},{dingosdk::PlayStationPad::dualshock4,true,1,547}}};
     constexpr std::array<std::uint16_t,8> expected{1,9,8,10,2,6,4,5};
-    for(const auto format:formats)for(unsigned hat=0;hat<10;++hat)for(auto capture:{Capture::none,Capture::all,Capture::controls}) {
+    for(const auto format:formats)for(unsigned hat=0;hat<10;++hat)
+        for(auto capture:{Capture::none,Capture::all,Capture::controls})for(const bool physical_start:{false,true}) {
         std::array<std::uint8_t,551> memory;memory.fill(0x5a);auto* bytes=memory.data()+2;bytes[0]=static_cast<std::uint8_t>(format.id);
         const unsigned offset=format.id==0x31?2:format.id==0x11?3:1;
         const bool sense=format.kind==dingosdk::PlayStationPad::dualsense&&(format.id==0x31||!format.bluetooth);
+        if(format.id==1&&format.bluetooth)std::fill(bytes+10,bytes+format.size,std::uint8_t{});
         auto* data=bytes+offset;const unsigned buttons=sense?7:4;
         data[0]=0;data[1]=255;data[2]=40;data[3]=220;data[buttons]=static_cast<std::uint8_t>(0xf0|hat);
-        data[buttons+1]=0xff;data[buttons+2]=0xff;
+        data[buttons+1]=static_cast<std::uint8_t>(physical_start?0xff:0xdf);data[buttons+2]=0xff;
         if(sense){data[4]=200;data[5]=180;data[6]=0xab;}else {data[7]=200;data[8]=180;}
         const auto original=memory;
         check(bmx_filter_playstation_report(format.kind,format.bluetooth,bytes,format.size,capture),"all supported USB/BT full/simple reports remain recognized");
         check(memory[0]==0x5a&&memory[1]==0x5a&&memory[2+format.size]==0x5a&&memory[3+format.size]==0x5a,"report filtering stays inside actual received length");
         if(capture==Capture::none) {check(memory==original,"overlay bypass leaves complete Sony transport untouched");continue;}
         const auto parsed=dingosdk::parse_playstation_report(format.kind,format.bluetooth,bytes,format.size);
-        const auto wanted=capture==Capture::controls&&hat<8?expected[hat]:0;
-        check(parsed&&parsed->buttons==wanted&&!parsed->left_trigger&&!parsed->right_trigger,"only native Sony hat survives BMX; higher-priority capture remains fully neutral");
+        const auto wanted=capture==Capture::controls?((hat<8?expected[hat]:0)|(physical_start?0x10:0)):0;
+        check(parsed&&parsed->buttons==wanted&&!parsed->left_trigger&&!parsed->right_trigger,
+            "only native Sony hat and physical Start survive BMX; stronger capture remains fully neutral");
+        check((data[buttons+1]&0x20u)==(capture==Capture::controls&&physical_start?0x20u:0u),
+            "every Sony layout preserves Options only when physically pressed during controls capture");
         check(data[0]==128&&data[1]==128&&data[2]==128&&data[3]==128,"native Sony sticks stay neutral during D-pad pass-through");
         check(sense?data[6]==0xab:(data[6]&0xfc)==0xfc,"report sequence metadata is retained");
         const auto zero=[](const std::uint8_t* p,unsigned count){return std::all_of(p,p+count,[](auto value){return value==0;});};
@@ -270,7 +281,7 @@ void interaction_only_north_and_priority() {
         check(mode==expected,"off-bike interaction never overrides menu/prompt/freecam/mounted ownership or overlay bypass");
         Pad pad{0xffff,71,192,-32768,32767,-12000,23000};auto wanted=pad;
         if(mode==Capture::interaction)wanted.wButtons&=0x7fff;
-        else if(mode==Capture::controls){wanted={};wanted.wButtons=15;}
+        else if(mode==Capture::controls){wanted={};wanted.wButtons=0x1f;}
         else if(mode==Capture::all)wanted={};
         bmx_filter_native_pad(pad,mode);
         check(std::memcmp(&pad,&wanted,sizeof(pad))==0,"interaction removes exactly North while preserving walking axes, D-pad, triggers and all other buttons");
@@ -315,12 +326,14 @@ void playstation_interaction_preserves_every_other_byte() {
         {Kind::dualsense,true,1,10},{Kind::dualshock4,true,1,10},
         {Kind::dualsense,true,1,78},{Kind::dualshock4,true,1,78},
         {Kind::dualshock4,true,0x11,547},{Kind::dualsense,true,1,547}}};
-    for(const auto format:formats)for(unsigned hat=0;hat<8;++hat) {
+    for(const auto format:formats)for(unsigned hat=0;hat<8;++hat)for(const bool physical_start:{false,true}) {
         std::array<std::uint8_t,551> memory{};memory.fill(0x5a);auto* bytes=memory.data()+2;
         bytes[0]=static_cast<std::uint8_t>(format.id);
         const unsigned offset=format.id==0x31?2:format.id==0x11?3:1;
         const bool sense=format.kind==Kind::dualsense&&(format.id==0x31||!format.bluetooth);
+        if(format.id==1&&format.bluetooth)std::fill(bytes+10,bytes+format.size,std::uint8_t{});
         const unsigned face=offset+(sense?7:4);bytes[face]=static_cast<std::uint8_t>(0xf0|hat);
+        bytes[face+1]=static_cast<std::uint8_t>(physical_start?0x7a:0x5a);
         const auto original=memory;auto expected=memory;expected[face+2]&=0x7f;
         if(format.id==0x31||format.id==0x11) {
             const auto crc=report_crc(expected.data()+2,74);std::memcpy(expected.data()+2+74,&crc,sizeof(crc));
@@ -335,7 +348,63 @@ void playstation_interaction_preserves_every_other_byte() {
             after->left_x==before->left_x&&after->left_y==before->left_y&&after->right_x==before->right_x&&
             after->right_y==before->right_y&&after->left_trigger==before->left_trigger&&after->right_trigger==before->right_trigger,
             "North-only Sony capture leaves native walking/triggers/D-pad and every other parsed control unchanged");
+        check(after&&((after->buttons&0x10u)!=0)==physical_start,
+            "every Sony interaction layout preserves physical Start and never supplies an unpressed escape");
         check(original[0]==memory[0]&&original.back()==memory.back(),"partial capture cannot escape received report bounds");
+    }
+}
+void long_dualsense_usb_capture_uses_its_real_button_byte() {
+    using Capture=BmxNativeCapture;
+    using Kind=dingosdk::PlayStationPad;
+    constexpr std::array<std::uint16_t,8> dpad{1,9,8,10,2,6,4,5};
+    for(const unsigned size:{64u,78u})for(unsigned hat=0;hat<8;++hat)
+        for(unsigned owner=0;owner<5;++owner)for(const bool physical_start:{false,true}) {
+        std::array<std::uint8_t,82> memory{};memory.fill(0x5a);auto* bytes=memory.data()+2;
+        bytes[0]=1;bytes[1]=0;bytes[2]=255;bytes[3]=40;bytes[4]=220;
+        bytes[5]=200;bytes[6]=180;bytes[7]=0xab;
+        bytes[8]=static_cast<std::uint8_t>(0xf0u|hat);bytes[9]=static_cast<std::uint8_t>(physical_start?0xff:0xdf);bytes[10]=0xff;
+        bytes[12]=0x33;
+        const auto original=memory;
+        const auto raw=dingosdk::parse_playstation_report(Kind::dualsense,size>64,bytes,size);
+        check(raw.has_value(),"USB and long USB fixtures carry the DualSense button layout");
+        if(!raw)continue;
+        const auto capture=owner==0?Capture::none:owner==1?Capture::controls:owner==2?Capture::interaction:
+            owner==3?Capture::all:bmx_native_capture(false,true,false,false,true,true);
+        check(bmx_filter_playstation_report(Kind::dualsense,size>64,bytes,size,capture),
+            "a long USB report is accepted despite the Bluetooth-looking read length");
+        const auto after=dingosdk::parse_playstation_report(Kind::dualsense,size>64,bytes,size);
+        check(after.has_value(),"capture retains enough USB layout evidence for later native readers");
+        if(!after)continue;
+        if(capture==Capture::none)check(memory==original,"unowned long USB reports remain byte-identical");
+        else if(capture==Capture::interaction) {
+            auto expected=original;expected[2+8]&=0x7f;
+            check(memory==expected&&after->buttons==static_cast<std::uint16_t>(raw->buttons&~0x8000u),
+                "long USB interaction releases Triangle at byte8 and changes no other byte");
+        } else {
+            check(after->buttons==(capture==Capture::controls?(dpad[hat]|(physical_start?0x10:0)):0)&&
+                !after->left_trigger&&!after->right_trigger,
+                "long USB capture preserves the D-pad and physical Start escape or releases every button");
+            check((bytes[9]&0x20u)==(capture==Capture::controls&&physical_start?0x20u:0u),
+                "USB and Edge reports never synthesize Options and remove it under a stronger owner");
+            check(bytes[1]==128&&bytes[2]==128&&bytes[3]==128&&bytes[4]==128,
+                "both native sticks are centered in the USB layout");
+            check((bytes[8]&0x0fu)==(capture==Capture::controls?hat:8u),
+                "a menu or stronger owner releases the actual D-pad instead of manufacturing Up");
+            check(bytes[7]==0xab&&bytes[12]==0x33&&bytes[30]==0x5a&&bytes[53]==0x5a,
+                "USB sequence, counter, sensor time and battery fields survive capture");
+            if(size==78)check(std::equal(bytes+64,bytes+78,original.data()+2+64),
+                "the extended USB read tail is not mistaken for simple-report padding or a Bluetooth CRC");
+        }
+        check(memory[0]==0x5a&&memory[1]==0x5a&&memory[2+size]==0x5a&&memory[3+size]==0x5a,
+            "USB capture never escapes the received report");
+    }
+    for(const unsigned size:{11u,63u,65u,77u,79u}) {
+        std::array<std::uint8_t,83> memory{};memory.fill(0x5a);auto* bytes=memory.data()+2;bytes[0]=1;
+        check(!bmx_filter_playstation_report(Kind::dualsense,size>64,bytes,size,Capture::all),
+            "incomplete or unsupported USB report lengths remain fail-closed");
+        check(std::all_of(bytes,bytes+size,[](auto value){return value==0;})&&
+            memory[0]==0x5a&&memory[1]==0x5a&&memory[2+size]==0x5a&&memory[3+size]==0x5a,
+            "a refused USB fragment is suppressed only within its received bounds");
     }
 }
 }
@@ -347,6 +416,7 @@ int main() {
     independent_leases_and_bypass();
     native_dpad_capture_priority();playstation_dpad_reports();
     interaction_only_north_and_priority();independent_north_reservations();playstation_interaction_preserves_every_other_byte();
+    long_dualsense_usb_capture_uses_its_real_button_byte();
     if (failures) std::printf("%d BMX input sampling check(s) failed\n", failures);
     else std::printf("BMX input sampling/ownership checks passed\n");
     return failures ? 1 : 0;

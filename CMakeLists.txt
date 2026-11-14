@@ -94,7 +94,7 @@ if(DINGOSDK_BUILD_MULTIPLAYER_TESTS)
     if(WIN32)
         add_executable(dingosdk_https_download_timeout_tests Engine/Vfs/Test/https_download_timeout_tests.cpp)
         target_include_directories(dingosdk_https_download_timeout_tests PRIVATE "${PROJECT_SOURCE_DIR}")
-        target_link_libraries(dingosdk_https_download_timeout_tests PRIVATE winhttp)
+        target_link_libraries(dingosdk_https_download_timeout_tests PRIVATE winhttp dingosdk_https_trust)
         add_test(NAME https_download_timeout COMMAND dingosdk_https_download_timeout_tests
             "${CMAKE_CURRENT_BINARY_DIR}/https-download-fixtures")
         add_executable(dingosdk_map_download_timeout_tests Extension/Assets/Test/map_download_timeout_tests.cpp
@@ -626,6 +626,23 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS)
         target_link_libraries(dingosdk_input_grind_publication_tests PRIVATE dingosdk_logging dingosdk_json dxguid)
         add_test(NAME input_grind_publication COMMAND dingosdk_input_grind_publication_tests)
         set_tests_properties(input_grind_publication PROPERTIES TIMEOUT 15)
+
+        # Constructed HID reads exercise the production adapters without opening
+        # a device or installing hooks. Unexpected native paths fail the fixture.
+        add_executable(dingosdk_hid_capture_tests
+            Extension/UI/Overlay/Test/hid_capture_tests.cpp
+            Extension/UI/Overlay/Test/hid_capture_unavailable.cpp
+            Extension/UI/Overlay/scripted_pad.cpp
+            Extension/Skater/native_input_pulse.cpp)
+        target_include_directories(dingosdk_hid_capture_tests PRIVATE "${PROJECT_SOURCE_DIR}" "${PROJECT_BINARY_DIR}/generated")
+        target_include_directories(dingosdk_hid_capture_tests SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/External/imgui")
+        target_compile_definitions(dingosdk_hid_capture_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+        target_compile_options(dingosdk_hid_capture_tests PRIVATE /W4 /WX /Gy /Gw)
+        target_link_options(dingosdk_hid_capture_tests PRIVATE /OPT:REF)
+        # State owns an ImGui text filter even though this fixture never draws UI.
+        target_link_libraries(dingosdk_hid_capture_tests PRIVATE dingosdk_imgui dingosdk_logging dingosdk_json dxguid)
+        add_test(NAME hid_capture COMMAND dingosdk_hid_capture_tests)
+        set_tests_properties(hid_capture PROPERTIES TIMEOUT 15)
     endif()
     enable_testing()
     # The plugin host apart from the game: manifests, the reskate API, storage, modules, hot reload,
@@ -679,7 +696,8 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS AND WIN32)
     target_link_libraries(dingosdk_question_ownership_tests PRIVATE
         dingosdk_logging dingosdk_json "$<TARGET_FILE:dingosdk_imgui>" dxguid)
     add_dependencies(dingosdk_question_ownership_tests dingosdk_imgui)
-    foreach(scenario fresh_refusal other_prompt reentrant)
+    foreach(scenario fresh_refusal other_prompt reentrant
+            plugin_queue_admission plugin_queue_reentrant plugin_queue_replacement plugin_queue_gate)
         add_test(NAME question_ownership_${scenario}
             COMMAND dingosdk_question_ownership_tests ${scenario})
         set_tests_properties(question_ownership_${scenario} PROPERTIES TIMEOUT 15)

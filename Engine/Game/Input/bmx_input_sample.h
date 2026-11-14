@@ -44,16 +44,16 @@ inline std::uint32_t bmx_native_packet_tag(BmxNativeCapture capture, std::uint16
         capture==BmxNativeCapture::interaction?0x20000000u:0;
     return tag | (hidden_buttons?0x10000000u:0u);
 }
-// Keep the game's existing D-pad actions; never translate them into BMX input.
+// Keep the game's D-pad actions and menu escape while gameplay controls are captured.
 template<class Pad> inline void bmx_filter_native_pad(Pad& pad,BmxNativeCapture capture) noexcept {
     if(capture==BmxNativeCapture::none)return;
     if(capture==BmxNativeCapture::interaction){pad.wButtons=static_cast<std::uint16_t>(pad.wButtons&~0x8000u);return;}
-    const auto buttons=static_cast<std::uint16_t>(capture==BmxNativeCapture::controls?pad.wButtons&0x0fu:0);
+    const auto buttons=static_cast<std::uint16_t>(capture==BmxNativeCapture::controls?pad.wButtons&0x1fu:0);
     pad={};pad.wButtons=buttons;
 }
 inline bool bmx_native_dpad_keystroke(std::uint16_t key,BmxNativeCapture capture) noexcept {
     return capture==BmxNativeCapture::none||(capture==BmxNativeCapture::interaction&&key!=0x5803)||
-        (capture==BmxNativeCapture::controls&&key>=0x5810&&key<=0x5813);
+        (capture==BmxNativeCapture::controls&&key>=0x5810&&key<=0x5814);
 }
 inline std::uint32_t bmx_native_pov(std::uint32_t value,BmxNativeCapture capture) noexcept {
     if(capture==BmxNativeCapture::none||capture==BmxNativeCapture::interaction)return value;
@@ -66,15 +66,17 @@ inline bool bmx_filter_playstation_report(PlayStationPad kind,bool bluetooth,std
         return false;
     }
     if(capture==BmxNativeCapture::none)return true;
-    const bool sense_full=kind==PlayStationPad::dualsense&&(bytes[0]==0x31||(bytes[0]==1&&!bluetooth));
-    const bool simple=bytes[0]==1&&bluetooth;
+    const bool sense_full=kind==PlayStationPad::dualsense&&
+        (bytes[0]==0x31||(bytes[0]==1&&dualsense_usb_layout(bytes,size,bluetooth)));
+    const bool simple=bytes[0]==1&&bluetooth&&!sense_full;
     const bool bt_full=bytes[0]==0x31||bytes[0]==0x11;
     // The shared sampler needs only a primary-field prefix. Pass-through needs
     // the entire known input layout, including motion/touch and the wire CRC.
     // DS4's 78-byte BT report can be padded to the existing Windows 547-byte
     // longest-report length; that padding is not part of its wire checksum.
     const bool complete=simple?(size==10||size==78||size==547):
-        bt_full?(size==78||(kind==PlayStationPad::dualshock4&&size==547)):size==64;
+        bt_full?(size==78||(kind==PlayStationPad::dualshock4&&size==547)):
+        size==64||(sense_full&&size==78);
     if(!complete) {std::fill_n(bytes,size,std::uint8_t{});return false;}
     const unsigned offset=bytes[0]==0x31?2:bytes[0]==0x11?3:1;
     auto* data=bytes+offset;
@@ -94,14 +96,15 @@ inline bool bmx_filter_playstation_report(PlayStationPad kind,bool bluetooth,std
         data[sense_full?7:4]&=0x7f;
         refresh_crc();return true;
     }
+    const auto menu=static_cast<std::uint8_t>(capture==BmxNativeCapture::controls?data[sense_full?8:5]&0x20:0);
     auto hat=static_cast<std::uint8_t>(data[sense_full?7:4]&0x0f);
     if(capture!=BmxNativeCapture::controls||hat>7)hat=8;
     std::fill_n(data,4,std::uint8_t{128});
     if(sense_full) {
         data[4]=data[5]=0; // retain transport sequence at+6
-        data[7]=hat;data[8]=data[9]=data[10]=0;
+        data[7]=hat;data[8]=menu;data[9]=data[10]=0;
     } else {
-        data[4]=hat;data[5]=0;data[6]&=0xfc; // retain DS4 transport sequence bits
+        data[4]=hat;data[5]=menu;data[6]&=0xfc; // retain DS4 transport sequence bits
         data[7]=data[8]=0;
     }
     // Sony's full input structures: gyro/accel are signed 16-bit raw samples;

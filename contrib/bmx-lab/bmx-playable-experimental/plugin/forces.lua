@@ -288,7 +288,7 @@ function F.proposed_wheels() return {{radius=F.wheel_radius,inertia=.23,angular_
 -- Contact ownership crosses adapters as metadata; the raw kernel does not interpret it.
 function F.controls(overrides)
     local c={enabled=true,pedal=0,brake=0,steer=0,manual=0,nose_manual=0,manual_held=false,manual_held_amount=0,nose_manual_held=false,nose_manual_held_amount=0,air_yaw=0,hop_strength=0,hop_event_id=0,hop_kind="legacy",
-        recovery_step_verified=false,rotation_reserved=false,contact_rotation_reserved=false,trick_rotation=false,crash=false,air_turn_released=false,pump_operator_available=false,pump_inhibited=false,ground_pump=0,
+        command_steps=1,recovery_step_verified=false,rotation_reserved=false,contact_rotation_reserved=false,trick_rotation=false,crash=false,air_turn_released=false,pump_operator_available=false,pump_inhibited=false,ground_pump=0,
         contact_compliance_available=false,landing_contact_compliance_selected=false}
     for key,value in overrides or {} do assert(c[key]~=nil,"unknown force control") c[key]=value end return c
 end
@@ -1481,7 +1481,20 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     if not out.pump.valid then return result() end
     out.pump_force={0,-measured.mass*out.pump.down_acceleration,0}
     prediction.linear_velocity=M.add(prediction.linear_velocity,M.mul(out.pump_force,h/measured.mass))
-    prediction.angular_velocity=M.add(prediction.angular_velocity,M.tensor(measured,M.mul(assist,h),true))
+    -- A command that stands for two steps (command_steps, which Ride sets in a ride whose commands go every other
+    -- step) carries the rider's couple for both: the balance spring and the manual laws are forces that act all
+    -- the time, and a command that reaches the body one step in two gave half of them. The spring then held 800
+    -- N*m a radian against the 904 gravity tips the bike with, and a hands-off bike rolled over: in game t14
+    -- (2026-11-14) at 0.466 a second from standing through 0.64 m/s, down 13.6 s after its mount, and in
+    -- ride_fall_tests' harness at 0.47 to 0.62 a second from rest to 7 m/s. In game t18 the same day, with the
+    -- couple taken twice, the two rides that ran every other step stood hands off 12.5 and 13 s with no lean to
+    -- read (the y of the bike's left axis 0.00 throughout), and the second, stopped against the terrain leaning 0.18,
+    -- was back to 0.01 in about 6 s. A full-lock turn at speed in such a ride was not seen in game: the bike met
+    -- the terrain first. Only on the ground, one tyre or two: in the air the turn's brake stops the turn in
+    -- one step, and taken twice it would turn it back. So in the air such a ride still gets the couple one step
+    -- in two, which no trial has looked at.
+    local cover=support_mask~=0 and c.command_steps==2 and 2 or 1
+    prediction.angular_velocity=M.add(prediction.angular_velocity,M.tensor(measured,M.mul(assist,h*cover),true))
     -- The balance couple is the rider shifting their weight on the bike. That moves energy between the lean and the
     -- speed but cannot make any, and the couple was making it: the spring's work on the lean came back as speed
     -- through the tyres' side forces. In the bike_physics_tests harness, 20 s of coasting from 7.5 m/s with full
@@ -1495,7 +1508,8 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
         -- The work is done on the lean's rate midway through the step. The bike leans about its tyres, so that half
         -- step uses the roll inertia about the line through them (about 96 kg m^2) and not the free body's (10):
         -- with the free body's a weaving coast stopped dead.
-        local roll=M.dot(assist,forward)
+        -- A couple taken for two steps does both steps' work on the lean.
+        local roll=M.dot(assist,forward)*cover
         local arm=M.sub(measured.center_of_mass,M.mul(M.add(contacts[1].point,contacts[2].point),.5))
         arm=M.sub(arm,M.mul(forward,M.dot(arm,forward)))
         local inertia=M.dot(forward,M.tensor(measured,forward,false))+measured.mass*M.dot(arm,arm)
@@ -1553,12 +1567,19 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
         prediction.linear_velocity=M.add(prediction.linear_velocity,M.mul(out.hop_impulse,1/measured.mass)) out.hop_applied=true out.hop_event_id=c.hop_event_id out.hop_kind=c.hop_kind
     end
     out.wheels=M.copy(wheels)
+    local drive_cover=c.command_steps==2 and 2 or 1
     for i=1,2 do
         -- The contact-free drive stage needs an axle, not a fabricated clear plane.
         -- Rolling resistance slows a wheel by its load, and stops it without ever turning it backward.
         local spin=out.wheels[i].angular_speed
         local rolling=-(spin>=0 and 1 or -1)*math.min(t.rolling_resistance*prior_load[i]*wheels[i].radius*h,math.abs(spin)*wheels[i].inertia)
-        local b,w=Tire.axle_couple(prediction,out.wheels[i],wheel_axes[i],(i==2 and pedal*t.pedal_torque or 0)*h+rolling)
+        -- The pedal's torque and the brake's (below) stand for the same steps, on the ground and in the air.
+        -- Rolling resistance and the rear brake's grip limit read the last load, which already carries both
+        -- steps' weight: 2079 N for the 1039 N bike and rider in ride_fall_tests' harness. In game t14 A gave
+        -- 1.1 m/s2 in the ride that ran every other step and 2.2 to 2.4 in the others; in t18, with this, A took
+        -- such a ride from 0.08 to 2.27 m/s in a second. B in such a ride has not been measured in game: in that
+        -- harness it leaves the bike within 0.25 m/s of a command every step after half a second from 5 m/s.
+        local b,w=Tire.axle_couple(prediction,out.wheels[i],wheel_axes[i],(i==2 and pedal*t.pedal_torque*drive_cover or 0)*h+rolling)
         if not b then return result() end prediction=b out.wheels[i]=w
     end
     local actuated,actuated_wheels=M.copy(prediction),M.copy(out.wheels)
@@ -1570,7 +1591,8 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     -- On its front wheel past the balance the front brake's pull at the contact pitches the bike on over the bars,
     -- so the rider holds it off there: full at the hold, none past the balance.
     local front_limit=nose_engaged and not rear_support and t.front_brake_torque*math.clamp(nose_d/t.nose_brake_fade,0,1) or nil
-    prediction,out.wheels,effects=Solver.solve(h,prediction,out.wheels,contacts,t,brake,wheel_axes,rear_limit,front_limit)
+    -- B and the front brake's hold for the steps the command stands for (drive_cover above).
+    prediction,out.wheels,effects=Solver.solve(h,prediction,out.wheels,contacts,t,brake*drive_cover,wheel_axes,rear_limit,front_limit and front_limit*drive_cover)
     if not prediction then return result() end
     local base_linear=M.sub(M.mul(M.sub(M.sub(actuated.linear_velocity,measured.linear_velocity),gravity_delta),measured.mass),out.hop_impulse)
     local base_angular=M.tensor(measured,M.sub(actuated.angular_velocity,measured.angular_velocity),false)
@@ -1582,7 +1604,7 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     if amount<0 then return result("output_limit") end out.contact_scale=amount
     out.linear_impulse=M.add(base_linear,M.mul(contact_linear,amount)) out.angular_impulse=M.add(base_angular,M.mul(contact_angular,amount))
     out.force=M.mul(out.linear_impulse,1/h) out.torque=M.mul(out.angular_impulse,1/h)
-    out.motor_torque=M.sub(M.mul(base_angular,1/h),assist) out.contact_torque=M.mul(contact_angular,amount/h)
+    out.motor_torque=M.sub(M.mul(base_angular,1/h),M.mul(assist,cover)) out.contact_torque=M.mul(contact_angular,amount/h)
     for i=1,2 do
         out.wheels[i].angular_speed=actuated_wheels[i].angular_speed+amount*(braking and out.wheels[i].angular_speed-actuated_wheels[i].angular_speed or effects[i].spin)
         out.brake_impulse[i]=amount*effects[i].brake out.normal_impulse[i]=amount*effects[i].solved.normal_impulse out.normal_load[i]=out.normal_impulse[i]/h

@@ -2270,6 +2270,158 @@ function T.run()
             end
         end
     end)
+    -- A command that stands for two steps (command_steps). In a ride whose commands go every other step each
+    -- command's force acts for one step in two, and Ride marks the command so; see ride_fall_tests for the ride.
+    case(function() -- The stage passes the steps a command stands for, one unless it says two, and refuses anything else.
+        local flat=Ground.plane(0,0)
+        local body,wheels=place(flat,3)
+        -- Leaned 5 degrees on both tyres, so the rider's couple is there to be counted.
+        local a=math.rad(5)
+        body.orientation={0,0,math.sin(a/2),math.cos(a/2)}
+        local axle=M.turn(body.orientation,M.sub(G.rear_axle,G.com))
+        body.center_of_mass={0,R-axle[2]-.005,0}
+        local samples=contacts(flat,body,0)
+        local function staged(controls) return Stage.new():preview(h,body,wheels,samples,controls) end
+        local function same(a,b)
+            if type(a)~="table" or type(b)~="table" then return a==b end
+            for k,v in a do if not same(v,b[k]) then return false end end
+            for k in b do if a[k]==nil then return false end end
+            return true
+        end
+        local one,two=staged({command_steps=1}),staged({command_steps=2})
+        check(one.valid and two.valid and one.balance_support_mask==3 and M.length(one.balance_torque)>100,
+            "a leaned bike on both tyres has the rider's couple: "..tostring(one.issue).." "..tostring(two.issue))
+        check(same(staged({}),one) and same(staged(nil),one),"a command that does not say stands for one step")
+        local more=M.sub(two.pre_contact_prediction.angular_velocity,one.pre_contact_prediction.angular_velocity)
+        check(M.length(M.sub(more,M.tensor(body,M.mul(one.balance_torque,h),true)))<1e-9,
+            string.format("the stage passes two on, and the couple is taken once more: %.6f rad/s",M.length(more)))
+        for _,bad in ipairs({0,3,1.5,-1,0/0,math.huge,"2",true}) do
+            local refused=staged({command_steps=bad})
+            check(not refused.valid and refused.issue=="invalid_command_steps",
+                "the stage refuses a command that stands for "..tostring(bad).." steps: "..tostring(refused.issue))
+        end
+    end)
+    case(function() -- Standing for two steps, the rider's couple counts twice on the ground and once in the air, A and B twice anywhere.
+        -- One kernel is asked for the same step both ways. A preview adopts nothing.
+        local flat=Ground.plane(0,0)
+        local clear={{contact={status="clear"}},{contact={status="clear"}}}
+        local function both(kernel,body,wheels,samples,controls)
+            local out={}
+            for steps=1,2 do
+                local c=table.clone(controls);c.command_steps=steps
+                out[steps]=kernel:preview(h,body,wheels,samples,Forces.controls(c))
+                check(out[steps].valid,"a step that stands for "..steps..": "..tostring(out[steps].issue))
+            end
+            return out[1],out[2]
+        end
+        -- A kernel that has had `count` steps on the flat at this speed on these controls, the body left as placed.
+        local function ridden(speed,controls,count)
+            local body,wheels=place(flat,speed)
+            local kernel=Forces.new()
+            for _=1,count do
+                local out=kernel:step(h,body,wheels,contacts(flat,body,0),Forces.controls(controls))
+                check(out.valid,"the kernel rides in: "..tostring(out.issue))
+                wheels=out.wheels
+            end
+            return kernel,body,wheels
+        end
+        -- What the second step adds to the body's turning before the tyres answer.
+        local function more(one,two) return M.sub(two.pre_contact_prediction.angular_velocity,one.pre_contact_prediction.angular_velocity) end
+        -- On the ground, hands off and leaned 5 degrees: the balance couple once more, and the work it does on the
+        -- lean, charged from the speed, for both steps. A steady couple from no lean rate does four times the work
+        -- in twice the time. What is left for the motor when the couple is taken off does not change.
+        do
+            local kernel,body,wheels=ridden(3,{},2)
+            local a=math.rad(5)
+            body.orientation={0,0,math.sin(a/2),math.cos(a/2)}
+            local axle=M.turn(body.orientation,M.sub(G.rear_axle,G.com))
+            body.center_of_mass={0,R-axle[2]-.005,0}
+            local one,two=both(kernel,body,wheels,contacts(flat,body,0),{})
+            local couple=one.balance_torque
+            check(one.balance_support_mask==3 and two.balance_support_mask==3 and M.length(couple)>100
+                and M.length(M.sub(two.balance_torque,couple))==0,string.format("the couple itself is the same: %.1f N*m",M.length(couple)))
+            check(M.length(M.sub(more(one,two),M.tensor(body,M.mul(couple,h),true)))<1e-9,
+                string.format("on the ground the couple is taken twice: %.6f rad/s more",M.length(more(one,two))))
+            check(one.balance_work>0 and math.abs(two.balance_work-4*one.balance_work)<1e-9,
+                string.format("its work on the lean is both steps': %.6f J against %.6f",two.balance_work,one.balance_work))
+            check(M.length(M.sub(two.motor_torque,one.motor_torque))<1e-9,"the motor's share is what it was")
+            local plain=kernel:preview(h,body,wheels,contacts(flat,body,0),Forces.controls())
+            check(Forces.controls().command_steps==1 and plain.valid and M.length(more(one,plain))==0
+                and M.length(M.sub(plain.torque,one.torque))==0,"a kernel command that does not say stands for one step")
+        end
+        -- In the air, in a hop's flight: the stick turning the bike, and then let go with the bike still turning,
+        -- which the rider stops in one step. Taken twice that would turn the bike back.
+        do
+            local kernel,body,wheels=ridden(0,{},2)
+            local pop=kernel:step(h,body,wheels,contacts(flat,body,0),Forces.controls({hop_event_id=1,hop_strength=1}))
+            local rising=M.copy(body);rising.linear_velocity={0,4.5,0}
+            local first=kernel:step(h,rising,wheels,clear,Forces.controls({air_yaw=1}))
+            check(pop.valid and pop.hop_applied and first.valid and first.air_turn_active,"a hop pops and the stick turns it: "..tostring(first.issue))
+            local turning=M.copy(rising);turning.angular_velocity={0,-5,0}
+            for _,row in ipairs({{"held",{air_yaw=1},rising},{"let go",{},turning}}) do
+                local one,two=both(kernel,row[3],wheels,clear,row[2])
+                check(one.balance_support_mask==0 and one.air_turn_active and math.abs(one.air_turn_couple)>100
+                    and M.length(M.sub(two.torque,one.torque))==0 and M.length(more(one,two))==0,
+                    string.format("in the air, the stick %s, the turn's %.0f N*m is taken once: %.6f rad/s more",
+                        row[1],one.air_turn_couple,M.length(more(one,two))))
+            end
+        end
+        -- A's torque on the back wheel counts for both steps, in the air too. Rolling resistance does not: it reads
+        -- the last load, and in a ride whose commands go every other step the load the kernel solves is already
+        -- both steps' (2079 N for the 1039 N bike and rider, in ride_fall_tests' harness).
+        do
+            local kernel,body,wheels=ridden(3,{pedal=1},30)
+            local up=M.copy(body);up.center_of_mass=M.add(body.center_of_mass,{0,2,0})
+            local coast=kernel:preview(h,up,wheels,clear,Forces.controls({}))
+            local one,two=both(kernel,up,wheels,clear,{pedal=1})
+            local push=one.wheels[2].angular_speed-coast.wheels[2].angular_speed
+            check(coast.valid and one.pedaling and push>1 and coast.wheels[2].angular_speed<wheels[2].angular_speed
+                and math.abs(two.wheels[2].angular_speed-coast.wheels[2].angular_speed-2*push)<1e-9,
+                string.format("A spins the back wheel up %.3f rad/s for one step and %.3f for two",push,two.wheels[2].angular_speed-coast.wheels[2].angular_speed))
+            check(two.wheels[1].angular_speed==coast.wheels[1].angular_speed and one.wheels[1].angular_speed==coast.wheels[1].angular_speed,
+                "the front wheel rolls on the same either way")
+        end
+        -- B's pull counts for both steps on both wheels in the air. On the ground the back tyre's grip limit, which
+        -- reads the last load as well, holds the back brake where it was.
+        do
+            local kernel,body,wheels=ridden(5,{brake=1},30)
+            local one,two=both(kernel,body,wheels,contacts(flat,body,0),{brake=1})
+            local whole=Forces.tuning().rear_brake_torque*h
+            check(one.brake_impulse[1]<-.5 and math.abs(two.brake_impulse[1]-2*one.brake_impulse[1])<1e-9,
+                string.format("on the ground B pulls the front wheel %.4f N*m*s for one step and %.4f for two",one.brake_impulse[1],two.brake_impulse[1]))
+            check(one.brake_impulse[2]<-.1 and -one.brake_impulse[2]<whole-.01 and math.abs(two.brake_impulse[2]-one.brake_impulse[2])<1e-9,
+                string.format("and the back wheel as far as its tyre grips either way: %.4f and %.4f",one.brake_impulse[2],two.brake_impulse[2]))
+            local up=M.copy(body);up.center_of_mass=M.add(body.center_of_mass,{0,2,0})
+            one,two=both(kernel,up,wheels,clear,{brake=1})
+            for i=1,2 do
+                check(one.brake_impulse[i]<-.5 and math.abs(two.brake_impulse[i]-2*one.brake_impulse[i])<1e-9,
+                    string.format("in the air B pulls wheel %d %.4f N*m*s for one step and %.4f for two",i,one.brake_impulse[i],two.brake_impulse[i]))
+            end
+        end
+        -- On its front wheel near the balance the rider holds the front brake off (nose_brake_fade). That hold is
+        -- for each step, so it counts twice as well.
+        do
+            local body,wheels=place(flat,4)
+            local a=math.rad(36)
+            body.orientation={math.sin(a/2),0,0,math.cos(a/2)}
+            local axle=M.turn(body.orientation,M.sub(G.front_axle,G.com))
+            body.center_of_mass={0,R-axle[2]-.005,0}
+            local held={nose_manual=1,nose_manual_held=true,brake=1,contact_compliance_available=true,landing_contact_compliance_selected=true}
+            local kernel=Forces.new()
+            for _=1,12 do check(kernel:step(h,body,wheels,contacts(flat,body,0),Forces.controls(held)).valid,"the nose manual holds B") end
+            local one,two=both(kernel,body,wheels,contacts(flat,body,0),held)
+            local t=Forces.tuning()
+            local hold=t.front_brake_torque*one.nose_manual_offset/t.nose_brake_fade
+            check(one.nose_manual_active and one.balance_support_mask==1 and hold>0 and hold<t.front_brake_torque
+                and math.abs(one.brake_impulse[1]+hold*h)<1e-9,
+                string.format("near the balance the front brake is held to %.1f N*m: %.4f N*m*s",hold,one.brake_impulse[1]))
+            check(math.abs(two.brake_impulse[1]-2*one.brake_impulse[1])<1e-9,
+                string.format("and to that for both steps: %.4f N*m*s",two.brake_impulse[1]))
+            -- One tyre on the ground is on the ground: the couple that holds the nose manual counts twice too.
+            check(M.length(one.balance_torque)>100 and M.length(M.sub(more(one,two),M.tensor(body,M.mul(one.balance_torque,h),true)))<1e-9,
+                string.format("on one wheel the rider's %.0f N*m is taken twice: %.6f rad/s more",M.length(one.balance_torque),M.length(more(one,two))))
+        end
+    end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end
 return T

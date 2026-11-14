@@ -2295,6 +2295,28 @@ local function observe(s,source_frame,raw,context)
         force_controls.contact_rotation_reserved=true
         force_controls.hop_event_id,force_controls.hop_strength=0,0
     end
+    -- The steps this command stands for: itself, and the step before it when that one had no command. The SDK's
+    -- inbox holds one command. In some rides the receipt of the last one still reads queued when this tick reads
+    -- the next sample; the gate above then sends nothing (native_inbox_queued), every second step goes without a
+    -- command, and each command's force acts for one step in two. In game t14 (2026-11-14) the third ride ran
+    -- like that from its mount: its commands came 30 a second where the first two rides' came 60, A gave 1.1
+    -- m/s2 where it gave 2.2 to 2.4, and the bike, hands off, rolled over at 0.46 a second and fell 13.6 s after
+    -- the mount. In t18 the same day, with command_steps, two rides of seven ran like that from mount to end: 60
+    -- commands in every 120 samples, each applied a step after it was made, and no tick that saw two body
+    -- steps, so the step without a command is this gate's and not a slow tick's. Both stood hands off, 12.5 and
+    -- 13 s, with no lean to read; A for a second took the second from 0.08 to 2.27 m/s; stopped against the
+    -- terrain leaning 0.18 it came back upright in about 6 s. The other five sent a command every step and rode,
+    -- turned and braked as before. Not seen in game: a full-lock turn at speed in a ride that runs every other
+    -- step (the bike met the terrain first), and B in one. The kernel takes the rider's couple on the ground,
+    -- the pedal and the brake twice for such a command (forces.lua command_steps), and nothing else: air drag,
+    -- the pump, a stop's or a kerb's push, the crash torque, the pegs' force and the air turn still act one step
+    -- in two there. The inbox is the SDK's, and is as it was.
+    -- Two samples from the last accepted command any other way count the same: after a command the SDK refused,
+    -- or on a tick that saw two body steps, which t18 did not show. Three or more are a hitch, and count once.
+    do
+        local gap=s.commanded_serial and Identity.bounded_delta(sample.serial,s.commanded_serial,64)
+        force_controls.command_steps=gap==2 and 2 or 1
+    end
     local preview=invoke(s,s.force.preview,s.force,sample.seconds,folded[2],s.wheels,force_samples,force_controls)
     local model,candidate=preview[2],preview[3]
     if not preview[1] or preview.n~=3 or not preview.current or s.stopped or type(candidate)~="table" then
@@ -2353,6 +2375,7 @@ local function observe(s,source_frame,raw,context)
             stop(s,"force admission sequence did not advance");return
         end
         p.sequence=sequence;s.last_sequence=sequence;s.submitted+=1
+        s.commanded_serial=p.serial
         if curb_paid then s.curb_loss-=curb_paid end
         metrics_serial(s,"submitted",p.serial)
         -- The returned sequence is command admission, not application or consumption.

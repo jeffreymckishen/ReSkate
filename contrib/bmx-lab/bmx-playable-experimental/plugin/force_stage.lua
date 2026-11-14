@@ -183,6 +183,12 @@ function Controller:preview(h,body,wheels,samples,controls)
         if type(trick)~="boolean" then return invalid("invalid_trick_reservation") end
         if type(crash)~="boolean" then return invalid("invalid_crash") end
         selected.air_yaw,selected.trick_rotation,selected.crash=air_yaw,trick,crash
+        -- The steps the command stands for (forces.lua command_steps): 1, or 2 after a step with no command, as
+        -- Ride counts them. A command that does not say stands for one, and any other count is refused.
+        local steps=controls and controls.command_steps
+        if steps==nil then steps=1 end
+        if steps~=1 and steps~=2 then return invalid("invalid_command_steps") end
+        selected.command_steps=steps
         -- Far past riding speed, use the existing bounded brake law before
         -- the hard measured-speed stop.
         local tuning=state.kernel.tuning

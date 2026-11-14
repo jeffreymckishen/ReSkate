@@ -24,7 +24,7 @@ local function pitch_of(angle) return {math.sin(angle/2),0,0,math.cos(angle/2)} 
 -- ground(from,to) answers each ray with a row or {status="clear"}.
 local function harness(ground)
     local body,incarnation,lease,epoch=newproxy(),newproxy(),newproxy(),newproxy()
-    local w={serial=1000,time=1,submits={},requested={},samples={},ground=ground,by_serial={}}
+    local w={serial=1000,time=1,submits={},requested={},samples={},ground=ground,by_serial={},held={}}
     local api={}
     function api.probe_batch(got,plan)
         if w.unreadable and #plan==4 then
@@ -38,18 +38,23 @@ local function harness(ground)
     end
     local sequence=5000
     function api.submit(_,value)
+        -- w.refuse_submit: the SDK has no room for this one command, and says so.
+        if w.refuse_submit then w.refuse_submit=nil;return false,"force_pipeline_full" end
         sequence+=1
         w.submits[#w.submits+1]=value
         w.by_serial[w.serial]=value
         w.requested[tostring(sequence)]=tostring(w.serial)
+        w.held[tostring(sequence)]=w.queued
         return true,nil,tostring(sequence)
     end
-    -- Queued until its serial has passed, then applied with the sample two steps on, as the SDK reports it.
-    -- w.prompt answers on the next serial instead, as the game did in every ride step measured.
+    -- Queued until its serial has passed, then applied with the sample two steps on, as the SDK reports it: Ride then
+    -- sends a command every other step. In game trial t18 (2026-11-14) two rides of seven ran like that from their
+    -- mount to their end. w.prompt answers on the next serial instead, a command every step, as the other five ran.
+    -- w.queued, read when a command is sent, keeps that command's receipt queued that many serials after its own.
     function api.receipt(got)
         local requested=w.requested[got]
         local at=tonumber(requested)
-        if w.serial<=at+(w.prompt and 0 or 1) then
+        if w.serial<=at+(w.held[got] or w.prompt and 0 or 1) then
             return {sequence=got,requested_serial=requested,produced_serial="0",outcome="queued",force_attempted=false,
                 torque_attempted=false,retained=false,quarantined=false,cleanup_disposition="none"}
         end
@@ -104,13 +109,8 @@ local function harness(ground)
         fresh=fresh or {serial=80}
         fresh.pad=moved
     end
-    function w.step(pose)
-        if fresh then
-            fresh.serial+=1
-            source={input_ok=true,phase="capturing",generation=1,lease_handle=lease,
-                sample={user=0,sequence="77",source_epoch="78",context_generation="79",observation_serial=tostring(fresh.serial),
-                    observed_ms=tostring(1000+math.floor((fresh.serial-80)*h*1000+.5)),packet=fresh.serial,pad=fresh.pad}}
-        end
+    -- The body's next sample: the game's serial and clock a step on.
+    local function sample(pose)
         w.serial+=1;w.time+=h
         local v,a=pose.velocity or {0,0,0},pose.angular_velocity or {0,0,0}
         local p=pose.position
@@ -118,7 +118,18 @@ local function harness(ground)
             position=vector.create(p[1],p[2],p[3]),velocity=vector.create(v[1],v[2],v[3]),
             angular_velocity=vector.create(a[1],a[2],a[3]),inertia=vector.create(26,32,10),rotation=pose.rotation}
         w.samples[w.serial]=raw
-        return ride:observe(source,raw,{now_ms=1000,focused=true,menu_open=false,loaded=true})
+        return raw
+    end
+    -- A body step no tick saw: the game moves on and Ride is not called.
+    function w.unseen(pose) sample(pose) end
+    function w.step(pose)
+        if fresh then
+            fresh.serial+=1
+            source={input_ok=true,phase="capturing",generation=1,lease_handle=lease,
+                sample={user=0,sequence="77",source_epoch="78",context_generation="79",observation_serial=tostring(fresh.serial),
+                    observed_ms=tostring(1000+math.floor((fresh.serial-80)*h*1000+.5)),packet=fresh.serial,pad=fresh.pad}}
+        end
+        return ride:observe(source,sample(pose),{now_ms=1000,focused=true,menu_open=false,loaded=true})
     end
     -- A step of a body that moves: Ride observes b, and b moves on by the packet Ride sent the step before, so a
     -- packet made from one sample acts between the next two, as the game applies it. Returns Ride's result and b moved.
@@ -3633,6 +3644,105 @@ function T.run()
         make()
         check(collected() and collected(),"the collector ran twice")
         check(probe[1]==nil,"a Ride nothing holds is collected, though its api leads back to it")
+    end)
+    case(function() -- A command every other step: the bike still balances, and A and B still do what they do.
+        -- This harness's own receipts stay queued a step, so Ride sends a command every other step (native_inbox_queued)
+        -- and each acts for one step in two; w.prompt sends one every step. In game t14 (2026-11-14) the third ride ran
+        -- every other step from its mount: the bike rolled over hands off at 0.466 a second, from standing through
+        -- 0.64 m/s, and the ride ended at 89 degrees 13.6 s after the mount. Here, before command_steps, a bike set
+        -- down 1 degree over rolled on at 0.47 to 0.62 a second from rest to 7 m/s and the ride ended in 7.0 to 9.4 s.
+        local function ride(prompt,speed,pad,count)
+            local w=harness(flat)
+            w.prompt=prompt
+            local b=World.place(World.terrain.flat(),{speed=speed})
+            -- Rolled 1 degree about the line through the hubs, so both tyres stay on the ground.
+            local hub=M.add(b.center_of_mass,World.rear_hub)
+            b.orientation=roll_of(math.rad(1))
+            b.center_of_mass=M.add(hub,M.turn(b.orientation,M.mul(World.rear_hub,-1)))
+            -- The pad rests for half a second first, as it must before Ride takes a button from it.
+            w.set({})
+            local out,most
+            for step=1,30+count do
+                if step==31 then w.set(pad) end
+                out,b=w.ride_step(b)
+                if out.stop_requested then return out,b,90 end
+                local left=M.turn(M.normalized(b.orientation),{1,0,0})
+                if step>150 then most=math.max(most or 0,math.abs(math.deg(math.asin(math.clamp(left[2],-1,1))))) end
+            end
+            return out,b,most
+        end
+        for _,speed in ipairs({0,.4,1.5,3,6}) do
+            local what=string.format("hands off from %.1f m/s, 1 degree over",speed)
+            local out,_,most=ride(false,speed,{},600)
+            check(not out.stop_requested,what..": the ride goes on: "..tostring(out.issue))
+            check(out.backpressure_steps>=305 and out.submitted<=325,what..": a command went every other step: "..tostring(out.submitted))
+            check(most<.05,string.format("%s: upright from 2.5 s on, %.3f degrees at most",what,most))
+            out,_,most=ride(true,speed,{},600)
+            check(not out.stop_requested and out.backpressure_steps==0 and most<.05,string.format("%s, a command every step: %.3f degrees at most",what,most))
+        end
+        -- A for a second from rest, and B from 5 m/s for half a second: within a twentieth of a command every step.
+        local _,every=ride(true,0,{a=true},60)
+        local _,other=ride(false,0,{a=true},60)
+        check(every.linear_velocity[3]>2 and math.abs(other.linear_velocity[3]/every.linear_velocity[3]-1)<.05,
+            string.format("A gives %.2f m/s in a second every other step, %.2f every step",other.linear_velocity[3],every.linear_velocity[3]))
+        _,every=ride(true,5,{b=true},30)
+        _,other=ride(false,5,{b=true},30)
+        check(every.linear_velocity[3]<4 and math.abs(other.linear_velocity[3]-every.linear_velocity[3])<.25,
+            string.format("B leaves %.2f m/s after half a second every other step, %.2f every step",other.linear_velocity[3],every.linear_velocity[3]))
+        -- Full lock for 3 s at 5 m/s: the corner leans as far as with a command every step, to 3 degrees. Before
+        -- command_steps the bike fell 1.8 s into this turn. The game trials have not shown the turn in a ride that
+        -- runs every other step, so this harness is all there is for it.
+        local turned,_,lean=ride(true,5,{left_x=1},180)
+        local turned_other,_,lean_other=ride(false,5,{left_x=1},180)
+        check(not turned.stop_requested and not turned_other.stop_requested and lean>15 and lean<30 and math.abs(lean_other-lean)<3,
+            string.format("full lock at 5 m/s leans %.1f degrees every other step, %.1f every step: %s",lean_other,lean,tostring(turned_other.issue)))
+    end)
+    case(function() -- The steps a command stands for: two only when the last accepted command was made exactly two samples back.
+        -- Ride's force control command_steps, read as Ride sends it to ForceStage, on a posed bike on flat ground.
+        -- w.queued keeps a command's receipt queued that many samples after its own, each of which sends no command.
+        local w=harness(flat)
+        -- One tick, the body `jump` steps on: the steps its command stands for, or nil when no command was accepted.
+        local function tick(jump)
+            for _=2,jump or 1 do w.unseen(level()) end
+            local sent=#w.submits
+            w.controls=nil
+            local out=w.step(level())
+            check(not out.stop_requested,"the posed ride goes on: "..tostring(out.issue))
+            return #w.submits>sent and w.controls.command_steps or nil,out
+        end
+        -- Each row is the samples its command's receipt stays queued for. The first four go every step, the next
+        -- three every other step, as the game's half-rate rides run; two samples without a command, or three, are a
+        -- hitch and not that cadence.
+        local before
+        for i,without in ipairs({0,0,0,1,1,1,2,1,3,1,0}) do
+            w.queued=without
+            local steps,out=tick()
+            local want=before==1 and 2 or 1
+            check(steps==want and out.submitted==i,string.format("command %d, %s, stands for %d: %s",i,
+                before and "the last "..(before+1).." back" or "the ride's first",want,tostring(steps)))
+            for _=1,without do
+                steps,out=tick()
+                check(steps==nil and w.controls==nil and out.backpressure=="native_inbox_queued",
+                    "a queued receipt sends no command: "..tostring(out.backpressure))
+            end
+            before=without
+        end
+        -- A command the SDK refused acted on nothing, so it is not the last one: the next stands for its step too.
+        w.refuse_submit=true
+        local steps,out=tick()
+        check(steps==nil and out.backpressure=="core_receipt_capacity" and w.controls.command_steps==1 and out.submitted==11,
+            "a refused command is no command: "..tostring(out.backpressure))
+        steps=tick()
+        check(steps==2,"the command after a refused one stands for two: "..tostring(steps))
+        -- A tick that saw two body steps left one without a command as well (the game trial showed no such tick);
+        -- one that saw three is a hitch.
+        steps=tick(2)
+        check(steps==2,"a command two samples after the last, the tick having seen both, stands for two: "..tostring(steps))
+        steps=tick(3)
+        check(steps==1,"and three samples after it, for one: "..tostring(steps))
+        steps,out=tick()
+        check(steps==1 and out.submitted==15 and out.backpressure_steps==11,
+            string.format("then every step again, one: %s, %d commands and %d samples without",tostring(steps),out.submitted,out.backpressure_steps))
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

@@ -24,6 +24,7 @@
 #include <atomic>
 #include <bit>
 #include <cstring>
+#include <limits>
 
 namespace dingosdk::owned_bodies {
 namespace {
@@ -132,6 +133,74 @@ Clock clock_feed;
 // once the reader's bytes have been compared.
 std::atomic<World> clock_world{};
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+// PRIVATE PROBE (branch probe/sync-phase, never merged or shipped): SYNC_PHASE. It observes where
+// the synchronizer's calls on listed wrappers fall around the clock edge (physics_step) and the
+// client tick, which until now was only inferred from receipts. It changes no decision: fixed
+// atomics only, and the edge and the synchronizer path gain no lock, wait, allocation, log line
+// or game call (QueryPerformanceCounter and GetCurrentThreadId are the only calls added there).
+// An arc is the stretch from one of those two events to the other: edge_to_tick is open after
+// an edge until the next tick, tick_to_edge after a tick until the next edge.
+struct SyncPhaseProbe {
+    enum : std::uint32_t { tick_to_edge, edge_to_tick };
+    std::atomic<std::uint32_t> arc{tick_to_edge};
+    // Whether any slot was active when the tick last left World's lock.
+    std::atomic<bool> active{};
+    std::atomic<std::uint32_t> edges{}, ticks{};
+    // Listed calls in the arc that is still open, then per closed window: [arc][0 board, 1 rig],
+    // arcs closed and arcs closed without one listed call.
+    std::atomic<std::uint32_t> open[2]{}, calls[2][2]{}, arcs[2]{}, none[2]{};
+    std::atomic<std::uint32_t> try_miss{}, same_epoch_decline{}, consumed{}, consume_in[2]{};
+    std::atomic<std::uint32_t> wrapper_min{~0U}, wrapper_max{};
+    // QueryPerformanceCounter at the last edge, and the smallest and largest count from it to a consume.
+    std::atomic<std::int64_t> edge_at{}, wait_min{(std::numeric_limits<std::int64_t>::max)()}, wait_max{(std::numeric_limits<std::int64_t>::min)()};
+    std::atomic<std::uint32_t> tick_tid{}, edge_tid{}, sync_tid{}, edges_off_tick_thread{}, listed_off_tick_thread{};
+};
+SyncPhaseProbe sync_phase;
+static_assert(std::atomic<std::uint32_t>::is_always_lock_free && std::atomic<std::int64_t>::is_always_lock_free);
+static_assert(k::board_body_count == 9 && wrapper_count == 32, "SYNC_PHASE prints board as wrappers 0..8 and rig as 9..31");
+template<class T> void sync_phase_lower(std::atomic<T>& slot, T value) noexcept {
+    for (auto seen = slot.load(std::memory_order_relaxed); value < seen && !slot.compare_exchange_weak(seen, value, std::memory_order_relaxed);) {}
+}
+template<class T> void sync_phase_raise(std::atomic<T>& slot, T value) noexcept {
+    for (auto seen = slot.load(std::memory_order_relaxed); value > seen && !slot.compare_exchange_weak(seen, value, std::memory_order_relaxed);) {}
+}
+void sync_phase_close(std::uint32_t arc) noexcept {
+    auto& p = sync_phase;
+    p.arcs[arc].fetch_add(1, std::memory_order_relaxed);
+    if (!p.open[arc].exchange(0, std::memory_order_relaxed)) p.none[arc].fetch_add(1, std::memory_order_relaxed);
+}
+// The clock edge, from physics_step.
+void sync_phase_edge() noexcept {
+    auto& p = sync_phase;
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    p.edge_at.store(now.QuadPart, std::memory_order_relaxed);
+    const auto thread = GetCurrentThreadId();
+    p.edge_tid.store(thread, std::memory_order_relaxed);
+    if (thread != p.tick_tid.load(std::memory_order_relaxed)) p.edges_off_tick_thread.fetch_add(1, std::memory_order_relaxed);
+    if (p.arc.exchange(SyncPhaseProbe::edge_to_tick, std::memory_order_relaxed) == SyncPhaseProbe::tick_to_edge)
+        sync_phase_close(SyncPhaseProbe::tick_to_edge);
+    p.edges.fetch_add(1, std::memory_order_relaxed);
+}
+// The end of owned_bodies::tick on the client thread, after World's lock is released and
+// before the plugins tick.
+struct SyncPhaseTick {
+    ~SyncPhaseTick() {
+        auto& p = sync_phase;
+        p.tick_tid.store(GetCurrentThreadId(), std::memory_order_relaxed);
+        p.ticks.fetch_add(1, std::memory_order_relaxed);
+        if (p.arc.exchange(SyncPhaseProbe::tick_to_edge, std::memory_order_relaxed) == SyncPhaseProbe::edge_to_tick)
+            sync_phase_close(SyncPhaseProbe::edge_to_tick);
+    }
+};
+// Inside the tick's own World lock, just before it is released: whether a window may count.
+struct SyncPhaseActive {
+    ~SyncPhaseActive() {
+        bool any{};
+        for (const auto& s : service.slots) any = any || (s.active && !s.release_requested);
+        sync_phase.active.store(any, std::memory_order_relaxed);
+    }
+};
 struct LastError { DWORD value = GetLastError(); ~LastError() { SetLastError(value); } };
 struct Locked { SRWLOCK& lock; explicit Locked(SRWLOCK& value) : lock(value) { AcquireSRWLockExclusive(&lock); } ~Locked() { ReleaseSRWLockExclusive(&lock); } };
 template<class T> bool peek(std::uintptr_t at, T& value) noexcept { return memory::peek_bytes(at, &value, sizeof(value)); }
@@ -300,6 +369,7 @@ bool capture(Anchor& a) noexcept {
 }
 void physics_step(const NoBailSkater& owner, float seconds, bool) noexcept {
     const auto sequence = clock_feed.sequence.fetch_add(1, std::memory_order_acq_rel) + 1;
+    sync_phase_edge();
     std::uintptr_t context{}, world{}, state{};
     const auto world_call = clock_world.load(std::memory_order_acquire);
     if (!world_call || !calibrated(seconds) || !peek(owner.entity + r::entity_context, context) || !pointer(context) ||
@@ -456,8 +526,42 @@ bool command_clock(const Slot& s, Epoch& out) noexcept {
     out.body = s.handle.generation;
     return clock(s.anchor, out);
 }
+// SYNC_PHASE, under the Try produce() already took: a synchronizer call on a wrapper that an
+// active slot lists, counted once whatever is or is not pending, in the arc open now.
+void sync_phase_listed(std::uintptr_t wrapper) noexcept {
+    for (const auto& s : service.slots) {
+        if (!s.active || s.release_requested) continue;
+        const auto found = std::find(s.anchor.wrappers.begin(), s.anchor.wrappers.end(), wrapper);
+        if (found == s.anchor.wrappers.end()) continue;
+        auto& p = sync_phase;
+        const auto arc = p.arc.load(std::memory_order_relaxed);
+        const std::size_t rig = static_cast<std::size_t>(found - s.anchor.wrappers.begin()) >= k::board_body_count;
+        p.calls[arc][rig].fetch_add(1, std::memory_order_relaxed);
+        p.open[arc].fetch_add(1, std::memory_order_relaxed);
+        const auto thread = GetCurrentThreadId();
+        p.sync_tid.store(thread, std::memory_order_relaxed);
+        if (thread != p.tick_tid.load(std::memory_order_relaxed)) p.listed_off_tick_thread.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+}
+// SYNC_PHASE: Mailbox::consume has just taken the slot's command at this wrapper.
+void sync_phase_consumed(const Slot& s, std::uintptr_t wrapper) noexcept {
+    auto& p = sync_phase;
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    const auto waited = now.QuadPart - p.edge_at.load(std::memory_order_relaxed);
+    const auto index = static_cast<std::uint32_t>(std::find(s.anchor.wrappers.begin(), s.anchor.wrappers.end(), wrapper) - s.anchor.wrappers.begin());
+    p.consumed.fetch_add(1, std::memory_order_relaxed);
+    p.consume_in[p.arc.load(std::memory_order_relaxed)].fetch_add(1, std::memory_order_relaxed);
+    sync_phase_lower(p.wrapper_min, index);
+    sync_phase_raise(p.wrapper_max, index);
+    sync_phase_lower(p.wait_min, waited);
+    sync_phase_raise(p.wait_max, waited);
+}
 void produce(NativeHandle* incoming_pointer, std::uintptr_t wrapper) noexcept {
-    if (!service.hooked.load(std::memory_order_acquire) || !TryAcquireSRWLockExclusive(&service.lock)) return;
+    if (!service.hooked.load(std::memory_order_acquire)) return;
+    if (!TryAcquireSRWLockExclusive(&service.lock)) { sync_phase.try_miss.fetch_add(1, std::memory_order_relaxed); return; }
+    sync_phase_listed(wrapper);
     for (auto& s : service.slots) {
         if (!s.active || s.release_requested || !s.mailbox.pending) continue;
         // Each pending command expires by its own deadline; one still in time goes on to its wrapper.
@@ -473,7 +577,14 @@ void produce(NativeHandle* incoming_pointer, std::uintptr_t wrapper) noexcept {
             continue;
         }
         Command command{};
-        if (!s.mailbox.consume(current, GetTickCount64(), command)) continue;
+        // SYNC_PHASE: compared before the call, because consume leaves the command pending
+        // only on its wait at a clock that still reads the command's own epoch.
+        const bool same_epoch = current == s.mailbox.command.epoch;
+        if (!s.mailbox.consume(current, GetTickCount64(), command)) {
+            if (same_epoch && s.mailbox.pending && !s.mailbox.failed) sync_phase.same_epoch_decline.fetch_add(1, std::memory_order_relaxed);
+            continue;
+        }
+        sync_phase_consumed(s, wrapper);
         Vec force = command.force;
         for (std::size_t i = 0; i < 3; ++i) force[i] += command.impulse[i] / command.epoch.seconds;
         alignas(16) const V4 f{force[0], force[1], force[2], 0}, t{command.torque[0], command.torque[1], command.torque[2], 0};
@@ -861,9 +972,13 @@ void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept {
     LastError error;
     if (!service.thread) service.thread = GetCurrentThreadId();
     if (GetCurrentThreadId() != service.thread) return;
+    // SYNC_PHASE: declared before either lock scope, so the tick is marked after World's lock
+    // is released on every way out; each SyncPhaseActive runs while its lock is still held.
+    SyncPhaseTick probe_tick;
     bool prepare{};
     {
         Locked lock(service.lock);
+        SyncPhaseActive probe_active;
         service.base = base;
         service.client = client;
         service.tick_at = GetTickCount64();
@@ -888,6 +1003,7 @@ void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept {
     // or allocates a plugin body. Only a later explicit create can do that.
     if (prepare) (void)initialize();
     Locked lock(service.lock);
+    SyncPhaseActive probe_active;
     // Setup may be slow. Do not refresh tick_at to disguise stale readiness.
     owned_body_session::Snapshot session;
     if (!eligible(true, &session)) {
@@ -915,6 +1031,49 @@ void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept {
         if (!s.anchor.same(a) || !session_current(s)) retire_session(s);
         else if (!s.active || s.quarantined) retire(s, fresh(s));
     }
+}
+// SYNC_PHASE: the client tick takes a finished window here and prints it. No World lock.
+bool take_sync_phase_window(SyncPhaseWindow& out) noexcept {
+    auto& p = sync_phase;
+    if (GetCurrentThreadId() != p.tick_tid.load(std::memory_order_relaxed)) return false;
+    const auto relaxed = std::memory_order_relaxed;
+    const bool active = p.active.load(relaxed);
+    if (active && p.edges.load(relaxed) < sync_phase_window_steps) return false;
+    // Taking the counters also starts the next window. With no active slot the window is
+    // dropped unprinted, so the first one printed starts where a body became active.
+    SyncPhaseWindow w;
+    w.steps = p.edges.exchange(0, relaxed);
+    w.ticks = p.ticks.exchange(0, relaxed);
+    w.tick_tid = p.tick_tid.load(relaxed);
+    w.edge_tid = p.edge_tid.load(relaxed);
+    w.sync_tid = p.sync_tid.load(relaxed);
+    const auto take_arc = [&](std::uint32_t arc, SyncPhaseWindow::Arc& to) noexcept {
+        to.board = p.calls[arc][0].exchange(0, relaxed);
+        to.rig = p.calls[arc][1].exchange(0, relaxed);
+        to.frames_none = p.none[arc].exchange(0, relaxed);
+        to.frames = p.arcs[arc].exchange(0, relaxed);
+        to.consumed = p.consume_in[arc].exchange(0, relaxed);
+    };
+    take_arc(SyncPhaseProbe::edge_to_tick, w.edge_to_tick);
+    take_arc(SyncPhaseProbe::tick_to_edge, w.tick_to_edge);
+    w.try_miss = p.try_miss.exchange(0, relaxed);
+    w.same_epoch_decline = p.same_epoch_decline.exchange(0, relaxed);
+    w.consumed = p.consumed.exchange(0, relaxed);
+    const auto wrapper_min = p.wrapper_min.exchange(~0U, relaxed), wrapper_max = p.wrapper_max.exchange(0, relaxed);
+    const auto wait_min = p.wait_min.exchange((std::numeric_limits<std::int64_t>::max)(), relaxed);
+    const auto wait_max = p.wait_max.exchange((std::numeric_limits<std::int64_t>::min)(), relaxed);
+    w.edges_off_tick_thread = p.edges_off_tick_thread.exchange(0, relaxed);
+    w.listed_off_tick_thread = p.listed_off_tick_thread.exchange(0, relaxed);
+    LARGE_INTEGER frequency{};
+    if (w.consumed && wrapper_min != ~0U && wait_min <= wait_max && QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0) {
+        w.consumed_wrapper_min = static_cast<std::int32_t>(wrapper_min);
+        w.consumed_wrapper_max = static_cast<std::int32_t>(wrapper_max);
+        w.consume_us_after_edge_min = wait_min * 1000000 / frequency.QuadPart;
+        w.consume_us_after_edge_max = wait_max * 1000000 / frequency.QuadPart;
+    }
+    if (!active) return false;
+    out = w;
+    return true;
 }
 std::string prepare() noexcept {
     return prepare(false);

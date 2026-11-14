@@ -1243,6 +1243,21 @@ void update_model(std::uintptr_t client, TickState& frame) {
         dingosdk::body_follow_service::tick(follow_guard);
         dingosdk::plugins::on_client_tick();
         dingosdk::plugins::tick_plugin_settings();
+        // PRIVATE PROBE (branch probe/sync-phase, never merged or shipped). Printed here, on the
+        // client tick and after the plugins have ticked, so the line delays no plugin poll; nothing
+        // is printed in the physics step or the synchronizer.
+        if (dingosdk::owned_bodies::SyncPhaseWindow w; dingosdk::owned_bodies::take_sync_phase_window(w))
+            dingosdk::logging::log(dingosdk::logging::Level::info, dingosdk::logging::Channel::world,
+                "SYNC_PHASE steps={} tick_tid={} edge_tid={} sync_tid={} edge_to_tick: board={} rig={} frames_none={} | "
+                "tick_to_edge: board={} rig={} frames_none={} | try_miss={} same_epoch_decline={} consumed={} "
+                "consumed_wrapper_min={} consumed_wrapper_max={} consume_us_after_edge_min={} consume_us_after_edge_max={} "
+                "consume_in=edge_to_tick:{},tick_to_edge:{} | ticks={} frames=edge_to_tick:{},tick_to_edge:{} "
+                "edges_off_tick_thread={} listed_off_tick_thread={}",
+                w.steps, w.tick_tid, w.edge_tid, w.sync_tid, w.edge_to_tick.board, w.edge_to_tick.rig, w.edge_to_tick.frames_none,
+                w.tick_to_edge.board, w.tick_to_edge.rig, w.tick_to_edge.frames_none, w.try_miss, w.same_epoch_decline, w.consumed,
+                w.consumed_wrapper_min, w.consumed_wrapper_max, w.consume_us_after_edge_min, w.consume_us_after_edge_max,
+                w.edge_to_tick.consumed, w.tick_to_edge.consumed, w.ticks, w.edge_to_tick.frames, w.tick_to_edge.frames,
+                w.edges_off_tick_thread, w.listed_off_tick_thread);
     }
     if (!has_request && now < r.next_model && state == r.previous_state) return;
     r.next_model = now + 500;

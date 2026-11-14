@@ -13,6 +13,28 @@ namespace dingosdk::owned_bodies {
 // Client thread only. Tick grants no plugin ownership and never creates bodies;
 // a previously requested producer setup may install generic hooks.
 void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept;
+// PRIVATE PROBE (branch probe/sync-phase, never merged or shipped): SYNC_PHASE. One window of
+// counts of where the body synchronizer's calls on a listed wrapper of an active slot fell: in
+// the arc from the physics clock edge to the next tick() here (edge_to_tick), or from that
+// tick to the next edge (tick_to_edge). The counting changes no decision of the service.
+inline constexpr std::uint32_t sync_phase_window_steps = 120;
+struct SyncPhaseWindow {
+    struct Arc {
+        // Listed calls on wrapper 0..8 and on 9..31, arcs closed, arcs closed with no listed
+        // call, and commands consumed in this arc.
+        std::uint32_t board{}, rig{}, frames{}, frames_none{}, consumed{};
+    };
+    std::uint32_t steps{}, ticks{}, tick_tid{}, edge_tid{}, sync_tid{};
+    Arc edge_to_tick{}, tick_to_edge{};
+    std::uint32_t try_miss{}, same_epoch_decline{}, consumed{};
+    // -1 when the window consumed nothing.
+    std::int32_t consumed_wrapper_min{-1}, consumed_wrapper_max{-1};
+    std::int64_t consume_us_after_edge_min{-1}, consume_us_after_edge_max{-1};
+    std::uint32_t edges_off_tick_thread{}, listed_off_tick_thread{};
+};
+// Client thread, after tick() in the same client tick. True once per sync_phase_window_steps clock edges while a
+// slot is active, with the window that just ended; taking it starts the next. No lock.
+bool take_sync_phase_window(SyncPhaseWindow&) noexcept;
 // Explicit process-lifetime producer preparation, never body creation. Cold
 // calls queue only deferred setup and refuse; a later explicit call can report
 // a freshly captured local client/clock. No owner, definition or slot is kept.

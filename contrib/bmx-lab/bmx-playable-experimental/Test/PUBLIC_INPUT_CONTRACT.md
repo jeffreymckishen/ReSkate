@@ -14,9 +14,34 @@ Private DTO fields and epoch-only method calls are not a fallback.
 The SDK's `neutral` fact is mandatory. Native menu/overlay revocation stops driving
 and invalidates the previous action frame. Closing a menu does not resume or acquire
 a replacement source. Cleanup retains the original handle through held controls,
-callback drain, unknown callbacks, source loss and watchdog expiry. Confirmed
-same-stream raw handback and successful capture/passive acknowledgements discharge
-ownership; a waiting capture that wrote nothing may cancel without a handback.
+callback drain, unknown callbacks, a failed service, a controller whose loss the SDK
+has not seen, and watchdog expiry. Confirmed same-stream raw handback and successful
+capture/passive acknowledgements discharge ownership; a waiting capture that wrote
+nothing may cancel without a handback.
+
+A stream the SDK has seen end is the one other discharge. When a game poll of the
+slot reports a connection change, the slot gets another stream identity and the old
+one is never issued again, so no report can be the old stream's handback. A runtime
+with `Capture::source_ended` (branch `feature/capture-stream-ended`, `8eb8cb00`) then
+closes the releasing capture once every callback is known and none bound to it is
+still out, and its receipt says what was not seen: `phase="complete"`, `debt=false`,
+`quarantined=true`, `reason="source_changed"`, `publications` and `neutral_releases`
+unchanged. The Source acknowledges exactly that receipt, with `callbacks_unknown=false`
+and `polls_in_flight=0`. It reads `lease_capture_state` first, because the ACK call
+does not bring the receipt up to date by itself. Quarantine without completion, a
+quarantined completion with any other reason, and a published completion with
+neither quarantine nor a neutral release stay retained, as before. A controller the
+game does not poll while its slot is empty keeps its stream identity: that capture
+stays releasing and in debt until the same stream hands back. On a runtime without
+the change (`40e0ee8b` and earlier) the receipt never appears, and an unplugged
+controller keeps the handle until the game closes.
+
+After that completion the lifecycle reaches `done` with no controller present. The
+switch back to the skateboard is an input pulse, which the SDK refuses as
+`source_unavailable` while the slot is empty, so the Return gives up after its five
+attempts and leaves the rider on foot with a finished ride that Mount reopens. The
+Entry's lifecycle log line carries the receipts it last read, as `capture=<phase>/<reason>
+capture_debt= capture_quarantined= lease=<status>/<reason>`, so a trial can see them.
 
 This capture API covers a selected XInput stream, including a controller mapped to
 XInput by Steam Input. It does not capture a native PlayStation HID stream. The
@@ -29,6 +54,16 @@ The required Python `-I` runner rebuilt wrappers from the updated source, after
 a host check that Skate and the ReSkate launcher were absent. The matrix's
 byte pins and expected counts were then refreshed from that successful run.
 This is offline plugin validation; integrated runtime and controller checks remain.
+
+With the stream-ended completion the full matrix passed **53 suites, 949 cases and
+203,565 assertions**, once before the pins were refreshed and twice after, with
+identical counts each time and the same host check before every run. Scratch copies
+of `lease_source.lua` with the new condition weakened were each failed by
+`lease_source_previous_tests`: any quarantined completion accepted, the reason
+accepted without quarantine, a counted callback ignored, a still-releasing capture
+accepted, and no stream-ended branch at all. The receipts in these suites are
+constructed from the SDK change's source and its native tests. The unplug itself has
+not been repeated in the game on a runtime with the change.
 
 The public fixture inventory includes `lease_source_previous_tests.lua`,
 `source_cleanup_reconcile_tests.lua`, `remount_chain_fixture.lua` and
@@ -72,8 +107,12 @@ signs, proportional trigger endpoints, frozen whole-sample proofs, malformed/mis
 public facts, reserved button bits, menu revocation, no automatic resume, retained
 debt, unknown callbacks and no-output cancellation. Lifecycle diagnostics preserve
 unknown facts separately from a zero known callback count. The cleanup/remount
-suites cover disconnected/held streams beyond the release boundary and caller
-watchdogs, irreversible unknown callback duty, actual handback and ACK ordering.
+suites cover held streams and unseen controller losses beyond the release boundary
+and caller watchdogs, irreversible unknown callback duty, actual handback and ACK
+ordering. They also cover the stream-ended completion: through the Source, the real
+Core and the whole Entry chain it finishes cleanup and a later Mount rides on a new
+lease, while an original still out, unknown callbacks, a failed service and each
+one-fact change to that receipt stay retained.
 The result regression carries an actual completed Source frame through Core's
 diagnostic shape, `lifecycle`, `cleanup_checks` and the verdict, then removes or
 corrupts each required public cleanup fact. No obsolete passive debt alias is

@@ -827,6 +827,99 @@ function T.run()
             check(player_remounts(w,2),variant..": and the player's next Mount rides")
         end
     end)
+    -- Whether the Entry's log has a line with this in it: its lifecycle line carries the SDK's capture and lease receipts.
+    local function logged(lines,part)
+        for _,line in ipairs(lines) do if string.find(line,part,1,true) then return true end end
+        return false
+    end
+    local function until_board_or_blocked(w)
+        for _=1,4000 do w.tick();local p=w.entry:status().phase;if p=="skateboard" or p=="blocked" then break end end
+    end
+    case(function() -- The controller unplugged mid-ride and plugged back in later, as in the trials of 2026-11-13.
+        -- There (BmxBeta t2 and t4) the SDK kept the capture releasing and in debt until the game closed, and every
+        -- later Mount said to close menus. An SDK that closes a capture whose stream has ended lets the ride's cleanup
+        -- finish with the controller still out. The switch back to the board is a pulse on that controller, so it is
+        -- refused, and the rider is left on foot with a finished ride that the next Mount reopens.
+        for _,kind in ipairs({"lb_a","y"}) do
+            local lines={}
+            local w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end})
+            check(w.entry:set_controls(kind),"controls: "..kind)
+            w.unplug()
+            until_board_or_blocked(w)
+            local s,core=w.entry:status(),w.manager:status()
+            check(core.stop_reason=="input source began cleanup" and told(lines,"Ride ended: input source began cleanup"),
+                "the lost input ends the ride: "..tostring(core.stop_reason))
+            check(core.source.phase=="complete" and core.source.lease_handle_present==false and core.phase=="done"
+                and core.bike_cleanup_complete==true and core.cleanup_unknown==false and core.cleanup_pending==false
+                and core.stock_toggle_blocked==false,"with the controller still out the whole cleanup finishes: "..tostring(core.phase))
+            local c=core.source.capture_state
+            check(c.phase=="complete" and c.debt==false and c.quarantined==true and c.reason=="source_changed"
+                and c.neutral_releases=="0","on the SDK's stream-ended receipt, which claims no handback")
+            check(logged(lines,"capture=complete/source_changed capture_debt=false capture_quarantined=true lease=revoked/source_unavailable"),
+                "and the log says what the SDK answered")
+            check(s.phase=="blocked" and w.stock==504 and w.pulse_n==0 and w.pulses_refused==5,
+                "the switch to the board is refused without a controller and the Return gives up: "..tostring(s.phase).." "..tostring(s.detail))
+            check(w.now-w.stop_seen_at<10000,"within seconds, not at the Return's 45 s: "..(w.now-w.stop_seen_at))
+            local help=w.entry:help_line()
+            check(help==(kind=="y" and "That didn't finish. Press Y to ride again." or "That didn't finish. Hold LB and press A to ride again."),
+                "the HUD says what gets the rider riding again: "..tostring(help))
+            check(not logged(lines,"Close menus"),"and nothing told them to close menus")
+            check(w.entry:next_start_state()==504,"a Mount from where the rider stands is open")
+            w.replug();w.tick(70)
+            check(w.entry:mount(),"with the controller back, Mount is accepted")
+            local reached,why=w.until_phase("riding")
+            check(reached and w.entry:status().attempts_used==2 and w.lease_n==2 and w.captures_admitted==2,
+                "and rides on a new lease and capture: "..tostring(why))
+            check(w.capture.source_epoch~="15" and w.manager:status().source.capture_state.phase=="capturing",
+                "of the returned controller's stream")
+        end
+    end)
+    case(function() -- Plugged back in while the Return is still trying: the switch goes out and the board comes back.
+        local lines={}
+        local w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end})
+        w.unplug();w.tick(125)
+        local s,core=w.entry:status(),w.manager:status()
+        check(s.phase=="returning" and core.source.phase=="complete" and (w.pulses_refused or 0)>=1 and w.pulse_n==0,
+            "two seconds on the cleanup is done and the switch has been refused: "..tostring(s.phase))
+        w.replug()
+        until_board_or_blocked(w)
+        s=w.entry:status()
+        check(s.phase=="skateboard" and w.stock==100 and w.pulse_n==1,"one Y on the returned controller reaches the board: "
+            ..tostring(s.phase).." "..tostring(s.detail))
+        check(not logged(lines,"Close menus"),"and nothing told the rider to close menus")
+        check(player_remounts(w,1) and w.lease_n==2 and w.captures_admitted==2,"and the next Mount rides")
+    end)
+    case(function() -- The same unplug where the game does not poll the emptied slot: the SDK only sees the reports stop.
+        -- The stream keeps its identity, so the capture keeps its debt for that stream's handback and nothing may
+        -- acknowledge it meanwhile. The Return runs out its 45 s with no switch sent. A Mount then says what is
+        -- missing, the controller, and the same controller back at rest lets the cleanup finish.
+        local lines={}
+        local w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end})
+        w.unplug(false)
+        until_board_or_blocked(w)
+        local s,core=w.entry:status(),w.manager:status()
+        check(s.phase=="blocked" and w.now-w.stop_seen_at>=45000 and w.stock==504 and w.pulse_n==0 and w.pulses_refused==nil,
+            "the Return runs out with no switch asked for over unfinished cleanup: "..tostring(s.phase).." "..tostring(s.detail))
+        check(core.phase=="retained_unknown" and core.cleanup_unknown==true and core.stock_toggle_blocked==true
+            and core.source.phase=="cleanup_unknown" and core.source.lease_handle_present==true,"the cleanup stays the SDK's: "..tostring(core.phase))
+        local c=core.source.capture_state
+        check(c.phase=="releasing" and c.debt==true and c.quarantined==true and w.capture~=nil and w.capture_handbacks==nil,
+            "a capture that is only late keeps its debt and is not acknowledged")
+        check(logged(lines,"capture=releasing/authority_lost capture_debt=true capture_quarantined=true lease=expired/source_stale"),
+            "and the log says what the SDK answered")
+        local mounted,why=w.entry:mount()
+        check(not mounted and why=="Check the controller is connected and let go of the controls, then hold LB and press A."
+            and why==w.entry:help_line(),"a Mount says what is missing: "..tostring(why))
+        check(not logged(lines,"Close menus") and w.entry:next_start_state()==nil,"not to close menus, and nothing is started")
+        w.replug();w.tick(70)
+        core=w.manager:status();c=core.source.capture_state
+        check(core.phase=="done" and core.source.phase=="complete" and core.stock_toggle_blocked==false and c.phase=="complete"
+            and c.quarantined==false and c.neutral_releases=="1" and #w.capture_handbacks==1,
+            "the same controller back at rest hands the stream back and the cleanup finishes: "..tostring(core.phase))
+        check(w.entry:mount(),"Mount is accepted then")
+        local reached,detail=w.until_phase("riding")
+        check(reached and w.lease_n==2 and w.captures_admitted==2,"and rides: "..tostring(detail))
+    end)
     case(function() -- Nothing else going wrong: the mod remounts by itself.
         local w=start();w.tilt_stop(59.7)
         for _=1,3000 do w.tick();if riding(w,1) then break end end

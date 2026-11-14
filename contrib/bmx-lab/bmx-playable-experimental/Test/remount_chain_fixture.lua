@@ -56,7 +56,7 @@ function M.new(options)
     options=options or {}
     local w={now=1000,stock=504,ragdoll=false,ragdoll_known=true,wipeouts=0,airborne=false,level="constructed",
         focused=true,gameplay=true,interface_open=false,game_menu=false,pad=neutral_pad(),records={},saves=0,
-        context="13",serial=100,body_serial=0,lease_n=0,pulse_n=0,pulses={},events={},renewed={},issued={},
+        context="13",source_epoch=15,serial=100,body_serial=0,lease_n=0,pulse_n=0,pulses={},events={},renewed={},issued={},
         pulse_mode=options.pulse_mode or "neutral",press_ms=options.press_ms or 330,flip_ms=options.flip_ms or 30,
         release_ms=options.release_ms or 50,park=options.park~=false,tick_n=0}
     local function log(s) w.events[#w.events+1]=string.format("%8d %s",w.now-(w.stop_seen_at or w.now),s) end
@@ -97,6 +97,15 @@ function M.new(options)
     local api=R.input
     local function owns(h) return h~=nil and h==w.handle end
     local function sync()
+        -- What the SDK does once a game poll of the slot has seen the captured stream end (capture_sync and
+        -- Capture::source_ended): no later report can be that stream's handback, so the release closes with none
+        -- claimed. It stays quarantined, reads source_changed and counts no neutral release.
+        local ended=w.capture
+        if ended and w.stream_lost and ended.phase=="releasing" and not w.source_in_flight and not ended.callbacks_unknown then
+            ended.phase,ended.debt,ended.quarantined,ended.reason="complete",false,true,"source_changed"
+            ended.generation=str(tonumber(ended.generation)+1);ended.revision=str(tonumber(ended.revision)+1)
+            w.stream_ended=true
+        end
         if not w.passive then return end
         local retained=w.capture and (w.capture.phase~="complete" or w.source_in_flight or w.capture.callbacks_unknown)
         w.passive.capture_reserved=retained==true
@@ -107,7 +116,7 @@ function M.new(options)
     function w.publish()
         w.serial+=1
         local raw=raw_pad(w.pad)
-        w.sample=metadata({sequence=w.seq,source_epoch="15",context_generation=w.context,observation_serial=str(w.serial),
+        w.sample=metadata({sequence=w.seq,source_epoch=str(w.source_epoch),context_generation=w.context,observation_serial=str(w.serial),
             observed_ms=str(w.now),user=0,packet=23,pad=raw,neutral=raw_rest(raw)})
         if w.passive then w.passive.status,w.passive.observed_ms,w.passive.last_observation="active",str(w.now),str(w.serial) end
     end
@@ -122,12 +131,44 @@ function M.new(options)
         c.generation=str(tonumber(c.generation)+1);c.revision=str(tonumber(c.revision)+1)
         sync()
     end
+    -- The controller is pulled out, with nothing held. seen (the default): a game poll of the emptied slot fails, so
+    -- the SDK sees the stream end. It gives the slot another stream identity, ends a live lease as
+    -- source_unavailable and revokes the capture, whose release then closes without a handback (sync above). With
+    -- seen false the game does not poll the slot while it is empty: the reports only stop, the lease goes stale and
+    -- the capture keeps its debt for the same stream's handback, which the pad can give once it is back.
+    -- Until w.replug() the slot refuses every lease and pulse as source_unavailable.
+    function w.unplug(seen)
+        w.unplugged=true;w.pad=neutral_pad()
+        local lost=seen~=false
+        w.loss_seen=lost
+        if lost then w.source_epoch+=1 end
+        if w.passive and not terminal(w.passive) then
+            w.passive.status,w.passive.reason=lost and "revoked" or "expired",lost and "source_unavailable" or "source_stale"
+        end
+        local c=w.capture
+        if c and c.phase~="complete" then
+            if c.phase~="releasing" then
+                c.generation=str(tonumber(c.generation)+1);c.revision=str(tonumber(c.revision)+1)
+                c.reason="authority_lost";w.capture_release_at=w.now
+            end
+            c.phase=c.debt and "releasing" or "complete"
+            c.quarantined=c.debt
+            w.stream_lost=lost and c.debt
+        end
+        log(lost and "controller unplugged; the SDK saw the stream end" or "controller unplugged; the slot is not polled")
+    end
+    -- A controller is in the slot again: another stream if the SDK saw the old one end, the same one if it did not.
+    function w.replug()
+        if w.unplugged and w.loss_seen then w.source_epoch+=1 end
+        w.unplugged=false;log("controller plugged back in")
+    end
     function api.lease(user)
         if w.game_menu or w.interface_open or not w.focused then return nil,"menu_open" end
         if w.handle then return nil,"busy" end
+        if w.unplugged then return nil,"source_unavailable" end
         w.lease_n+=1;w.seq=str(10+w.lease_n)
         w.handle,w.sample=newproxy(),nil
-        w.passive=metadata({sequence=w.seq,source_epoch="15",context_generation=w.context,user=user,status="warming",
+        w.passive=metadata({sequence=w.seq,source_epoch=str(w.source_epoch),context_generation=w.context,user=user,status="warming",
             reason="none",polls_in_flight=0,requested_ms=str(w.now),expires_ms=str(w.now+250),observed_ms="0",last_observation="0",
             renewals="0",source_released=false,capture_reserved=false,orphaned=false})
         return w.handle
@@ -180,7 +221,7 @@ function M.new(options)
             issued.epoch~=w.last_issued or w.issued[issued.epoch]~=w.sample.observation_serial then return false,"authority_lost" end
         if w.capture then return false,"busy" end
         w.captures_admitted+=1
-        w.capture=metadata({sequence=w.seq,source_epoch="15",context_generation=w.context,user=0,phase="waiting_neutral",
+        w.capture=metadata({sequence=w.seq,source_epoch=str(w.source_epoch),context_generation=w.context,user=0,phase="waiting_neutral",
             reason="none",debt=false,quarantined=false,polls_in_flight=0,callbacks_unknown=false,orphaned=false,generation="20",revision="22",expires_ms=w.passive.expires_ms,
             publications="0",neutral_releases="0"},"capture")
         sync();return true
@@ -212,10 +253,13 @@ function M.new(options)
         sync();return true
     end
     function api.lease_acknowledge_capture(h)
-        if not owns(h) or not w.capture or w.capture.phase~="complete" or w.capture.debt or w.capture.quarantined or w.capture.callbacks_unknown or w.source_in_flight then
+        -- A quarantined receipt passes only when its stream ended: that, like a handback, ends the slot's packet
+        -- translator, which the SDK's ACK requires.
+        if not owns(h) or not w.capture or w.capture.phase~="complete" or w.capture.debt
+            or w.capture.quarantined and not w.stream_ended or w.capture.callbacks_unknown or w.source_in_flight then
             return false,"busy"
         end
-        w.capture=nil;sync();return true
+        w.capture,w.stream_lost,w.stream_ended=nil,false,false;sync();return true
     end
 
     ---------------- Pulses: a receipt timeline taken from the measured ledgers ----------------
@@ -250,7 +294,10 @@ function M.new(options)
     end
     function api.pulse(slot,button)
         assert(slot==0 and button=="y","same selected pulse")
-        if w.pulse_mode=="refuse" then log("pulse refused by constructed SDK");return nil,"source_unavailable" end
+        if w.pulse_mode=="refuse" or w.unplugged then
+            w.pulses_refused=(w.pulses_refused or 0)+1
+            log("pulse refused by constructed SDK");return nil,"source_unavailable"
+        end
         w.pulse_n+=1
         local p={h=newproxy(),n=w.pulse_n,at=w.now,mode=w.pulse_mode,reads=0}
         w.pulses[w.pulse_n]=p;w.pulse=p
@@ -571,7 +618,7 @@ function M.new(options)
             c.phase,c.debt="capturing",true
             c.publications="1"
         elseif c and c.phase=="releasing" and w.now-(w.capture_release_at or w.now)>=w.release_ms
-            and not w.capture_hold and not w.game_menu and not w.interface_open and w.focused
+            and not w.capture_hold and not w.game_menu and not w.interface_open and w.focused and not w.unplugged
             and raw_rest(raw_pad(w.pad)) and not w.source_in_flight and not c.callbacks_unknown then
             complete_capture()
         end

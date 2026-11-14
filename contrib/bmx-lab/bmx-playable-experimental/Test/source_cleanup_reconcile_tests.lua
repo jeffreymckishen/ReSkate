@@ -43,6 +43,17 @@ local function fixture(options)
     end
     local function owns(handle) return handle ~= nil and handle == f.handle end
     local function sync()
+        -- What the SDK does once a game poll of the slot has seen the selected stream end (capture_sync and
+        -- Capture::source_ended): no later report can be that stream's handback, so the release closes with none
+        -- claimed. It stays quarantined, reads source_changed and counts no neutral release. An original still
+        -- out, unknown callbacks or a failed service keep it releasing.
+        local ended = f.capture
+        if ended and f.stream_lost and ended.phase=="releasing" and not f.in_flight and not ended.callbacks_unknown
+            and not f.service_failed then
+            ended.phase, ended.debt, ended.quarantined, ended.reason = "complete", false, true, "source_changed"
+            ended.generation, ended.revision = increment(ended.generation), increment(ended.revision)
+            f.stream_ended = true
+        end
         if not f.passive then return end
         local retained = f.capture and (f.capture.phase~="complete" or f.in_flight or f.capture.callbacks_unknown)
         f.passive.capture_reserved = retained == true
@@ -75,9 +86,33 @@ local function fixture(options)
         f.capture.generation, f.capture.revision = increment(f.capture.generation), increment(f.capture.revision)
         sync()
     end
+    -- A game poll of the slot failed: the controller is gone. The SDK gives the slot another stream identity, ends
+    -- a live lease as source_unavailable and revokes the capture, which is quarantined because its stream is not
+    -- there. This is that poll's own answer; the release closes on the SDK's next sync (above).
+    function f.lose_stream()
+        f.stream_lost, f.slot_empty = true, true
+        if f.passive and not terminal(f.passive) then
+            f.passive.status, f.passive.reason = "revoked", "source_unavailable"
+        end
+        local lost = f.capture
+        if lost and lost.phase~="complete" then
+            if lost.phase~="releasing" then
+                lost.generation, lost.revision = increment(lost.generation), increment(lost.revision)
+                lost.reason = "authority_lost"
+            end
+            lost.phase = lost.debt and "releasing" or "complete"
+            lost.quarantined = lost.debt
+        end
+    end
+    -- A controller is in the slot again. To the SDK it is another stream, which it passes through untouched.
+    function f.return_pad()
+        f.slot_empty = false
+        f.source_epoch = increment(f.source_epoch)
+    end
     f.api.lease = function(user)
         call("lease", user)
         if f.handle then return nil, "busy" end
+        if f.slot_empty then return nil, "source_unavailable" end
         f.user, f.handle, f.sample = user, newproxy(), nil
         f.passive = metadata({sequence=f.sequence,source_epoch=f.source_epoch,context_generation=f.context,
             user=user,status="warming",reason="none",polls_in_flight=0,requested_ms="9007199254740997",
@@ -167,10 +202,12 @@ local function fixture(options)
     end
     f.api.lease_acknowledge_capture = function(handle)
         call("lease_acknowledge_capture", handle)
-        -- Only confirmed same-stream handback and drained callbacks can retire it.
+        -- Only a confirmed same-stream handback, or the end of that stream, with drained callbacks can retire it.
+        -- Either ends the slot's packet translator, which the SDK's ACK requires; a quarantined receipt passes
+        -- here only when the stream ended. The call does not sync: the Source must have read the receipt first.
         if not owns(handle) or not f.capture or f.capture.phase~="complete" or f.capture.debt or
-            f.capture.quarantined or f.capture.callbacks_unknown or f.in_flight then return false, "busy" end
-        f.capture = nil
+            f.capture.quarantined and not f.stream_ended or f.capture.callbacks_unknown or f.in_flight then return false, "busy" end
+        f.capture, f.stream_lost, f.stream_ended = nil, false, false
         sync()
         return true
     end
@@ -321,22 +358,24 @@ function Tests.run()
         f.api.lease_acknowledge_capture=real
         check(f.source:step(f.now+32,gate).phase=="complete","a later actual ACK can resolve the same stopped handle")
     end
-    -- Disconnect and a native menu pass input through without proving the old
-    -- stream's handback. Neither elapsed time nor a new source may erase debt.
+    -- A native menu passes input through without proving the old stream's handback, and so does a controller whose
+    -- loss the SDK has not seen: while the game does not poll the emptied slot, the reports only stop, the lease
+    -- goes stale and the stream keeps its identity. Neither elapsed time nor a new source may erase that debt. It
+    -- ends with the same stream's handback, which a pad polled in that slot again can still give.
     do
         cases+=1
         local f=fixture();local active,stop,handle=unknown(f)
         local renewals=f.count("lease_renew")
-        f.passive.status,f.passive.reason="revoked","source_unavailable"
+        f.passive.status,f.passive.reason="expired","source_stale"
         f.capture.reason,f.capture.quarantined="authority_lost",true
         for _,offset in {5000,10000,30000} do
             f.now=stop+offset
             local row=f.source:step(f.now,gate)
             check(row.cleanup_unknown and row.cleanup_pending and not row.input_ok and
                 row.lease_handle==handle and f.capture.phase=="releasing" and f.capture.debt,
-                "disconnected duty remains releasing after the SDK and caller time bounds")
+                "an unseen loss remains releasing after the SDK and caller time bounds")
             check(f.count("lease_acknowledge_capture")==0 and f.count("lease_acknowledge")==0,
-                "lost-stream debt cannot reach either ACK")
+                "a stream that only went quiet cannot reach either ACK")
         end
         -- A new stream's complete DTO is not the old stream's handback.
         f.complete_capture();f.capture.source_epoch="16"
@@ -356,6 +395,91 @@ function Tests.run()
             "passive ACK follows the debt-free drained capture ACK")
         check(f.count("lease_renew")==renewals,"disconnect cleanup never renews authority")
         no_resurrection(f,active,handle)
+    end
+    -- A loss the SDK has seen: a game poll of the slot failed, so the stream is over and its identity is never
+    -- issued again. No report can be its handback, and the SDK closes the release once the capture's own callbacks
+    -- have drained, saying that no handback was seen. That receipt resolves the retained cleanup, at any time
+    -- after the stop, and the Source can then be armed for the controller that comes back.
+    do
+        cases+=1
+        local f=fixture();local active,stop,handle=unknown(f)
+        local renewals=f.count("lease_renew")
+        f.lose_stream();f.in_flight=true
+        for _,offset in {5000,10000,30000} do
+            f.now=stop+offset
+            local row=f.source:step(f.now,gate)
+            check(row.cleanup_unknown and row.cleanup_pending and not row.input_ok and row.lease_handle==handle and
+                row.capture_state.phase=="releasing" and row.capture_state.debt and row.capture_state.quarantined and
+                row.capture_state.polls_in_flight==1,
+                "an ended stream stays releasing while one of its originals is still out")
+            check(f.count("lease_acknowledge_capture")==0 and f.count("lease_acknowledge")==0,
+                "and reaches neither ACK meanwhile")
+            check(not f.source:arm(f.user,f.now),"nor a new session")
+        end
+        f.in_flight=false
+        f.now+=16;local row=f.source:step(f.now,gate)
+        check(row.phase=="complete" and row.lease_handle==nil and not row.cleanup_pending and not row.cleanup_unknown and
+            not row.input_ok,"the ended stream's receipt resolves retained cleanup once its callbacks have drained")
+        check(row.capture_state.phase=="complete" and not row.capture_state.debt and row.capture_state.quarantined and
+            row.capture_state.reason=="source_changed" and row.capture_state.publications=="1" and
+            row.capture_state.neutral_releases=="0","and the receipt kept claims no neutral handback")
+        check(f.count("lease_acknowledge_capture")==1 and f.count("lease_acknowledge")==1,
+            "passive ACK follows the ended capture's ACK")
+        check(f.count("lease_renew")==renewals,"an ended stream is never renewed")
+        no_resurrection(f,active,handle)
+        local before=#f.calls;f.now+=16;f.source:step(f.now,gate)
+        check(#f.calls==before,"the finished key is never queried again")
+        -- The slot is still empty: the next session asks once and owes nothing. With a controller back it leases.
+        check(f.source:arm(f.user,f.now),"a finished source can be armed again")
+        f.now+=16;row=f.source:step(f.now,{allow_acquire=true,allow_drive=true})
+        check(row.phase=="complete" and row.lease_handle==nil and not row.cleanup_pending and f.count("lease")==2,
+            "an empty slot refuses the lease and leaves nothing behind")
+        f.return_pad()
+        check(f.source:arm(f.user,f.now),"and again after that refusal")
+        f.now+=16;row=f.source:step(f.now,{allow_acquire=true,allow_drive=true})
+        check(row.lease_handle~=nil and row.lease_handle~=handle and f.count("lease")==3,
+            "the returned controller gets a new lease")
+    end
+    -- Unknown callbacks and a failed service are sticky: the SDK keeps the release even when its stream has ended,
+    -- and so does the Source.
+    for _,spec in {
+        {"unknown callbacks",function(f) f.capture.callbacks_unknown,f.capture.reason=true,"exhausted" end},
+        {"a failed service",function(f) f.service_failed=true end},
+    } do
+        cases+=1
+        local f=fixture();local active,stop,handle=unknown(f)
+        f.lose_stream();spec[2](f)
+        for _,offset in {5000,30000,60000} do
+            f.now=stop+offset
+            local row=f.source:step(f.now,gate)
+            check(row.cleanup_unknown and row.cleanup_pending and not row.input_ok and row.lease_handle==handle and
+                row.capture_state.phase=="releasing" and row.capture_state.debt and row.capture_state.quarantined,
+                "an ended stream stays retained with "..spec[1])
+            check(f.count("lease_acknowledge_capture")==0 and f.count("lease_acknowledge")==0,
+                "and reaches neither ACK with "..spec[1])
+            check(not f.source:arm(f.user,f.now),"nor a new session with "..spec[1])
+        end
+        no_resurrection(f,active,handle)
+    end
+    -- The stream-ended receipt with one fact changed. The constructed ACK would still accept each of these, so
+    -- only the Source's own reading keeps them retained.
+    local bad_ended={
+        {"a reason other than the stream's end",function(f) f.capture.reason="authority_lost" end},
+        {"no quarantine and no neutral release",function(f) f.capture.quarantined=false end},
+        {"another stream's identity",function(f) f.capture.source_epoch="16" end},
+        {"a missing callback count",function(f) f.sync_count_missing=true end},
+        {"terminal debt",function(f) f.capture.debt=true end},
+    }
+    for _,spec in bad_ended do
+        cases+=1
+        local f=fixture();unknown(f);f.lose_stream()
+        check(f.api.lease_capture_state(f.handle).phase=="complete" and f.stream_ended==true,"constructed stream-ended receipt")
+        spec[2](f)
+        local row=f.source:step(f.now+16,gate)
+        check(row.cleanup_unknown and row.cleanup_pending and row.input_ok==false,
+            "a completion with "..spec[1].." cannot resolve UNKNOWN")
+        check(f.count("lease_acknowledge_capture")==0 and f.count("lease_acknowledge")==0,
+            "a completion with "..spec[1].." cannot reach either ACK")
     end
     -- Unknown callback duty is irrevocable. Unlike known callbacks, time and
     -- later samples cannot establish its total drain or complete its key.
@@ -481,6 +605,50 @@ function Tests.run()
         f.now=f.stop_at+19999;f.complete_capture();out=f.owner:step(16)
         check(out.source.phase=="complete" and out.phase=="done" and not f.T.cleanup_expired,
             "actual terminal evidence immediately before original deadline can still resolve")
+    end
+    -- The same through the real Core: an ended stream finishes the whole cleanup, before or after the watchdog,
+    -- and stays unknown for as long as the SDK keeps the release.
+    do
+        cases+=1
+        local f=core_fixture(check);f.lose_stream();f.now=f.stop_at+5000
+        local out=f.owner:step(16)
+        check(out.source.phase=="complete" and out.source.cleanup_unknown==false and
+            out.source.lease_handle_present==false,"real Core proxy accepts the ended stream's receipt")
+        check(out.source.capture_state.phase=="complete" and out.source.capture_state.quarantined==true and
+            out.source.capture_state.debt==false and out.source.capture_state.reason=="source_changed" and
+            out.source.capture_state.neutral_releases=="0","and its status keeps what the SDK said")
+        check(out.phase=="done" and out.bike_cleanup_complete and not out.bike_authority and not out.cleanup_pending and
+            out.cleanup_unknown==false and out.stock_toggle_blocked==false,
+            "Core reaches done through its original full cleanup conjunction")
+        check(f.count("lease")==1 and f.count("lease_release")==1 and f.count("lease_release_capture")==1 and
+            f.count("lease_acknowledge_capture")==1 and f.count("lease_acknowledge")==1,
+            "no new authority or release attempts, and one ACK each")
+        check(f.T.stop_at==f.stop_at and not f.T.cleanup_expired,"original watchdog anchor is not reset")
+    end
+    do
+        cases+=1
+        local f=core_fixture(check);f.lose_stream();f.in_flight=true;f.now=f.stop_at+25000
+        local out=f.owner:step(16)
+        check(out.source.cleanup_unknown and out.stock_toggle_blocked and out.cleanup_expired and
+            out.source.capture_state.phase=="releasing" and f.count("lease_acknowledge_capture")==0,
+            "an ended stream with an original still out stays unknown past the watchdog")
+        f.in_flight=false;f.now+=5000;out=f.owner:step(16)
+        check(out.source.phase=="complete" and out.phase=="done" and out.stock_toggle_blocked==false and
+            out.cleanup_unknown==false,"and finishes when the SDK closes it")
+        check(f.T.stop_at==f.stop_at and f.count("lease")==1 and f.count("lease_release")==1,
+            "no watchdog reset, reacquire or second release")
+    end
+    do
+        cases+=1
+        local f=core_fixture(check);f.lose_stream()
+        f.capture.callbacks_unknown,f.capture.reason=true,"exhausted"
+        for _,offset in {5000,25000,120000} do
+            f.now=f.stop_at+offset
+            local out=f.owner:step(16)
+            check(out.source.cleanup_unknown and out.stock_toggle_blocked and out.phase~="done" and
+                out.bike_cleanup_complete==false,"real Core keeps an ended stream with unknown callbacks unknown")
+        end
+        check(f.count("lease_acknowledge_capture")==0 and f.count("lease_acknowledge")==0,"and never asks for either ACK")
     end
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false,gameplay=false}
 end

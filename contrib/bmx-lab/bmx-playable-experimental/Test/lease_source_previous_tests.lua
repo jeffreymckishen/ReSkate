@@ -45,6 +45,17 @@ local function fixture(options)
     end
     local function owns(handle) return handle ~= nil and handle == f.handle end
     local function sync()
+        -- What the SDK does once a game poll of the slot has seen the selected stream end (capture_sync and
+        -- Capture::source_ended): no later report can be that stream's handback, so the release closes with none
+        -- claimed. It stays quarantined, reads source_changed and counts no neutral release. An original still
+        -- out, unknown callbacks or a failed service keep it releasing.
+        local ended = f.capture
+        if ended and f.stream_lost and ended.phase=="releasing" and not f.in_flight and not ended.callbacks_unknown
+            and not f.service_failed then
+            ended.phase, ended.debt, ended.quarantined, ended.reason = "complete", false, true, "source_changed"
+            ended.generation, ended.revision = increment(ended.generation), increment(ended.revision)
+            f.stream_ended = true
+        end
         if not f.passive then return end
         local retained = f.capture and (f.capture.phase~="complete" or f.in_flight or f.capture.callbacks_unknown)
         f.passive.capture_reserved = retained == true
@@ -76,9 +87,33 @@ local function fixture(options)
         f.capture.generation, f.capture.revision = increment(f.capture.generation), increment(f.capture.revision)
         sync()
     end
+    -- A game poll of the slot failed: the controller is gone. The SDK gives the slot another stream identity, ends
+    -- the lease as source_unavailable and revokes the capture, which is quarantined because its stream is not
+    -- there. This is that poll's own answer; the release closes on the SDK's next sync (above).
+    function f.lose_stream()
+        f.stream_lost, f.slot_empty = true, true
+        if f.passive and not terminal(f.passive.status) then
+            f.passive.status, f.passive.reason = "revoked", "source_unavailable"
+        end
+        local lost = f.capture
+        if lost and lost.phase~="complete" then
+            if lost.phase~="releasing" then
+                lost.generation, lost.revision = increment(lost.generation), increment(lost.revision)
+                lost.reason = "authority_lost"
+            end
+            lost.phase = lost.debt and "releasing" or "complete"
+            lost.quarantined = lost.debt
+        end
+    end
+    -- A controller is in the slot again. To the SDK it is another stream, which it passes through untouched.
+    function f.return_pad()
+        f.slot_empty = false
+        f.source_epoch = increment(f.source_epoch)
+    end
     f.api.lease = function(user)
         call("lease", user)
         if f.handle then return nil, "busy" end
+        if f.slot_empty then return nil, "source_unavailable" end
         f.user, f.handle, f.sample = user, newproxy(), nil
         f.passive = metadata({sequence=f.sequence,source_epoch=f.source_epoch,context_generation=f.context,
             user=user,status="warming",reason="none",requested_ms="9007199254740997",
@@ -155,6 +190,7 @@ local function fixture(options)
     f.api.lease_capture_state = function(handle)
         call("lease_capture_state", handle)
         if not owns(handle) or not f.capture then return nil, "unavailable" end
+        sync()
         local row=copy(f.capture)
         if f.in_flight then row.polls_in_flight=1 end
         return row
@@ -172,9 +208,13 @@ local function fixture(options)
     end
     f.api.lease_acknowledge_capture = function(handle)
         call("lease_acknowledge_capture", handle)
+        -- The SDK's own rule is complete, out of debt, callbacks known and drained, and the slot's packet translator
+        -- ended. Only a handback or the end of the stream ends the translator, so a quarantined receipt passes
+        -- here only when the stream ended. The call does not sync: the Source must have read the receipt first.
         if not owns(handle) or not f.capture or f.capture.phase~="complete" or f.capture.debt or
-            f.capture.quarantined or f.capture.callbacks_unknown or f.capture.polls_in_flight~=0 or f.in_flight then return false, "busy" end
-        f.capture = nil
+            f.capture.quarantined and not f.stream_ended or f.capture.callbacks_unknown or
+            f.capture.polls_in_flight~=0 or f.in_flight then return false, "busy" end
+        f.capture, f.stream_lost, f.stream_ended = nil, false, false
         sync()
         return true
     end
@@ -408,6 +448,96 @@ function Tests.run()
         denied(f.step({allow_cleanup_reconcile=true}),"reconciliation cannot erase unknown callback duty")
         check(f.source:status().cleanup_unknown and f.capture.debt and f.count("lease_acknowledge_capture")==0,
             "timeouts and a zero known callback count do not manufacture full drain")
+    end
+    do
+        -- The controller is unplugged mid-ride. No report of that stream can come again, so the SDK closes the
+        -- release without a handback and says so. The Source acknowledges that receipt, and a later session
+        -- leases the controller that comes back.
+        cases += 1
+        local f=fixture();local active=f.start();check(active.input_ok,"lost-stream trial begins with capture output")
+        f.lose_stream()
+        denied(f.step(),"the failed poll stops the selected source")
+        check(f.source:authorize(active)==false,"a frame from before the loss cannot authorize another force")
+        check(f.count("lease_release_capture")==1 and f.count("lease_release")==1,"each release is asked for once")
+        local frame=f.step()
+        check(frame.phase=="complete" and frame.lease_handle==nil and not frame.cleanup_pending and
+            not frame.cleanup_unknown and frame.input_ok==false,"the ended stream's receipt finishes cleanup")
+        check(f.count("lease_acknowledge_capture")==1 and f.count("lease_acknowledge")==1,"each ownership is acknowledged once")
+        local receipt=frame.capture_state
+        check(receipt.phase=="complete" and receipt.debt==false and receipt.quarantined==true and
+            receipt.reason=="source_changed" and receipt.publications=="1" and receipt.neutral_releases=="0",
+            "the receipt kept says the stream ended and claims no neutral handback")
+        check(frame.lease_state.status=="revoked" and frame.lease_state.reason=="source_unavailable",
+            "and the lease receipt says what stopped it")
+        local reads={f.count("lease_capture_state"),f.count("lease_state")}
+        f.step();f.step()
+        check(f.count("lease_capture_state")==reads[1] and f.count("lease_state")==reads[2],"a finished key is not read again")
+        -- The slot is still empty: a new session asks once, is refused and owes nothing.
+        check(f.source:arm(f.user,f.now),"a finished source can be armed again")
+        local refused=f.step()
+        check(refused.phase=="complete" and refused.lease_handle==nil and not refused.cleanup_pending and
+            f.count("lease")==2,"an empty slot refuses the lease and leaves nothing to clean up")
+        f.return_pad()
+        check(f.source:arm(f.user,f.now),"and can be armed again after that refusal")
+        f.step();f.publish();f.step()
+        check(f.capture and f.capture.source_epoch==f.source_epoch and f.count("lease")==3,
+            "the returned controller is leased and captured as another stream")
+        f.activate();f.publish()
+        local again=f.step()
+        check(again.input_ok==true and again.sample.source_epoch==f.source_epoch,"and drives again")
+    end
+    do
+        -- An original that began under the capture is still out when its stream ends: the SDK keeps the release
+        -- until that callback has drained, and the Source keeps the handle with it.
+        cases += 1
+        local f=fixture();check(f.start().input_ok,"in-flight trial begins with capture output")
+        f.lose_stream();f.in_flight=true
+        denied(f.step(),"the failed poll stops the selected source")
+        for _,wait in ipairs({1,1001,5000}) do
+            f.now+=wait
+            local held=f.source:step(f.now,{allow_cleanup_reconcile=true})
+            check(held.cleanup_pending and held.lease_handle~=nil and held.capture_state.phase=="releasing" and
+                held.capture_state.debt and held.capture_state.quarantined and held.capture_state.polls_in_flight==1,
+                "an ended stream stays releasing while one of its originals is still out")
+        end
+        check(f.source:status().cleanup_unknown and f.count("lease_acknowledge_capture")==0 and
+            f.count("lease_acknowledge")==0,"and neither acknowledgement is asked for meanwhile")
+        f.in_flight=false;f.now+=16
+        local frame=f.source:step(f.now,{allow_cleanup_reconcile=true})
+        check(frame.phase=="complete" and frame.lease_handle==nil and frame.capture_state.reason=="source_changed" and
+            frame.capture_state.neutral_releases=="0","it closes as ended once that callback has drained")
+        check(f.count("lease_acknowledge_capture")==1 and f.count("lease_acknowledge")==1,"with one acknowledgement each")
+    end
+    -- What must stay retained beside it. Each row is a capture receipt the Source can read during cleanup. None is
+    -- the SDK's stream-ended completion, and none may be acknowledged however long the Source waits. The last four
+    -- start from that completion and change one fact of it, which the constructed ACK would still accept.
+    local function ended(f) f.lose_stream();f.api.lease_capture_state(f.handle) end
+    local retained_receipts={
+        {"a control still held on a live stream past the SDK's one second",function(f) f.capture.quarantined=true end},
+        {"a release that names a changed source but has not closed",function(f)
+            f.capture.quarantined,f.capture.reason=true,"source_changed" end},
+        {"a lost stream with unknown callbacks",function(f)
+            f.lose_stream();f.capture.callbacks_unknown,f.capture.reason=true,"exhausted" end},
+        {"a lost stream on a failed service",function(f) f.lose_stream();f.service_failed=true end},
+        {"a quarantined completion that does not say its stream ended",function(f) ended(f);f.capture.reason="authority_lost" end},
+        {"a completion that names an ended stream without quarantine or a neutral release",function(f)
+            ended(f);f.capture.quarantined=false end},
+        {"a stream-ended completion with a callback still counted",function(f) ended(f);f.capture.polls_in_flight=1 end},
+        {"a stream-ended completion still in debt",function(f) ended(f);f.capture.debt=true end},
+    }
+    for _,spec in ipairs(retained_receipts) do
+        cases += 1
+        local f=fixture();check(f.start().input_ok,"retained trial begins with capture output: "..spec[1])
+        f.source:stop("constructed stop");spec[2](f)
+        for _,wait in ipairs({1,1001,4000,30000}) do
+            f.now+=wait
+            local frame=f.source:step(f.now,{allow_cleanup_reconcile=true})
+            check(frame.input_ok==false and frame.cleanup_pending and frame.lease_handle~=nil,"stays retained: "..spec[1])
+        end
+        check(f.source:status().cleanup_unknown,"and reads unknown past the cleanup bound: "..spec[1])
+        check(f.count("lease_acknowledge_capture")==0 and f.count("lease_acknowledge")==0,
+            "neither acknowledgement is asked for: "..spec[1])
+        check(not f.source:arm(f.user,f.now),"and no new session can be armed over it: "..spec[1])
     end
     do
         cases += 1

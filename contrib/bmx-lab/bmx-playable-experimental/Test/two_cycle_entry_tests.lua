@@ -1322,6 +1322,21 @@ function Tests.run()
         mounted,why=fl.entry:mount()
         check(not mounted and why==fl.entry:help_line(),"the input source still releasing: Mount says why")
         lines.close_menus=why
+        -- The SDK ended that lease because the controller's reports stopped or its stream changed: no menu is in
+        -- the way, and the release waits for the controller. Any other reason keeps the menu line.
+        for _,reason in {"source_unavailable","source_stale","source_changed"} do
+            fl.latest.source={phase="cleanup_unknown",lease_state={status="revoked",reason=reason}};fl.tick()
+            mounted,why=fl.entry:mount()
+            check(not mounted and why==fl.entry:help_line() and why~=lines.close_menus,
+                "the controller gone while its release waits: Mount says so: "..reason)
+            check(lines.controller==nil or lines.controller==why,"the same line for each such reason: "..reason)
+            lines.controller=why
+        end
+        for _,reason in {"menu_open","focus_lost","cancelled","interference","deadline"} do
+            fl.latest.source={phase="cleanup_unknown",lease_state={status="revoked",reason=reason}};fl.tick()
+            mounted,why=fl.entry:mount()
+            check(not mounted and why==lines.close_menus,"a lease ended for another reason keeps the menu line: "..reason)
+        end
         after_notice(fl);up.fallen=fl
         -- A ride that ended by itself, with no automatic Return.
         local st=pick(fixture({two=true}));st.riding();fall(st,"input source began cleanup")
@@ -1367,6 +1382,7 @@ function Tests.run()
         fallen="The ride ended. Hold LB and press A to ride again.",
         let_go="Let go of every control for a moment, then hold LB and press A.",
         close_menus="Close menus and let go of the controls, then hold LB and press A.",
+        controller="Check the controller is connected and let go of the controls, then hold LB and press A.",
         ride_stopped="The ride stopped. Hold LB and press A to ride again.",
         blocked="That didn't finish. Get on your skateboard, then hold LB and press A.",
         spent="That didn't finish. Get on your skateboard, then hold LB and press A.",
@@ -1388,6 +1404,7 @@ function Tests.run()
         fallen="The ride ended. Press Y to ride again.",
         let_go="Let go of every control for a moment, then press Y.",
         close_menus="Close menus and let go of the controls, then press Y.",
+        controller="Check the controller is connected and let go of the controls, then press Y.",
         ride_stopped="The ride stopped. Press Y to ride again.",
         blocked="That didn't finish. Press Y to ride again.",
         spent="That didn't finish. Press Y to ride again.",

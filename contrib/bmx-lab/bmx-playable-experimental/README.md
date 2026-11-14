@@ -294,6 +294,15 @@ offline the game does not keep it, so set it again each launch.
 - Pausing, opening Insert or leaving the game ends the ride, and the HUD says "The ride stopped. Going back to the
   skateboard." The rider goes back to the skateboard on their own once the menu is closed and the controls are
   released. Then hold LB and press A, or in bike mode press Y, to ride again.
+- A controller that is unplugged or switches off mid-ride ends the ride too. The switch back to the skateboard is a
+  button press on that controller, so without one the rider is left on foot, and after a few seconds the HUD says
+  "That didn't finish. Hold LB and press A to ride again." (in bike mode, "That didn't finish. Press Y to ride
+  again."). Plug the controller back in and do that; back within those seconds, the rider gets the skateboard as
+  usual. If a Mount says "Check the controller is connected and let go of the controls" instead, ReSkate is still
+  waiting to hand that controller's input back to the game: reconnect it and let go of everything for a moment.
+  This needs a ReSkate build that closes an input capture whose controller stream has ended. With an older one
+  the bike could not be mounted again after an unplug until the game was restarted. It has constructed tests and
+  still needs a trial in the game.
 - Top speed is about 7.7 m/s on the flat. The rider stops pedalling there and coasts down to about 7.2 m/s before
   pedalling again, and coasts for two seconds at least unless the bike slows under about 6.7 m/s first, so weaving at
   top speed does not start and stop the cranks every half turn. B, a manual or a climb steeper than about 2% ends that

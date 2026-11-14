@@ -67,16 +67,24 @@ local function lifecycle_line(s)
     local ready=plain(s.readiness) and s.readiness or {}
     local initial=plain(s.initial_readiness) and s.initial_readiness or {}
     local suffix=plain(e.suffix) and e.suffix or {}
+    -- The SDK's last capture and lease receipts as the Source read them. source= alone says only that cleanup is
+    -- waiting: after the unplugs of 2026-11-13 it read cleanup_unknown for the rest of the launch and the log could
+    -- not say what the SDK still held. nil before a capture or lease was read, and after a new arm.
+    local capture=plain(source.capture_state) and source.capture_state or {}
+    local lease=plain(source.lease_state) and source.lease_state or {}
     return string.format("core=%s detail=%q stop=%q ride_issue=%q bike_clean=%s pending=%s unknown=%s blocked=%s gear_unknown=%s late=%s closed=%s"
         .." source=%s gear=%s/%s/%s attempt=%s retained=%s pulse=%s press=%s neutral=%s debt=%s mask=%s fall_state=%s fall_ragdoll=%s fall_wipeouts=%s/%s"
-        .." origin=%s miss=%s refusal=%s ready_state=%s ready_ragdoll=%s ready_wipeouts=%s/%s settle_failure=%s",
+        .." origin=%s miss=%s refusal=%s ready_state=%s ready_ragdoll=%s ready_wipeouts=%s/%s settle_failure=%s"
+        .." capture=%s/%s capture_debt=%s capture_quarantined=%s lease=%s/%s",
         tostring(s.phase),text(s.detail,""),text(s.stop_reason,""),text(ride.issue,""),tostring(s.bike_cleanup_complete),tostring(s.cleanup_pending),
         tostring(s.cleanup_unknown),tostring(s.stock_toggle_blocked),tostring(s.gear_unknown),tostring(s.cleanup_expired),tostring(s.startup_closed),
         tostring(source.phase),tostring(e.phase),tostring(e.outcome),tostring(e.reason),tostring(e.attempt),tostring(e.retained),
         tostring(r.status),tostring(r.press_publications),tostring(r.neutral_publications),tostring(r.report_debt),tostring(r.first_rejection_mask),
         tostring(f.state),tostring(f.ragdoll),tostring(f.wipeouts),tostring(f.baseline_wipeouts),
         tostring(spawn.origin),tostring(spawn.reuse_miss),tostring(spawn.creation_refusal),
-        tostring(ready.state),tostring(ready.ragdoll),tostring(ready.wipeouts),tostring(initial.wipeouts),tostring(suffix.last_failure))
+        tostring(ready.state),tostring(ready.ragdoll),tostring(ready.wipeouts),tostring(initial.wipeouts),tostring(suffix.last_failure),
+        tostring(capture.phase),tostring(capture.reason),tostring(capture.debt),tostring(capture.quarantined),
+        tostring(lease.status),tostring(lease.reason))
 end
 function Entry.new(R,Runtime,Survey,options)
     assert(type(R)=="table" and type(Runtime)=="table" and type(Survey)=="table","entry dependencies required")
@@ -158,6 +166,7 @@ function Entry.new(R,Runtime,Survey,options)
             ride_again="Hold LB and press A to ride again.",
             let_go="Let go of every control for a moment, then hold LB and press A.",
             close_menus="Close menus and let go of the controls, then hold LB and press A.",
+            controller="Check the controller is connected and let go of the controls, then hold LB and press A.",
             help={fallen="The ride ended. Hold LB and press A to ride again.",
                 preflight_refused="No room here or too steep: move, then hold LB and press A.",
                 blocked="That didn't finish. Get on your skateboard, then hold LB and press A.",
@@ -170,6 +179,7 @@ function Entry.new(R,Runtime,Survey,options)
             ride_again="Press Y to ride again.",
             let_go="Let go of every control for a moment, then press Y.",
             close_menus="Close menus and let go of the controls, then press Y.",
+            controller="Check the controller is connected and let go of the controls, then press Y.",
             -- In bike mode a second Y is the likely mistake. y_button.lua keeps Y from the game while a Mount waits with
             -- nothing asked of the game's input, but it cannot while the step-off's own Y or the mount is under way,
             -- and a Y the game sees then steps the rider off or brings out the board and ends the attempt. So these
@@ -1111,12 +1121,22 @@ function Entry.new(R,Runtime,Survey,options)
         phase,detail="preparing",second_onfoot and "Fresh on-foot504 observed. Checking the room here."
             or "On-foot504 + ACK observed. Preparing a fresh survey for attempt two."
     end
+    -- The lease reasons the SDK gives when the controller's reports stopped or its stream changed under the ride:
+    -- unplugged, switched off, or not read by the game for a while.
+    local SOURCE_GONE={source_unavailable=true,source_stale=true,source_changed=true}
     -- What the player can do about cleanup that has not finished, or that nothing they do will help.
     local function waiting_text()
         local e=known and plain(latest) and latest.equipment
         local s=known and plain(latest) and latest.source
         if plain(e) and e.retained==true and e.phase~="done" then return words.let_go end
-        if plain(s) and s.phase~="complete" and s.phase~="idle" then return words.close_menus end
+        if plain(s) and s.phase~="complete" and s.phase~="idle" then
+            -- A release still waiting after the controller went away waits for that controller back and at rest, and
+            -- no menu is in its way. After the unplugs of 2026-11-13 this said to close menus. A stream the SDK saw
+            -- end closes by itself (lease_source.lua drain) and never gets here.
+            local lease=plain(s.lease_state) and s.lease_state or nil
+            if lease and SOURCE_GONE[lease.reason] then return words.controller end
+            return words.close_menus
+        end
         return "The bike is stuck: restart the game to ride again."
     end
     -- What decides a Mount outside a terrain retry before anything is asked of the rider: whether a ride that ended

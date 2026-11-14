@@ -262,12 +262,22 @@ local function drain(s, now, reconcile)
         if checked then
             s.capture_state = checked
             if checked.phase == "capturing" then s.capture_seen = true end
-            -- A menu, timeout or lost stream cannot discharge native debt. A
-            -- capture that wrote output needs the actual confirmed handback;
+            -- A menu or a timeout cannot discharge native debt. A capture
+            -- that wrote output needs the actual confirmed handback;
             -- cancelling a waiting capture is the separate no-output case.
-            if checked.phase == "complete" and not checked.debt and not checked.quarantined and
+            local handed_back = not checked.quarantined and
+                (checked.publications == "0" or checked.neutral_releases ~= "0")
+            -- The SDK closes a release whose stream is over (the controller
+            -- unplugged, or one in the slot again) without a handback, as no
+            -- later report can be that stream's. It says so in the receipt:
+            -- complete and out of debt but still quarantined, reason
+            -- source_changed, no neutral release counted. No other complete
+            -- receipt is quarantined. A capture still releasing on a live
+            -- stream, however long, keeps its debt and is not this.
+            local stream_ended = checked.quarantined and checked.reason == "source_changed"
+            if checked.phase == "complete" and not checked.debt and
                 not checked.callbacks_unknown and checked.polls_in_flight == 0 and
-                (checked.publications == "0" or checked.neutral_releases ~= "0") then
+                (handed_back or stream_ended) then
                 local ack_called, accepted = invoke(s, "lease_acknowledge_capture", s.handle)
                 if ack_called and accepted == true then s.capture_acknowledged = true end
             end

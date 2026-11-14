@@ -1654,6 +1654,58 @@ void the_producer_expires_each_pending_command_by_its_own_deadline() {
     }
 }
 
+// PRIVATE PROBE (branch probe/two-deep, never merged or shipped): the three two-deep counters of
+// SYNC_PHASE, read from the probe's own atomics. The fixture's command sequences start over in
+// every case, which the game's never do, so the probe's per-slot mark is cleared first.
+void sync_phase_counts_second_commands_refusals_and_ended_commands() {
+    struct Counts { std::uint32_t behind, refused, ended; bool operator==(const Counts&) const = default; };
+    const auto base = Counts{sync_phase.accepted_behind_pending.load(), sync_phase.submit_refused.load(), sync_phase.expired_or_rejected.load()};
+    const auto since = [&] {
+        return Counts{sync_phase.accepted_behind_pending.load() - base.behind, sync_phase.submit_refused.load() - base.refused,
+            sync_phase.expired_or_rejected.load() - base.ended};
+    };
+    sync_phase.ended_through = {};
+    TwoPending t(10050);
+    auto& s = t.f.slot();
+    check(since() == Counts{1, 0, 0}, "the command queued behind a pending one was not counted once, or the first was counted");
+    Command command;
+    command.epoch = t.next_sample.epoch;
+    std::uint64_t sequence{};
+    check(!submit(owner, t.f.handle, command, sequence).empty() && since() == Counts{1, 1, 0}, "a refused submit was not counted once");
+    // Both deadlines pass in the synchronizer; the next tick's look counts both, once.
+    test_clock::now = 10300;
+    t.call();
+    check(t.row(t.first).outcome == Outcome::expired && t.row(t.second).outcome == Outcome::expired && since() == Counts{1, 1, 0},
+        "this case needs two commands expired by the producer and not yet looked at");
+    t.f.step();
+    tick(t.f.base, t.f.client, true);
+    check(since() == Counts{1, 1, 2}, "two expired commands were not counted at the next tick");
+    tick(t.f.base, t.f.client, true);
+    check(acknowledge(owner, t.f.handle, t.first).empty() && acknowledge(owner, t.f.handle, t.second).empty() && since() == Counts{1, 1, 2},
+        "an expired command was counted again by a later tick or its acknowledgement");
+    // A command with nothing pending is not one behind another. Expired in a receipt read and
+    // acknowledged in the same tick, it is counted by the acknowledgement.
+    Sample after;
+    check(read(owner, t.f.handle, after).empty(), "the sample after the stall could not be read");
+    command.epoch = after.epoch;
+    check(submit(owner, t.f.handle, command, sequence).empty() && since() == Counts{1, 1, 2}, "a command with nothing pending was counted as behind one");
+    test_clock::now = 10400;
+    Receipt record;
+    check(receipt(owner, t.f.handle, sequence, record).empty() && record.outcome == Outcome::expired && since() == Counts{1, 1, 2},
+        "this case needs a command expired by a receipt read");
+    check(acknowledge(owner, t.f.handle, sequence).empty() && since() == Counts{1, 1, 3} && s.mailbox.count == 0,
+        "a command expired and acknowledged between two ticks was not counted");
+    // A release with a command pending rejects it; the tick that follows counts it.
+    test_clock::now = 10410;
+    t.f.step();
+    tick(t.f.base, t.f.client, true);
+    check(read(owner, t.f.handle, after).empty(), "the sample before the release could not be read");
+    command.epoch = after.epoch;
+    check(submit(owner, t.f.handle, command, sequence).empty() && release(owner, t.f.handle).empty(), "the body could not be commanded and released");
+    tick(t.f.base, t.f.client, true);
+    check(since() == Counts{1, 1, 4}, "a command rejected by release was not counted once");
+}
+
 template<class F> void run(const char* name, F function, unsigned expected_links = 0) {
     function();
     check(test_facts::mutations.load() == 0, "source path invoked a native mutator/allocator");
@@ -1708,6 +1760,7 @@ int main() {
         run("the_producer_applies_two_pending_commands_each_in_its_own_step", the_producer_applies_two_pending_commands_each_in_its_own_step);
         run("a_faulting_setter_on_the_first_pending_command_rejects_the_second", a_faulting_setter_on_the_first_pending_command_rejects_the_second);
         run("the_producer_expires_each_pending_command_by_its_own_deadline", the_producer_expires_each_pending_command_by_its_own_deadline);
+        run("sync_phase_counts_second_commands_refusals_and_ended_commands", sync_phase_counts_second_commands_refusals_and_ended_commands);
         run("session_consent_preserves_legacy_denial_and_real_native_creation", session_consent_preserves_legacy_denial_and_real_native_creation);
         run("offline_session_consent_requires_native_transition_observer", offline_session_consent_requires_native_transition_observer);
         run("session_consent_never_substitutes_for_native_local_actor", session_consent_never_substitutes_for_native_local_actor);

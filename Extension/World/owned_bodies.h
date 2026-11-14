@@ -31,6 +31,11 @@ struct SyncPhaseWindow {
     std::int32_t consumed_wrapper_min{-1}, consumed_wrapper_max{-1};
     std::int64_t consume_us_after_edge_min{-1}, consume_us_after_edge_max{-1};
     std::uint32_t edges_off_tick_thread{}, listed_off_tick_thread{};
+    // The two-deep inbox in this window: commands submit() queued behind a pending one, submit()
+    // calls that returned a refusal of any kind, and commands whose receipt became expired or
+    // rejected (counted when the tick or an acknowledgement next looked, at most a tick late;
+    // a release with commands still pending rejects them and counts here too).
+    std::uint32_t accepted_behind_pending{}, submit_refused{}, expired_or_rejected{};
 };
 // Client thread, after tick() in the same client tick. True once per sync_phase_window_steps clock edges while a
 // slot is active, with the window that just ended; taking it starts the next. No lock.

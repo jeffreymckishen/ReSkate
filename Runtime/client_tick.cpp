@@ -1252,12 +1252,14 @@ void update_model(std::uintptr_t client, TickState& frame) {
                 "tick_to_edge: board={} rig={} frames_none={} | try_miss={} same_epoch_decline={} consumed={} "
                 "consumed_wrapper_min={} consumed_wrapper_max={} consume_us_after_edge_min={} consume_us_after_edge_max={} "
                 "consume_in=edge_to_tick:{},tick_to_edge:{} | ticks={} frames=edge_to_tick:{},tick_to_edge:{} "
-                "edges_off_tick_thread={} listed_off_tick_thread={}",
+                "edges_off_tick_thread={} listed_off_tick_thread={} "
+                "accepted_behind_pending={} submit_refused={} expired_or_rejected={}",
                 w.steps, w.tick_tid, w.edge_tid, w.sync_tid, w.edge_to_tick.board, w.edge_to_tick.rig, w.edge_to_tick.frames_none,
                 w.tick_to_edge.board, w.tick_to_edge.rig, w.tick_to_edge.frames_none, w.try_miss, w.same_epoch_decline, w.consumed,
                 w.consumed_wrapper_min, w.consumed_wrapper_max, w.consume_us_after_edge_min, w.consume_us_after_edge_max,
                 w.edge_to_tick.consumed, w.tick_to_edge.consumed, w.ticks, w.edge_to_tick.frames, w.tick_to_edge.frames,
-                w.edges_off_tick_thread, w.listed_off_tick_thread);
+                w.edges_off_tick_thread, w.listed_off_tick_thread,
+                w.accepted_behind_pending, w.submit_refused, w.expired_or_rejected);
     }
     if (!has_request && now < r.next_model && state == r.previous_state) return;
     r.next_model = now + 500;

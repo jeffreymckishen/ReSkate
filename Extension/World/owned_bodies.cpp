@@ -154,6 +154,14 @@ struct SyncPhaseProbe {
     // QueryPerformanceCounter at the last edge, and the smallest and largest count from it to a consume.
     std::atomic<std::int64_t> edge_at{}, wait_min{(std::numeric_limits<std::int64_t>::max)()}, wait_max{(std::numeric_limits<std::int64_t>::min)()};
     std::atomic<std::uint32_t> tick_tid{}, edge_tid{}, sync_tid{}, edges_off_tick_thread{}, listed_off_tick_thread{};
+    // The two-deep inbox, counted on the client thread: commands submit() queued behind a pending
+    // one, submit() calls that returned a refusal, and commands whose receipt became expired or
+    // rejected. They tell a second command that was never offered from one refused or expired.
+    std::atomic<std::uint32_t> accepted_behind_pending{}, submit_refused{}, expired_or_rejected{};
+    // Per slot, the newest command sequence already counted as expired or rejected. The service's
+    // sequences only rise, and one inbox ends its commands in the order it took them. Under
+    // World's lock.
+    std::array<std::uint64_t, retained_capacity> ended_through{};
 };
 SyncPhaseProbe sync_phase;
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free && std::atomic<std::int64_t>::is_always_lock_free);
@@ -193,13 +201,40 @@ struct SyncPhaseTick {
             sync_phase_close(SyncPhaseProbe::edge_to_tick);
     }
 };
-// Inside the tick's own World lock, just before it is released: whether a window may count.
+// SYNC_PHASE, under World's lock on the client thread: counts each command in this slot's
+// receipt ring that has ended expired or rejected, once. A row stays in the ring until the plugin
+// acknowledges it, so a look at every tick and one just before each acknowledgement see every
+// such row; one that ended in the synchronizer or in a receipt read is counted at the next of
+// those, at most a tick later. Reads the ring only.
+void sync_phase_ended(const Slot& s) noexcept {
+    auto& through = sync_phase.ended_through[static_cast<std::size_t>(&s - service.slots.data())];
+    const auto& box = s.mailbox;
+    auto newest = through;
+    for (std::size_t i = 0; i < box.count && i < box.receipts.size(); ++i) {
+        const auto& record = box.receipts[(box.head + i) % box.receipts.size()];
+        if (record.sequence <= through || (record.outcome != Outcome::expired && record.outcome != Outcome::rejected)) continue;
+        sync_phase.expired_or_rejected.fetch_add(1, std::memory_order_relaxed);
+        if (record.sequence > newest) newest = record.sequence;
+    }
+    through = newest;
+}
+// Inside the tick's own World lock, just before it is released: whether a window may count,
+// and the commands that ended since the last look.
 struct SyncPhaseActive {
     ~SyncPhaseActive() {
         bool any{};
-        for (const auto& s : service.slots) any = any || (s.active && !s.release_requested);
+        for (const auto& s : service.slots) {
+            any = any || (s.active && !s.release_requested);
+            sync_phase_ended(s);
+        }
         sync_phase.active.store(any, std::memory_order_relaxed);
     }
+};
+// In submit(): a call that does not end in an accepted command is one refusal, whatever reason
+// it returns.
+struct SyncPhaseSubmit {
+    bool accepted{};
+    ~SyncPhaseSubmit() { if (!accepted) sync_phase.submit_refused.fetch_add(1, std::memory_order_relaxed); }
 };
 struct LastError { DWORD value = GetLastError(); ~LastError() { SetLastError(value); } };
 struct Locked { SRWLOCK& lock; explicit Locked(SRWLOCK& value) : lock(value) { AcquireSRWLockExclusive(&lock); } ~Locked() { ReleaseSRWLockExclusive(&lock); } };
@@ -1067,6 +1102,9 @@ bool take_sync_phase_window(SyncPhaseWindow& out) noexcept {
     const auto wait_max = p.wait_max.exchange((std::numeric_limits<std::int64_t>::min)(), relaxed);
     w.edges_off_tick_thread = p.edges_off_tick_thread.exchange(0, relaxed);
     w.listed_off_tick_thread = p.listed_off_tick_thread.exchange(0, relaxed);
+    w.accepted_behind_pending = p.accepted_behind_pending.exchange(0, relaxed);
+    w.submit_refused = p.submit_refused.exchange(0, relaxed);
+    w.expired_or_rejected = p.expired_or_rejected.exchange(0, relaxed);
     LARGE_INTEGER frequency{};
     if (w.consumed && wrapper_min != ~0U && wait_min <= wait_max && QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0) {
         w.consumed_wrapper_min = static_cast<std::int32_t>(wrapper_min);
@@ -1843,6 +1881,7 @@ body_query::Result probe_batch(std::uint64_t owner, const Handle& handle, const 
 }
 std::string submit(std::uint64_t owner, const Handle& handle, const Command& command, std::uint64_t& sequence) noexcept {
     LastError error;
+    SyncPhaseSubmit probe_submit;
     sequence = 0;
     try {
         if (!eligible(true)) return "body commands require the current local client phase";
@@ -1860,6 +1899,9 @@ std::string submit(std::uint64_t owner, const Handle& handle, const Command& com
             !s->mailbox.submit(command, current, GetTickCount64(), service.command_sequence + 1))
             return "body command invalid, repeated, stopped, pending or receipt ring full";
         sequence = ++service.command_sequence;
+        // SYNC_PHASE: submit leaves next_pending set only when this command went behind a pending one.
+        probe_submit.accepted = true;
+        if (s->mailbox.next_pending) sync_phase.accepted_behind_pending.fetch_add(1, std::memory_order_relaxed);
         return {};
     } catch (...) { return "native body command failed closed"; }
 }
@@ -1902,6 +1944,8 @@ std::string acknowledge(std::uint64_t owner, const Handle& handle, std::uint64_t
     if (GetCurrentThreadId() != service.thread) return "body acknowledgement is client phase only";
     Locked lock(service.lock);
     auto* s = lookup(owner, handle);
+    // SYNC_PHASE: an expired or rejected row is counted before its acknowledgement removes it.
+    if (s) sync_phase_ended(*s);
     if (!s || !s->mailbox.acknowledge(sequence)) return "receipt unavailable, already acknowledged or awaiting a measured successor";
     return {};
 }

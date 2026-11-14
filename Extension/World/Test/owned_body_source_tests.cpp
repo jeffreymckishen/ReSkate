@@ -1409,6 +1409,51 @@ void submit_refusal_codes_preserve_command_state() {
     service.command_sequence = saved_command_sequence;
 }
 
+// The half-rate order through the service: the clock moves on and the tick reads the next
+// sample before any synchronizer call has taken the command for the sample before it. The
+// service queues that next step's command behind the pending one, refuses a third, and its
+// receipt path expires each by its own deadline. No producer wrapper runs in this fixture.
+void the_next_steps_command_queues_behind_a_pending_one_in_the_service() {
+    Fixture f;
+    Sample first_sample;
+    check(read(owner, f.handle, first_sample).empty(), "two-pending fixture could not publish its first sample");
+    f.slot().mailbox = {};
+    const auto saved_command_sequence = service.command_sequence;
+    service.command_sequence = 42;
+    Command command{};
+    command.epoch = first_sample.epoch;
+    command.force = {1, 0, 0};
+    std::uint64_t first{}, second{}, third{999};
+    check(submit(owner, f.handle, command, first).empty() && first == 43, "the first command was refused");
+    test_clock::now = 10016;
+    f.step();
+    Sample next_sample;
+    check(read(owner, f.handle, next_sample).empty() && next_sample.epoch.serial == first_sample.epoch.serial + 1,
+        "two-pending fixture could not publish the next step's sample");
+    command.epoch = next_sample.epoch;
+    const auto queued_behind = submit(owner, f.handle, command, second);
+    check(queued_behind.empty() && second == 44 && service.command_sequence == 44 && f.slot().mailbox.count == 2 &&
+        f.slot().mailbox.pending && f.slot().mailbox.command.epoch == first_sample.epoch,
+        ("the next step's command was refused behind a pending one: " + queued_behind).c_str());
+    Receipt head{}, behind{};
+    check(receipt(owner, f.handle, first, head).empty() && head.outcome == Outcome::queued &&
+        receipt(owner, f.handle, second, behind).empty() && behind.outcome == Outcome::queued &&
+        behind.requested == next_sample.epoch, "two pending commands did not each have a queued receipt");
+    check(submit(owner, f.handle, command, third) == "body command invalid, repeated, stopped, pending or receipt ring full" &&
+        third == 0 && service.command_sequence == 44 && f.slot().mailbox.count == 2, "a third pending command was queued or spent a sequence");
+    // The first's deadline is 100 ms after its submit at 10000, the second's after 10016.
+    test_clock::now = 10100;
+    check(receipt(owner, f.handle, first, head).empty() && head.outcome == Outcome::expired &&
+        receipt(owner, f.handle, second, behind).empty() && behind.outcome == Outcome::queued && f.slot().mailbox.pending &&
+        f.slot().mailbox.command.epoch == next_sample.epoch, "the first command's deadline did not expire it alone");
+    test_clock::now = 10116;
+    check(receipt(owner, f.handle, second, behind).empty() && behind.outcome == Outcome::expired && !f.slot().mailbox.pending &&
+        !f.slot().mailbox.failed && f.slot().mailbox.count == 2, "the second command did not expire on its own deadline");
+    check(acknowledge(owner, f.handle, first).empty() && acknowledge(owner, f.handle, second).empty() && !f.slot().mailbox.count,
+        "two expired commands could not be acknowledged in order");
+    service.command_sequence = saved_command_sequence;
+}
+
 #include "body_prepare_source_fixture.inc"
 #include "body_reuse_source_fixture.inc"
 #include "owned_body_cleanup_source_fixture.inc"
@@ -1447,6 +1492,7 @@ int main() {
         run("service_shape_categories_opt_in_shape_bound_and_fenced", service_shape_categories_are_opt_in_shape_bound_and_fenced);
         run("service_named_actor_categories_reasons_and_hit_owners", service_named_actor_categories_reasons_and_hit_owners);
         run("submit_refusal_codes_preserve_command_state", submit_refusal_codes_preserve_command_state);
+        run("the_next_steps_command_queues_behind_a_pending_one_in_the_service", the_next_steps_command_queues_behind_a_pending_one_in_the_service);
         run("deferred_producer_initialization_without_allocation", deferred_initialization_stays_outside_create_and_service_lock, 1);
         run("prepare_cold_queues_only_deferred_setup", prepare_cold_queues_only_deferred_setup);
         run("prepare_deferred_failure_is_terminal_without_retry", prepare_deferred_failure_is_terminal_without_retry, 1);

@@ -577,13 +577,16 @@ void produce(NativeHandle* incoming_pointer, std::uintptr_t wrapper) noexcept {
             continue;
         }
         Command command{};
-        // SYNC_PHASE: compared before the call, because consume leaves the command pending
-        // only on its wait at a clock that still reads the command's own epoch.
-        const bool same_epoch = current == s.mailbox.command.epoch;
+        // SYNC_PHASE: compared after the call, against the command that is first now. consume
+        // leaves a command pending only on its wait at a clock that still reads that command's
+        // own epoch, and with two pending the one left waiting may be the second, after the
+        // first expired or was rejected in this same call. One call counts at most one wait.
         if (!s.mailbox.consume(current, GetTickCount64(), command)) {
-            if (same_epoch && s.mailbox.pending && !s.mailbox.failed) sync_phase.same_epoch_decline.fetch_add(1, std::memory_order_relaxed);
+            if (s.mailbox.pending && !s.mailbox.failed && current == s.mailbox.command.epoch)
+                sync_phase.same_epoch_decline.fetch_add(1, std::memory_order_relaxed);
             continue;
         }
+        // Once for the call's one consume, whichever of the two pending commands it took.
         sync_phase_consumed(s, wrapper);
         Vec force = command.force;
         for (std::size_t i = 0; i < 3; ++i) force[i] += command.impulse[i] / command.epoch.seconds;

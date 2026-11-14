@@ -2159,12 +2159,18 @@ local function observe(s,source_frame,raw,context)
     local force_controls=copy(controls.force_controls)
     -- Going over the bars the rider lets go of everything: the front is left to the ordinary spring and the crash
     -- torque, never held up by a manual. The stick is let go too, or the nose manual's air hold could keep the
-    -- bike's angle while it goes over the bars.
+    -- bike's angle while it goes over the bars, and the kernel is told, so the air turn does not stop the bike's
+    -- turn as a rider letting go of the stick would (forces.lua air_turn_rate).
     if s.crash then
         force_controls.pedal,force_controls.manual,force_controls.nose_manual,force_controls.nose_manual_held=0,0,0,false
+        force_controls.air_yaw,force_controls.crash=0,true
     end
-    force_controls.rotation_reserved=force_controls.rotation_reserved or companions.rotation_reserved==true
+    -- An accepted trick has the bike's rotation: the kernel keeps the air turn out of it. This is the trick's own
+    -- reservation alone. The pad's raw rotation is true whenever the left stick is off the middle, so with it the
+    -- air turn could never act.
+    force_controls.trick_rotation=companions.rotation_reserved==true
         or (s.barspin_preview~=nil and s.barspin_preview.requests.rotation_reserved==true)
+    force_controls.rotation_reserved=force_controls.rotation_reserved or force_controls.trick_rotation
     -- Solve from the state this command will act on. Accepted commands
     -- younger than InFlight.VISIBLE_STEPS are not in the sample yet; fold them in first.
     local inflight={}
@@ -2252,6 +2258,7 @@ local function observe(s,source_frame,raw,context)
         -- The rider lets go from this first step too, as for a crash already running. Set after that was done
         -- above, the step still sent the manual that holds the front up.
         force_controls.pedal,force_controls.manual,force_controls.nose_manual,force_controls.nose_manual_held=0,0,0,false
+        force_controls.air_yaw,force_controls.crash=0,true
     end
     -- Going over the bars tips the rays off the face. The tyre jammed at it stops the bike there: its travel
     -- along the ground is taken out while it is near the face, and only that, so it still falls.

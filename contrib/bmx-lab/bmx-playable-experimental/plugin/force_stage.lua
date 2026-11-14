@@ -127,14 +127,17 @@ function Controller:preview(h,body,wheels,samples,controls)
     if issue then return invalid(issue) end
     -- The raw pad and Mapping's action record stay unchanged. All force
     -- channels are neutral except each stage's finite, bounded authored inputs:
-    -- air inputs and tricks stay neutral in every stage, and the driving stages
-    -- pass the nose manual with the manual.
+    -- the driving stages pass the nose manual with the manual, and the air turn
+    -- with whether a trick holds the bike's rotation. Air pitch stays neutral.
     local selected=Forces.controls()
     -- Only a measured contact response can exclude this stage's passive landing damping.
     -- Raw stick and trick intent retain the established recovery policy.
     local reserved=controls and controls.contact_rotation_reserved
     if reserved~=nil and type(reserved)~="boolean" then return invalid("invalid_contact_rotation_reservation") end
     selected.rotation_reserved=reserved==true
+    -- Pegs carrying the bike have its rotation: the air turn lets go for the rest of that flight, as it does
+    -- in a crash, and neither turns the bike on the rail nor stops a turn there (forces.lua air_turn_released).
+    selected.air_turn_released=reserved==true
     if STAGE=="pedal" or STAGE=="ride" or hop_stage then
         local pedal=controls and controls.pedal
         if pedal==nil then pedal=0 end
@@ -169,6 +172,17 @@ function Controller:preview(h,body,wheels,samples,controls)
         if not M.finite(brake) or brake<0 or brake>1 then return invalid("invalid_brake") end
         if not M.finite(manual) or manual<0 or manual>1 or type(held)~="boolean" then return invalid("invalid_manual") end
         selected.steer,selected.brake,selected.manual,selected.manual_held=steer,brake,manual,held
+        -- The left stick in the air, as Input armed it, and whether an accepted trick (Ride's own reservation,
+        -- never the pad's raw rotation) has the rotation, so the air turn stays out of a tailwhip or a barspin, or
+        -- a crash has the bike, so the rider lets go of the turn.
+        local air_yaw,trick,crash=controls and controls.air_yaw,controls and controls.trick_rotation,controls and controls.crash
+        if air_yaw==nil then air_yaw=0 end
+        if trick==nil then trick=false end
+        if crash==nil then crash=false end
+        if not M.finite(air_yaw) or air_yaw<-1 or air_yaw>1 then return invalid("invalid_air_yaw") end
+        if type(trick)~="boolean" then return invalid("invalid_trick_reservation") end
+        if type(crash)~="boolean" then return invalid("invalid_crash") end
+        selected.air_yaw,selected.trick_rotation,selected.crash=air_yaw,trick,crash
         -- Far past riding speed, use the existing bounded brake law before
         -- the hard measured-speed stop.
         local tuning=state.kernel.tuning

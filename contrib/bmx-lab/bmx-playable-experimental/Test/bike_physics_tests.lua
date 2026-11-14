@@ -1118,7 +1118,11 @@ function T.run()
         -- and again when the full hop came down from 1 m to .61 m (hop_delta_speed 4.5 to 3.55), which changes both
         -- hops and all that follows them, and again when the balance couple's work on the lean came to be paid
         -- from the speed, which this ride's weave does on two wheels, and again when brake_lateral_cut came to .2, and
-        -- again when the lean came to give back only what the couple put into it while it still moves.
+        -- again when the lean came to give back only what the couple put into it while it still moves. For a while the
+        -- bars came back straight in every flight the rider hopped, which this ride's two hops do while it steers, and
+        -- the digest was a144f63d. Now they come back only while the air turn has the bike (forces.lua
+        -- requested_front_steer_angle), and this ride sends no air turn, so its bars steer through the hops as before
+        -- and the digest is the one from before the air turn.
         local hash=2166136261
         local function mix(x)
             local text=string.format("%.17g",x)

@@ -2421,6 +2421,25 @@ function T.run()
             check(M.length(one.balance_torque)>100 and M.length(M.sub(more(one,two),M.tensor(body,M.mul(one.balance_torque,h),true)))<1e-9,
                 string.format("on one wheel the rider's %.0f N*m is taken twice: %.6f rad/s more",M.length(one.balance_torque),M.length(more(one,two))))
         end
+        -- The rear wheel alone, in a manual held below where the stick wants it: the couple that lifts the nose
+        -- counts twice as well. Taken once there, a manual in a ride whose commands go every other step stops
+        -- short of its angle (ride_fall_tests has the ride).
+        do
+            local body,wheels=place(flat,4)
+            local a=-math.rad(15)
+            body.orientation={math.sin(a/2),0,0,math.cos(a/2)}
+            local axle=M.turn(body.orientation,M.sub(G.rear_axle,G.com))
+            body.center_of_mass={0,R-axle[2]-.005,0}
+            local held={manual=.53,manual_held=true,contact_compliance_available=true,landing_contact_compliance_selected=true}
+            local kernel=Forces.new()
+            for _=1,12 do check(kernel:step(h,body,wheels,contacts(flat,body,0),Forces.controls(held)).valid,"the manual holds") end
+            local one,two=both(kernel,body,wheels,contacts(flat,body,0),held)
+            check(one.manual_active and not one.nose_manual_active and one.balance_support_mask==2 and two.balance_support_mask==2
+                and M.length(one.balance_torque)>100 and M.length(M.sub(two.balance_torque,one.balance_torque))==0,
+                string.format("a manual on the rear wheel alone has the rider's couple: mask %d, %.0f N*m",one.balance_support_mask,M.length(one.balance_torque)))
+            check(M.length(M.sub(more(one,two),M.tensor(body,M.mul(one.balance_torque,h),true)))<1e-9,
+                string.format("on the rear wheel alone the rider's %.0f N*m is taken twice: %.6f rad/s more",M.length(one.balance_torque),M.length(more(one,two))))
+        end
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

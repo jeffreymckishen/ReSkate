@@ -3650,7 +3650,8 @@ function T.run()
         -- and each acts for one step in two; w.prompt sends one every step. In game t14 (2026-11-14) the third ride ran
         -- every other step from its mount: the bike rolled over hands off at 0.466 a second, from standing through
         -- 0.64 m/s, and the ride ended at 89 degrees 13.6 s after the mount. Here, before command_steps, a bike set
-        -- down 1 degree over rolled on at 0.47 to 0.62 a second from rest to 7 m/s and the ride ended in 7.0 to 9.4 s.
+        -- down 1 degree over rolled on at 0.47 a second at rest and 0.62 at 6 m/s, and from rest to 7 m/s the ride
+        -- ended in 9.4 to 7.0 s.
         local function ride(prompt,speed,pad,count)
             local w=harness(flat)
             w.prompt=prompt
@@ -3696,6 +3697,90 @@ function T.run()
         local turned_other,_,lean_other=ride(false,5,{left_x=1},180)
         check(not turned.stop_requested and not turned_other.stop_requested and lean>15 and lean<30 and math.abs(lean_other-lean)<3,
             string.format("full lock at 5 m/s leans %.1f degrees every other step, %.1f every step: %s",lean_other,lean,tostring(turned_other.issue)))
+        -- A manual, the stick back .53 for 2 s at 4 m/s: on its rear wheel alone the rider's couple counts for both
+        -- steps as well, and the nose comes up as far as with a command every step. Before command_steps the front
+        -- did not lift at all; with the couple taken once on the rear wheel only it stops well short. Harness only.
+        local function nose_up(b) return math.deg(math.asin(math.clamp(M.turn(M.normalized(b.orientation),{0,0,1})[2],-1,1))) end
+        local manual,held=ride(true,4,{right_y=-.53},120)
+        local manual_other,held_other=ride(false,4,{right_y=-.53},120)
+        check(not manual.stop_requested and not manual_other.stop_requested and nose_up(held)>20 and math.abs(nose_up(held_other)-nose_up(held))<2,
+            string.format("a manual holds the nose %.1f degrees up every other step, %.1f every step: %s",nose_up(held_other),nose_up(held),tostring(manual_other.issue)))
+    end)
+    case(function() -- A hit with a command every other step: the bike goes over the bars as it does with a command every step.
+        -- A wall across the road 6 m ahead of the front tyre, and a body the packets move: Ride's own stop at the
+        -- face is the hit. With a command every step the 1900 N*m crash torque acts every step against what the
+        -- tyres answer with (up to 1707 N*m here), and the bike is past 75 degrees 25 steps after a hit at 7.4 m/s.
+        -- Every other step the kernel's answer came for both steps (kept to ForceStage's 2000 N*m) and the crash
+        -- torque for one: the nose stopped at 28 degrees and the ride ended on the 60-step limit, at every speed
+        -- from 4.5 to 11 m/s. Now the crash torque is for both steps too. Harness only: a hit with the crash torque
+        -- taken twice has not been tried in the game.
+        local function crash(prompt,speed,pad)
+            local w=harness(face(NOSE+6))
+            w.prompt=prompt
+            local b=World.place(World.terrain.flat(),{speed=speed})
+            w.set({})
+            -- began: the first step Ride tells the kernel of the crash. pitch[k]: nose down, k steps after it.
+            -- doubled: crash commands that stand for two steps. refused: crash steps Ride previewed and did not send.
+            -- most: the largest torque a crash command carried.
+            local r={pitch={},doubled=0,refused=0,most=0}
+            for step=1,300 do
+                if step==31 and pad then w.set(pad) end
+                local sent=#w.submits
+                w.controls=nil
+                local out
+                out,b=w.ride_step(b)
+                if w.controls and w.controls.crash then
+                    r.began=r.began or step
+                    if #w.submits>sent then
+                        local torque=w.submits[#w.submits].torque
+                        r.most=math.max(r.most,math.sqrt(torque.x*torque.x+torque.y*torque.y+torque.z*torque.z))
+                        if w.controls.command_steps==2 then r.doubled+=1 end
+                    else
+                        r.refused+=1
+                    end
+                end
+                local pitch=math.deg(math.asin(math.clamp(-M.turn(M.normalized(b.orientation),{0,0,1})[2],-1,1)))
+                if r.began then r.pitch[step-r.began]=pitch end
+                if out.stop_requested then
+                    r.took,r.over,r.issue=step-(r.began or step),pitch,out.issue
+                    return r
+                end
+            end
+            r.issue="the ride went on"
+            return r
+        end
+        local function over(r) return r.took~=nil and r.over>75 and string.match(r.issue,"^hit something at %d+%.%d m/s$")~=nil end
+        for _,row in ipairs({{5,38},{7.4,25}}) do
+            local speed,took=row[1],row[2]
+            local every,other=crash(true,speed),crash(false,speed)
+            local what=string.format("a wall at %.1f m/s",speed)
+            check(over(every) and every.took==took and every.doubled==0 and every.refused==0 and every.most<=1910,
+                string.format("%s, a command every step: over the bars in %d steps, as it was: %s after %s steps at %.1f degrees, |T| %.0f",
+                    what,took,tostring(every.issue),tostring(every.took),every.over or 0/0,every.most))
+            check(over(other) and other.doubled>=10 and other.refused==0,
+                string.format("%s, every other step: the bike goes over the bars: %s after %s steps at %.1f degrees, %d refused",
+                    what,tostring(other.issue),tostring(other.took),other.over or 0/0,other.refused))
+            check(math.abs(other.took-every.took)<=3,
+                string.format("%s: over in %d steps every other step, %d every step",what,other.took,every.took))
+            for _,k in ipairs({6,12,18}) do
+                check(math.abs(other.pitch[k]-every.pitch[k])<=12,
+                    string.format("%s: %d steps into the hit the nose is %.1f degrees down every other step, %.1f every step",
+                        what,k,other.pitch[k],every.pitch[k]))
+            end
+            check(other.most>3700 and other.most<=4000,string.format("%s: both steps' crash torque fits the packet: %.0f N*m",what,other.most))
+        end
+        -- A hit from a manual, the stick back .6: letting the manual go the kernel's own torque brings the nose down
+        -- as well, 2000 N*m of the 4000 a packet may carry, and with both steps' crash torque on top Ride's packet
+        -- refused the whole command, once or twice in every such hit from 4.5 to 10 m/s. Kept to the room the
+        -- kernel's torque leaves, no command is refused and the bike goes over as it does with a command every step.
+        local every,other=crash(true,7.4,{right_y=-.6}),crash(false,7.4,{right_y=-.6})
+        check(over(every) and every.refused==0 and every.pitch[0]<-8 and over(other) and other.pitch[0]<-8,
+            string.format("a wall at 7.4 m/s met in a manual, the nose %.1f and %.1f degrees up: both go over: %s, %s",
+                -(every.pitch[0] or 0/0),-(other.pitch[0] or 0/0),tostring(every.issue),tostring(other.issue)))
+        check(other.refused==0 and other.most>3900 and other.most<=4000,
+            string.format("from a manual every other step no command is refused: %d, the most torque %.0f N*m",other.refused,other.most))
+        check(math.abs(other.took-every.took)<=3,
+            string.format("from a manual: over in %d steps every other step, %d every step",other.took,every.took))
     end)
     case(function() -- The steps a command stands for: two only when the last accepted command was made exactly two samples back.
         -- Ride's force control command_steps, read as Ride sends it to ForceStage, on a posed bike on flat ground.
@@ -3743,6 +3828,31 @@ function T.run()
         steps,out=tick()
         check(steps==1 and out.submitted==15 and out.backpressure_steps==11,
             string.format("then every step again, one: %s, %d commands and %d samples without",tostring(steps),out.submitted,out.backpressure_steps))
+        -- Five samples and more are a hitch however long: by a receipt queued four samples, by a tick that saw five
+        -- or six body steps, and by one that saw 64, the most Ride rides through (one more ends the ride).
+        w.queued=4
+        steps=tick()
+        check(steps==1,"the command before a long wait stands for one: "..tostring(steps))
+        for _=1,4 do
+            steps,out=tick()
+            check(steps==nil and out.backpressure=="native_inbox_queued","a queued receipt sends no command: "..tostring(out.backpressure))
+        end
+        w.queued=0
+        steps=tick()
+        check(steps==1,"five samples after the last command, four ticks having sent none, stands for one: "..tostring(steps))
+        for _,jump in ipairs({5,6,64}) do
+            steps=tick(jump)
+            check(steps==1,string.format("%d samples after the last command, one tick having seen them all, stands for one: %s",jump,tostring(steps)))
+        end
+        -- 65 samples back is past what Ride measures between two commands (64): not two either.
+        w.queued=1
+        steps=tick()
+        check(steps==1,"a command a sample after the last stands for one: "..tostring(steps))
+        steps,out=tick()
+        check(steps==nil and out.backpressure=="native_inbox_queued","its receipt is queued a sample: "..tostring(out.backpressure))
+        w.queued=0
+        steps,out=tick(64)
+        check(steps==1 and out.submitted==22,string.format("65 samples after the last command stands for one: %s, %d commands",tostring(steps),out.submitted))
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

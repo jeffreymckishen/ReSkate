@@ -1486,13 +1486,17 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     -- the time, and a command that reaches the body one step in two gave half of them. The spring then held 800
     -- N*m a radian against the 904 gravity tips the bike with, and a hands-off bike rolled over: in game t14
     -- (2026-11-14) at 0.466 a second from standing through 0.64 m/s, down 13.6 s after its mount, and in
-    -- ride_fall_tests' harness at 0.47 to 0.62 a second from rest to 7 m/s. In game t18 the same day, with the
+    -- ride_fall_tests' harness at 0.47 a second at rest and 0.62 at 6 m/s. In game t18 the same day, with the
     -- couple taken twice, the two rides that ran every other step stood hands off 12.5 and 13 s with no lean to
-    -- read (the y of the bike's left axis 0.00 throughout), and the second, stopped against the terrain leaning 0.18,
-    -- was back to 0.01 in about 6 s. A full-lock turn at speed in such a ride was not seen in game: the bike met
-    -- the terrain first. Only on the ground, one tyre or two: in the air the turn's brake stops the turn in
-    -- one step, and taken twice it would turn it back. So in the air such a ride still gets the couple one step
-    -- in two, which no trial has looked at.
+    -- read (the y of the bike's left axis -0.01 on the second's first line and 0.00 after it). Stopped leaning
+    -- 0.18, full lock held for the first 1.5 s, the second was back to 0.01 in 6 s, where a ride with a command
+    -- every step in the same trial came back from 0.11 in 1 s: slower, and the log does not say why. A full-lock
+    -- turn at speed in such a ride has not been seen in game, only in ride_fall_tests' harness. There a
+    -- full-lock weave loses speed about 1.7 times as fast as with a command every step (the work below; the
+    -- cause is not found), and a hop popped from a manual has its one-step shove counted twice and kept to
+    -- ForceStage's 2000 N*m, landing a few degrees flatter. Only on the ground, one tyre or two: in the air the
+    -- turn's brake stops the turn in one step, and taken twice it would turn it back. So in the air such a ride
+    -- still gets the couple one step in two, which no trial has looked at.
     local cover=support_mask~=0 and c.command_steps==2 and 2 or 1
     prediction.angular_velocity=M.add(prediction.angular_velocity,M.tensor(measured,M.mul(assist,h*cover),true))
     -- The balance couple is the rider shifting their weight on the bike. That moves energy between the lean and the
@@ -1576,9 +1580,12 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
         -- The pedal's torque and the brake's (below) stand for the same steps, on the ground and in the air.
         -- Rolling resistance and the rear brake's grip limit read the last load, which already carries both
         -- steps' weight: 2079 N for the 1039 N bike and rider in ride_fall_tests' harness. In game t14 A gave
-        -- 1.1 m/s2 in the ride that ran every other step and 2.2 to 2.4 in the others; in t18, with this, A took
-        -- such a ride from 0.08 to 2.27 m/s in a second. B in such a ride has not been measured in game: in that
-        -- harness it leaves the bike within 0.25 m/s of a command every step after half a second from 5 m/s.
+        -- 1.1 m/s2 in the ride that ran every other step and 2.2 to 2.4 in the others; in t18, with this, one
+        -- press of A for a second took such a ride from a standstill, 0.08 to 2.27 m/s. That press is the only
+        -- clean one the game has: a later one of 2 s, on ground rising 2.7 to 8.8 percent after a drop in speed
+        -- the log does not explain, gave only about 0.7 m/s2. B in such a ride has not been pressed at speed in
+        -- game: in that harness it leaves the bike within 0.25 m/s of a command every step after half a second
+        -- from 5 m/s.
         local b,w=Tire.axle_couple(prediction,out.wheels[i],wheel_axes[i],(i==2 and pedal*t.pedal_torque*drive_cover or 0)*h+rolling)
         if not b then return result() end prediction=b out.wheels[i]=w
     end

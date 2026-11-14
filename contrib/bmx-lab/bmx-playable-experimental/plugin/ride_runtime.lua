@@ -612,11 +612,24 @@ local function fall(s,body,tilt,contact)
 end
 -- The torque a bike that has hit something gets this step: nose down, or tail
 -- down if it hit rolling backward, because the rider's weight carries on the
--- way the bike was going.
-local function crash_torque(s,body)
+-- way the bike was going. For each step the command stands for (command_steps,
+-- below): in a ride whose commands go every other step the kernel's answer to
+-- the pitch came for both steps and this for one, and in ride_fall_tests'
+-- harness the nose stopped 28 degrees down and the ride ended on CRASH_STEPS,
+-- from 4.5 to 11 m/s. Two steps' torque is kept to the room the kernel's own
+-- torque (sent) leaves in the 4000 N*m a packet may carry, and never under one
+-- step's: hit in a manual, the kernel brings the nose down as well with all
+-- its 2000, and packet() refused the whole command, once or twice a hit.
+-- Harness only: no game trial has had this torque for two steps.
+local function crash_torque(s,body,steps,sent)
     local over=M.mul(M.turn(M.normalized(body.orientation),{1,0,0}),s.crash.way)
     local rate=math.min(s.crash.speed*CRASH_RATE,CRASH_RATE_LIMIT)
-    return M.mul(over,M.dot(body.angular_velocity,over)<rate and CRASH_TORQUE or 0)
+    local torque=CRASH_TORQUE*steps
+    if steps>1 and M.vec(sent) then
+        local along=M.dot(sent,over)
+        torque=math.clamp(math.sqrt(math.max(3999*3999-M.dot(sent,sent)+along*along,0))-along,CRASH_TORQUE,torque)
+    end
+    return M.mul(over,M.dot(body.angular_velocity,over)<rate and torque or 0)
 end
 -- The speed and velocity this step's body had when it hit something, or nil.
 local function hit(s,body)
@@ -2301,18 +2314,31 @@ local function observe(s,source_frame,raw,context)
     -- command, and each command's force acts for one step in two. In game t14 (2026-11-14) the third ride ran
     -- like that from its mount: its commands came 30 a second where the first two rides' came 60, A gave 1.1
     -- m/s2 where it gave 2.2 to 2.4, and the bike, hands off, rolled over at 0.46 a second and fell 13.6 s after
-    -- the mount. In t18 the same day, with command_steps, two rides of seven ran like that from mount to end: 60
-    -- commands in every 120 samples, each applied a step after it was made, and no tick that saw two body
-    -- steps, so the step without a command is this gate's and not a slow tick's. Both stood hands off, 12.5 and
-    -- 13 s, with no lean to read; A for a second took the second from 0.08 to 2.27 m/s; stopped against the
-    -- terrain leaning 0.18 it came back upright in about 6 s. The other five sent a command every step and rode,
-    -- turned and braked as before. Not seen in game: a full-lock turn at speed in a ride that runs every other
-    -- step (the bike met the terrain first), and B in one. The kernel takes the rider's couple on the ground,
-    -- the pedal and the brake twice for such a command (forces.lua command_steps), and nothing else: air drag,
-    -- the pump, a stop's or a kerb's push, the crash torque, the pegs' force and the air turn still act one step
-    -- in two there. The inbox is the SDK's, and is as it was.
+    -- the mount.
+    -- What the game has shown with command_steps, the same day. In t18 two rides of seven ran like that from
+    -- mount to end: 60 commands in every 120 samples, each applied a step after it was made, and no tick that saw
+    -- two body steps, so the step without a command is this gate's and not a slow tick's. Both stood hands off,
+    -- 12.5 and 13 s, with no lean. One press of A for a second took the second from a standstill, 0.08 to 2.27
+    -- m/s. A later press of 2 s, on ground rising 2.7 to 8.8 percent and after a drop in speed the log does not
+    -- explain, gave only about 0.7 m/s2. Stopped leaning 0.18, full lock held for the first 1.5 s, it was back
+    -- to 0.01 in 6 s, where a ride with a command every step in the same trial came back from 0.11 in 1 s:
+    -- slower, and the log does not say why. Of the five rides with a command every step two went through pedal,
+    -- full-lock turn and brake; one was knocked down standing and two hit something before the brake. In t19,
+    -- on the committed files, one more ride ran every other step, 26 s from its mount to an explicit return, and
+    -- the cause was seen directly: in such a ride no synchronizer call comes between the clock edge and the tick.
+    -- Not seen in game in a ride that runs every other step: B and a full-lock turn at speed, which only
+    -- ride_fall_tests' harness has, and the crash torque for both steps, which is newer than both trials.
+    -- The kernel takes the rider's couple on the ground, the pedal and the brake twice for such a command
+    -- (forces.lua command_steps), and Ride the crash torque (crash_torque above). Nothing else: air drag, the
+    -- pump, a stop's or a kerb's push, the pegs' force and the air turn still act one step in two there.
+    -- Known in that harness and left as they are: a full-lock weave loses speed about 1.7 times as fast as with
+    -- a command every step, the cause not found; a hop popped from a manual has its one-step shove counted twice
+    -- and kept to ForceStage's 2000 N*m, and lands a few degrees flatter; pedalling into a wall goes about 6 cm
+    -- deeper, the pedal counted twice and the stop's push once. The inbox is the SDK's and is being changed
+    -- there, so that these rides get a command every step: all of this then matters only on a runtime without
+    -- that change.
     -- Two samples from the last accepted command any other way count the same: after a command the SDK refused,
-    -- or on a tick that saw two body steps, which t18 did not show. Three or more are a hitch, and count once.
+    -- or on a tick that saw two body steps, which neither trial showed. Three or more are a hitch, and count once.
     do
         local gap=s.commanded_serial and Identity.bounded_delta(sample.serial,s.commanded_serial,64)
         force_controls.command_steps=gap==2 and 2 or 1
@@ -2333,7 +2359,8 @@ local function observe(s,source_frame,raw,context)
     local push=s.ahead and s.ahead.force
     local curb,curb_paid=curb_push(s,folded[2],sample.seconds)
     if curb then push=push and M.add(push,curb) or curb end
-    local command,packet_issue=packet(model,companions,sample.seconds,s.crash and crash_torque(s,body) or nil,push,peg_response)
+    local command,packet_issue=packet(model,companions,sample.seconds,
+        s.crash and crash_torque(s,body,force_controls.command_steps,type(model)=="table" and model.torque) or nil,push,peg_response)
     if not command then -- Name the ForceStage refusal and the unsent magnitudes.
         local d=type(model)=="table" and (type(model.diagnostic)=="table" and model.diagnostic or model) or {}
         local b=folded[2]

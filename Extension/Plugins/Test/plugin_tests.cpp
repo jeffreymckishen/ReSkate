@@ -211,8 +211,11 @@ struct FakeGame final : Game {
         ++body_submit_entries; // Count entry even when the backend rejects a zero/invalid packet.
         sequence = 0;
         auto* b = body_of(owner, h);
-        if (!b || b->released || body_command_sequence == std::numeric_limits<std::uint64_t>::max() ||
-            !b->mailbox.submit(command, b->sample.epoch, 0, body_command_sequence + 1)) return "owner, generation or packet";
+        if (!b || b->released || body_command_sequence == std::numeric_limits<std::uint64_t>::max()) return "owner, generation or packet";
+        // A command the inbox refuses is answered in the service's own words (submit in
+        // Extension/World/owned_bodies.cpp), so a host test can show a plugin is handed them as they are.
+        if (!b->mailbox.submit(command, b->sample.epoch, 0, body_command_sequence + 1))
+            return "body command invalid, repeated, stopped, pending or receipt ring full";
         sequence = ++body_command_sequence;
         ++body_submissions;
         return {};
@@ -2475,15 +2478,61 @@ void plugins_read_how_many_commands_a_body_holds_pending() {
             capsules = {{a = v(0, 0, 0), b = v(0, .5, 0), radius = .1}}}))
         local first = assert(P.read(h))
         assert(first.pending_commands == nil and first.limits == nil, "read's sample grew a field")
-        assert(P.submit(h, first.epoch, {}))
+        local refusal = "body command invalid, repeated, stopped, pending or receipt ring full"
+        local _, _, first_id = assert(P.submit(h, first.epoch, {}))
+        local second_id, second_serial, stage = nil, nil, 0
+        -- A refused command comes back as false and the game's own words, with no sequence.
+        local function refused(epoch, why)
+            local results = table.pack(P.submit(h, epoch, {}))
+            assert(results.n == 2 and results[1] == false and results[2] == refusal, why .. ": " .. tostring(results[2]))
+        end
+        -- Read by its sequence, a command's receipt is its own; with no sequence it is the oldest.
+        local function both_queued()
+            local own = assert(P.receipt(h, second_id))
+            assert(own.sequence == second_id and own.outcome == "queued" and own.requested_serial == second_serial and
+                own.produced_serial == "0" and own.successor == nil and not own.force_attempted and not own.torque_attempted,
+                "receipt(h, sequence) is not the second command's own queued receipt")
+            local oldest = assert(P.receipt(h))
+            assert(oldest.sequence == first_id and oldest.outcome == "queued" and oldest.requested_serial == first.serial,
+                "receipt(h) is not the oldest command's receipt")
+            local same = assert(P.receipt(h, first_id))
+            assert(same.sequence == first_id and same.outcome == "queued", "receipt(h, sequence) lost the first command's receipt")
+        end
         reskate.on("tick", function()
             local sample = assert(P.read(h))
             if sample.serial == first.serial then return end
-            assert(assert(P.receipt(h)).outcome == "queued", "this case needs the first command still pending")
-            local held = 1
-            if P.submit(h, sample.epoch, {}) then held += 1 end
-            assert(held == P.limits().pending_commands, "the inbox held " .. held .. " pending commands")
-            reskate.log("physics limits read")
+            stage += 1
+            if stage == 1 then
+                -- The clock reads the step after the first command's epoch and no call has taken it.
+                assert(assert(P.receipt(h)).outcome == "queued", "this case needs the first command still pending")
+                local held = 1
+                local ok, why, id = P.submit(h, sample.epoch, {})
+                if ok then held += 1 end
+                assert(held == P.limits().pending_commands, "the inbox held " .. held .. " pending commands")
+                assert(why == nil and tonumber(id) == tonumber(first_id) + 1, "the second command did not get the next sequence")
+                second_id, second_serial = id, sample.serial
+                both_queued()
+                refused(sample.epoch, "a second command for one epoch was not refused in the game's words")
+                both_queued()
+                reskate.log("physics limits read")
+            elseif stage == 2 then
+                -- The clock moved on again with both still pending: this sample's command would be a third.
+                assert(sample.serial ~= second_serial, "this case needs a third step")
+                refused(sample.epoch, "a third pending command was not refused in the game's words")
+                both_queued()
+                reskate.log("physics limits third refused")
+            elseif stage == 3 then
+                -- A call has read this step: the first command's step was missed, the second was applied.
+                local expired, applied = assert(P.receipt(h)), assert(P.receipt(h, second_id))
+                assert(expired.sequence == first_id and expired.outcome == "expired" and expired.produced_serial == "0",
+                    "the first command did not expire on its own: " .. expired.outcome)
+                assert(applied.sequence == second_id and applied.outcome == "applied" and applied.produced_serial == sample.serial,
+                    "the second command was not applied in the step after its epoch: " .. applied.outcome)
+                -- Neither refusal spent a sequence: the next command accepted is numbered after the second.
+                local ok, why, id = P.submit(h, sample.epoch, {})
+                assert(ok and why == nil and tonumber(id) == tonumber(second_id) + 1, "a refused command spent a sequence")
+                reskate.log("physics limits sequence kept")
+            end
         end)
     )", R"("world.physics")"), script("physics-limits-denied", R"(
         local P = reskate.world.physics
@@ -2500,6 +2549,18 @@ void plugins_read_how_many_commands_a_body_holds_pending() {
     running(host, "physics-limits", environment);
     check(environment.logged("physics limits read") && environment.logged("physics limits denied"), environment.all());
     check(environment.fake.body_creates == 1 && environment.fake.body_submissions == 2, "the inbox did not hold what limits said");
+    // Another clock edge with both commands still pending: the tick's command would be a third.
+    environment.fake.body_clock_step();
+    ticks(host, environment, 1);
+    running(host, "physics-limits", environment);
+    check(environment.logged("physics limits third refused"), environment.all());
+    check(environment.fake.body_submissions == 2 && environment.fake.body_command_sequence == 2 && environment.fake.body_submit_entries == 4 &&
+        environment.fake.owned.at(1).mailbox.count == 2, "a refused command reached the inbox or spent a sequence");
+    // A synchronizer call reads that step: it is the second command's, and the first's has gone.
+    check(environment.fake.body_synchronizer_call() == 1, "the second command was not taken in the step after its epoch");
+    ticks(host, environment, 1);
+    running(host, "physics-limits", environment);
+    check(environment.logged("physics limits sequence kept") && environment.fake.body_command_sequence == 3, environment.all());
     TestEnvironment server_environment;
     Host server(server_environment, Side::server);
     server.apply({package("server-limits", {{manifest_file, manifest(R"("world.physics")", "server")}, {"plugin/main.lua", R"(

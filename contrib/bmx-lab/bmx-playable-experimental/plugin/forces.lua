@@ -38,6 +38,9 @@ local AIR_TURN_LINED,AIR_TURN_LINED_RATE,AIR_TURN_HOLD,AIR_TURN_SPARE,AIR_TURN_E
 -- rate it closes on it. A wheel falling onto the ground faster than PAST_CLOSING (m/s) with the centre of mass
 -- already past it gets no approach brake (the approach below).
 local LEAN_NOSE_UP,LEAN_FRONT_SECONDS,PAST_CLOSING=math.sin(math.rad(10)),.1,2
+-- A wheel going up a bank faster than this (m/s, the rise of its velocity along the bank) is riding up a face, not
+-- landing on one, and does not keep a landing's cushion (see retaining_impact).
+local BANK_CLIMB=.4
 -- While it turns the bike in the air, the rider levels the bike's sides to the ground once they are more than
 -- AIR_TURN_LEVEL (the sine of the angle) off it (the turn below).
 local AIR_TURN_LEVEL=math.sin(math.rad(5))
@@ -583,9 +586,18 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
             -- only one a wheel took from the air on the steeper bank itself is retained (landing_bank). Retained
             -- whatever began it, a bike rolling into a 2 m quarter pipe kept the cushion a bump at the foot of the
             -- transition gave it all the way up the curve: at 6.5 and 7.5 m/s it left the wall as it entered the
-            -- transition and went over, and at 4 m/s it came off the wall where a hop was to pop.
+            -- transition and went over, and at 4 m/s it came off the wall where a hop was to pop. Nor is it retained
+            -- for a wheel going up the bank faster than BANK_CLIMB: that is a bike riding up a face to its lip, not
+            -- one coming down onto a bank. Hopped a tenth of a second before the lip of a 40 degree, 0.5 m kicker at
+            -- 7 m/s with no stick, the front wheel met the face from the hop rising at 3 m/s and kept the cushion
+            -- for five steps more, sinking 5 cm into the face: the bike left the lip pitched up, reached 66 degrees
+            -- in the air and went over on landing, where with the cushion for the first step only it reaches 20
+            -- and rides on. So did every such hop off 35 and 40 degree, 0.5 m kickers at 5 to 7.5 m/s.
             local banked=M.dot(basis.normal,gravity_up)<landing.floor_cosine
-            local retaining_impact=prior_impact[i] and prior_bank[i]==true and not prior_manual and not prior_nose and c.manual==0 and c.nose_manual==0
+            local along_bank=M.sub(M.point_velocity(measured,contact.point),contact.surface_velocity)
+            along_bank=M.sub(along_bank,M.mul(basis.normal,M.dot(along_bank,basis.normal)))
+            local climbing=banked and M.dot(along_bank,gravity_up)>BANK_CLIMB
+            local retaining_impact=prior_impact[i] and prior_bank[i]==true and not climbing and not prior_manual and not prior_nose and c.manual==0 and c.nose_manual==0
             local floor_plane=landing_selected and c.enabled
                 and M.dot(basis.normal,gravity_up)>=(supported and not retaining_impact and landing.floor_cosine or .5)
                 and M.length(contact.surface_velocity)<=landing.stationary_speed
@@ -601,7 +613,7 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
             -- policy only; current support still requires fresh evidence.
             local carry_envelope=floor_plane and supported and s.separation < -landing.maximum_deflection
             self.landing_impact[i]=(impact_envelope or carry_envelope)==true
-            self.landing_bank[i]=self.landing_impact[i] and banked and (not supported or prior_bank[i]==true)
+            self.landing_bank[i]=self.landing_impact[i] and banked and not climbing and (not supported or prior_bank[i]==true)
             -- The rider's legs take the first hard steps of a touchdown, which one rigid body cannot show. Levered
             -- at the tyre, they would throw a leaned bike over.
             if impact_envelope then out.landing_recovery_mask=bit32.bor(out.landing_recovery_mask,2^(i-1)) contact.normal_roll_free=true end

@@ -3144,6 +3144,25 @@ function T.run()
                     deg,height,speed,hopped and ", hopped" or "",lead,st.turn_land or 0,round,tostring(st.stop)))
         end
     end)
+    case(function() -- A hop with no stick off a steep kicker's lip rides on.
+        -- Popped a tenth of a second before the lip, the front wheel meets the face from the hop, rising. It kept
+        -- a bank landing's cushion while it climbed (forces.lua retaining_impact, before BANK_CLIMB) and sank into
+        -- the face: off a 40 degree, 0.5 m kicker at 7 m/s the bike reached 66.5 degrees in the air and went over
+        -- on landing, and so did all of these. The cushion is for a wheel coming down onto a bank.
+        -- {degrees, height (m), m/s}
+        for _,row in ipairs({{35,.5,6},{35,.5,7},{35,.5,7.5},{40,.5,5},{40,.5,6},{40,.5,7},{40,.5,7.5}}) do
+            local deg,height,speed=row[1],row[2],row[3]
+            local ground,lip=kicker(deg,height)
+            local pop,air_tilt=nil,0
+            local st=ride(ground,World.place(World.terrain.flat(),{speed=speed}),330,function(i,b,st)
+                if not pop and b.center_of_mass[3]+NOSE>=lip-speed*.1 then pop=i end
+                return {r3=pop and i<pop+6,a=not pop and along(b)<speed}
+            end,function(i,b,out,w,st) if st.took_off and not st.landed then air_tilt=math.max(air_tilt,tilt(b)) end end)
+            check(not st.stop and st.landed and along(st.b)>speed*.4,
+                string.format("a hop with no stick off a %d degree, %.1f m kicker at %.1f m/s reaches %.1f degrees in the air and rides on at %.2f m/s: %s",
+                    deg,height,speed,air_tilt,along(st.b),tostring(st.stop)))
+        end
+    end)
     case(function() -- A light steer into a kicker hop falls no more than the same hop with no stick.
         -- 0.4 to 0.6 of the stick from the pop to the landing, which does not reach a 180: the rider holds the line.
         -- The bars stay straight in the rider's own flight (forces.lua requested_front_steer_angle). Left steered as
@@ -3514,28 +3533,14 @@ function T.run()
         -- back wheel reaches the flat with the front still up the face. The lean that follows the yaw on the back wheel
         -- (forces.lua LEAN_NOSE_UP) is for a bike rolling forward: rolling back it turned the bike 244.5 degrees and
         -- it came off the kicker 55.6 off its line. Now 188.1 and 6.5, as before that lean.
-        -- Rolled back to the flat it is half round, and the full lock still held brings it on round and back up the
-        -- foot of the face tail first, from where it rolls down forward. Before a bank landing kept its cushion
-        -- (forces.lua landing_bank) the foot bounced the bike into the air there and the stick was let go as it
-        -- landed, 188.1 degrees round and 6.5 off its line. The cushion now keeps the tyres down, so the bike is off
-        -- the kicker on the first step its back wheel has left the face with the front carrying it, rolling forward:
-        -- 188.6 degrees round and 9.8 off its line. A bounce, should one come first, still counts.
         local ground,lip=kicker(35,1.3)
-        local pop,err,off,round
-        local came_round=false
+        local pop,err
         local st=ride(ground,World.place(World.terrain.flat(),{speed=5}),400,function(i,b,st)
             if not pop and b.center_of_mass[3]+NOSE>=lip-5*.05 then pop=i end
-            return {left_x=pop and not off and 1 or 0,a=not pop and along(b)<5}
-        end,function(i,b,out,w,st)
-            local pitch=math.deg(math.asin(math.clamp(M.turn(M.normalized(b.orientation),{0,0,1})[2],-1,1)))
-            if pitch<-20 then came_round=true end
-            if off or not came_round then return end
-            local front_alone=w.model~=nil and w.model.valid==true and w.model.balance_support_mask==1
-            if st.landed==i or front_alone and along(b)>0 then off,err,round=i,line_err(b),st.turn end
-        end)
-        check(not st.stop and off and err and err<15,string.format("stalled with full lock the bike comes off the kicker %.1f degrees round, %.1f off its line: %s",
-            round or 0,err or -1,tostring(st.stop)))
-        print(string.format("MEASURE stalled on a kicker with full lock: off it at step %s, %.1f degrees round, %.1f off its line",tostring(off),round or 0,err or -1))
+            return {left_x=pop and not st.landed and 1 or 0,a=not pop and along(b)<5}
+        end,function(i,b,out,w,st) if st.landed==i then err=line_err(b) end end)
+        check(not st.stop and st.landed and err and err<15,string.format("stalled with full lock the bike comes off the kicker %.1f degrees round, %.1f off its line: %s",
+            st.turn_land or 0,err or -1,tostring(st.stop)))
     end)
     case(function() -- Rolling backward: the cranks go round with the rear wheel, A brakes the roll, B stops it, the bars hold.
         local function back(speed,pad,count)

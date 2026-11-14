@@ -4,8 +4,8 @@
   "flat_file_count": 102,
   "quota_file_count": 103,
   "expected_processes": 53,
-  "expected_cases": 924,
-  "expected_assertions": 203233,
+  "expected_cases": 925,
+  "expected_assertions": 203240,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -282,8 +282,8 @@
     {
       "source": "plugin/forces.lua",
       "destination": "forces.lua",
-      "bytes": 149944,
-      "sha256": "70469CE30300E86F6D69AEA9049DAE569E9A2E32D7584559A27E21BBE3125572"
+      "bytes": 151170,
+      "sha256": "7CD85459768BEC65D4370DEF9510932E75BA39F93B0B4AF8A55E07A5EB6D98DD"
     },
     {
       "source": "plugin/ride_inflight.lua",
@@ -552,20 +552,20 @@
     {
       "source": "Test/ride_fall_tests.lua",
       "destination": "ride_fall_tests.lua",
-      "bytes": 243665,
-      "sha256": "4E0B423D77A3FC7748C64EAD9E39349F0F7EE252BA42494C4C8580F54469C1D8"
+      "bytes": 243930,
+      "sha256": "8B4D9476D3A3F40AC73A0FDC44A1D0925D465AF128F98D21C9E304007603BABF"
     },
     {
       "source": "Test/ride_fall_tests.lua",
       "destination": "ride_crank_tests.lua",
-      "bytes": 243665,
-      "sha256": "4E0B423D77A3FC7748C64EAD9E39349F0F7EE252BA42494C4C8580F54469C1D8",
+      "bytes": 243930,
+      "sha256": "8B4D9476D3A3F40AC73A0FDC44A1D0925D465AF128F98D21C9E304007603BABF",
       "test_transform": {
         "kind": "suite_part",
         "before": "local SUITE_PART=\"falls\"",
         "after": "local SUITE_PART=\"cranks\"",
-        "bytes": 243666,
-        "sha256": "0505323C10425E0BD17012883FBFDBF3D69E858FBC5DCC9B9EF1B9B02A4D94AC"
+        "bytes": 243931,
+        "sha256": "0F9125781AD1B5D4C3336AB2966F45960FDCA294DA276F8316970FE82F9B18BC"
       }
     },
     {
@@ -723,8 +723,8 @@
     },
     {
       "source": "plugin/forces.lua",
-      "bytes": 149944,
-      "sha256": "70469CE30300E86F6D69AEA9049DAE569E9A2E32D7584559A27E21BBE3125572"
+      "bytes": 151170,
+      "sha256": "7CD85459768BEC65D4370DEF9510932E75BA39F93B0B4AF8A55E07A5EB6D98DD"
     },
     {
       "source": "plugin/frame_identity.lua",
@@ -1210,8 +1210,8 @@
       "suite": "ride_fall_tests",
       "invoked": "ride_fall_tests",
       "context": "flat",
-      "expected_cases": 105,
-      "expected_assertions": 40099
+      "expected_cases": 106,
+      "expected_assertions": 40106
     },
     {
       "suite": "ride_crank_tests",

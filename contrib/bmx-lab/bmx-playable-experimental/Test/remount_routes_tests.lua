@@ -1150,6 +1150,241 @@ function T.run()
         for _=1,3000 do w.tick();if riding(w,1) then break end end
         check(riding(w,1),"a plain fall gets back on the bike")
     end)
+    -- t24 (2026-11-14 23:58:14): a Mount from the board with A still held once the bike was getting ready. The capture
+    -- was admitted and waited for the controller to be at rest, the Source's capture watchdog ended it 4 s later, and
+    -- its cleanup finished. No bike had been asked for, but every later Mount in that launch said the bike was stuck.
+    local UNRESTED={lb_a="Let go of the controls while the bike gets ready. Hold LB and press A again.",
+        y="Let go of the controls while the bike gets ready. Press Y again."}
+    -- A Mount whose button is held from the moment it starts getting on the bike until the capture watchdog has
+    -- ended it, and let go once it is going back to the board, as t24's pad did.
+    local function unrested_mount(w,button)
+        button=button or "a"
+        for _=1,2000 do w.tick();if w.entry:status().phase=="mounting" then break end end
+        local mounting=w.entry:status().phase=="mounting"
+        w.pad.buttons[button]=true
+        for _=1,1000 do if w.manager:status().stop_latched then break end;w.tick() end
+        for _=1,4000 do
+            local p=w.entry:status().phase
+            if p=="skateboard" or p=="spent" or p=="blocked" then break end
+            if p=="returning" then w.pad.buttons[button]=false end
+            w.tick()
+        end
+        w.pad.buttons[button]=false
+        return mounting
+    end
+    -- What a Mount whose capture timed out leaves: the capture admitted and ended by its watchdog, cleanly, no bike.
+    local function timed_out(w,name,creates,admitted)
+        local core,s=w.manager:status(),w.entry:status()
+        check(core.stop_reason=="input source began cleanup" and core.source.reason=="capture watchdog expired",
+            name..": the capture watchdog ended it: "..tostring(core.stop_reason).." / "..tostring(core.source.reason))
+        check(core.capture_attempted==true and w.captures_admitted==admitted and #w.creates==creates,
+            name..": the capture admitted and no bike asked for: "..w.captures_admitted.." "..#w.creates)
+        check(core.source.phase=="complete" and core.source.cleanup_unknown==false and core.bike_cleanup_complete==true,
+            name..": the Source's cleanup finished: "..tostring(core.source.phase))
+        check(s.phase=="skateboard" and w.stock==100,name..": back on the board, not spent: "..tostring(s.phase).." "..tostring(s.detail))
+        check(w.manager:can_prepare_next_mount()==true,name..": a clean successor is available")
+    end
+    -- The chain's board fake reports restored after any stop. The real one (board_drop.lua Dropper:restore) restores only
+    -- a board it dropped: one never dropped stays held, which a ride's pose and board check would refuse.
+    local HeldBoard={new=function()
+        local board={state="held"}
+        function board:drop() self.state="dropped";return {called=true} end
+        function board:restore()
+            if self.state~="dropped" then return {called=false} end
+            self.state="restored";return {called=true}
+        end
+        function board:status() return {state=self.state,clear_result=self.state=="restored" and "cleared" or nil} end
+        return board
+    end}
+    case(function() -- t24's sequence: controls never at rest, the capture watchdog, back on the board, and the next Mount rides.
+        for _,row in ipairs({{"board","lb_a"},{"board","y"},{"on foot","lb_a"},{"on foot","y"}}) do
+            local where,kind=row[1],row[2]
+            local name=where..", "..kind
+            local w,lines,from
+            if where=="board" then
+                -- t24's own case: a later Mount, from the skateboard.
+                w,lines=back_on_board(kind,{overrides={["./board_drop"]=HeldBoard}});from=1
+                w.tick(70)
+                check(w.entry:mount() and w.entry:status().phase=="stepping_off",name..": Mount from the board steps off")
+            else
+                lines={}
+                w=Chain.new({create=reusing_sdk,overrides={["./board_drop"]=HeldBoard},
+                    log=function(line) lines[#lines+1]=line end});from=0
+                check(w.entry:set_controls(kind),name..": controls")
+                check(w.entry:mount(),name..": the first Mount, on foot, is accepted")
+            end
+            check(unrested_mount(w),name..": A held from the mount on")
+            timed_out(w,name,from,from+1)
+            check(told(lines,"Ride ended: input source began cleanup") and told(lines,"told: "..UNRESTED[kind])
+                and not told(lines,"told: The ride stopped. Going back to the skateboard."),
+                name..": the rider is told to let go and mount again")
+            check(not told(lines,"told: "..STUCK) and times_told(lines,CANNOT.."Prior lifecycle is not fully clean")==0,
+                name..": and not that the bike is stuck")
+            check(player_remounts(w,from+1) and w.captures_admitted==from+2,name..": the next Mount rides: "..tostring(w.entry:status().phase))
+            check(#w.creates==from+1,name..": with the one bike it asked for")
+        end
+    end)
+    case(function() -- Two timed-out Mounts in a row, then one that rides; a held stick or another button is the same.
+        local w,lines=back_on_board("lb_a")
+        for i,hold in ipairs({"a","x","stick"}) do
+            w.tick(70)
+            check(w.entry:mount(),"Mount "..(i+1).." accepted")
+            if hold=="stick" then
+                for _=1,2000 do w.tick();if w.entry:status().phase=="mounting" then break end end
+                w.pad.left_x=.9
+                for _=1,1000 do if w.manager:status().stop_latched then break end;w.tick() end
+                for _=1,4000 do
+                    local p=w.entry:status().phase
+                    if p=="skateboard" or p=="spent" or p=="blocked" then break end
+                    if p=="returning" then w.pad.left_x=0 end
+                    w.tick()
+                end
+                w.pad.left_x=0
+            else check(unrested_mount(w,hold),"held "..hold) end
+            timed_out(w,"timed out "..i,1,1+i)
+            check(times_told(lines,"told: "..UNRESTED.lb_a)==i,"told to let go "..i.." times")
+        end
+        check(player_remounts(w,4) and w.captures_admitted==5 and #w.creates==2,"Mount 5 rides: "..tostring(w.entry:status().phase))
+        check(times_told(lines,CANNOT.."Prior lifecycle is not fully clean")==0,"and none said the bike was stuck")
+    end)
+    -- The Source and Spawn as the chain builds them, with what their status() answers changed by edit[name] while set.
+    local LeaseSource,BikeSpawn=require("./lease_source"),require("./bike_spawn")
+    local function editable(module,edit,key)
+        return setmetatable({new=function(...)
+            local real=module.new(...)
+            if not real then return real end
+            return setmetatable({},{__index=function(_,k)
+                local v=real[k]
+                if type(v)~="function" then return v end
+                return function(_,...)
+                    local out=table.pack(v(real,...))
+                    if k=="status" and edit[key] and type(out[1])=="table" then out[1]=edit[key](table.clone(out[1])) end
+                    return table.unpack(out,1,out.n)
+                end
+            end})
+        end},{__index=module})
+    end
+    local function receipt(part,field,value)
+        return function(row)
+            if row[part]==nil then return row end
+            local r=table.clone(row[part]);r[field]=value;row[part]=r
+            return row
+        end
+    end
+    case(function() -- Each fact the timed-out Mount's gate needs, taken away on its own, leaves the bike stuck.
+        local edit={}
+        local w,lines=back_on_board("lb_a",{overrides={["./lease_source"]=editable(LeaseSource,edit,"source"),
+            ["./bike_spawn"]=editable(BikeSpawn,edit,"spawn")}})
+        w.tick(70)
+        check(w.entry:mount(),"Mount accepted")
+        check(unrested_mount(w),"A held")
+        timed_out(w,"before",1,2)
+        -- The rider steps off by themselves, so each Mount is answered at the press (Core's on-foot gate). The gate
+        -- from the board asks the same of the old ride, but only once its step-off has finished.
+        w.stock=504;w.tick(70)
+        check(w.entry:next_start_state()==504 and w.manager:can_prepare_next_mount(504)==true,"on foot, a clean successor")
+        local T=w.T
+        local function field(name,value)
+            return function() local old=T[name];T[name]=value;return function() T[name]=old end end
+        end
+        local function status(key,change)
+            return function() edit[key]=change;return function() edit[key]=nil end end
+        end
+        local facts={
+            {"capture admitted",field("capture_admitted",nil)},
+            {"no input permitted",field("input_seen",true)},
+            {"no bike asked for",field("spawn_requested",true)},
+            {"nothing reserved",field("reserve_attempted",true)},
+            {"nothing handed off",field("handoff_attempted",true)},
+            {"nothing published",field("publish_attempted",true)},
+            {"pose never mounted",field("pose_mount_ms",w.now)},
+            {"board never dropped",field("board_drop_tried",true)},
+            {"a capture receipt",status("source",function(row) row.capture_state=nil;return row end)},
+            {"capture complete",status("source",receipt("capture_state","phase","releasing"))},
+            {"capture out of debt",status("source",receipt("capture_state","debt",true))},
+            {"capture not quarantined",status("source",receipt("capture_state","quarantined",true))},
+            {"capture not orphaned",status("source",receipt("capture_state","orphaned",true))},
+            {"capture callbacks known",status("source",receipt("capture_state","callbacks_unknown",true))},
+            {"no capture poll in flight",status("source",receipt("capture_state","polls_in_flight",1))},
+            {"capture published nothing",status("source",receipt("capture_state","publications","1"))},
+            {"a lease receipt",status("source",function(row) row.lease_state=nil;return row end)},
+            {"lease ended",status("source",receipt("lease_state","status","active"))},
+            {"lease source released",status("source",receipt("lease_state","source_released",false))},
+            {"lease reserves no capture",status("source",receipt("lease_state","capture_reserved",true))},
+            {"lease not orphaned",status("source",receipt("lease_state","orphaned",true))},
+            {"no lease poll in flight",status("source",receipt("lease_state","polls_in_flight",1))},
+            {"a Spawn status",status("spawn",function() return nil end)},
+            {"no create made",status("spawn",function(row) row.creation_attempts=1;return row end)},
+            {"no body",status("spawn",function(row) row.body=true;return row end)},
+            -- These three are refused by the gate's other checks (force_clear, stock_blocked), and stay so.
+            {"no Ride made",field("ride_construct_attempted",true)},
+            {"Spawn's creation known",status("spawn",function(row) row.creation_unknown=true;return row end)},
+            {"Spawn's cleanup known",status("spawn",function(row) row.cleanup_unknown=true;return row end)},
+        }
+        for i,fact in ipairs(facts) do
+            local restore=fact[2]()
+            local ok=w.manager:can_prepare_next_mount(504)
+            -- From the board phase a Mount starts and is refused once Core is asked; from a stopped one, at the press.
+            local mounted,why=w.entry:mount()
+            for _=1,300 do local p=w.entry:status().phase;if p~="stepping_off" and p~="preparing" then break end;w.tick() end
+            local s=w.entry:status()
+            restore()
+            -- The first is refused as its step-off asks Core for the old ride, the rest at the press.
+            check(ok~=true and s.phase=="blocked" and (i==1 and mounted and s.detail=="Prior lifecycle is not fully clean"
+                or i>1 and not mounted and why==STUCK and times_told(lines,CANNOT.."Prior lifecycle is not fully clean")==i-1),
+                "without '"..fact[1].."' the bike is stuck: "..tostring(why).." "..tostring(s.phase).." "..tostring(s.detail))
+            check(w.manager:can_prepare_next_mount(504)==true,"with '"..fact[1].."' back the successor is available again")
+        end
+        check(w.entry:mount(),"with every fact in place the Mount on foot is accepted")
+        local reached,detail=w.until_phase("riding")
+        check(reached and w.entry:status().attempts_used==3,"and rides: "..tostring(detail))
+    end)
+    case(function() -- A timed-out capture whose cleanup is not seen through still leaves the bike stuck.
+        local w,lines=back_on_board("lb_a")
+        -- The SDK refuses every acknowledgement of the capture: the Source cannot prove it handed back.
+        w.R.input.lease_acknowledge_capture=function() return false,"busy" end
+        w.tick(70)
+        check(w.entry:mount(),"Mount accepted")
+        check(unrested_mount(w),"A held")
+        for _=1,600 do w.tick() end
+        local core,s=w.manager:status(),w.entry:status()
+        check(core.source.reason=="capture watchdog expired",
+            "the watchdog ended it: "..tostring(core.source.reason))
+        check(core.source.phase=="cleanup_unknown" and core.source.cleanup_unknown==true and core.bike_cleanup_complete~=true,
+            "its cleanup is unknown: "..tostring(core.source.phase))
+        check(w.manager:can_prepare_next_mount()~=true and w.manager:can_prepare_next_mount(504)~=true,
+            "no clean successor: "..tostring(s.phase))
+        local mounted,why=w.entry:mount()
+        for _=1,300 do local p=w.entry:status().phase;if p~="stepping_off" and p~="preparing" then break end;w.tick() end
+        check(w.entry:status().phase~="riding" and w.entry:status().phase~="mounting","and the next Mount does not start: "
+            ..tostring(mounted).." "..tostring(why).." "..w.entry:status().phase)
+        check(w.captures_admitted==2 and #w.creates==1,"nor asks the SDK for anything")
+    end)
+    case(function() -- A mount that made a body and then stopped is still accounted for as before.
+        -- The menu opens as the SDK makes the body. That ride's end is accounted for through its Follow, as any ride's
+        -- is: with the Follow's acknowledgement gone from Core's record, the bike is stuck, as it was before.
+        local lines={}
+        local w=Chain.new({create=function(v,...) v.game_menu=true;return reusing_sdk(v,...) end,
+            log=function(line) lines[#lines+1]=line end})
+        check(w.entry:mount(),"Mount accepted")
+        for _=1,1000 do if w.manager:status().stop_latched then break end;w.tick() end
+        w.game_menu=false
+        for _=1,4000 do local p=w.entry:status().phase;if p=="skateboard" or p=="spent" or p=="blocked" then break end;w.tick() end
+        for _=1,200 do w.tick() end
+        local core,T=w.manager:status(),w.T
+        check(#w.creates==1 and core.capture_attempted==true and T.spawn_requested==true and T.handoff_attempted==true,
+            "a body was made and handed to a Follow: "..#w.creates.." "..tostring(core.stop_reason))
+        check(T.completed_ack==true and w.manager:can_prepare_next_mount()==true,"its Follow completed and was acknowledged")
+        check(not told(lines,"told: "..UNRESTED.lb_a),"and the rider is not told to let go")
+        T.completed_ack=false
+        check(w.manager:can_prepare_next_mount()~=true,"without that acknowledgement there is no clean successor")
+        w.stock=100;w.tick(70)
+        w.entry:mount()
+        for _=1,300 do local p=w.entry:status().phase;if p~="stepping_off" and p~="preparing" then break end;w.tick() end
+        local s=w.entry:status()
+        check(s.phase=="blocked" and s.detail=="Prior lifecycle is not fully clean","and the next Mount stops for it: "
+            ..tostring(s.phase).." "..tostring(s.detail))
+    end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end
 return T

@@ -686,6 +686,18 @@ local function visuals_accepted()
     for id=1,8 do if not T.remove_attempted[id] or not T.remove_accepted[id] then return false end end
     return true
 end
+-- What cycle_ready's capture_only reads from the Source and Spawn: the last capture and lease receipts the Source's
+-- cleanup read before its acknowledgements, and Spawn's own count of creates.
+local function capture_handed_back()
+    local f=status_of(source)
+    local c,l=f and f.capture_state,f and f.lease_state
+    local b=status_of(spawn)
+    return type(c)=="table" and c.phase=="complete" and c.debt==false and c.quarantined==false and c.orphaned==false
+        and c.callbacks_unknown==false and c.polls_in_flight==0 and c.publications=="0"
+        and type(l)=="table" and (l.status=="released" or l.status=="revoked" or l.status=="expired")
+        and l.source_released==true and l.capture_reserved==false and l.orphaned==false and l.polls_in_flight==0
+        and type(b)=="table" and b.creation_attempts==0 and b.body==false
+end
 local function spawn_cleanup_allowed()
     -- Unknown handoff/reservation results can hide SDK ownership even without a handle.
     if not force_clear() or T.handoff_unknown or T.reserve_unknown or T.follow then return false end
@@ -1128,6 +1140,8 @@ for _,method in ipairs(input_methods) do
             -- and a cycle that was only refused stays untouched for cycle_ready.
             if refused then T.capture_refusals=(T.capture_refusals or 0)+1;T.capture_refusal=short(r[3] or "no reason given")
             else T.capture_attempted=true end
+            -- Only a plain true is an admission whose end the Source's cleanup can see; an unknown outcome is not.
+            if yes(r) then T.capture_admitted=true end
             -- A refusal the SDK expects to be retried goes back to the Source unchanged, which asks again on its next
             -- fresh observation.
             local retry=refused and CAPTURE_RETRY_REASONS[r[3]]==true and T.capture_refusals<=CAPTURE_REFUSAL_LIMIT
@@ -2222,6 +2236,20 @@ local function cycle_ready(expected,after_attempt,observed_onfoot)
     -- one whose captures the SDK only refused, as a refusal reserves nothing: in loop10 (2026-11-05 00:55) an
     -- authority_lost refusal at the fourth Mount stopped the ride, and every Mount after it said the bike was stuck.
     local untouched=T.reserve_attempted~=true and T.handoff_attempted~=true and T.capture_attempted~=true
+    -- Nor has one whose admitted capture ended before the controller was ever at rest. In t24 (2026-11-14 23:58:20)
+    -- A was still held after the Mount, the capture waited for rest, and 4 s later the Source's capture watchdog
+    -- ended it; the cleanup was complete, and every later Mount in that launch said the bike was stuck. Core asks for
+    -- the bike only once the Source permits input, so: no input was ever permitted, no bike was asked for and Spawn
+    -- made no create and holds no body, nothing was reserved, handed off or published, the pose never mounted and the
+    -- board was never dropped. The Source's own receipts must also show both handed back: the capture complete, out of
+    -- debt, not quarantined or orphaned, with no unknown callbacks, no poll in flight and nothing published, and the
+    -- lease ended, not orphaned, with its source released, no capture reserved and no poll in flight. A Ride made, or
+    -- Spawn's creation or cleanup unknown, is refused above as before (force_clear, stock_blocked). Anything else, or a
+    -- cleanup not seen through, stays stuck.
+    local capture_only=T.capture_admitted==true and T.input_seen~=true and T.spawn_requested~=true
+        and T.reserve_attempted~=true and T.handoff_attempted~=true and T.publish_attempted~=true
+        and T.pose_mount_ms==nil and T.board_drop_tried~=true
+        and capture_handed_back()
     -- Nor has one whose create the SDK refused with a retry (bike_spawn.lua create_refusal), so the next Mount can ask
     -- again. Its capture is the Source's to clean up and Spawn's visuals must be removed, but no body was made, handed
     -- off or reserved, and the pose never mounted, so the board was never hidden. A restart or level-change refusal
@@ -2232,15 +2260,15 @@ local function cycle_ready(expected,after_attempt,observed_onfoot)
         or T.gear_requested or T.intent_inflight or T.storage_fault or T.clock_unknown
         or not T.ledger_owned or T.reload_blocked or T.marker_unknown or T.phase~="done"
         or T.bike_cleanup_complete~=true or stock_blocked() or not source_clean() or not force_clear()
-        or T.follow~=nil or T.body~=nil or not untouched and (not retry and (T.completed_ack~=true or T.acknowledged~=true
+        or T.follow~=nil or T.body~=nil or not untouched and not capture_only and (not retry and (T.completed_ack~=true or T.acknowledged~=true
         or T.ack_attempted~=true) or not visuals_accepted()) then return false,"Prior lifecycle is not fully clean" end
     local terminal=T.terminal
-    if not untouched and not retry and (type(terminal)~="table" or terminal.phase~="completed" or terminal.terminal~=true
+    if not untouched and not retry and not capture_only and (type(terminal)~="table" or terminal.phase~="completed" or terminal.terminal~=true
         or terminal.park_observed~=true or terminal.in_flight~=0 or type(terminal.pending)~="table" or next(terminal.pending)~=nil
         or terminal.final_revision=="0" or terminal.final_revision~=terminal.returned_revision
         or terminal.sequence~=T.sequence or terminal.orphaned~=false) then return false,"Matched park/Follow ACK required" end
     local pose,board=T.pose_status,T.board_status
-    if not untouched and not retry and (type(pose)~="table" or pose.stopped~=true or pose.state~="off" or pose.nil_accepted~=true
+    if not untouched and not retry and not capture_only and (type(pose)~="table" or pose.stopped~=true or pose.state~="off" or pose.nil_accepted~=true
         or pose.issue~=nil or type(board)~="table" or board.state~="restored" or board.clear_result~="cleared"
         or board.issue~=nil) then return false,"Pose and board cleanup must be confirmed" end
     local e=status_of(equipment)

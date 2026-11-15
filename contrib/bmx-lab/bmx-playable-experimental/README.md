@@ -459,6 +459,11 @@ offline the game does not keep it, so set it again each launch.
   log now has the reason on a line that starts "Mount cannot start:". The get-up line was seen in the game (trial
   t17, 2026-11-14: hanging from a planter ledge, then the next Mount accepted once standing). The stand-still line
   has constructed tests only and still needs a trial in the game.
+- A stick pushed or a button held for four seconds while the bike gets ready ends that Mount before any bike is
+  made. The HUD says "Let go of the controls while the bike gets ready. Hold LB and press A again." (in bike mode,
+  "Let go of the controls while the bike gets ready. Press Y again."), the rider goes back to the skateboard, and
+  the next Mount goes ahead. Before, every later Mount in that launch said the bike was stuck (trial t24,
+  2026-11-14). This has constructed tests only and still needs a trial in the game.
 - A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
   stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
 - Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll

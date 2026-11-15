@@ -156,7 +156,8 @@ function Entry.new(R,Runtime,Survey,options)
     -- the bike stopped and they can ride again once back on the board. With auto_return the ride's end starts a Return
     -- on the same tick, and a Mount is refused until that reaches the board, so the notice says where the rider is
     -- going instead (RIDE_RETURNING), as a fall with no mount left does. moved is a first ride's survey that the rider
-    -- moved away from before the bike was asked for. get_up and not_standing answer a Mount that Core refuses only for
+    -- moved away from before the bike was asked for, and unrested a Mount whose capture ended
+    -- still waiting for the controller to be at rest. get_up and not_standing answer a Mount that Core refuses only for
     -- how the rider is at the press (RIDER_NOT_READY below): get_up for a rider the game has down, in the words of the
     -- HUD's own "Press A to get up.", and not_standing for one in the air or with the game not in front or in play.
     -- "Down" there is the game's ragdoll flag, which is wider than knocked down (ragdolled below, t17): a rider
@@ -165,6 +166,7 @@ function Entry.new(R,Runtime,Survey,options)
         lb_a={ride_stopped="The ride stopped. Hold LB and press A to ride again.",
             step_off="Step off your skateboard with Y, then hold LB and press A.",
             moved="Stand still while the bike gets ready. Hold LB and press A again.",
+            unrested="Let go of the controls while the bike gets ready. Hold LB and press A again.",
             off_board="Press Y for your skateboard, then hold LB and press A.",
             board="Get on your skateboard, then hold LB and press A.",
             ride_again="Hold LB and press A to ride again.",
@@ -180,6 +182,7 @@ function Entry.new(R,Runtime,Survey,options)
         y={ride_stopped="The ride stopped. Press Y to ride again.",
             step_off="Press Y to get on the bike.",
             moved="Stand still while the bike gets ready. Press Y again.",
+            unrested="Let go of the controls while the bike gets ready. Press Y again.",
             off_board="Press Y to ride again.",
             board="Press Y to ride again.",
             ride_again="Press Y to ride again.",
@@ -1521,6 +1524,10 @@ function Entry.new(R,Runtime,Survey,options)
                     if two_cycle and refusal()=="retry" and not mount_refunded then mount_refunded=true;unspent+=1 end
                     local refused=not fallen and (no_body() or refusal()=="retry" and NOT_READY) or nil
                     local why=fallen or refused or text(latest.stop_reason,"Ride stopped")
+                    -- The Source's capture watchdog ends only a capture that never saw the controller at rest
+                    -- (lease_source.lua advance): in t24 (2026-11-14 23:58:24) A was still held 4 s after the Mount.
+                    local unrested=not fallen and not refused and plain(latest.source)
+                        and latest.source.reason=="capture watchdog expired"
                     if why~=stop_told then
                         stop_told,last_stop=why,why
                         -- A fall or knock-down says the rider came off and what comes next; a refusal already says
@@ -1528,6 +1535,7 @@ function Entry.new(R,Runtime,Survey,options)
                         local told=refused or fallen and "The rider came off. "..(not auto_return and words.ride_again
                             or auto_recover and mount_left() and "Getting back on the bike."
                             or "Going back to the skateboard.")
+                            or unrested and words.unrested
                             or auto_return and RIDE_RETURNING or words.ride_stopped
                         announce(told,not refused and "Ride ended: "..why or nil)
                     end

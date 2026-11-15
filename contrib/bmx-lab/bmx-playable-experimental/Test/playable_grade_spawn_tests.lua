@@ -1015,6 +1015,12 @@ function Tests.run()
             f.tick(200)
             check(f.mounts==0 and f.grade==nil and f.spawn==nil,"unsafe observation stops before any lifecycle mount or native create: "..fault)
             check(f.probe_peak<=32,"a refused observation never expands the query budget")
+            -- A closing check that reads the ground off its floor is the spot, not a fault: since t53 (2026-11-15) the
+            -- next Mount surveys again, and nothing is stopped because nothing was started.
+            if fault=="closing_clear" then
+                check(f.entry:status().phase=="preflight_refused" and f.stops==0,
+                    "a changed closing check waits for the next Mount: "..f.entry:status().phase)
+            end
         end
     end)
     long_case("actual Entry retries a measured raised optional edge without charging another mount",function()

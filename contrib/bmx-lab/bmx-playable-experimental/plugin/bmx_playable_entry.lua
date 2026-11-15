@@ -156,9 +156,9 @@ function Entry.new(R,Runtime,Survey,options)
     -- the bike stopped and they can ride again once back on the board. With auto_return the ride's end starts a Return
     -- on the same tick, and a Mount is refused until that reaches the board, so the notice says where the rider is
     -- going instead (RIDE_RETURNING), as a fall with no mount left does. moved is a first ride's survey that the rider
-    -- moved away from before the bike was asked for, and unrested a Mount the capture watchdog stopped while the pad
-    -- was away from rest. get_up and not_standing answer a Mount that Core refuses only for
-    -- how the rider is at the press (RIDER_NOT_READY below): get_up for a rider the game has down, in the words of the
+    -- moved away from before the bike was asked for, unrested a Mount the capture watchdog stopped while the pad
+    -- was away from rest, and ground a survey whose closing check read the ground off its floor (floor_changed).
+    -- get_up and not_standing answer a Mount that Core refuses only for how the rider is at the press (RIDER_NOT_READY below): get_up for a rider the game has down, in the words of the
     -- HUD's own "Press A to get up.", and not_standing for one in the air or with the game not in front or in play.
     -- "Down" there is the game's ragdoll flag, which is wider than knocked down (ragdolled below, t17): a rider
     -- hanging from a ledge reads the same, and get_up's words still fit, as A is what stands them up there too.
@@ -167,6 +167,7 @@ function Entry.new(R,Runtime,Survey,options)
             step_off="Step off your skateboard with Y, then hold LB and press A.",
             moved="Stand still while the bike gets ready. Hold LB and press A again.",
             unrested="Let go of the controls while the bike gets ready. Hold LB and press A again.",
+            ground="The ground here won't do for the bike. Move to open ground, then hold LB and press A.",
             off_board="Press Y for your skateboard, then hold LB and press A.",
             board="Get on your skateboard, then hold LB and press A.",
             ride_again="Hold LB and press A to ride again.",
@@ -183,6 +184,7 @@ function Entry.new(R,Runtime,Survey,options)
             step_off="Press Y to get on the bike.",
             moved="Stand still while the bike gets ready. Press Y again.",
             unrested="Let go of the controls while the bike gets ready. Press Y again.",
+            ground="The ground here won't do for the bike. Move to open ground, then press Y.",
             off_board="Press Y to ride again.",
             board="Press Y to ride again.",
             ride_again="Press Y to ride again.",
@@ -527,8 +529,10 @@ function Entry.new(R,Runtime,Survey,options)
     -- A later cycle keeps its own proof: either the guarded step-off's ACK or
     -- the direct lane's current on-foot observation with clean prior ownership.
     -- message is a key of words, kept so the HUD line follows a change of controls.
-    local function first_ride_retry(why,message)
-        if attempts_used~=1 then return false end
+    -- any_cycle lets a later cycle retry too, for a refusal that comes where a terrain refusal does (survey_step):
+    -- preflight_clear then takes that cycle's own proof, as terrain_refused does.
+    local function first_ride_retry(why,message,any_cycle)
+        if attempts_used~=1 and not any_cycle then return false end
         local version=generation
         local clear=preflight_clear()
         if generation~=version or cancelled or unloaded then return true end
@@ -552,6 +556,20 @@ function Entry.new(R,Runtime,Survey,options)
             return
         end
         phase,detail="awaiting_mount","Survey passed. Close menus and release all controls."
+    end
+    -- A closing check of the survey read the ground off the floor it had just measured: the same rays cast again
+    -- answered differently, so the spot, or something crossing it, is what to move away from. A probe that cannot be
+    -- read lands here too, as an unreadable obstacle ray lands in a terrain refusal. It comes in the middle of the
+    -- same survey whose end a terrain refusal comes at, with only world.probe asked since, so preflight_clear's proof
+    -- covers it as it does that refusal, and the next Mount surveys afresh. A proof that does not hold still ends the
+    -- attempt. Until t53 (2026-11-15 11:23:04.351, the first
+    -- Mount of the launch beside a mailbox, concrete blocks and a tree grate) this always ended it, and every later
+    -- Mount was told the bike was stuck: the Core had never been asked for anything, so it was never clean to reopen.
+    local function floor_changed()
+        if not first_ride_retry("Survey floor changed; no mount requested. Move to open ground, then choose Mount again.",
+            "ground",true) then
+            fail("Survey floor changed; attempt ended.")
+        end
     end
     local function cast(ray)
         local out=call(R.world and R.world.probe,vector.create(ray.from[1],ray.from[2],ray.from[3]),vector.create(ray.to[1],ray.to[2],ray.to[3]))
@@ -603,7 +621,7 @@ function Entry.new(R,Runtime,Survey,options)
                 rows[i]=Survey.floor_observation(ray,raw)
             end
             if not Survey.check_closing(survey.plane,rows,survey.p,survey.heading,survey.obstacle_ticks) then
-                fail("Survey floor changed; attempt ended.");return
+                floor_changed();return
             end
             survey.closing[survey.obstacle_ticks]=rows
         else
@@ -612,7 +630,7 @@ function Entry.new(R,Runtime,Survey,options)
             local checked=status=="hit" and Survey.survey_floor_hit(ray,at) or nil
             local on_plane=gentle_grade and Survey.playable_survey_on_plane or Survey.survey_on_plane
             if not on_plane(survey.plane,ray,checked) then
-                fail("Survey floor changed; attempt ended.");return
+                floor_changed();return
             end
         end
         if survey.next>#survey.rays then

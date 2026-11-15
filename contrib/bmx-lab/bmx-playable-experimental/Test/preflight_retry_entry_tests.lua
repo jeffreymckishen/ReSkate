@@ -147,10 +147,20 @@ function Tests.run()
         check(f.entry:mount(),"first intent");local s=f.await()
         check(s.phase=="preflight_refused" and s.terrain_refusal_count==1,"no bike requested, retry offered")
     end)
-    case("09 changing floor stays sticky",function()
+    -- Until t53 (2026-11-15) this case pinned the opposite: a floor that read differently at the survey's closing
+    -- check ended the attempt and no later Mount could start, though nothing had been asked of the owner. It came in
+    -- with the first terrain retry (2f500f19), which gave no reason for keeping it.
+    case("09 changing floor can be walked away from",function()
         local f=fixture();f.rough=false;f.change_floor=true
         check(f.entry:mount(),"first intent");local s=f.await()
-        check(s.phase=="blocked" and not f.entry:mount() and f.mounts==0,"moving floor check unchanged")
+        check(s.phase=="preflight_refused" and s.preflight_retry_available and f.mounts==0 and f.stops==0
+            and s.attempts_used==1,"a changed floor asks for no bike and keeps the retry: "..s.phase)
+        check(f.entry:help_line()=="The ground here won't do for the bike. Move to open ground, then hold LB and press A."
+            and s.terrain_refusal_count==0,"the HUD says to move; it is not a terrain verdict")
+        -- Every floor ray now reads 1 m higher than before, so the new survey finds one floor and passes.
+        check(f.entry:mount(),"the next Mount retries");s=f.await()
+        check(s.mount_requested and f.mounts==1 and f.prepares==2 and s.attempts_used==1,
+            "a new preparation and survey, then one mount")
     end)
     case("10 unknown preparation and original timeout stay sticky",function()
         for _,answer in ipairs({function()return false,"unknown"end,function()return true,"extra"end,

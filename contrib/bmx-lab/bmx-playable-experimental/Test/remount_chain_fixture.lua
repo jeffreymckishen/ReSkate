@@ -609,7 +609,8 @@ function M.new(options)
         local o={admitted=true,slot=0,experimental_two_cycle=true,session_renewable=true,auto_return=true}
         -- A case may add Entry options, as main.lua adds its settings_key.
         for k,v in pairs(options.entry or {}) do o[k]=v end
-        return Entry.new(R,Runtime,Survey,o)
+        -- options.survey: the survey main.lua passes (mount_surface.lua) in place of the older one this chain was built on.
+        return Entry.new(R,Runtime,options.survey or Survey,o)
     end
     if options.storage then w.records=options.storage end
     w.entry=w.make_entry()

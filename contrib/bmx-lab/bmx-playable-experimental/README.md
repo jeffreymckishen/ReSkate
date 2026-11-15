@@ -334,6 +334,24 @@ offline the game does not keep it, so set it again each launch.
 - The rider's pose uses the same current measured bike position and rotation as the bike visual, with current
   steering and crank articulation. This aligns the CPU pose targets with the requested bike transforms. Rendered
   foot-to-pedal fit, stronger turns and hard or steep-slope landings still need visual qualification.
+- The rider's torso, shoulders, neck and head are held on the hips. Before, the pose set only the hips, arms and
+  legs, and the game's own on-foot animation kept moving the spine, shoulders and head under the shoulders the arms
+  are pinned to, so the arms and body stretched. Measured joint by joint in trials t48 and t49, the link from the
+  shoulder to the upper arm (16.8 cm at rest) read 0.79 to 1.19 of its rest length with the bike standing, swung by
+  up to a third of it within a second (t48), and read 1.39 to 1.61 for about half a second at each of three hops
+  from a standstill (t49), while the chest turned up to 21 degrees against the hips at up to 2.7 degrees a tick. Now
+  the spine, shoulders, neck and head are one fixed shape on the hips every tick. In trial t50, over 345 ticks at
+  full weight (standing, three hops, rolling, a brake, a full-lock turn and a brake), the link read 0.998 to 1.002,
+  the chest kept one angle to the hips, the hands stayed within 0.1 cm of the grips (0.7 at full lock, as before)
+  and the feet within 0.1 cm of the pedals. In t50's screenshots, from behind and side-on, the torso leans forward
+  with the head up and level and the hands on the grips.
+- What that does not do, or has not been tried: the torso is rigid, so it does not give at a landing or move with
+  pedalling. In a manual the head tips up with the hips, about 27 degrees, and in a nose manual down, about 34. To
+  keep the head level while seated the neck bends back about 50 degrees against the chest, more than the 37 the
+  game's own animation was seen to use; in t50's screenshots it did not look strained, but those are single frames,
+  a second apart. The rider's joint lengths were measured on one body in one outfit; other bodies have not been
+  tried. In the quarter second the pose blends in when mounting, the link still strays (0.98 to 1.02). Whether this
+  is all of the jerkiness reported in the rider has not been confirmed.
 - The visual ground-clearance correction eases in between 15 and 20 mm of measured tyre compression, so a tiny
   contact-depth change cannot switch on a 5 mm lift. Ordinary spring compression and deeper kerb clearance keep
   their previous targets. This changes the requested bike and rider pose without changing the physical forces.

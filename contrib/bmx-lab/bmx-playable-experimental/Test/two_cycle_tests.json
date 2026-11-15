@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "matrix": "closed-experimental-two-cycle-v1",
-  "flat_file_count": 106,
-  "quota_file_count": 107,
-  "expected_processes": 54,
-  "expected_cases": 1055,
-  "expected_assertions": 231049,
+  "flat_file_count": 108,
+  "quota_file_count": 109,
+  "expected_processes": 55,
+  "expected_cases": 1064,
+  "expected_assertions": 238232,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -252,8 +252,8 @@
     {
       "source": "plugin/mounted_pose.lua",
       "destination": "mounted_pose.lua",
-      "bytes": 74587,
-      "sha256": "A210C69BB859B5EEB89F7BE5E671797C0737AA7E414DCB2CB6FFB6D14C3E9BFB"
+      "bytes": 84395,
+      "sha256": "736360D8DA700DABC739F7C64A3CA4AA57FD7E138008F9735D451071A4BDFA6B"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -476,6 +476,18 @@
       "destination": "mounted_pose_fit_continuity_tests.lua",
       "bytes": 28794,
       "sha256": "CF876847A353F0611A48E03070D8A792D38101297F8931C1DA3C0A4955C74F63"
+    },
+    {
+      "source": "Test/mounted_pose_tests.lua",
+      "destination": "mounted_pose_tests.lua",
+      "bytes": 24410,
+      "sha256": "851484309FD38833142FEE991B6D222FE7F80CD2B1BEFABB4DDA97398610EDEA"
+    },
+    {
+      "source": "Test/mounted_pose_parent_fixture.lua",
+      "destination": "mounted_pose_parent_fixture.lua",
+      "bytes": 74587,
+      "sha256": "A210C69BB859B5EEB89F7BE5E671797C0737AA7E414DCB2CB6FFB6D14C3E9BFB"
     },
     {
       "source": "Test/steered_hub_geometry_tests.lua",
@@ -777,8 +789,8 @@
     },
     {
       "source": "plugin/mounted_pose.lua",
-      "bytes": 74587,
-      "sha256": "A210C69BB859B5EEB89F7BE5E671797C0737AA7E414DCB2CB6FFB6D14C3E9BFB"
+      "bytes": 84395,
+      "sha256": "736360D8DA700DABC739F7C64A3CA4AA57FD7E138008F9735D451071A4BDFA6B"
     },
     {
       "source": "plugin/pump.lua",
@@ -812,8 +824,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 70710,
-      "sha256": "F489D7620E4B139AD8E1FDADDB5FFD893BA0C967263CE19CD215AF4B022BFB6D"
+      "bytes": 72672,
+      "sha256": "59CE0A7C869EEDA12265E64E272746140BFFB1951101C7357B0337ECF3048260"
     },
     {
       "source": "reskate-plugin.json",
@@ -1180,6 +1192,13 @@
       "invoked": "mounted_pose_fit_continuity_tests",
       "expected_cases": 6,
       "expected_assertions": 3071
+    },
+    {
+      "suite": "mounted_pose_tests",
+      "invoked": "mounted_pose_tests",
+      "context": "flat",
+      "expected_cases": 9,
+      "expected_assertions": 7183
     },
     {
       "suite": "steered_hub_geometry_tests",

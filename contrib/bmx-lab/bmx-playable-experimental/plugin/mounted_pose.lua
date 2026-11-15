@@ -1,8 +1,9 @@
 -- The rider's mounted posture: each tick, the reskate.skater.pose table that sets the rider's own
 -- joints (the joint places of ReSkate PR #365, upstream 8fe5d019) so that both hands hold the grips,
 -- both feet stand on the pedals as the cranks turn, and the pelvis rides over the saddle, leaning
--- toward the bars and turning a little with them. Pure maths and one call, skater.pose: nothing else
--- of the reskate API is touched, and nothing runs on require.
+-- toward the bars and turning a little with them, the torso, shoulders, neck and head held on it in
+-- one fixed shape. Pure maths and one call, skater.pose: nothing else of the reskate API is touched,
+-- and nothing runs on require.
 --
 -- Coordinates: authored bike +Y up, +Z forward, +X rider-left (bike_geometry.lua, bike_visual.lua);
 -- Hamilton quaternions {x, y, z, w}; metres and radians.
@@ -12,7 +13,8 @@
 -- skater.joint while the default skater stood still on MPR): every arm and leg joint points at its
 -- child along its own +X, an elbow or knee bends about the +Z it shares with the joint above it
 -- (positive angles fold it), and the hips have +X up the spine, +Y forward and +Z to the rider's
--- left. mounted_pose_tests.lua checks each of these against those rows. A pose is a request: it
+-- left. contrib/bmx-lab/bmx-plugin's mounted_pose_tests.lua checks each of these against those rows;
+-- this mod's Test/mounted_pose_tests.lua checks the torso (MP.TORSO_RIG). A pose is a request: it
 -- proves nothing about how the game draws it (DESIGN.md says what only the game can show).
 --
 -- skater.pose blends every joint's value in its parent's frame by the weight (pose_place.cpp
@@ -20,7 +22,14 @@
 -- part blended, so no hand, foot, elbow or knee is ever given a position here: each limb is a chain
 -- of turns from a shoulder or hip socket, and at weight 1 the chain itself ends on the grip or pedal.
 -- The one position below the hips, a pinned shoulder, is set in the hips' own frame, so during a
--- blend it moves only by the stance's difference from the animation's shoulder (about 3 cm).
+-- blend it moves only by the stance's difference from where the clavicle, itself still blending
+-- from the animation's, ends (about 3 cm from the animation's in the r3 capture); at weight 1 the
+-- posed clavicle ends on the pin.
+-- The torso is held on the hips as well: the spine, both clavicles, the neck and the head are each
+-- turned by a constant in its parent's frame (MP.TORSO_RIG), so the game's on-foot animation no
+-- longer moves the chest under the pinned shoulders, and each pinned shoulder sits on the end of its
+-- clavicle at the clavicle's rest length. They are given no position either: the game only ever turns
+-- them (trial t49's capture), so their translations stay the skeleton's own.
 --
 -- MOUNTED_POSE_QUALIFIED stays false until the pose has been seen in the game. Until then a Poser
 -- refuses and calls nothing; MP.compose (pure) works either way.
@@ -213,6 +222,98 @@ MP.DEFAULT_RIG = freeze({
         left_arm = {.521470, .018800, .172796}, right_arm = {.521470, .018800, -.172796}},
     foot_slope = .515999,
 })
+-- The torso the pose holds: the spine (42 to 45), both clavicles (46 right, 275 left), the neck (101,
+-- 102) and the head (103). While these were the game's own on-foot animation, the clavicle to pinned
+-- upper arm link (16.8 cm at rest) read 0.79 to 1.19 of its rest length over trial t48's ride and with
+-- the bike standing in t49, and 1.39 to 1.61 for about half a second at each of t49's three hops, the
+-- chest turning up to 21 degrees against the hips at up to 2.7 degrees a tick (TRIAL_BODY): the arms
+-- and body stretched.
+--
+-- What was measured: trial t49's capture (BmxBeta_20261115_t49 collect-134725, TRIAL_JOINTS, 337
+-- samples of the joints' world places at 2 Hz, on foot standing and walking, then on the bike standing,
+-- hopping, rolling, braking and turning). In every sample each of these nine joints keeps its local
+-- translation under its parent to within 0.19 mm, what the log's rounding of places to 0.1 mm gives,
+-- while the game turns it: the game only ever turns them. So only turns are posed, and `rest` (the mean
+-- translations) is for the checks below and the tests. Read as Hamilton {x, y, z, w}, as this module
+-- reads every joint, the pinned upper arms land within 0.17 mm of DEFAULT_RIG.roots in the hips' frame;
+-- read the other way they land 30 cm or more off, so the convention is the module's. The axes, from
+-- the same samples: each spine and neck joint points at its child along its own +X, and its +Z lies
+-- along the hips' +Z, the rider's left (the walking velocity crossed with it points up in all 39
+-- walking samples): on the bike the spine's +Z stays within 9 degrees of the hips'. So +Y is forward,
+-- and the game bends these joints mostly about +Z, positive folding forward. The head's +Y is the face:
+-- walking, its level part lies along the velocity (mean cosine .99). A clavicle's +X runs to its upper arm,
+-- which sits 168.45 mm along it on both sides, and the two sides are near mirrors across the hips'
+-- midplane: as a quaternion the mirror is {-x, -y, z, w}, and the standing clavicles agree with it to
+-- 5.7 degrees. These rest lengths are one rider body in one outfit.
+--
+-- Why each turn is what it is (degrees about the joint's own +Z, from the standing means on foot):
+-- * The spine is the standing curve made symmetric, with no twist and no side bend. 42, 43 and 44 (21,
+--   -18, -8; standing 19.1, -17.4, -7.0) are the best on a half-degree grid over the ranges the capture
+--   showed, by each bend's distance from its standing mean as a share of its range; 45 (23.9323;
+--   standing 28.7) is then solved, to four places, so that the right clavicle's end lands on its pin at
+--   the rest length. That leaves the lower back 1.9 degrees further forward and the chest 4.8
+--   straighter than standing, and the chest 18.9 degrees forward of the hips (16.0 to 46.3 in the
+--   capture).
+-- * The clavicles are the standing ones, the right averaged with the mirrored left, then swung 2.0
+--   degrees by the least turn that aims the clavicle's +X at the pin. The left is the right mirrored.
+--   Both ends sit 0.003 mm from their pins (DEFAULT_RIG.roots).
+-- * The neck holds the head level at the seated lean (.55 rad): its +Y, the face, horizontal and along
+--   the bike's forward. 101, 102 and 103 (-2.924, -30.772, -16.749; standing 15.8, -18.2, -0.2) each go
+--   the same share, .954, of the way from their standing angles to the most extended the capture shows.
+--   Each is inside its own captured range, but the neck as a whole bends 50.4 degrees back against the
+--   chest, more than the 37 the capture ever showed: the idle head looks about 16 degrees down and the
+--   seated hips lean 31.5 degrees forward, so a level head needs it.
+--
+-- What the game showed (trial t50, the same numbers, TRIAL_BODY): over 345 ticks at full weight
+-- (standing, three hops, rolling, a brake, a full-lock turn, a brake) the clavicle links read 0.998 to
+-- 1.000 on the left and 1.000 to 1.002 on the right, the chest stayed at one angle to the hips (7.3
+-- degrees from its first reads, 0.00 a tick), the hands stayed within 0.1 cm of their grips (0.7 at full
+-- lock, as before) and the feet within 0.1 cm of the pedals. While the mount blends in (0.25 s) the links
+-- still stray: 0.978 to 1.021 in the lines logged.
+MP.TORSO_RIG = freeze({
+    source = "BmxBeta_20261115_t49 collect-134725 TRIAL_JOINTS (state 504 on foot, then the BMX pose)",
+    order = {42, 43, 44, 45, 46, 275, 101, 102, 103},
+    parents = {[42] = 7, [43] = 42, [44] = 43, [45] = 44, [46] = 45, [275] = 45, [101] = 45, [102] = 101, [103] = 102},
+    rest = {[42] = {.091166, -.023884, 0}, [43] = {.069736, 0, 0}, [44] = {.093536, 0, 0}, [45] = {.187548, 0, 0},
+        [46] = {.128878, .072658, -.025930}, [275] = {.128878, .072658, .025930},
+        [101] = {.139631, 0, 0}, [102] = {.078083, 0, 0}, [103] = {.063738, 0, 0}},
+    -- About each joint's own +Z, in degrees.
+    bend_degrees = {[42] = 21, [43] = -18, [44] = -8, [45] = 23.9323, [101] = -2.924, [102] = -30.772, [103] = -16.749},
+    -- In the chest's (45's) frame; the left is its mirror across the hips' midplane, {-x, -y, z, w}
+    -- (the capture's two standing clavicles are mirrored so to within 5.7 degrees).
+    right_clavicle = {-.113137, .755160, -.213723, .609307},
+    -- The upper arm's place under its clavicle, along the clavicle's +X (168.45 mm both sides).
+    upper_arm_rest = .168449,
+    -- What the same 337 samples showed, for the tests: each spine and neck bend's range, 2 atan2(z, w) of
+    -- its local rotation; each clavicle's mean local rotation standing on foot (the 194 samples before the
+    -- mount with the root under 0.3 m/s) and the furthest any sample turned from it; the head's +X
+    -- against the chest's and the chest's against the hips', signed about their +Z.
+    captured = {
+        bend_degrees = {[42] = {15.0, 38.4}, [43] = {-22.1, -8.7}, [44] = {-11.1, -.3}, [45] = {17.1, 33.7},
+            [101] = {-3.8, 30.0}, [102] = {-31.5, -9.9}, [103] = {-17.7, 10.4}},
+        clavicle_standing = {[46] = {-.0831, .7568, -.1883, .6204}, [275] = {-.1174, .7583, .2190, -.6027}},
+        clavicle_departure_degrees = {[46] = 12.3, [275] = 40.5},
+        head_against_chest_degrees = {-37.0, 19.3},
+        chest_against_hips_degrees = {16.0, 46.3},
+    },
+})
+local TORSO_TURNS = {}
+for id, deg in MP.TORSO_RIG.bend_degrees do TORSO_TURNS[id] = axis_angle({0, 0, 1}, deg * PI / 180) end
+do
+    local c = normalized(MP.TORSO_RIG.right_clavicle)
+    TORSO_TURNS[46], TORSO_TURNS[275] = c, {-c[1], -c[2], c[3], c[4]}
+end
+-- Each torso joint's place in the hips' own frame, and where each clavicle puts its upper arm.
+local TORSO_FRAMES = {[7] = {p = {0, 0, 0}, q = {0, 0, 0, 1}}}
+for _, id in MP.TORSO_RIG.order do
+    local up = TORSO_FRAMES[MP.TORSO_RIG.parents[id]]
+    TORSO_FRAMES[id] = {p = add(up.p, turn(up.q, MP.TORSO_RIG.rest[id])), q = normalized(multiply(up.q, TORSO_TURNS[id]))}
+end
+local function clavicle_end(id) return add(TORSO_FRAMES[id].p, turn(TORSO_FRAMES[id].q, {MP.TORSO_RIG.upper_arm_rest, 0, 0})) end
+local TORSO_ENDS = {left_arm = clavicle_end(275), right_arm = clavicle_end(46)}
+MP.TORSO_TURNS = freeze(table.clone(TORSO_TURNS))
+MP.TORSO_ENDS = freeze(table.clone(TORSO_ENDS))
+for _, id in MP.TORSO_RIG.order do KNOWN_IDS[id] = "torso" end
 -- The hips' rest frame in bike space: their +X up, +Y forward, +Z left (bmx_rider_pose.h uses the
 -- same {.5, .5, .5, .5}; the capture's hips are within 7 degrees of it).
 local HIPS_REST = {.5, .5, .5, .5}
@@ -378,7 +479,7 @@ function MP.options(o)
         local h = o.head
         if type(h) ~= "table" then return nil, "option head is {rotation, follow}" end
         for k in h do if k ~= "rotation" and k ~= "follow" then return nil, "unknown head field " .. tostring(k) end end
-        -- The head's own axes were not in the capture, so only a rotation calibrated in the rider's
+        -- The head's own axes were not in the r3 capture, so only a rotation calibrated in the rider's
         -- frame (MP.rider_rotation from a standing read) can aim it.
         local q = quat(h.rotation)
         if not q then return nil, "the head needs its calibrated rotation in the rider's frame {x, y, z, w}" end
@@ -848,6 +949,25 @@ function MP.compose(input, options)
         seat_rotation = seat_q, hip_above_seat = hip_seat[2] - saddle.top, knee_limited = knee_raise > 0,
         knee_raise = knee_raise, hands_held = hands_held}
     local planned = {hips = {position = hip_world, rotation = hips_rotation}}
+    -- The spine, clavicles, neck and head, each turned in its parent's frame (relative_to nil). The SDK
+    -- rules this leans on, in Extension/Skater/pose_place.cpp (unchanged since PR #365, 8fe5d019):
+    -- skater.pose applies each joint after every posed joint it hangs from (order, :56 and :58; ties go
+    -- to the lowest id, :61-68), on one live skeleton; a parent-frame place replaces the joint's local
+    -- turn and keeps its local translation (apply, :86-88); and a place in another frame, such as a
+    -- pinned upper arm's in the hips' frame, is solved under its parent's place as already posed (:90 and
+    -- :95-98). So at weight 1 the torso is this one shape on the placed hips, and each pinned upper arm,
+    -- which hangs from its clavicle, is posed after it with its pin on the clavicle's end. The weight is
+    -- every joint's: it is the same call, and below 1 each turn blends from the animation's (:101-104).
+    -- A head option (below) places 103 itself, in the world, over this one.
+    for _, id in MP.TORSO_RIG.order do place(pose, id, nil, TORSO_TURNS[id], nil) end
+    planned.torso = {}
+    for _, id in MP.TORSO_RIG.order do
+        local f = TORSO_FRAMES[id]
+        planned.torso[id] = {position = add(hip_world, turn(hips_rotation, f.p)), rotation = normalized(multiply(hips_rotation, f.q))}
+    end
+    -- How far each clavicle's end is from the shoulder this rig pins there (0.003 mm with the default rig).
+    diagnostics.torso_gap = {left_arm = length(sub(TORSO_ENDS.left_arm, rig.roots.left_arm)),
+        right_arm = length(sub(TORSO_ENDS.right_arm, rig.roots.right_arm))}
     for i, limb in LIMBS do
         local side = limb.side
         local root_point = add(hip_world, turn(hips_rotation, rig.roots[limb.upper]))
@@ -882,8 +1002,9 @@ function MP.compose(input, options)
         local lower_local = normalized(multiply(conjugate(upper), lower_world))
         if limb.arm then
             -- The upper arm in the hips' own frame. A pinned shoulder (the stance's) is set there, so
-            -- part way through a blend it is off the animation's shoulder only by the stance's
-            -- difference from it, never by how far the hips themselves still have to go.
+            -- part way through a blend it is off its clavicle's end only by the stance's difference
+            -- from it, never by how far the hips themselves still have to go; at weight 1 the torso's
+            -- clavicle ends on it (MP.TORSO_RIG).
             local pin = o.pin_shoulders and rig.roots[limb.upper] or nil
             place(pose, J[limb.upper], pin, normalized(multiply(conjugate(hips_rotation), upper)), J.hips)
         else

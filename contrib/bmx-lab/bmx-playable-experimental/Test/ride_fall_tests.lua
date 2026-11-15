@@ -28,7 +28,8 @@ local function pitch_of(angle) return {math.sin(angle/2),0,0,math.cos(angle/2)} 
 -- first and an applied one only with its successor. An epoch is {serial=,time=}. Not here: a native setter that
 -- fails (partial, and the body quarantined), release and unload. Written from the header, and never run against
 -- the runtime itself. The game has shown its steady case and no other: in trials t21 and t22 (2026-11-14) four
--- rides sent 4792 commands each behind a queued one, every receipt read said applied on the step after the
+-- rides sent 4792 commands between them, each behind a queued one (counted up to each ride's last log line of 120
+-- steps, which leaves its last 0.4 to 0.8 s uncounted), every receipt read said applied on the step after the
 -- command's sample, and none was refused or expired. Its refusals, expiries and 100 ms have not happened there.
 local function inbox(depth)
     local m={rows={},pending={},last_submitted=0,last_impulse=0,sequence=5000}
@@ -4027,9 +4028,11 @@ function T.run()
     -- order game trial t19 (2026-11-14) showed in the ride that went every other step. All of it is this file's
     -- model of the SDK, written from its header. The game has since run steady rides on an inbox of two (trials
     -- t21 and t22, the same day): hands off, A, full lock and B, with a command on every step in both orders,
-    -- and in four rides of ten every command after the first behind a queued one, three of them logged in the
-    -- AFTER order. The manual, hop, trick and wall of the cases below, their frames out of step and their
-    -- expiries have not happened in the game.
+    -- and in four rides of ten every command after the first behind a queued one (counted up to each ride's last
+    -- log line of 120 steps), three of them logged in the AFTER order. In a ride that sends behind a queued
+    -- command, the manual, hop, trick and wall of the cases below, their frames out of step and their expiries
+    -- have not happened in the game. Two of the ten rides did end on a hit (5.2 and 4.8 m/s), both rides that
+    -- sent nothing behind a queued command.
     local FULL,AFTER="CSTS","CTS"
     -- One ride of o.frames frames from 0 m/s (or o.speed) on flat ground (or o.ground), on an inbox of o.depth.
     -- o.order: every frame's events, or a function of the frame's number giving them and, when it is not 16, the

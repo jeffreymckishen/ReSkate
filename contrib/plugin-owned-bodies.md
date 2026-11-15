@@ -94,7 +94,8 @@ runtime without `limits` a second `submit` behind a queued command is refused. T
 It has run in the game under that mod, in two trials on one PC on 2026-11-14: eight rides on a
 diagnostic build that counts what the inbox does (93233262) and two on the clean build (2764ab39,
 the commit after a6f6f1ea). In four of the ten rides every command after the ride's first was
-accepted behind a queued one: 4792 commands in 80 s, one for every step, each receipt the mod read
+accepted behind a queued one, as far as each ride's last log line of 120 steps (the last 0.4 to
+0.8 s of each ride has no count): 4792 commands in 80 s, one for every step, each receipt the mod read
 saying `applied` on the step after its sample, and no ride ended by a refused or expired command.
 In the three of those on the diagnostic build no synchronizer call came between the clock's step
 and the tick in any frame, and the runtime counted, in every 120 steps after a ride's first 120,

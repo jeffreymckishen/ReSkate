@@ -1483,10 +1483,14 @@ end
 -- each on its own receipt (poll_pending, "force command expired"), as with an inbox of one.
 -- In game, 2026-11-14 (the fuller account is in the README, What to expect): of ten rides in trials t21, on the
 -- two-deep runtime's SYNC_PHASE diagnostic build (93233262), and t22, on its clean build (2764ab39), four sent
--- every command after their first behind a queued one: 4792 commands in 80 s, one for every step, none held back,
--- and no ride ended by a command. In t21's three the runtime counted 120 accepted behind a pending command and
--- 120 consumed in every window of 120 steps after a ride's first, none refused, expired or rejected. The plugin
--- was this one with trial log lines and helper files added.
+-- every command after their first behind a queued one, as far as each ride's last log line of 120 steps (the last
+-- 0.4 to 0.8 s of each ride has no count): 4792 commands in 80 s, one for every step, none held back, and no ride
+-- ended by a command. In t21's three the runtime counted 120 accepted behind a pending command and 120 consumed in
+-- every window of 120 steps after a ride's first, none refused, expired or rejected. The plugin was a trial copy
+-- of this one: main.lua with EXPERIMENTAL_ADMITTED and SESSION_RENEWABLE true and ticking trial_rail and
+-- trial_down, a manifest also asking for world.physics.follow.session and world.objects, this file with trial log
+-- lines, a count of the commands that stand for two steps and a call to trial_box, score_line.lua logging
+-- TRIAL_LINE, and the three trial helper files.
 -- Not seen in game in such a ride, and still only in ride_fall_tests' model of the inbox (written from the SDK's
 -- Mailbox header, runtime a6f6f1ea): a command expired or refused, a tick that saw two body steps, a frame order
 -- that changed in mid ride. In that model the frames that expire a command of such a ride are the ones that

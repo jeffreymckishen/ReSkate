@@ -227,14 +227,14 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime.lua",
-      "bytes": 175151,
-      "sha256": "3AA986E26F9ACE6C3F2A8DB5B2B049E9DA2A70915B7B9D047360BD8B91ABC950",
+      "bytes": 175587,
+      "sha256": "1EAF544005DE5D154652FB687CA5801D4A81270D04CDD9BC7F427AE795B507D1",
       "test_transform": {
         "kind": "inert_raw_ride_fixture",
         "before": "local ACTIVATION_QUALIFIED = true",
         "after": "local ACTIVATION_QUALIFIED = false",
-        "bytes": 175152,
-        "sha256": "E622DCF3FE7954FB6DEED42F5C7C59E0D168C9C200FBB9F7F264C83C8CC3E614"
+        "bytes": 175588,
+        "sha256": "0726D82D49A3CB9E4C7781E2068B7AEC303FB45F97A9AB0033BE5CDBA5B63D9A"
       }
     },
     {
@@ -390,8 +390,8 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime_qualified_fixture.lua",
-      "bytes": 175151,
-      "sha256": "3AA986E26F9ACE6C3F2A8DB5B2B049E9DA2A70915B7B9D047360BD8B91ABC950"
+      "bytes": 175587,
+      "sha256": "1EAF544005DE5D154652FB687CA5801D4A81270D04CDD9BC7F427AE795B507D1"
     },
     {
       "source": "Test/barspin_rider_pose_integration_tests.lua",
@@ -552,20 +552,20 @@
     {
       "source": "Test/ride_fall_tests.lua",
       "destination": "ride_fall_tests.lua",
-      "bytes": 295990,
-      "sha256": "5EA41B51D23914B2C385FA6DBA7B50DD7EEDEEB267C4EDAA024FAD609AD617FB"
+      "bytes": 296334,
+      "sha256": "B9C6F70DB293175866FE7013CE96558BC4BC4769C84A18FD3ACD640414AA5E2D"
     },
     {
       "source": "Test/ride_fall_tests.lua",
       "destination": "ride_crank_tests.lua",
-      "bytes": 295990,
-      "sha256": "5EA41B51D23914B2C385FA6DBA7B50DD7EEDEEB267C4EDAA024FAD609AD617FB",
+      "bytes": 296334,
+      "sha256": "B9C6F70DB293175866FE7013CE96558BC4BC4769C84A18FD3ACD640414AA5E2D",
       "test_transform": {
         "kind": "suite_part",
         "before": "local SUITE_PART=\"falls\"",
         "after": "local SUITE_PART=\"cranks\"",
-        "bytes": 295991,
-        "sha256": "46D03CAFD4D1465E544609FFD2CE5E63C7BD7BC067FA35A6B637CED519F57988"
+        "bytes": 296335,
+        "sha256": "4C20CE8AD70D980E75A72378A89D2726C523A53C9C49C4FB195AE5D63C02F1D9"
       }
     },
     {
@@ -778,8 +778,8 @@
     },
     {
       "source": "plugin/ride_runtime.lua",
-      "bytes": 175151,
-      "sha256": "3AA986E26F9ACE6C3F2A8DB5B2B049E9DA2A70915B7B9D047360BD8B91ABC950"
+      "bytes": 175587,
+      "sha256": "1EAF544005DE5D154652FB687CA5801D4A81270D04CDD9BC7F427AE795B507D1"
     },
     {
       "source": "plugin/tire.lua",
@@ -788,8 +788,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 60708,
-      "sha256": "757200FA9EB91CBAF8C42E2D6B653D62FE1196830E346A80A4DB029D22D5B189"
+      "bytes": 61638,
+      "sha256": "9F5411C437396F9737966CC3ADB9604C172442E9FB034D04C58A1F7AFB03F8AC"
     },
     {
       "source": "reskate-plugin.json",

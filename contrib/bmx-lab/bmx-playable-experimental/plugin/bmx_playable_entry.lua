@@ -156,8 +156,8 @@ function Entry.new(R,Runtime,Survey,options)
     -- the bike stopped and they can ride again once back on the board. With auto_return the ride's end starts a Return
     -- on the same tick, and a Mount is refused until that reaches the board, so the notice says where the rider is
     -- going instead (RIDE_RETURNING), as a fall with no mount left does. moved is a first ride's survey that the rider
-    -- moved away from before the bike was asked for, and unrested a Mount whose capture ended
-    -- still waiting for the controller to be at rest. get_up and not_standing answer a Mount that Core refuses only for
+    -- moved away from before the bike was asked for, and unrested a Mount the capture watchdog stopped while the pad
+    -- was away from rest. get_up and not_standing answer a Mount that Core refuses only for
     -- how the rider is at the press (RIDER_NOT_READY below): get_up for a rider the game has down, in the words of the
     -- HUD's own "Press A to get up.", and not_standing for one in the air or with the game not in front or in play.
     -- "Down" there is the game's ragdoll flag, which is wider than knocked down (ragdolled below, t17): a rider
@@ -1524,12 +1524,17 @@ function Entry.new(R,Runtime,Survey,options)
                     if two_cycle and refusal()=="retry" and not mount_refunded then mount_refunded=true;unspent+=1 end
                     local refused=not fallen and (no_body() or refusal()=="retry" and NOT_READY) or nil
                     local why=fallen or refused or text(latest.stop_reason,"Ride stopped")
-                    -- The Source's capture watchdog ends only a capture that never saw the controller at rest
-                    -- (lease_source.lua advance): in t24 (2026-11-14 23:58:24) A was still held 4 s after the Mount.
-                    local unrested=not fallen and not refused and plain(latest.source)
-                        and latest.source.reason=="capture watchdog expired"
                     if why~=stop_told then
                         stop_told,last_stop=why,why
+                        -- The Source's capture watchdog (lease_source.lua advance) stops a cycle whose capture has
+                        -- not reached capturing 4 s after its first capture attempt, admitted or not, so it also
+                        -- stops admissions refused or retried for that long. Only the pad away from rest on the stop
+                        -- tick is told to let go. t24 (2026-11-14) is taken to be the watchdog from its timing, as its
+                        -- log names no reason: the first capture=waiting_neutral line is 23:58:20.136, the stop
+                        -- 23:58:24.136, exactly the 4000 ms, and every status line from 23:58:20.117 to the stop read
+                        -- pad=held (a line is printed only when it changes).
+                        local unrested=not fallen and not refused and plain(latest.source)
+                            and latest.source.reason=="capture watchdog expired" and not pad_released()
                         -- A fall or knock-down says the rider came off and what comes next; a refusal already says
                         -- what to do. Core's reason goes to the log, the menu page and the dedupe above.
                         local told=refused or fallen and "The rider came off. "..(not auto_return and words.ride_again

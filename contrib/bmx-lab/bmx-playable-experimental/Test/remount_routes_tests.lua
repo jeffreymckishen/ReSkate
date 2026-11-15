@@ -1150,9 +1150,11 @@ function T.run()
         for _=1,3000 do w.tick();if riding(w,1) then break end end
         check(riding(w,1),"a plain fall gets back on the bike")
     end)
-    -- t24 (2026-11-14 23:58:14): a Mount from the board with A still held once the bike was getting ready. The capture
-    -- was admitted and waited for the controller to be at rest, the Source's capture watchdog ended it 4 s later, and
-    -- its cleanup finished. No bike had been asked for, but every later Mount in that launch said the bike was stuck.
+    -- t24 (2026-11-14 23:58:14): a Mount from the board with a button held once the bike was getting ready. The
+    -- capture was admitted and waited for the controller to be at rest, the Mount stopped 4 s later, and its cleanup
+    -- finished. The log names no reason for the stop; the capture watchdog is inferred from the timing (the first
+    -- capture=waiting_neutral line 23:58:20.136, the stop 23:58:24.136, exactly capture_ms=4000, pad=held on every line
+    -- between). No bike had been asked for, but every later Mount in that launch said the bike was stuck.
     local UNRESTED={lb_a="Let go of the controls while the bike gets ready. Hold LB and press A again.",
         y="Let go of the controls while the bike gets ready. Press Y again."}
     -- A Mount whose button is held from the moment it starts getting on the bike until the capture watchdog has
@@ -1183,6 +1185,12 @@ function T.run()
             name..": the Source's cleanup finished: "..tostring(core.source.phase))
         check(s.phase=="skateboard" and w.stock==100,name..": back on the board, not spent: "..tostring(s.phase).." "..tostring(s.detail))
         check(w.manager:can_prepare_next_mount()==true,name..": a clean successor is available")
+    end
+    -- The Source's last capture and lease receipts, as the status line prints them: capture=phase/reason lease=status/reason.
+    local function ended(w)
+        local src=w.manager:status().source or {}
+        local c,l=src.capture_state or {},src.lease_state or {}
+        return tostring(c.phase).."/"..tostring(c.reason).." "..tostring(l.status).."/"..tostring(l.reason)
     end
     -- The chain's board fake reports restored after any stop. The real one (board_drop.lua Dropper:restore) restores only
     -- a board it dropped: one never dropped stays held, which a ride's pose and board check would refuse.
@@ -1215,6 +1223,8 @@ function T.run()
             end
             check(unrested_mount(w),name..": A held from the mount on")
             timed_out(w,name,from,from+1)
+            -- t24's own receipts after the stop (23:58:24.152): the SDK's capture release ends the live lease.
+            check(ended(w)=="complete/cancelled revoked/cancelled",name..": t24's receipts: "..ended(w))
             check(told(lines,"Ride ended: input source began cleanup") and told(lines,"told: "..UNRESTED[kind])
                 and not told(lines,"told: The ride stopped. Going back to the skateboard."),
                 name..": the rider is told to let go and mount again")
@@ -1384,6 +1394,144 @@ function T.run()
         local s=w.entry:status()
         check(s.phase=="blocked" and s.detail=="Prior lifecycle is not fully clean","and the next Mount stops for it: "
             ..tostring(s.phase).." "..tostring(s.detail))
+    end)
+    -- A Mount stopped while its capture waited for rest by something other than the watchdog. Each ends with the
+    -- receipts the SDK gives on that path (native_input_pulse.cpp, input_lease_policy.h, as the fixture copies them),
+    -- and is clean for the next Mount as the timed-out one is. From the lifecycle-safety review of a1fcb1bf, which
+    -- drove these and found nothing native left held (night1 cases X2, X7, X9).
+    local RIDE_RETURNING="The ride stopped. Going back to the skateboard."
+    -- From the board: Mount, then hold `button` once it is getting on the bike, until the capture waits for rest.
+    local function waiting_capture(w,button)
+        w.tick(70)
+        local mounted=w.entry:mount()
+        for _=1,2000 do w.tick();if w.entry:status().phase=="mounting" then break end end
+        w.pad.buttons[button or "a"]=true
+        for _=1,200 do w.tick();if w.capture and w.capture.phase=="waiting_neutral" then break end end
+        local src=w.manager:status().source
+        return mounted and w.capture~=nil and w.capture.phase=="waiting_neutral" and src~=nil and src.phase=="waiting_neutral"
+    end
+    local function until_stop(w) for _=1,1000 do if w.manager:status().stop_latched then break end;w.tick() end end
+    local function settle(w)
+        for _=1,4000 do
+            local p=w.entry:status().phase
+            if p=="skateboard" or p=="spent" or p=="blocked" then break end
+            w.tick()
+        end
+    end
+    -- What such a stop leaves: one more capture admitted, no bike, the SDK holding no capture or lease, back on the
+    -- board and a clean successor.
+    local function stopped_clean(w,name)
+        local core,s=w.manager:status(),w.entry:status()
+        check(core.source.phase=="complete" and core.source.cleanup_unknown==false and core.bike_cleanup_complete==true,
+            name..": its cleanup finished: "..tostring(core.source.phase).." "..tostring(core.source.reason))
+        check(w.captures_admitted==2 and #w.creates==1 and w.capture==nil and w.passive==nil,
+            name..": no bike asked for and the SDK holds nothing: "..w.captures_admitted.." "..#w.creates)
+        check(s.phase=="skateboard" and w.stock==100,name..": back on the board, not spent: "..tostring(s.phase).." "..tostring(s.detail))
+        check(w.manager:can_prepare_next_mount()==true,name..": a clean successor is available")
+    end
+    local function rides_next(w,lines,name)
+        check(not told(lines,"told: "..UNRESTED.lb_a) and not told(lines,"told: "..STUCK)
+            and times_told(lines,CANNOT.."Prior lifecycle is not fully clean")==0,
+            name..": not told to let go, nor that the bike is stuck")
+        check(player_remounts(w,1) and w.captures_admitted==3 and #w.creates==2,
+            name..": the next Mount rides: "..tostring(w.entry:status().phase).." "..tostring(w.entry:status().detail))
+    end
+    case(function() -- The controller unplugged while the capture waits, plugged back in, and the next Mount rides.
+        -- Seen: a game poll of the empty slot ends the stream, and the lease is revoked as source_unavailable. Not seen:
+        -- the slot is not polled, and the lease runs out as expired, source_stale (input_lease_policy.h advance). Either
+        -- way the SDK ends the waiting capture (capture_sync, authority_lost), and it owed nothing.
+        for _,row in ipairs({{true,"complete/authority_lost revoked/source_unavailable"},
+            {false,"complete/authority_lost expired/source_stale"}}) do
+            local seen,receipts=row[1],row[2]
+            local name="unplugged, "..(seen and "seen" or "not seen")
+            local w,lines=back_on_board("lb_a")
+            check(waiting_capture(w),name..": the capture waits for rest")
+            w.unplug(seen)
+            until_stop(w)
+            check(w.manager:status().source.reason~="capture watchdog expired",name..": not the watchdog: "
+                ..tostring(w.manager:status().source.reason))
+            w.tick(60)
+            w.replug()
+            settle(w)
+            stopped_clean(w,name)
+            check(ended(w)==receipts,name..": the SDK's receipts: "..ended(w))
+            rides_next(w,lines,name)
+        end
+    end)
+    case(function() -- A menu opened while the capture waits, closed, and the next Mount rides.
+        local w,lines=back_on_board("lb_a")
+        check(waiting_capture(w),"menu: the capture waits for rest")
+        w.game_menu=true
+        until_stop(w)
+        check(w.manager:status().source.reason~="capture watchdog expired","menu: not the watchdog: "
+            ..tostring(w.manager:status().source.reason))
+        w.tick(60);w.game_menu=false;w.pad.buttons.a=false
+        settle(w)
+        stopped_clean(w,"menu")
+        check(ended(w)=="complete/menu_open revoked/menu_open","menu: the SDK's receipts: "..ended(w))
+        check(told(lines,"told: "..RIDE_RETURNING),"menu: told the ride stopped")
+        rides_next(w,lines,"menu")
+    end)
+    case(function() -- The SDK ends the waiting capture itself with the lease live, so the Source's release ends it released.
+        -- Constructed: Capture::plan revokes for another filter's report (interference) without touching the lease.
+        local w,lines=back_on_board("lb_a")
+        check(waiting_capture(w),"capture ended: the capture waits for rest")
+        check(w.revoke_capture("interference"),"capture ended: the SDK ends it")
+        until_stop(w)
+        check(w.manager:status().source.reason=="capture authority lost: interference","capture ended: the Source stops for it: "
+            ..tostring(w.manager:status().source.reason))
+        w.pad.buttons.a=false
+        settle(w)
+        stopped_clean(w,"capture ended")
+        check(ended(w)=="complete/interference released/cancelled","capture ended: the SDK's receipts: "..ended(w))
+        rides_next(w,lines,"capture ended")
+    end)
+    case(function() -- The capture watchdog with the controls at rest says only that the ride stopped.
+        -- Constructed (w.capture_waits): the admitted capture never sees the rest the pad reads. Entry tells the rider
+        -- to let go only when the pad is away from rest as the stop is told.
+        local w,lines=back_on_board("lb_a")
+        w.capture_waits=true
+        w.tick(70)
+        check(w.entry:mount(),"at rest: Mount accepted")
+        for _=1,2000 do w.tick();if w.entry:status().phase=="mounting" then break end end
+        until_stop(w)
+        w.capture_waits=false
+        settle(w)
+        timed_out(w,"at rest",1,2)
+        check(ended(w)=="complete/cancelled revoked/cancelled","at rest: the receipts: "..ended(w))
+        check(told(lines,"told: "..RIDE_RETURNING) and not told(lines,"told: "..UNRESTED.lb_a),
+            "at rest: told the ride stopped, not to let go")
+        rides_next(w,lines,"at rest")
+    end)
+    case(function() -- A level change while the capture waits: the Mount in the other level is still refused, as before.
+        -- What happens today, pinned. Core stops for the readiness it lost, the Source's cleanup finishes, and the
+        -- Return to the board is refused in the other level. The cycle itself now counts as clean (at 9f871dae it did
+        -- not), but the Mount is refused by the level and readiness Core reads at the press (cycle_checkpoint: rides do
+        -- not carry on past a level change in this launch), as at 9f871dae. That is safe: the refusal comes before
+        -- any lease is asked, and the SDK holds no capture or lease of the old cycle. The fixture's level change is
+        -- only the level's name; it does not change the input context as the game's would.
+        local w,lines=back_on_board("lb_a")
+        check(waiting_capture(w),"level: the capture waits for rest")
+        w.level="elsewhere"
+        until_stop(w)
+        w.pad.buttons.a=false
+        settle(w)
+        local core,s=w.manager:status(),w.entry:status()
+        check(core.stop_reason=="fresh sampled upright/focus/context/fall readiness lost" and core.source.phase=="complete"
+            and core.bike_cleanup_complete==true,"level: stopped for readiness and cleaned up: "..tostring(core.stop_reason))
+        check(ended(w)=="complete/cancelled revoked/cancelled" and w.capture==nil and w.passive==nil,
+            "level: the SDK holds nothing: "..ended(w))
+        check(s.phase=="blocked" and s.detail=="Return did not finish: Stock request refused by fresh readiness or cancelled intent."
+            and w.stock==504,"level: the Return is refused in the other level: "..tostring(s.phase).." "..tostring(s.detail))
+        check(w.manager:can_prepare_next_mount()==true,"level: the cycle itself is clean")
+        local leases,admitted=w.lease_n,w.captures_admitted
+        local mounted,why=w.entry:mount()
+        w.tick(300)
+        check(not mounted and why==STUCK and w.entry:status().phase=="blocked"
+            and times_told(lines,CANNOT.."Cycle archive/readiness changed or storage failed")==1,
+            "level: the Mount in the other level is refused at the press: "..tostring(mounted).." "..tostring(why))
+        check(w.lease_n==leases and w.captures_admitted==admitted and #w.creates==1 and w.capture==nil and w.passive==nil,
+            "level: and asks the SDK for nothing")
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

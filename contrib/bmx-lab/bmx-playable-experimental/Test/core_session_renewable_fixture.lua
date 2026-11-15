@@ -688,7 +688,11 @@ local function visuals_accepted()
     return true
 end
 -- What cycle_ready's capture_only reads from the Source and Spawn: the last capture and lease receipts the Source's
--- cleanup read before its acknowledgements, and Spawn's own count of creates.
+-- cleanup read before its acknowledgements, and Spawn's own count of creates. All three ended lease statuses come on
+-- this path, from reading the SDK (native_input_pulse.cpp, input_lease_policy.h): revoked when the Source's release of
+-- a still-waiting capture ends the live lease (invalidate(cancelled), as t24 logged), or a menu, focus, unplug seen or
+-- context change ends it first; released when the SDK had already ended the capture and the Source's lease_release
+-- ends the live lease; expired when the lease's own deadline or source age ran out first.
 local function capture_handed_back()
     local f=status_of(source)
     local c,l=f and f.capture_state,f and f.lease_state
@@ -2237,9 +2241,13 @@ local function cycle_ready(expected,after_attempt,observed_onfoot)
     -- one whose captures the SDK only refused, as a refusal reserves nothing: in loop10 (2026-11-05 00:55) an
     -- authority_lost refusal at the fourth Mount stopped the ride, and every Mount after it said the bike was stuck.
     local untouched=T.reserve_attempted~=true and T.handoff_attempted~=true and T.capture_attempted~=true
-    -- Nor has one whose admitted capture ended before the controller was ever at rest. In t24 (2026-11-14 23:58:20)
-    -- A was still held after the Mount, the capture waited for rest, and 4 s later the Source's capture watchdog
-    -- ended it; the cleanup was complete, and every later Mount in that launch said the bike was stuck. Core asks for
+    -- Nor has one stopped while its admitted capture still waited for the controller to be at rest, whatever stopped
+    -- it: the Source's capture watchdog, a menu, the controller unplugged, readiness or the level lost, a release
+    -- inside the capture callback, or a capture cleanup read late. In t24 (2026-11-14) the pad read held from the
+    -- 23:58:20.117 status line on, the first capture=waiting_neutral line is 23:58:20.136, and the Mount stopped at 23:58:24.136,
+    -- exactly the capture watchdog's 4000 ms with the 15 s setup watchdog not elapsed; the log names no reason, so
+    -- the watchdog is inferred from that timing. Its cleanup was complete (capture=complete/cancelled,
+    -- lease=revoked/cancelled), and every later Mount in that launch said the bike was stuck. Core asks for
     -- the bike only once the Source permits input, so: no input was ever permitted, no bike was asked for and Spawn
     -- made no create and holds no body, nothing was reserved, handed off or published, the pose never mounted and the
     -- board was never dropped. The Source's own receipts must also show both handed back: the capture complete, out of

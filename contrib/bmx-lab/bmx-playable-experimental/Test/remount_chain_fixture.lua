@@ -250,7 +250,25 @@ function M.new(options)
             w.capture.reason="cancelled"
         end
         if w.capture.debt then w.capture.phase="releasing" else w.capture.phase="complete" end
+        -- The SDK's capture_release (native_input_pulse.cpp) also ends a live lease, through the broker's
+        -- invalidate(cancelled), which finishes it as revoked. The Source releases the capture before the lease, so
+        -- a lease still live then ends revoked/cancelled, not released, and its own lease_release is refused. t24
+        -- logged exactly that after its stopped capture (23:58:24.152: capture=complete/cancelled lease=revoked/cancelled).
+        if w.passive and not terminal(w.passive) then w.passive.status,w.passive.reason="revoked","cancelled" end
         sync();return true
+    end
+    -- The SDK ends a waiting or capturing capture on its own while the lease stays live, as Capture::plan does for
+    -- another filter's report (interference) or a stale report (input_lease_capture_policy.h revoke). The Source then
+    -- stops, its lease_release_capture is refused for a complete capture, and its lease_release ends the lease as
+    -- released/cancelled. Constructed: not seen in the game.
+    function w.revoke_capture(reason)
+        local c=w.capture
+        if not c or (c.phase~="waiting_neutral" and c.phase~="capturing") then return false end
+        c.generation=str(tonumber(c.generation)+1);c.revision=str(tonumber(c.revision)+1)
+        c.phase,c.reason=c.debt and "releasing" or "complete",reason or "interference"
+        w.capture_release_at=w.now
+        sync();log("the SDK ended the capture: "..c.reason)
+        return true
     end
     function api.lease_acknowledge_capture(h)
         -- A quarantined receipt passes only when its stream ended: that, like a handback, ends the slot's packet
@@ -614,7 +632,9 @@ function M.new(options)
         end
         sync()
         local c=w.capture
-        if c and c.phase=="waiting_neutral" and w.sample and w.sample.neutral then
+        -- w.capture_waits keeps an admitted capture waiting although the pad reads at rest: constructed, for a stop
+        -- by the capture watchdog with the controls at rest, which no game trial has shown.
+        if c and c.phase=="waiting_neutral" and w.sample and w.sample.neutral and not w.capture_waits then
             c.phase,c.debt="capturing",true
             c.publications="1"
         elseif c and c.phase=="releasing" and w.now-(w.capture_release_at or w.now)>=w.release_ms

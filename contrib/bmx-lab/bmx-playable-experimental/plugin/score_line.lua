@@ -20,6 +20,16 @@
 -- - A hop the mod loses (a landing it does not bank, or a crash or Return that cancels the ride's scoring) ends the
 --   line: the mod keeps what it banked and drops the hop, so the line closes showing what was banked, or goes at once
 --   if nothing was.
+-- Held tricks (manuals, nose manuals, grinds and stalls, held_score.lua) come in as score_view's fourth value and join
+-- the same line, display only, as the air hops do:
+-- - A held trick that has held long enough shows as a new row. Its name never carries its time or distance, so while
+--   only its points grow the rows stay the same and the SDK makes no new row.
+-- - The big number is the current hop's points plus the held points still to bank, each scaled and floored, and it
+--   stays after landing until the next catch. The first held row after a bank starts a new big number.
+-- - A held bank adds its scaled base points to LINE and its scaled bank to the ring, as a hop's does, and refills the
+--   timer. The timer holds while a held trick still grows or a held chunk waits to bank.
+-- - A held chunk the mod loses (a bad landing, a crash, a Return) ends the line as a lost hop does.
+-- With no held view, or one this module cannot read, the line is exactly the air hops' line.
 -- The line belongs to the bike: it opens only while Entry rides, an ended ride's line finishes closing while the ride
 -- ends (fallen, stopped, returning), and in any other phase, on the board or on foot, the HUD is the game's and the
 -- line goes at once. While nothing is to be shown nothing is sent, and the mod draws no panel of its own in its place.
@@ -83,6 +93,14 @@ local function readable(v)
     if not count(v.landed_combos) or not count(v.banked_total) or not count(v.tricks) then return nil end
     return v
 end
+-- The parts of a held view (held_score.lua view, through Ride's status) this module reads, or nil.
+local function readable_held(h)
+    if type(h)~="table" or h.scope~="authored_mod_held_score_only" or h.native_score~=false then return nil end
+    if type(h.active)~="boolean" or type(h.holding)~="boolean" or type(h.stopped)~="boolean" then return nil end
+    if not count(h.started) or not count(h.banked_count) or not count(h.banked_points) or not count(h.banked_total)
+        or not count(h.lost_count) or not count(h.pending_points) or type(h.rows)~="table" then return nil end
+    return h
+end
 function Line.new(R,bike)
     assert(type(R)=="table" and type(bike)=="table","services and the Entry required")
     local function trace(line) call(R.log,"[BMX] "..line) end
@@ -98,7 +116,8 @@ function Line.new(R,bike)
     local next_row_id,row_ids_exhausted=0,false
     local object={}
     local function new_line()
-        return {rows={},row_ids={},visible_limit=MOST_TRICKS,banked=0,base=0,points=0,multiplier=1,timer=1,hop=nil,closed=false,closed_ms=0}
+        return {rows={},row_ids={},visible_limit=MOST_TRICKS,banked=0,base=0,points=0,multiplier=1,timer=1,hop=nil,closed=false,closed_ms=0,
+            held=0,holding=false}
     end
     local function add_names(rows,n)
         if type(rows)~="table" or n<=0 then return end
@@ -132,7 +151,7 @@ function Line.new(R,bike)
         if line.closed then
             line.closed_ms+=dt
             if line.closed_ms>=CLOSED_MS then line=nil end
-        elseif not line.hop then
+        elseif not line.hop and not line.holding then
             line.timer=math.max(0,line.timer-DRAIN_PER_SECOND*dt/1000)
             if line.timer<=0 then close() end
         end
@@ -155,7 +174,7 @@ function Line.new(R,bike)
         line.multiplier=ring(line.banked,line.base)
         line.hop,line.timer=nil,1
     end
-    local function catch(v)
+    local function catch(v,h)
         local hop=line and not line.closed and line.hop or nil
         local known=hop and hop.tricks or 0
         if v.tricks>known then
@@ -163,10 +182,42 @@ function Line.new(R,bike)
             line.hop=line.hop or {tricks=0}
             add_names(v.rows,v.tricks-line.hop.tricks)
             line.hop.tricks=v.tricks
+            -- A banked held chunk's points stay in the big number until this catch; held points still to bank stay.
+            if h==nil or h.pending_points==0 then line.held=0 end
         elseif not hop then return end
         line.points=count(v.pending_points) or line.points
     end
-    local function follow(v,riding)
+    -- A held bank: banked_points and banked_total rose by these.
+    local function held_bank(points,score,riding)
+        if not line or line.closed then
+            if not riding then return end
+            line=new_line()
+        end
+        line.base=math.min(MOST_POINTS,line.base+on_screen(points))
+        line.banked=math.min(MOST_POINTS,line.banked+score)
+        line.multiplier=ring(line.banked,line.base)
+        line.timer=1
+    end
+    -- After the air hops' logic: prev is the last tick's seen, fresh whether the air view is a new ride's.
+    local function follow_held(h,riding,fresh,prev)
+        -- A new ride's ledger, or one whose counters went back, is a baseline: nothing banked, lost or shown.
+        if fresh or prev==nil or prev.hs==nil or h.started<prev.hs or h.banked_count<prev.hb
+            or h.banked_points<prev.hbp or h.banked_total<prev.hbt or h.lost_count<prev.hl then return end
+        if h.lost_count>prev.hl then close() end
+        if h.banked_count>prev.hb then held_bank(h.banked_points-prev.hbp,h.banked_total-prev.hbt,riding) end
+        if riding and h.started>prev.hs then
+            local n=math.min(h.started-prev.hs,#h.rows)
+            if not line or line.closed then line=new_line() end
+            -- A held row after a bank starts the big number again; one joining an unbanked hop or chunk adds to it.
+            if line.hop==nil and line.held==0 then line.points=0 end
+            add_names(h.rows,n)
+        end
+        if line and not line.closed then
+            if h.pending_points>0 then line.held=h.pending_points end
+            line.holding=h.holding
+        end
+    end
+    local function follow(v,riding,h)
         -- A new ride makes a new ledger: its counters start again, and its first view is a baseline, not a bank.
         local fresh=seen==nil or seen.stopped and not v.stopped
             or v.landed_combos<seen.landed or v.banked_total<seen.banked
@@ -176,8 +227,13 @@ function Line.new(R,bike)
         elseif line and line.hop and (not v.active or v.tricks<line.hop.tricks) then close() end
         -- The ride's scoring stopped (a crash, a Return, a fault): it banks nothing more for this ride.
         if v.stopped and not base.stopped then close() end
-        if riding and v.active and not v.stopped then catch(v) end
+        if riding and v.active and not v.stopped then catch(v,h) end
+        local prev=seen
         seen={landed=v.landed_combos,banked=v.banked_total,stopped=v.stopped}
+        if h then
+            follow_held(h,riding,fresh,prev)
+            seen.hs,seen.hb,seen.hbp,seen.hbt,seen.hl=h.started,h.banked_count,h.banked_points,h.banked_total,h.lost_count
+        end
     end
     local function send(t)
         if broken then return end
@@ -206,7 +262,7 @@ function Line.new(R,bike)
                 rows[#rows+1]=line.rows[i];row_ids[#row_ids+1]=line.row_ids[i]
             end
             send({tricks=rows,trick_ids=row_ids,
-                points=on_screen(line.points),line=line.base,
+                points=math.clamp(on_screen(line.points)+on_screen(line.held),0,MOST_POINTS),line=line.base,
                 multiplier=line.multiplier,timer=math.clamp(line.timer,0,1),closed=line.closed})
         elseif asked then
             asked=false
@@ -218,19 +274,21 @@ function Line.new(R,bike)
         local dt=finite(dt_ms) and math.clamp(dt_ms,0,LONGEST_TICK_MS) or 0
         local out=call(bike.score_view,bike)
         local v=out[1] and readable(out[2]) or nil
+        -- call() packs pcall's answer, so score_view's fourth value, the held view, is out[5].
+        local h=v and readable_held(out[5]) or nil
         -- No ride, or no score to read: nothing to show. Entry's status is read only while there is a view.
         if not v then seen,line=nil,nil;publish();return end
         -- A ride whose scoring has stopped can open nothing, so with nothing on screen its view is only followed. Entry
         -- can go on giving the last ride's view after it, and this spares a status read every tick on the board.
-        if v.stopped and not line then follow(v,false);publish();return end
+        if v.stopped and not line then follow(v,false,h);publish();return end
         local status=call(bike.status,bike)
         local phase=status[1] and type(status[2])=="table" and status[2].phase or nil
         if phase~=RIDING and not ENDING[phase] then
             -- The view is still followed, with nothing opened, so a ride's old banks are not taken as new later.
-            line=nil;follow(v,false)
+            line=nil;follow(v,false,h)
         else
             drain(dt)
-            follow(v,phase==RIDING)
+            follow(v,phase==RIDING,h)
             -- The ride ended before its scoring said so: the line ends with it.
             if phase~=RIDING then close() end
         end
@@ -241,7 +299,8 @@ function Line.new(R,bike)
         local l=line
         return table.freeze({shown=l~=nil,asked=asked,broken=broken,closed=l and l.closed or false,
             hop_open=l~=nil and l.hop~=nil,timer=l and l.timer or 0,rows=l and table.freeze(table.clone(l.rows)) or table.freeze({}),
-            points=l and on_screen(l.points) or 0,line=l and l.base or 0,multiplier=l and l.multiplier or 1})
+            points=l and math.clamp(on_screen(l.points)+on_screen(l.held),0,MOST_POINTS) or 0,line=l and l.base or 0,
+            multiplier=l and l.multiplier or 1,held=l and on_screen(l.held) or 0,holding=l and l.holding or false})
     end
     function object:unload()
         if unloaded then return end

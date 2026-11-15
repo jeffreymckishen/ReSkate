@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "matrix": "closed-experimental-two-cycle-v1",
-  "flat_file_count": 102,
-  "quota_file_count": 103,
-  "expected_processes": 53,
-  "expected_cases": 966,
-  "expected_assertions": 204837,
+  "flat_file_count": 104,
+  "quota_file_count": 105,
+  "expected_processes": 54,
+  "expected_cases": 1005,
+  "expected_assertions": 229920,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -137,8 +137,8 @@
     {
       "source": "plugin/bmx_playable_entry.lua",
       "destination": "bmx_playable_entry.lua",
-      "bytes": 118627,
-      "sha256": "ED6B8943E4A72FA596ADEF59FA343D3FF43EA03101FDB982B1510F8EA07C2752"
+      "bytes": 118749,
+      "sha256": "918271F6CCDA78D8265DA3B78927FCD8647924167021E1C658D092044CFF72CC"
     },
     {
       "source": "plugin/ride_r1_record.lua",
@@ -227,14 +227,14 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime.lua",
-      "bytes": 175151,
-      "sha256": "3AA986E26F9ACE6C3F2A8DB5B2B049E9DA2A70915B7B9D047360BD8B91ABC950",
+      "bytes": 179669,
+      "sha256": "51F831E1A5646EDCDF6F750B1AB0AD10684235D3DF7D95E9EB914C8472F7A0B5",
       "test_transform": {
         "kind": "inert_raw_ride_fixture",
         "before": "local ACTIVATION_QUALIFIED = true",
         "after": "local ACTIVATION_QUALIFIED = false",
-        "bytes": 175152,
-        "sha256": "E622DCF3FE7954FB6DEED42F5C7C59E0D168C9C200FBB9F7F264C83C8CC3E614"
+        "bytes": 179670,
+        "sha256": "39B4166A5C06708B17FACA31C5F37DB516B8419FCC7C0B1B3B3AFE4C43267FD1"
       }
     },
     {
@@ -390,8 +390,8 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime_qualified_fixture.lua",
-      "bytes": 175151,
-      "sha256": "3AA986E26F9ACE6C3F2A8DB5B2B049E9DA2A70915B7B9D047360BD8B91ABC950"
+      "bytes": 179669,
+      "sha256": "51F831E1A5646EDCDF6F750B1AB0AD10684235D3DF7D95E9EB914C8472F7A0B5"
     },
     {
       "source": "Test/barspin_rider_pose_integration_tests.lua",
@@ -492,14 +492,26 @@
     {
       "source": "plugin/score_line.lua",
       "destination": "score_line.lua",
-      "bytes": 15229,
-      "sha256": "4111F595B3FA904E61091C8EE5752E98547C226B9B645123F62CC083EB504F50"
+      "bytes": 19251,
+      "sha256": "4DFF987228F4EF80147F4FE036E776C4C1080871E15FD267B8364F9B98939B38"
+    },
+    {
+      "source": "plugin/held_score.lua",
+      "destination": "held_score.lua",
+      "bytes": 11290,
+      "sha256": "86731D20DBC71B512B5A6FB2BF7192F841AF1759368CBDC295C74AB975885D8A"
     },
     {
       "source": "Test/score_line_tests.lua",
       "destination": "score_line_tests.lua",
-      "bytes": 39589,
-      "sha256": "FB7C8C3EB9FB668966008EA307905DE777F247211C5D9856BE34B410EBCC8ABB"
+      "bytes": 56431,
+      "sha256": "E50E4102BECD918D39A28B527E9BD5BDB634D123A8631E099175730A82882E31"
+    },
+    {
+      "source": "Test/held_score_tests.lua",
+      "destination": "held_score_tests.lua",
+      "bytes": 18808,
+      "sha256": "28DB0D9C815845442D6F10BF02BCD84F853B8244410E179CDD94152654CE4647"
     },
     {
       "source": "Test/measured_landing_tests.lua",
@@ -510,14 +522,14 @@
     {
       "source": "Test/ride_score_wiring_tests.lua",
       "destination": "ride_score_wiring_tests.lua",
-      "bytes": 51421,
-      "sha256": "B37DB1C78BFDDB3A9BD7BDA021C38BB7C743CAC37237385037C1BACC19D965CA"
+      "bytes": 56204,
+      "sha256": "90368D9999AA0FE301AAB8DF6ACFABBD9BD52B3598C275C5C893300B88D78BEA"
     },
     {
       "source": "Test/entry_score_view_tests.lua",
       "destination": "entry_score_view_tests.lua",
-      "bytes": 2486,
-      "sha256": "8C8A9AF5C307706CA097A5BCB95EE9D9E5EE138BE78AC195B07A64AFC011E153"
+      "bytes": 3663,
+      "sha256": "BE6ED0C3D284F38DD307DDC6C88099F0EF4876032B6FEA4C345A324C0342FAC1"
     },
     {
       "source": "Test/one_hander_score_tests.lua",
@@ -625,8 +637,8 @@
     {
       "source": "Test/grind_ride_tests.lua",
       "destination": "grind_ride_tests.lua",
-      "bytes": 26429,
-      "sha256": "6511073958E72775C7FEF75E3024A270A73A87657F44FB5FE3556B0D17A0F882"
+      "bytes": 31580,
+      "sha256": "7803345031D545A29C7065A2D862A14E05F5CA5D74F022D99BAD62E8D5390872"
     },
     {
       "source": "Test/grind_tests.lua",
@@ -668,8 +680,8 @@
     },
     {
       "source": "plugin/bmx_playable_entry.lua",
-      "bytes": 118627,
-      "sha256": "ED6B8943E4A72FA596ADEF59FA343D3FF43EA03101FDB982B1510F8EA07C2752"
+      "bytes": 118749,
+      "sha256": "918271F6CCDA78D8265DA3B78927FCD8647924167021E1C658D092044CFF72CC"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -778,8 +790,8 @@
     },
     {
       "source": "plugin/ride_runtime.lua",
-      "bytes": 175151,
-      "sha256": "3AA986E26F9ACE6C3F2A8DB5B2B049E9DA2A70915B7B9D047360BD8B91ABC950"
+      "bytes": 179669,
+      "sha256": "51F831E1A5646EDCDF6F750B1AB0AD10684235D3DF7D95E9EB914C8472F7A0B5"
     },
     {
       "source": "plugin/tire.lua",
@@ -788,8 +800,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 60708,
-      "sha256": "757200FA9EB91CBAF8C42E2D6B653D62FE1196830E346A80A4DB029D22D5B189"
+      "bytes": 63194,
+      "sha256": "0C3CE106D086C4DF916B4E1092BDD18704C5D7D9DB949114FA004C794DD79D4D"
     },
     {
       "source": "reskate-plugin.json",
@@ -808,8 +820,13 @@
     },
     {
       "source": "plugin/score_line.lua",
-      "bytes": 15229,
-      "sha256": "4111F595B3FA904E61091C8EE5752E98547C226B9B645123F62CC083EB504F50"
+      "bytes": 19251,
+      "sha256": "4DFF987228F4EF80147F4FE036E776C4C1080871E15FD267B8364F9B98939B38"
+    },
+    {
+      "source": "plugin/held_score.lua",
+      "bytes": 11290,
+      "sha256": "86731D20DBC71B512B5A6FB2BF7192F841AF1759368CBDC295C74AB975885D8A"
     },
     {
       "source": "plugin/measured_landing.lua",
@@ -1154,8 +1171,15 @@
       "suite": "score_line_tests",
       "context": "flat",
       "invoked": "score_line_tests",
-      "expected_cases": 27,
-      "expected_assertions": 951
+      "expected_cases": 39,
+      "expected_assertions": 4122
+    },
+    {
+      "suite": "held_score_tests",
+      "invoked": "held_score_tests",
+      "context": "flat",
+      "expected_cases": 21,
+      "expected_assertions": 19565
     },
     {
       "suite": "measured_landing_tests",
@@ -1168,15 +1192,15 @@
       "suite": "ride_score_wiring_tests",
       "context": "flat",
       "invoked": "ride_score_wiring_tests",
-      "expected_cases": 17,
-      "expected_assertions": 1819
+      "expected_cases": 20,
+      "expected_assertions": 3966
     },
     {
       "suite": "entry_score_view_tests",
       "context": "flat",
       "invoked": "entry_score_view_tests",
-      "expected_cases": 2,
-      "expected_assertions": 9
+      "expected_cases": 3,
+      "expected_assertions": 13
     },
     {
       "suite": "one_hander_score_tests",
@@ -1245,8 +1269,8 @@
       "suite": "grind_ride_tests",
       "context": "flat",
       "invoked": "grind_ride_tests",
-      "expected_cases": 14,
-      "expected_assertions": 727
+      "expected_cases": 16,
+      "expected_assertions": 923
     },
     {
       "suite": "grind_tests",

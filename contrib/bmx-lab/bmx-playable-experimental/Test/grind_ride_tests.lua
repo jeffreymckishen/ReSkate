@@ -30,7 +30,8 @@ local function pose(y,speed)
     return {position={0,y or G.com[2],0},rotation={0,0,0,1},velocity={0,0,speed or 2}}
 end
 local function ground_pose() return pose(G.wheel_radius+G.com[2]-G.rear_axle[2]) end
-local function harness(surface)
+-- held: models.held_score for the Ride (nil: its own held ledger).
+local function harness(surface,held)
     local owner,incarnation,lease=newproxy(),newproxy(),newproxy()
     local w={serial=1000,time=1,submits={},requested={},samples={},by_serial={},batches={},acks={},
         surface=surface,adoptions=0,attempts=0}
@@ -94,6 +95,8 @@ local function harness(surface)
     function force.preview(_,...)
         w.controls=select(5,...)
         local model,candidate=stage:preview(...)
+        -- Only the held-manual freshness case marks the forecast as a manual, a constructed flag Ride adopts.
+        if model and model.valid and w.manual_model then model=table.clone(model);model.manual_active=true end
         -- Only the combined-cap case adds a residual after the real stage.
         -- It checks Ride's composition boundary, not a replacement force solver.
         if model and model.valid and w.extra then
@@ -111,7 +114,7 @@ local function harness(surface)
     function force.admit_measured(_,...) return stage:admit_measured(...) end
     function force.reset() return stage:reset() end
     w.mapping=Mapping.new()
-    w.ride=Ride.new(api,{mapping=w.mapping,force=force,contact=Contact},{body_handle=owner,incarnation=incarnation})
+    w.ride=Ride.new(api,{mapping=w.mapping,force=force,contact=Contact,held_score=held},{body_handle=owner,incarnation=incarnation})
     function w.step(body,quick,selection)
         w.serial+=1;w.time+=h
         local p,v,a=body.position,body.velocity or {0,0,0},body.angular_velocity or {0,0,0}
@@ -440,6 +443,91 @@ function T.run()
                 end
             end
             check(caught,"peg support does not permanently disable later authored catches: "..selection)
+        end
+    end)
+    case(function()
+        -- Peg support held on the rail shows a held grind on Ride's own held ledger, while the air points stay at
+        -- nothing. The body slides along the rail at about 2 m/s, integrated as in the case above.
+        local w=harness(rail())
+        local body={mass=G.mass,inertia_body={26,32,10},center_of_mass={0,G.com[2],0},
+            orientation={0,0,0,1},linear_velocity={0,0,2},angular_velocity={0,0,0}}
+        local shown
+        for step=1,40 do
+            local out
+            out,body=w.integrate(body);riding(out)
+            check(out.grind.active,"the pegs carry the bike: step "..step)
+            no_score(out)
+            check(type(out.held_score)=="table" and out.held_score.native_score==false,"Ride's status has the held view")
+            if not shown and out.held_score.started==1 then shown=step end
+        end
+        local held=w.ride:status().held_score
+        -- The first step's grind is adopted with its command, and the held ledger sees it from the second step on.
+        check(shown==16 and held.kind_name=="Double Peg Grind" and held.rows[1].name=="Double Peg Grind"
+            and held.pending_points>=60 and held.holding and held.banked_count==0,
+            "peg support makes held_score.started rise 15 steps after the first: "..tostring(shown))
+    end)
+    -- A held ledger that records what Ride gives it each frame.
+    local function spy(w_of)
+        local s={frames={}}
+        function s.step(_,time,seconds,grounded,front,rear,gspeed,manual,nose,touch,rspeed,peg_hop,crash,verdict)
+            local w=w_of()
+            s.frames[#s.frames+1]={touch=touch,manual=manual,nose=nose,rspeed=rspeed,peg_hop=peg_hop,grounded=grounded,
+                crash=crash,verdict=verdict,serial=w.raw and w.raw.serial,grind_reason=w.ride:status().grind.reason}
+            return true
+        end
+        function s.lose() end
+        function s.view() return {scope="authored_mod_held_score_only",native_score=false} end
+        return s
+    end
+    case(function()
+        -- held_sees_adopted_grind: the accepted grind of the step before reaches the held ledger as touch, although
+        -- Ride's grind_state has already been reset to awaiting_acceptance when score_frame runs.
+        local w
+        local s=spy(function() return w end)
+        w=harness(rail(),s)
+        local body={mass=G.mass,inertia_body={26,32,10},center_of_mass={0,G.com[2],0},
+            orientation={0,0,0,1},linear_velocity={0,0,2},angular_velocity={0,0,0}}
+        for _=1,6 do
+            local out
+            out,body=w.integrate(body);riding(out)
+        end
+        check(#s.frames==6,"one held frame a step: "..#s.frames)
+        check(s.frames[1].touch==false,"the first step has no accepted grind before it")
+        for i=2,6 do
+            local frame=s.frames[i]
+            check(frame.touch==true and frame.grind_reason=="awaiting_acceptance" and not frame.grounded
+                and frame.rspeed>1 and frame.rspeed<=12 and frame.manual==false and frame.crash==false,
+                "step "..i.." sees the adopted grind")
+        end
+        -- The landing producer has seen no ground yet, so it answers landed on these airborne frames (its air
+        -- observations have failed); Ride passes no verdict for them.
+        for i=1,6 do check(s.frames[i].verdict==0,"no verdict on airborne frame "..i) end
+        -- held_stale_adoption_ignored: steps that send nothing adopt nothing; past 2 of them the old touch is stale.
+        w.admission="full"
+        for i=1,3 do
+            local out
+            out,body=w.integrate(body);riding(out)
+            local frame=s.frames[#s.frames]
+            if i<=2 then check(frame.touch==true,"unsent step "..i..": the last adoption is still fresh")
+            else check(frame.touch==false and frame.manual==false and frame.nose==false,"unsent step 3: stale, so no touch") end
+        end
+        -- The same for the accepted step's manual flag (constructed on the forecast here): fresh for two unsent
+        -- steps, then stale.
+        local m
+        local t=spy(function() return m end)
+        m=harness(rail(),t);m.manual_model=true
+        body={mass=G.mass,inertia_body={26,32,10},center_of_mass={0,G.com[2],0},
+            orientation={0,0,0,1},linear_velocity={0,0,2},angular_velocity={0,0,0}}
+        for _=1,3 do
+            local out
+            out,body=m.integrate(body);riding(out)
+        end
+        check(t.frames[1].manual==false and t.frames[2].manual==true and t.frames[3].manual==true,"the adopted manual flag reaches the ledger")
+        m.admission="full"
+        for i=1,3 do
+            local out
+            out,body=m.integrate(body);riding(out)
+            check(t.frames[#t.frames].manual==(i<=2),"unsent step "..i..": the manual flag is "..(i<=2 and "fresh" or "stale"))
         end
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}

@@ -420,8 +420,8 @@
     {
       "source": "Test/playable_grade_spawn_tests.lua",
       "destination": "playable_grade_spawn_tests.lua",
-      "bytes": 77335,
-      "sha256": "D8DF6758CE2D3E93CCDD9CB5E283AB33C9257645641E0645843379A106005CB5"
+      "bytes": 77340,
+      "sha256": "255FAAC91B2BA7D651BF90C5642B248589598E9166F480F77C4AFDE2DDC0DC08"
     },
     {
       "source": "Test/core_session_renewable_tests.lua",

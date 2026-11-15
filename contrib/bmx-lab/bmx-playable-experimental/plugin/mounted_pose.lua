@@ -651,7 +651,7 @@ local function contacts(frame, a, g, o)
     local function world(p) return add(root, turn(q, p)) end
     local out = {grips = {}, palms = {}, hands = {}, wrists = {}, spindles = {}, ankles = {}, feet = {},
         platforms = {}, grips_neutral = {}, local_grips = {}, releases = {}, holds = {}, free_palms = {},
-        free_hands = {}, free_ankles = {}, free_feet = {}, held_hands = {}, held_feet = {}, palm_offsets = {}, whole = whole}
+        free_hands = {}, free_ankles = {}, free_feet = {}, held_hands = {}, held_feet = {}, held_ankles = {}, palm_offsets = {}, whole = whole}
     local C = MP.CONTACTS
     local bar_hold = hold_release(a.barspin, o.barspin_hold, o.hold_ramp)
     local tail_hold = hold_release(a.tailwhip, o.tailwhip_hold, o.hold_ramp)
@@ -707,6 +707,7 @@ local function contacts(frame, a, g, o)
         local rf = math.max(given_foot, tail_hold)
         out.releases[i + 2], out.holds[i + 2] = rf, tail_hold
         out.held_feet[i], out.free_ankles[i], out.free_feet[i] = held_foot, free_ankle, free_foot
+        out.held_ankles[i] = held_ankle
         out.ankles[i] = lerp(held_ankle, free_ankle, rf)
         out.feet[i] = slerp(held_foot, free_foot, rf)
         out.platforms[i] = platform
@@ -886,7 +887,13 @@ function MP.compose(input, options)
     -- The knee floor (bmx_rider_pose.h proposed_hip_band): a held foot's knee folds no tighter than
     -- min_knee, so the pelvis rises along the seat's up until each hip socket is at least that far
     -- from its ankle. A released foot may tuck (its share of the rise goes with its release).
-    local ankles_local = {bike_local(c.ankles[1]), bike_local(c.ankles[2])}
+    -- The held share is measured at the pedal, where that share of the foot is. Measured at the ankle on its
+    -- way to the tuck, the further the ankle went the more its knee folded while less of it was held: the
+    -- raise rose from nothing at release .5 to 3.9 cm near .55 and fell back to nothing at 1 (crank .38, right
+    -- foot), and a trick's release ramp landed one tick on it. In t52 the hips went 2.1 cm up for one tick as a
+    -- tailwhip was caught and 3.0 cm as a One Footer started; offline, the tailwhip's catch tick (release .722)
+    -- rose 2.08 cm. At the pedals the 50 degree floor never binds seated (every crank phase, steer -.6 to .6).
+    local ankles_local = {bike_local(c.held_ankles[1]), bike_local(c.held_ankles[2])}
     local function knee_floor(p)
         local raise = 0
         for i = 3, 4 do

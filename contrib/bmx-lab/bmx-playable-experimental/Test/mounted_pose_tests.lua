@@ -336,20 +336,42 @@ function Tests.run()
     end)
 
     test("what the pose sent before is unchanged: the thirteen joints are what the parent commit's file sends", function()
-        local old_joints, cases = 0, 0
+        local old_joints, cases, popped, popped_names = 0, 0, 0, {}
         for _, b in BIKES do
             for _, c in CASES do
                 local old = compose(c, b, PARENT)
                 local new = compose(c, b, MP)
                 cases += 1
-                local diffs = {}
-                for id, e in old.pose do old_joints += 1; same(e, new.pose[id], "joint " .. id, diffs) end
-                same(old.targets, new.targets, "targets", diffs)
-                local planned = table.clone(new.planned); planned.torso = nil
-                same(old.planned, planned, "planned", diffs)
-                local diagnostics = table.clone(new.diagnostics); diagnostics.torso_gap = nil
-                same(old.diagnostics, diagnostics, "diagnostics", diffs)
-                check(#diffs == 0, b.name .. " " .. c.name .. ": " .. table.concat(diffs, "; "))
+                local a = c.articulation
+                local partly = false
+                for _, k in {"tailwhip_release", "release_left_foot", "release_right_foot"} do
+                    if (a[k] or 0) > 0 and (a[k] or 0) < 1 then partly = true end
+                end
+                if partly and old.diagnostics.knee_raise > 0 then
+                    -- The one change: the parent raised the hips for a foot half let go (the one-tick pop as a
+                    -- tailwhip or One Footer starts or is caught). Now they stay where the feet on the pedals
+                    -- put them, and the feet still go where the parent put them.
+                    popped += 1; popped_names[#popped_names + 1] = b.name .. " " .. c.name
+                    local held = compose({name = c.name .. " held", articulation = {crank_phase = a.crank_phase}}, b, MP)
+                    check(new.diagnostics.knee_raise == 0 and old.diagnostics.knee_raise > .01,
+                        b.name .. " " .. c.name .. ": the parent's raise of " .. old.diagnostics.knee_raise .. " is gone")
+                    local diffs = {}
+                    same(held.targets.hips, new.targets.hips, "hips", diffs)
+                    same(old.targets.ankles, new.targets.ankles, "ankles", diffs)
+                    same(old.targets.wrists, new.targets.wrists, "wrists", diffs)
+                    same(old.targets.hands, new.targets.hands, "hands", diffs)
+                    check(#diffs == 0, b.name .. " " .. c.name .. ": " .. table.concat(diffs, "; "))
+                    for _ in old.pose do old_joints += 1 end
+                else
+                    local diffs = {}
+                    for id, e in old.pose do old_joints += 1; same(e, new.pose[id], "joint " .. id, diffs) end
+                    same(old.targets, new.targets, "targets", diffs)
+                    local planned = table.clone(new.planned); planned.torso = nil
+                    same(old.planned, planned, "planned", diffs)
+                    local diagnostics = table.clone(new.diagnostics); diagnostics.torso_gap = nil
+                    same(old.diagnostics, diagnostics, "diagnostics", diffs)
+                    check(#diffs == 0, b.name .. " " .. c.name .. ": " .. table.concat(diffs, "; "))
+                end
                 local extra = 0
                 for id in new.pose do if old.pose[id] == nil then extra += 1 end end
                 local want = c.options and c.options.head and 8 or 9
@@ -357,6 +379,7 @@ function Tests.run()
             end
         end
         check(cases == 82 and old_joints == 1068, "82 composes and 1068 joint places compared: " .. cases .. ", " .. old_joints)
+        check(popped == 4, "the parent's raise for a foot half let go is gone in four composes: " .. table.concat(popped_names, ", "))
         local o, n = ride(PARENT), ride(MP)
         check(#o.sent == #n.sent and #o.sent == 41, "the same sends")
         for i = 1, #o.sent do

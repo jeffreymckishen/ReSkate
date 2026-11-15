@@ -352,6 +352,10 @@ offline the game does not keep it, so set it again each launch.
   a second apart. The rider's joint lengths were measured on one body in one outfit; other bodies have not been
   tried. In the quarter second the pose blends in when mounting, the link still strays (0.98 to 1.02). Whether this
   is all of the jerkiness reported in the rider has not been confirmed.
+- In trials t51 and t52 the hips jumped about 2 cm up for a single tick as a Tailwhip was caught, and 3 cm as a One
+  Footer started, then came straight back: the floor that keeps a held foot's knee from folding too far was measured
+  at the foot on its way off the pedal. It is now measured at the pedal, so a foot letting go no longer moves the hips;
+  this is shown by tests only and has not been tried in the game yet.
 - The visual ground-clearance correction eases in between 15 and 20 mm of measured tyre compression, so a tiny
   contact-depth change cannot switch on a 5 mm lift. Ordinary spring compression and deeper kerb clearance keep
   their previous targets. This changes the requested bike and rider pose without changing the physical forces.

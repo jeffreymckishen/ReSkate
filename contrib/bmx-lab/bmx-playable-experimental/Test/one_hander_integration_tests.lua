@@ -627,6 +627,84 @@ function Tests.run()
             "a held busy turn does not start after footer recovery")
         busy.ride:stop("constructed busy footer cleanup")
     end)
+    -- Every air trick through the real Ride, the unchanged Core's pose step and the real poser, tick by tick: no
+    -- posed joint goes out and comes back on a single tick. A reversal is a tick whose step in and step out point
+    -- opposite ways, sized by the smaller step, so a ramp's corner or a steady turn is not one. In t52 the hips
+    -- went 2.1 cm up for one tick as a tailwhip was caught and 3.0 cm as a One Footer started; here, on a16f35c5,
+    -- the hips rose 2.08 cm on the tailwhip's catch tick (release .722) and 1.54 cm on the footer's start tick
+    -- (release .617), and the forearms turned 6.8 degrees out and back with them. What is left once that is gone
+    -- is the hand following the bars' first .053 rad before letting go (1.39 degrees) and the foot the tail's
+    -- (1.09 degrees), so a millimetre and two degrees.
+    right_case("no posed joint jumps for one tick through any air trick",function()
+        local function qmul(a,b)
+            return {a[4]*b[1]+a[1]*b[4]+a[2]*b[3]-a[3]*b[2],a[4]*b[2]-a[1]*b[3]+a[2]*b[4]+a[3]*b[1],
+                a[4]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[4],a[4]*b[4]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3]}
+        end
+        local function turn(a,b) -- the rotation from a to b as axis times angle
+            local d=qmul(b,{-a[1],-a[2],-a[3],a[4]})
+            if d[4]<0 then d={-d[1],-d[2],-d[3],-d[4]} end
+            local s=math.sqrt(d[1]^2+d[2]^2+d[3]^2)
+            if s<1e-12 then return {0,0,0} end
+            local angle=2*math.atan2(s,d[4])
+            return {d[1]/s*angle,d[2]/s*angle,d[3]/s*angle}
+        end
+        local function step(a,b) return {b[1]-a[1],b[2]-a[2],b[3]-a[3]} end
+        local function reversal(d1,d2)
+            if d1[1]*d2[1]+d1[2]*d2[2]+d1[3]*d2[3]>=0 then return 0 end
+            return math.sqrt(math.min(d1[1]^2+d1[2]^2+d1[3]^2,d2[1]^2+d2[2]^2+d2[3]^2))
+        end
+        local function v3(p) if typeof(p)=="vector" then return {p.x,p.y,p.z} end return {p[1],p[2],p[3]} end
+        local api={skater={pose=function(_,weight)
+            if weight==MP.PROBE_WEIGHT then error("a joint's place has a position, a rotation or both",0) end
+            return true
+        end}}
+        local tricks={{"tail_left",11,"tailwhip_release"},{"tail_right",11,"tailwhip_release"},
+            {"one_foot_left",18,"release_left_foot"},{"one_foot_right",18,"release_right_foot"},
+            {"one_hand_left",18,"release_left_hand"},{"one_hand_right",18,"release_right_hand"},{"bar_left",11,"barspin_release"}}
+        for _,t in ipairs(tricks) do
+            local name,hold,field=t[1],t[2],t[3]
+            local r=fixture()
+            local poser=MP.new(api);check(poser:mount(0).ok,name..": the poser mounts")
+            local rows,peak,now={},0,0
+            local function record(row)
+                now+=1/60
+                local input=capture(row.presentation_pose)
+                peak=math.max(peak,input.articulation[field] or 0)
+                local out=poser:tick(now,input)
+                check(out.ok and out.plan~=nil,name..": the pose is planned: "..tostring(out.reason))
+                local joints={}
+                for id,e in out.plan.pose do
+                    local p=e.place
+                    joints[id]={position=p.position and v3(p.position) or nil,rotation=p.rotation and {p.rotation[1],p.rotation[2],p.rotation[3],p.rotation[4]} or nil}
+                end
+                rows[#rows+1]={hips=v3(out.plan.targets.hips),joints=joints,release=input.articulation[field] or 0}
+            end
+            for _=1,3 do record(r.tick(true)) end
+            for _=1,2 do record(r.tick(false)) end
+            for _=1,hold do record(r.tick(false,name)) end
+            for _=1,40 do record(r.tick(false)) end
+            check(peak==1 and rows[#rows].release==0,name..": the trick lets go all the way and comes back: "..peak)
+            local hips,position,rotation,where=0,0,0,"none"
+            for i=2,#rows-1 do
+                local a,b,c=rows[i-1],rows[i],rows[i+1]
+                local h=reversal(step(a.hips,b.hips),step(b.hips,c.hips))
+                if h>hips then hips,where=h,string.format("tick %d, release %.3f",i,b.release) end
+                for id,e in b.joints do
+                    local ea,ec=a.joints[id],c.joints[id]
+                    if ea and ec and e.position and ea.position and ec.position then
+                        position=math.max(position,reversal(step(ea.position,e.position),step(e.position,ec.position)))
+                    end
+                    if ea and ec and e.rotation and ea.rotation and ec.rotation then
+                        rotation=math.max(rotation,reversal(turn(ea.rotation,e.rotation),turn(e.rotation,ec.rotation)))
+                    end
+                end
+            end
+            check(hips<=.001,string.format("%s: the hips never go out and back on one tick: %.4f m at %s",name,hips,where))
+            check(position<=.001,string.format("%s: no joint's place goes out and back on one tick: %.4f m",name,position))
+            check(rotation<=math.rad(2),string.format("%s: no joint turns out and back on one tick: %.2f degrees",name,math.deg(rotation)))
+            r.ride:stop("constructed pose continuity cleanup")
+        end
+    end)
     bar.ride:stop("constructed bar cleanup");tail.ride:stop("constructed tail cleanup");c.core:request_stop("constructed receiver cleanup")
     return {cases=cases,assertions=assertions}
 end

@@ -30,9 +30,10 @@ local body, why = P.create({
 The values are examples, not defaults. The body has a zero local centre of mass and an identity
 local frame, and every capsule endpoint is in that frame. Bounds: 1 to 8 capsules, endpoints
 within 10 m, radius .01 to 2 m, mass 1 to 1000 kg, principal inertia .01 to 10000 kg m^2, world
-position within 100 km and a unit quaternion. Any other field is an error. Collision filtering is
-fixed: the capsules have no category of their own and collide with the world only. A mod cannot
-supply masks.
+position within 100 km and a unit quaternion. Apart from `collision_preset`, any other field is
+an error. Collision filtering is one of two fixed presets: the capsules have no category of their
+own and, unless the definition asks for the camera's, collide with the world only. A mod cannot
+supply masks; see [collision presets](#collision-presets).
 
 `create` returns opaque userdata or `nil, why`. The first call in a session may only request the
 producer hook and return `body_preallocation_unavailable` before any allocation; a later explicit
@@ -78,6 +79,9 @@ has no `limits` at all, so look for the function before calling it:
 ```
 local depth = (type(P.limits) == "function") and P.limits().pending_commands or 1
 ```
+
+A runtime with collision presets also lists them in that table, as `collision_presets`; see
+[collision presets](#collision-presets).
 
 Where it is 2, with one command still queued for the sample with serial **N**, `submit` also
 takes the command for exactly the next sample: serial **N+1**, the same body and world, the same
@@ -153,6 +157,46 @@ means **retained and parked**, not destroyed. Without fresh ownership no old nat
 touched and the body is quarantined; such a body is not claimed to be stopped. A body parked
 cleanly can come back under a new handle for the same VM; see below.
 
+### Collision presets
+
+`collision_preset` is the definition's one optional field: `"world"` or `"camera"`, and no other
+string, number or mask. Left out, or `"world"`, the body collides with the static world only (mask
+0x101), as it always has. `"camera"` uses the game's camera query filter, 0x40080303: the static
+world and whatever the camera treats as solid, traffic vehicles among them, and none of the
+categories named for skaters, ragdolls or skateboards. Any other value raises
+`collision_preset is "world" or "camera"`.
+
+`"camera"` needs `"world.physics.collide"` as well as `"world.physics"`; without it `create` raises
+before it reaches the game or spends the tick's one reuse. `"world"` needs nothing more. A runtime
+that has the presets lists them in `P.limits()`, which then returns
+`{pending_commands = 2, collision_presets = {"world", "camera"}}`. A runtime without them has no
+such field, and one that does not know `"world.physics.collide"` refuses a manifest that declares
+it, so a plugin that declares the permission needs that runtime. Checking the list still costs one
+call:
+
+```lua
+local l = (type(P.limits) == "function") and P.limits() or nil
+if l and type(l.collision_presets) == "table" and table.find(l.collision_presets, "camera") then
+    definition.collision_preset = "camera"
+end
+```
+
+With `{reuse = true}` a parked body comes back with the preset the new definition asks for, in
+either direction: parking writes mask 0 to every shape, and re-activation writes the preset's mask.
+Reuse matches capsules, mass and inertia only; the preset is not compared, so it never causes a
+`definition_differs` miss.
+
+What was seen in the game: traffic shapes carry categories 0x40003EF0 (rays from a standing body,
+trial t33, 2026-11-15), which share no bit with 0x101 and bits 9 and 30 with the camera filter.
+With `"camera"` the BMX mod's bike stopped against the rear of a parked sedan at 4.2 m/s with its
+rider on (t37, a hand-patched trial copy of the mod). On an earlier experimental runtime that gave
+every owned body that mask, the bike hit the side of a moving bus (t34) and rode a traffic-free
+bike lane as before (t35). Not known: what else carries the camera filter's bits 1, 9, 19 and 30
+(props, fences, foliage, triggers and other dynamic objects are all candidates), whether a body
+pushes traffic about, and whether the skater, ragdolls and the skateboard pass through it in the
+game as the masks say. The presets are on the runtime branch feature/owned-body-collision-preset
+(f2cb89db), where they are tested against a constructed game.
+
 ### Re-activating a parked body
 
 `create(definition, {reuse = true})` needs `"world.physics.reuse"` as well as `"world.physics"`.
@@ -165,7 +209,7 @@ has exactly the requested capsules, mass and inertia, compared bit for bit; posi
 may differ. Before writing anything, the service reads the body to prove it is still as `release`
 left it: allocated in its generation, keyframed, configured, with no pending force, velocity or
 spin, and every shape still its own, unowned, in no category and colliding with nothing. If that
-holds, the body is parked again and given its pose, world collisions, dynamic motion and a wake,
+holds, the body is parked again and given its pose, its preset's collisions, dynamic motion and a wake,
 the same writes that end a creation; mass, inertia, centre of mass and the shape owner are not set
 again. The plugin gets a new handle, and every handle, epoch and receipt of the old one is gone.
 

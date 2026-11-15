@@ -37,6 +37,23 @@ local CREATE_REFUSALS=table.freeze({body_preallocation_unavailable="retry",body_
     ["partial native body creation retained and parked; allocation retry prohibited"]="change_level",
     body_reactivation_failed="change_level"})
 function S.create_refusal(why) return type(why)=="string" and CREATE_REFUSALS[why] or nil end
+-- Whether the runtime offers the "camera" collision preset: its limits() lists it in collision_presets. The SDK gives
+-- an owned body the static world alone to collide with (mask 0x101) unless asked; traffic shapes carry categories
+-- that share no bit with it (rays in trial t33), and in t29 the bike rode through a pickup truck that stopped the
+-- rider. "camera" is the game's camera query filter (0x40080303), which takes in traffic. Anything but a list naming
+-- "camera", a missing limits or one that raises included, is no: the body is then asked for as before the preset.
+local function camera_preset(api)
+    local limits=api.world.physics.limits
+    if type(limits)~="function" then return false end
+    local read,offered=pcall(function()
+        local row=limits()
+        local presets=type(row)=="table" and row.collision_presets
+        if type(presets)~="table" then return false end
+        for _,name in ipairs(presets) do if name=="camera" then return true end end
+        return false
+    end)
+    return read and offered==true
+end
 -- Core binds the optional floor API from this same private literal. There is
 -- no caller option and no second activation flag that can drift from Spawn.
 function S.floor_spawn_qualified() return FLOOR_SPAWN_QUALIFIED end
@@ -591,6 +608,9 @@ function Runtime:_update(dt)
             end
         end
         local definition=assert(Visual.definition(self.root,self.rotation))
+        -- Asked for here and not in Visual.definition: that is the bike's shape alone, and whether the runtime offers
+        -- the preset is read through this owner's api, once for each create. It needs "world.physics.collide".
+        if camera_preset(self.api) then definition.collision_preset="camera" end
         -- Entity removals precede native allocation so they cannot invalidate
         -- the new body's first lifetime sample. A refused mount restores the prop.
         if self.parked_bike then self.parked_bike:suspend() end

@@ -205,7 +205,7 @@ local function fixture(session,options)
                 "Source watchdogs remain exact")
             return source
         end},
-        ["./bike_spawn"]={new=function(api)if options.floor_spawn then f.spawn_api=api end;return spawn end,
+        ["./bike_spawn"]={new=function(api)f.spawn_api=api;return spawn end,
             floor_spawn_qualified=function()return options.floor_spawn==true end},
         ["./ride_runtime"]=FakeRide,["./mounted_pose"]=options.real_pose and MP or FakePose,["./board_drop"]=FakeBoard,
     }
@@ -753,6 +753,24 @@ function Tests.run()
         f=fixture(true,{limits=function() error("limits unavailable") end})
         f.start();f.tick()
         check(not pcall(f.ride_api.limits) and not f.tick().stop_latched,"a limits that throws raises to Ride, which takes it for one, and stops nothing")
+    end)
+    case("the SDK's limits reach Spawn too, for the collision presets, through Core's ledger and only on a runtime that has them",function()
+        -- Spawn reads them once a create to learn whether the runtime offers the camera preset (bike_spawn.lua camera_preset).
+        local f=fixture(true)
+        check(type(f.spawn_api)=="table" and type(f.spawn_api.world.physics.create)=="function"
+            and f.spawn_api.world.physics.limits==nil,"a runtime with no limits gives Spawn none")
+        local reads,arguments=0,0
+        f=fixture(true,{limits=function(...) reads+=1;arguments+=select("#",...);return {pending_commands=2,collision_presets={"world","camera"}} end})
+        check(type(f.spawn_api.world.physics.limits)=="function" and reads==0,"Core hands limits to Spawn and does not call it itself: "..reads)
+        local row=f.spawn_api.world.physics.limits()
+        check(type(row)=="table" and type(row.collision_presets)=="table" and row.collision_presets[2]=="camera"
+            and reads==1 and arguments==0,"Spawn's call reaches the SDK's limits with no argument: "..reads..", "..arguments)
+        check(f.T.counts["spawn.body.limits"]==1 and f.T.counts["ride.limits"]==nil,
+            "and is in Core's call ledger once, under Spawn's name: "..tostring(f.T.counts["spawn.body.limits"]))
+        f=fixture(true,{limits=function() error("limits unavailable") end})
+        f.start()
+        check(not pcall(f.spawn_api.world.physics.limits) and not f.tick().stop_latched,
+            "a limits that throws raises to Spawn, which takes it for no preset, and stops nothing")
     end)
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false}
 end

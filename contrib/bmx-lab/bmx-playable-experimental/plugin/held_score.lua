@@ -1,8 +1,9 @@
 -- Held tricks for the bike's score line: manuals, nose manuals and double-peg grinds and stalls. This is a pure
 -- ledger of mod points beside the air-trick ledger (score_runtime.lua), which it never touches. Ride feeds it one
 -- measured frame at a time with scalars Ride already has (ride_runtime.lua score_frame), and the score line reads its
--- view through Entry's score_view (score_line.lua). It has no reskate, no SDK handle and no clock of its own, and
--- nothing that rides the bike reads it. Test/held_score_tests.lua drives it with constructed scalars.
+-- view through Entry's score_view (score_line.lua). It loads no other module, is given no handle of the plugin
+-- interface and keeps no clock of its own, and nothing that rides the bike reads it. Test/held_score_tests.lua drives
+-- it with constructed scalars and checks its source text for that.
 --
 -- A held trick is a segment. It starts on the frame its condition holds and counts time and distance while it holds.
 -- A loss of the condition for up to GAP keeps the same segment, with no credit for those frames. A segment shows (its
@@ -54,6 +55,8 @@ function Held.new()
     local chunk_points,chunk_kinds,chunk_state,settle=0,0,0,0
     local started,banked_count,banked_total,banked_points,lost_count=0,0,0,0,0
     local last_lost_shown,last_time,stopped=false,nil,false
+    -- Which of a bank or a shown loss came last, so a reader that sees both in one look can order them.
+    local last_outcome="none"
     -- The newest RING shown names; ring_head is the next slot written.
     local ring,ring_head,ring_count={"","","",""},1,0
     local object={}
@@ -69,11 +72,12 @@ function Held.new()
         banked_count=math.min(MOST,banked_count+1)
         banked_total=math.min(MOST,banked_total+score)
         banked_points=math.min(MOST,banked_points+chunk_points)
+        last_outcome="banked"
         clear_chunk()
     end
     local function lose(reason)
         if (seg_kind~=0 and seg_shown) or chunk_points>0 then
-            lost_count=math.min(MOST,lost_count+1);last_lost_shown=true
+            lost_count=math.min(MOST,lost_count+1);last_lost_shown=true;last_outcome="lost"
         end
         clear_segment();clear_chunk()
         -- A bad landing or a crash loses what was held and the ride goes on (a crash stops it within 60 steps,
@@ -121,8 +125,10 @@ function Held.new()
             else
                 seg_gap+=dt
                 if seg_kind==GRIND then
-                    -- A hop off the pegs ends it into flight at once. A wheel on the ground ends it there, but a
-                    -- grind's chunk still waits for the landing's verdict.
+                    -- Once touch is gone, a hop off the pegs ends it into flight on that frame, with no wait for the
+                    -- gap (while touch still holds, the grind goes on counting; in Ride touch drops on the frame after
+                    -- the hop's step). A wheel on the ground ends it there, but a grind's chunk still waits for the
+                    -- landing's verdict.
                     if peg_hop==true or grounded or seg_gap>GAP then finish(true) end
                 elseif seg_gap>GAP then finish(not grounded) end
             end
@@ -173,7 +179,7 @@ function Held.new()
             holding=seg_shown and growing or (not seg_shown and chunk_state~=0),
             started=started,rows=table.freeze(rows),
             banked_count=banked_count,banked_total=banked_total,banked_points=banked_points,
-            lost_count=lost_count,stopped=stopped})
+            lost_count=lost_count,last_outcome=last_outcome,stopped=stopped})
     end
     return table.freeze(object)
 end

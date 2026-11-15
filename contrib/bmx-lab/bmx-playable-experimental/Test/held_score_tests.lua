@@ -363,6 +363,117 @@ function T.run()
         local grown=gcinfo()-before
         check(grown<=1,"10000 steps grow the heap by at most 1 KB: "..grown)
     end)
+    case("bank_floors_score",function()
+        -- 35 points at x1.5 is 52.5: the bank is floored, not rounded up.
+        local d=driver()
+        d.run(1,"idle")
+        local v=d.run(30,"manual")
+        check(v.started==1 and v.pending_points==35,"a manual of 35: "..v.pending_points)
+        v=d.run(30,"idle")
+        check(v.banked_count==1 and v.banked_points==35 and v.banked_total==52,"it banks floor(52.5) = 52: "..v.banked_total)
+    end)
+    case("grind_straight_into_manual",function()
+        -- The pegs leave the rail onto the back wheel alone: the grind's chunk still waits for the landing's
+        -- verdict, so the manual is held back from showing and the wheels on the ground do not settle it.
+        local d=driver()
+        d.run(1,"idle")
+        local v=d.run(20,"grind")
+        check(v.started==1 and v.kind_name=="Double Peg Grind","a grind shows")
+        local grind=v.pending_points
+        v=d.run(60,"manual")
+        check(v.started==1 and v.banked_count==0 and v.lost_count==0 and v.pending_points==grind and v.holding,
+            "a second of manual on the ground neither shows nor settles the grind's chunk: "..v.started.." "..v.banked_count)
+        d.frame("manual",{verdict=1})
+        v=d.view()
+        check(v.banked_count==1 and v.banked_total==math.floor(grind*1.5) and v.started==1,"the verdict banks the grind alone")
+        v=d.run(1,"manual")
+        check(v.started==2 and v.kind_name=="Manual" and v.pending_points==manual_points(62/60,4),
+            "the manual shows on the next frame with all its time: "..v.pending_points)
+    end)
+    case("settle_starts_again_after_an_unshown_segment",function()
+        -- A manual on the wheels settles 12 frames; a short lift that never shows starts that count again.
+        local d=driver()
+        d.run(1,"idle");d.run(30,"manual")
+        local v=d.run(11,"idle")
+        check(v.banked_count==0 and v.pending_points==35,"the manual's chunk is settling")
+        d.run(10,"manual")
+        v=d.run(14,"idle")
+        check(v.banked_count==0 and v.started==1,"14 frames after the short lift: not yet, the count started again")
+        v=d.run(5,"idle")
+        check(v.banked_count==1 and v.banked_points==35 and v.started==1,"it banks 12 frames after the short lift ended")
+    end)
+    case("short_air_gap_in_a_shown_manual",function()
+        -- Two airborne frames (a bump) inside a shown manual joining a chunk on the wheels do not make the chunk
+        -- wait for a landing: it still banks by settling.
+        local d=driver()
+        d.run(1,"idle");d.run(30,"manual")
+        d.run(11,"idle")
+        local v=d.run(30,"manual")
+        check(v.started==2 and v.banked_count==0,"a second manual joins the chunk")
+        d.run(2,"air",{manual=true});d.run(10,"manual")
+        v=d.run(30,"idle")
+        check(v.banked_count==1 and v.lost_count==0,"the chunk settles and banks with no verdict: "..v.banked_count)
+        check(v.banked_points==35+manual_points(40/60,4) and v.banked_total==math.floor(v.banked_points*1.5),
+            "both manuals, the air frames uncredited: "..v.banked_points)
+    end)
+    case("loss_of_an_unshown_segment",function()
+        -- A crash or a stop during a segment that has not shown loses nothing shown, so it counts no loss.
+        local d=driver()
+        d.run(1,"idle");d.run(10,"manual")
+        local v=d.run(1,"manual",{crash=true})
+        check(v.lost_count==0 and not v.stopped and v.pending_points==0,"a crash in an unshown manual: no loss counted")
+        v=d.run(40,"manual")
+        check(v.started==1,"the ledger goes on after it, and a fresh manual shows")
+        local e=driver()
+        e.run(1,"idle");e.run(10,"grind")
+        e.h:lose("stopped")
+        v=e.view()
+        check(v.lost_count==0 and v.stopped and v.started==0,"a stop in an unshown grind: no loss, the ledger ends")
+    end)
+    case("touch_on_a_grounded_frame",function()
+        -- Ride's wheel test (.10 m) can call a frame grounded while the pegs still read touch (grind_runtime.lua
+        -- tests its own .004 m): that frame is not a grind.
+        local d=driver()
+        d.run(1,"idle")
+        nothing(d.run(40,"idle",{touch=true}),"touch with a wheel on the ground is no grind")
+    end)
+    case("last_outcome_orders_bank_and_loss",function()
+        local d=driver()
+        d.run(1,"idle")
+        check(d.view().last_outcome=="none","nothing yet")
+        d.run(30,"manual");d.run(30,"idle")
+        check(d.view().last_outcome=="banked","a bank")
+        d.run(30,"manual");d.run(1,"manual",{crash=true})
+        check(d.view().last_outcome=="lost" and d.view().lost_count==1,"a shown loss")
+        d.run(30,"manual");d.run(30,"idle")
+        check(d.view().last_outcome=="banked","a bank after it")
+        d.run(10,"manual");d.run(1,"manual",{crash=true})
+        check(d.view().last_outcome=="banked","a loss with nothing shown leaves it")
+    end)
+    case("source_loads_nothing_and_names_no_sdk_handle",function()
+        -- The module's own text (Test/held_score_source_fixture.lua returns it, rebuilt from plugin/held_score.lua):
+        -- it requires nothing, never says reskate, and reaches no table but the standard library's and its own.
+        local src=require("./held_score_source_fixture")
+        check(type(src)=="string" and #src>1000 and string.find(src,"function Held.new()",1,true)~=nil,"the source text")
+        local lower=string.lower(src)
+        for _,word in ipairs({"require","reskate","hud","getfenv","setfenv","_g","newproxy","loadstring"}) do
+            check(string.find(lower,"%f[%w_]"..word.."%f[^%w_]")==nil,"the source never names "..word)
+        end
+        -- Without comments and strings, every name that has a field read from it (name. or name:) and is not itself
+        -- a field is one of these.
+        local code=string.gsub(string.gsub(src,"%-%-[^\n]*",""),"\"[^\"\n]*\"","\"\"")
+        local allowed={math=true,bit32=true,table=true,Held=true,object=true}
+        local seen=0
+        for at,name,after in string.gmatch(code,"()%f[%w_]([%a_][%w_]*)()") do
+            local before,next_char=string.sub(code,at-1,at-1),string.sub(code,after,after)
+            local field=(next_char=="." and string.sub(code,after+1,after+1)~=".") or next_char==":"
+            if field and before~="." and before~=":" then
+                seen+=1
+                check(allowed[name],"a field is read only from the standard library or the module's own tables: "..name)
+            end
+        end
+        check(seen>20,"the scan saw the module's field reads: "..seen)
+    end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end
 return T

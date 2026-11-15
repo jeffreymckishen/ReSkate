@@ -270,14 +270,21 @@ game's own score readers never see it. What it shows is the mod's own scoring of
   and 12, up to 750; a grind 50, then 40 a second and 20 a metre, up to 1000; a stall 50, then 60 a second of stall,
   up to 140. Time counts up to 8 s. They show at a tenth in the big number, added to the hop's, and the row's name
   never changes while they grow. A manual of 2 s at 4 m/s is 140 (14 on screen); a grind of 1 s at 4 m/s is 170.
+- The big number is one go at a time: the hop in the air and the held points still to bank, and once those bank it
+  keeps showing what they banked until the next go starts. A catch starts a new one unless held points are still to
+  bank (a manual popped into the hop stays in it), and a held row starts a new one unless a hop is in the air or held
+  points from before are still to bank (a grind after a catch stays with it). So a manual after a hop that banked
+  with its own manual starts again from the new manual's points.
 - Held tricks bank as a chunk. A manual put down on both wheels banks once the wheels have held 12 frames with
   nothing held. A manual popped into the air, and any grind or stall, bank at the next wheel landing the mod counts,
   as a hop does, and are lost at one it does not count. The chunk's multiplier is x1.5 for one kind, x2 for two, x2.5
   for three and x3 for all four; repeats of a kind add their points but no step. A hop's air tricks and a held chunk
   bank side by side and do not multiply each other. A manual and a grind of those lengths bank 620 together.
 - A held bank adds to LINE and the ring as a hop's does and refills the timer. The timer waits while a held trick is
-  still growing or a held chunk is still to bank. A held chunk the mod loses, at a landing it does not count, in a
-  crash or at a Return, ends the line as a lost hop does.
+  still growing, and while a held chunk waits to bank with no shown held trick under way. A held trick that stops growing
+  (at its cap, or a stall past its 1.5 s) stops holding the timer half a second later, so a very long stall can let
+  the line run out with its points still to bank; they then bank into a new line. A held chunk the mod loses, at a landing it does not
+  count, in a crash or at a Return, ends the line as a lost hop does.
 - What is not in it yet: a manual that a landing goes straight into (back wheel first) cannot bank that landing, so
   the hop's air tricks are lost as before, and the manual opens a new line once it shows. On rides whose commands go
   every other step a landing after any flight may not bank (read from the code, not seen). The points, times and

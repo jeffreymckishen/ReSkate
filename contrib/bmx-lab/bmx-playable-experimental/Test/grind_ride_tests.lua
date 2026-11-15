@@ -9,6 +9,7 @@ local M=require("./force_math")
 local G=require("./bike_geometry")
 local Pegs=require("./peg_geometry")
 local World=require("./sim_world")
+local Held=require("./held_score")
 local T={}
 local h=Forces.native_seconds
 local function clear() return {status="clear"} end
@@ -30,8 +31,9 @@ local function pose(y,speed)
     return {position={0,y or G.com[2],0},rotation={0,0,0,1},velocity={0,0,speed or 2}}
 end
 local function ground_pose() return pose(G.wheel_radius+G.com[2]-G.rear_axle[2]) end
--- held: models.held_score for the Ride (nil: its own held ledger).
-local function harness(surface,held)
+-- held: models.held_score for the Ride (nil: its own held ledger). models: more models for the Ride (a landing
+-- producer, say).
+local function harness(surface,held,models)
     local owner,incarnation,lease=newproxy(),newproxy(),newproxy()
     local w={serial=1000,time=1,submits={},requested={},samples={},by_serial={},batches={},acks={},
         surface=surface,adoptions=0,attempts=0}
@@ -95,8 +97,9 @@ local function harness(surface,held)
     function force.preview(_,...)
         w.controls=select(5,...)
         local model,candidate=stage:preview(...)
-        -- Only the held-manual freshness case marks the forecast as a manual, a constructed flag Ride adopts.
+        -- Only the held cases mark the forecast as a manual or a nose manual, a constructed flag Ride adopts.
         if model and model.valid and w.manual_model then model=table.clone(model);model.manual_active=true end
+        if model and model.valid and w.nose_model then model=table.clone(model);model.nose_manual_active=true end
         -- Only the combined-cap case adds a residual after the real stage.
         -- It checks Ride's composition boundary, not a replacement force solver.
         if model and model.valid and w.extra then
@@ -114,7 +117,9 @@ local function harness(surface,held)
     function force.admit_measured(_,...) return stage:admit_measured(...) end
     function force.reset() return stage:reset() end
     w.mapping=Mapping.new()
-    w.ride=Ride.new(api,{mapping=w.mapping,force=force,contact=Contact,held_score=held},{body_handle=owner,incarnation=incarnation})
+    local all={mapping=w.mapping,force=force,contact=Contact,held_score=held}
+    for name,model in pairs(models or {}) do all[name]=model end
+    w.ride=Ride.new(api,all,{body_handle=owner,incarnation=incarnation})
     function w.step(body,quick,selection)
         w.serial+=1;w.time+=h
         local p,v,a=body.position,body.velocity or {0,0,0},body.angular_velocity or {0,0,0}
@@ -529,6 +534,224 @@ function T.run()
             out,body=m.integrate(body);riding(out)
             check(t.frames[#t.frames].manual==(i<=2),"unsent step "..i..": the manual flag is "..(i<=2 and "fresh" or "stale"))
         end
+    end)
+    -- What Ride feeds a real held ledger. relay() records each frame's facts and passes them on to a real ledger, so
+    -- each case checks both the facts and what the ledger made of them. The manual and nose-manual flags are
+    -- constructed on the real stage's forecast (w.manual_model, w.nose_model), as above; the wheel support, the
+    -- speeds, the rail, the peg hop, the crash and the landings are Ride's own from the constructed rays and bodies.
+    local function relay(real)
+        local s={frames={},losses={},real=real}
+        function s.step(_,time,seconds,grounded,front,rear,gspeed,manual,nose,touch,rspeed,peg_hop,crash,verdict)
+            s.frames[#s.frames+1]={time=time,grounded=grounded,front=front,rear=rear,gspeed=gspeed,manual=manual,
+                nose=nose,touch=touch,rspeed=rspeed,peg_hop=peg_hop,crash=crash,verdict=verdict}
+            return real:step(time,seconds,grounded,front,rear,gspeed,manual,nose,touch,rspeed,peg_hop,crash,verdict)
+        end
+        function s.lose(_,reason) s.losses[#s.losses+1]=reason;return real:lose(reason) end
+        function s.view() return real:view() end
+        return s
+    end
+    -- Flat ground under one wheel's ray only (1 the front, 2 the rear): the other wheel is off the ground.
+    local function one_wheel(which)
+        return function(from,to,count,i)
+            if count==2 and i~=which then return clear() end
+            return plane(from,to,0)
+        end
+    end
+    -- A constructed landing producer: w.landing nil answers no landing, true a qualified one and false an
+    -- unqualified one on a grounded frame; w.landing_bad answers nothing Ride can read.
+    local function producer(get)
+        local p={}
+        function p.step(_,frame,contact)
+            local w=get()
+            if w.landing_bad then return {} end
+            local land=w.landing~=nil and contact.grounded==true
+            return {serial=frame.serial,phase=land and "landed" or contact.grounded and "grounded" or "airborne",landed=land,
+                quality=land and {available=true,qualified=w.landing==true} or {available=false},
+                accepting_catches=not contact.grounded}
+        end
+        function p.cancel() end
+        return p
+    end
+    local function rolling(speed_x,speed_z,speed_y)
+        local p=ground_pose();p.velocity={speed_x or 0,speed_y or 0,speed_z or 2}
+        return p
+    end
+    local function manual_ride(models,velocity)
+        local s=relay(Held.new())
+        local w
+        w=harness(one_wheel(2),s,models and models(function() return w end))
+        w.manual_model=true
+        for _=1,40 do riding(w.step(velocity or rolling(1.2,1.6))) end
+        return w,s
+    end
+    case(function()
+        -- held_manual_rear_wheel: on the back wheel alone at 2 m/s (1.2 across, 1.6 along), with the manual flag,
+        -- Ride passes rear support, no front support, the ground speed from both axes, and the Manual shows.
+        local w,s=manual_ride()
+        check(#s.frames==40,"one held frame a step: "..#s.frames)
+        for i=2,40 do
+            local f=s.frames[i]
+            check(f.grounded==true and f.rear==true and f.front==false,"step "..i..": the rear wheel alone is down")
+            check(f.manual==true and f.nose==false and f.touch==false and f.crash==false,"step "..i..": a manual and nothing else")
+            check(math.abs(f.gspeed-2)<1e-5,"step "..i..": the ground speed is the whole 2 m/s (float vectors): "..f.gspeed)
+        end
+        local v=w.ride:status().held_score
+        check(v.started==1 and v.kind_name=="Manual" and v.rows[1].name=="Manual" and v.active,"the Manual shows")
+        -- 39 frames of manual at 2 m/s: floor(30t + 20t).
+        check(v.pending_points==math.floor(50*39/60+1e-6),"its points use the 2 m/s: "..v.pending_points)
+    end)
+    case(function()
+        -- held_nose_manual_front_wheel: the front wheel alone with the nose-manual flag.
+        local s=relay(Held.new())
+        local w=harness(one_wheel(1),s)
+        w.nose_model=true
+        for _=1,40 do riding(w.step(rolling(0,2))) end
+        for i=2,40 do
+            local f=s.frames[i]
+            check(f.grounded==true and f.front==true and f.rear==false and f.nose==true and f.manual==false,
+                "step "..i..": a nose manual on the front wheel alone")
+        end
+        local v=w.ride:status().held_score
+        check(v.started==1 and v.kind_name=="Nose Manual","the Nose Manual shows")
+    end)
+    local function rail_body(speed)
+        return {mass=G.mass,inertia_body={26,32,10},center_of_mass={0,G.com[2],0},
+            orientation={0,0,0,1},linear_velocity={0,0,speed or 2},angular_velocity={0,0,0}}
+    end
+    case(function()
+        -- held_grind_rail_speed: on the rail at 2 m/s the ledger gets the rail's measured slide speed, and at
+        -- 0.1 m/s the same pegs make a stall.
+        for _,speed in ipairs({2,.1}) do
+            local s=relay(Held.new())
+            local w=harness(rail(),s)
+            local body=rail_body(speed)
+            for _=1,30 do
+                local out
+                out,body=w.integrate(body);riding(out)
+            end
+            local touched=0
+            for i=2,30 do
+                local f=s.frames[i]
+                if f.touch then
+                    touched+=1
+                    -- The stall slows under peg friction (0.1 to about 0.05 m/s in 30 steps); it stays a stall's speed.
+                    if speed>1 then check(math.abs(f.rspeed-speed)<.25*speed,"step "..i..": the rail speed is the measured 2 m/s: "..f.rspeed)
+                    else check(f.rspeed>0 and f.rspeed<=speed+1e-6,"step "..i..": the rail speed is the measured slow slide: "..f.rspeed) end
+                end
+            end
+            check(touched==29,"every step after the first touches: "..touched)
+            local v=w.ride:status().held_score
+            local name=speed>1 and "Double Peg Grind" or "Double Peg Stall"
+            check(v.started==1 and v.kind_name==name,"at "..speed.." m/s it shows as "..name..": "..tostring(v.kind_name))
+        end
+    end)
+    case(function()
+        -- held_peg_hop: a hop off the pegs ends the shown grind on the next frame, into flight, without the gap.
+        local s=relay(Held.new())
+        local w=harness(rail(),s)
+        local body=rail_body()
+        for _=1,20 do
+            local out
+            out,body=w.integrate(body);riding(out)
+        end
+        check(s.real:view().active and s.real:view().kind_name=="Double Peg Grind","a grind shows before the hop")
+        local popped
+        popped,body=w.integrate(body,true);riding(popped)
+        check(popped.grind.phase=="hop_out" and popped.grind.hop_applied==true,"R3 pops off the pegs")
+        check(s.frames[#s.frames].touch==true and s.frames[#s.frames].peg_hop==false,"the hop's own step still reads the grind")
+        w.surface=clear
+        local out
+        out,body=w.integrate(body,true);riding(out)
+        local f,v=s.frames[#s.frames],s.real:view()
+        check(f.peg_hop==true and f.touch==false and not f.grounded,"the next frame: touch gone, the peg hop passed")
+        check(not v.active and v.pending_points>0 and v.holding and v.banked_count==0,
+            "the grind ended at once into flight, its chunk waiting for the landing")
+    end)
+    case(function()
+        -- held_crash_loses_pending: a crash (the body loses 4.5 m/s in two steps) with a shown manual loses it.
+        local s=relay(Held.new())
+        local w=harness(one_wheel(2),s)
+        w.manual_model=true
+        for _=1,40 do riding(w.step(rolling(0,5))) end
+        check(s.real:view().active and s.real:view().pending_points>0,"a shown manual at 5 m/s")
+        local crashed=false
+        for _=1,3 do
+            riding(w.step(rolling(0,.5)))
+            if s.frames[#s.frames].crash then crashed=true;break end
+        end
+        local v=s.real:view()
+        check(crashed and v.lost_count==1 and v.pending_points==0 and not v.stopped,
+            "the crash reaches the ledger and loses the manual: "..tostring(crashed).." "..v.lost_count)
+    end)
+    local function grind_then_land(models,landing)
+        local s=relay(Held.new())
+        local w
+        w=harness(rail(),s,models(function() return w end))
+        local body=rail_body()
+        for _=1,20 do
+            local out
+            out,body=w.integrate(body);riding(out)
+        end
+        check(s.real:view().active,"a grind shows")
+        w.surface=clear
+        riding(w.step(pose(G.com[2]+.2)));riding(w.step(pose(G.com[2]+.2)))
+        check(s.real:view().active and s.real:view().banked_count==0,"two frames off the rail: still the grind")
+        w.surface=function(from,to) return plane(from,to,0) end
+        w.landing=landing
+        riding(w.step(ground_pose()))
+        return s.real:view(),s.frames[#s.frames],w,s
+    end
+    case(function()
+        -- held_landing_verdicts: a grind's chunk banks at a qualified landing and is lost at an unqualified one,
+        -- with the landing producer; with none, any recontact loses it.
+        local with=function(get) return {score_landing=producer(get)} end
+        local v,f=grind_then_land(with,true)
+        check(f.verdict==1 and f.grounded and v.banked_count==1 and v.lost_count==0,"qualified: it banks: "..f.verdict)
+        v,f=grind_then_land(with,false)
+        check(f.verdict==2 and v.banked_count==0 and v.lost_count==1,"unqualified: it is lost: "..f.verdict)
+        v,f=grind_then_land(with,nil)
+        check(f.verdict==0 and v.banked_count==0 and v.lost_count==0 and v.pending_points>0,"no landing said: it waits")
+        v,f=grind_then_land(function() return {score_landing=false} end,nil)
+        check(f.verdict==2 and v.banked_count==0 and v.lost_count==1,"no producer: the recontact loses it: "..f.verdict)
+    end)
+    case(function()
+        -- held_score_disable: a landing producer answering nothing Ride can read disables scoring; the shown manual
+        -- is lost with the air points and the held ledger is off for the ride.
+        local w,s=manual_ride(function(get) return {score_landing=producer(get)} end,rolling(0,2))
+        check(s.real:view().active,"a shown manual")
+        w.landing_bad=true
+        local out=w.step(rolling(0,2));riding(out)
+        local v=s.real:view()
+        check(out.mod_score.stopped and out.held_score==nil,"scoring is off and the status has no held view")
+        check(v.lost_count==1 and v.stopped and #s.losses==1 and s.losses[1]=="measured mod landing unavailable",
+            "the manual is lost and the held ledger stopped: "..tostring(s.losses[1]))
+        local frames=#s.frames
+        riding(w.step(rolling(0,2)))
+        check(#s.frames==frames,"and it is stepped no more")
+    end)
+    case(function()
+        -- held_touch_needs_adopted_grind: a descent onto the rail passes through steps whose accepted grind is only
+        -- an approach (the forecast reaches the pegs, the measured pegs do not touch); touch on the next frame is
+        -- true only after a step whose grind is measured double-peg support.
+        local s=relay(Held.new())
+        local w=harness(rail(),s)
+        local body={mass=G.mass,inertia_body={26,32,10},center_of_mass={0,G.com[2]+.12,0},
+            orientation={0,0,0,1},linear_velocity={0,-2,2},angular_velocity={0,0,0}}
+        local reasons={}
+        for step=1,40 do
+            local out
+            out,body=w.integrate(body);riding(out)
+            reasons[step]=out.grind.reason
+        end
+        local approaches,supports=0,0
+        for i=2,40 do
+            local before=reasons[i-1]
+            if before=="measured_peg_approach" then approaches+=1 end
+            if before=="measured_double_peg_support" then supports+=1 end
+            check(s.frames[i].touch==(before=="measured_double_peg_support"),
+                "step "..i..": touch follows the step before's "..tostring(before))
+        end
+        check(approaches>0 and supports>0,"the ride approached and then touched: "..approaches.." "..supports)
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

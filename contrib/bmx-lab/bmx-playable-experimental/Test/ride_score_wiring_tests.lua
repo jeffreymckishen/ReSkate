@@ -4,6 +4,7 @@ local Fixtures=require("./ride_runtime_tests")
 local Identity=require("./lease_identity")
 local Score=require("./score_runtime")
 local Held=require("./held_score")
+local Line=require("./score_line")
 local Tests={}
 local function copy(v)
     if type(v)~="table" then return v end
@@ -911,6 +912,44 @@ function Tests.run()
         local h=fixture({held=false})
         check(h.ride:status().held_score==nil and h.tick(true).held_score==nil,"held_score=false: no held ledger")
         h.ride:stop("constructed held off cleanup")
+        -- At the HUD: a held ledger showing a manual faults mid-line. Ride drops it, the status has no held view, and
+        -- the score line lets the manual's points and its hold on the timer go, so the line drains and goes.
+        local faults=false
+        local shown=table.freeze({scope="authored_mod_held_score_only",native_score=false,active=true,holding=true,
+            stopped=false,started=1,rows=table.freeze({table.freeze({name="Manual"})}),pending_points=105,
+            banked_count=0,banked_points=0,banked_total=0,lost_count=0})
+        local baseline=table.freeze({scope="authored_mod_held_score_only",native_score=false,active=false,holding=false,
+            stopped=false,started=0,rows=table.freeze({}),pending_points=0,banked_count=0,banked_points=0,banked_total=0,
+            lost_count=0})
+        local held_steps=0
+        local failing={step=function() held_steps+=1;if faults then error("constructed held fault") end;return true end,
+            lose=function() end,view=function() return held_steps>1 and shown or baseline end}
+        local k=fixture({held=failing})
+        local latest
+        local entry={}
+        function entry:score_view()
+            local view,issue,phase=k.ride:score_view()
+            return view,issue,phase,latest and latest.held_score
+        end
+        function entry:status() return {phase="riding"} end
+        local hud={}
+        local line=Line.new({log=function() end,hud={score_line=function(row) hud[#hud+1]=row or "nil";return true end}},entry)
+        local function ride_tick()
+            latest=k.tick(true)
+            line:step(1000/60)
+            return latest
+        end
+        for _=1,5 do ride_tick() end
+        local s=line:status()
+        check(s.shown and s.holding and s.held==10 and s.points==10 and hud[#hud]~="nil","the shown manual holds the line at 10")
+        faults=true
+        local row=ride_tick()
+        check(row.held_score==nil and not row.stop_requested,"the fault drops the held ledger and the ride goes on")
+        s=line:status()
+        check(s.shown and not s.holding and s.held==0 and s.points==0,"the HUD lets the held points go: "..s.points)
+        for _=1,60*10+10 do line:step(1000/60) end
+        check(not line:status().shown and hud[#hud]=="nil","with nothing banked the line drains and goes")
+        k.ride:stop("constructed held fault HUD cleanup")
     end)
     local actor=ActorProofTests.run()
     return {cases=cases+actor.cases,assertions=assertions+actor.assertions,constructed=true,native_authority=false,

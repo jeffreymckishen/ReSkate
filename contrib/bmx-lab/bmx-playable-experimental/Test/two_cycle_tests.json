@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "matrix": "closed-experimental-two-cycle-v1",
-  "flat_file_count": 104,
-  "quota_file_count": 105,
+  "flat_file_count": 105,
+  "quota_file_count": 106,
   "expected_processes": 54,
-  "expected_cases": 1005,
-  "expected_assertions": 229920,
+  "expected_cases": 1032,
+  "expected_assertions": 230707,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -492,26 +492,32 @@
     {
       "source": "plugin/score_line.lua",
       "destination": "score_line.lua",
-      "bytes": 19251,
-      "sha256": "4DFF987228F4EF80147F4FE036E776C4C1080871E15FD267B8364F9B98939B38"
+      "bytes": 22133,
+      "sha256": "7CECF6DE5A637238947EA9C76B7F3178EFE111BF3AE9B5AD794B5ED7E1A9EA76"
     },
     {
       "source": "plugin/held_score.lua",
       "destination": "held_score.lua",
-      "bytes": 11290,
-      "sha256": "86731D20DBC71B512B5A6FB2BF7192F841AF1759368CBDC295C74AB975885D8A"
+      "bytes": 11789,
+      "sha256": "2649FB33D14569147361858E9E063C69D892509801A61091E5438E0C1A419D70"
     },
     {
       "source": "Test/score_line_tests.lua",
       "destination": "score_line_tests.lua",
-      "bytes": 56431,
-      "sha256": "E50E4102BECD918D39A28B527E9BD5BDB634D123A8631E099175730A82882E31"
+      "bytes": 73401,
+      "sha256": "2F8839567F7286EA05432D321815E9C542E5185783237CDE5551451041FB9810"
     },
     {
       "source": "Test/held_score_tests.lua",
       "destination": "held_score_tests.lua",
-      "bytes": 18808,
-      "sha256": "28DB0D9C815845442D6F10BF02BCD84F853B8244410E179CDD94152654CE4647"
+      "bytes": 25380,
+      "sha256": "CDB9295AF8339454A690F23E6DF005EF510076F627D5833F64B5369845EF3EB4"
+    },
+    {
+      "source": "Test/held_score_source_fixture.lua",
+      "destination": "held_score_source_fixture.lua",
+      "bytes": 11806,
+      "sha256": "08572C80343C6BDFEB79BF5268C86841D3806C2A599E22788B26DC5D2B12777F"
     },
     {
       "source": "Test/measured_landing_tests.lua",
@@ -522,8 +528,8 @@
     {
       "source": "Test/ride_score_wiring_tests.lua",
       "destination": "ride_score_wiring_tests.lua",
-      "bytes": 56204,
-      "sha256": "90368D9999AA0FE301AAB8DF6ACFABBD9BD52B3598C275C5C893300B88D78BEA"
+      "bytes": 58622,
+      "sha256": "E0498B26AD8FC594FCF42BD6B6D6DBA196DC2A25CB4FA1472EB30859A5567CA4"
     },
     {
       "source": "Test/entry_score_view_tests.lua",
@@ -637,8 +643,8 @@
     {
       "source": "Test/grind_ride_tests.lua",
       "destination": "grind_ride_tests.lua",
-      "bytes": 31580,
-      "sha256": "7803345031D545A29C7065A2D862A14E05F5CA5D74F022D99BAD62E8D5390872"
+      "bytes": 43888,
+      "sha256": "F463A0FC6B6CC8591499FBB817FABFAC4C0DDC6B0E0DC5428FF4CDE04A683DC8"
     },
     {
       "source": "Test/grind_tests.lua",
@@ -800,8 +806,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 63194,
-      "sha256": "0C3CE106D086C4DF916B4E1092BDD18704C5D7D9DB949114FA004C794DD79D4D"
+      "bytes": 63992,
+      "sha256": "8B87DB787B95ABFE0B212E35DED80A6256474DF682096889A6865A384DCD770C"
     },
     {
       "source": "reskate-plugin.json",
@@ -820,13 +826,13 @@
     },
     {
       "source": "plugin/score_line.lua",
-      "bytes": 19251,
-      "sha256": "4DFF987228F4EF80147F4FE036E776C4C1080871E15FD267B8364F9B98939B38"
+      "bytes": 22133,
+      "sha256": "7CECF6DE5A637238947EA9C76B7F3178EFE111BF3AE9B5AD794B5ED7E1A9EA76"
     },
     {
       "source": "plugin/held_score.lua",
-      "bytes": 11290,
-      "sha256": "86731D20DBC71B512B5A6FB2BF7192F841AF1759368CBDC295C74AB975885D8A"
+      "bytes": 11789,
+      "sha256": "2649FB33D14569147361858E9E063C69D892509801A61091E5438E0C1A419D70"
     },
     {
       "source": "plugin/measured_landing.lua",
@@ -893,6 +899,14 @@
       "fixture_sha256": "760F374BDAE5644E16DEDFBC2586A1DE8DB0EDC2FDA3FEFC60F4A486BFEE8277",
       "prefix": "return function(require)\n",
       "suffix": "\nend\n"
+    },
+    {
+      "source": "plugin/held_score.lua",
+      "fixture": "Test/held_score_source_fixture.lua",
+      "source_sha256": "2649FB33D14569147361858E9E063C69D892509801A61091E5438E0C1A419D70",
+      "fixture_sha256": "08572C80343C6BDFEB79BF5268C86841D3806C2A599E22788B26DC5D2B12777F",
+      "prefix": "return [==[\n",
+      "suffix": "]==]\n"
     }
   ],
   "quota": {
@@ -1171,15 +1185,15 @@
       "suite": "score_line_tests",
       "context": "flat",
       "invoked": "score_line_tests",
-      "expected_cases": 39,
-      "expected_assertions": 4122
+      "expected_cases": 50,
+      "expected_assertions": 4168
     },
     {
       "suite": "held_score_tests",
       "invoked": "held_score_tests",
       "context": "flat",
-      "expected_cases": 21,
-      "expected_assertions": 19565
+      "expected_cases": 29,
+      "expected_assertions": 19640
     },
     {
       "suite": "measured_landing_tests",
@@ -1193,7 +1207,7 @@
       "context": "flat",
       "invoked": "ride_score_wiring_tests",
       "expected_cases": 20,
-      "expected_assertions": 3966
+      "expected_assertions": 3970
     },
     {
       "suite": "entry_score_view_tests",
@@ -1269,8 +1283,8 @@
       "suite": "grind_ride_tests",
       "context": "flat",
       "invoked": "grind_ride_tests",
-      "expected_cases": 16,
-      "expected_assertions": 923
+      "expected_cases": 24,
+      "expected_assertions": 1585
     },
     {
       "suite": "grind_tests",

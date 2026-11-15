@@ -895,8 +895,10 @@ function MP.compose(input, options)
     -- tailwhip was caught and 3.0 cm as a One Footer started; offline, the tailwhip's catch tick (release .722)
     -- rose 2.08 cm. At the pedals, with the bike drawn level and not lifted, the 50 degree floor never binds
     -- seated (every crank phase, steer -.6 to .6). With the bike drawn pitched it still binds there and the hips
-    -- move with a release, smoothly and with no one-tick reversal (a review sweep's largest raise: 1.58 cm at a
-    -- drawn pitch of .10 rad, 4.41 at .15, 7.27 at .20, 10.16 at .30). In t57 (level ground, all eight air
+    -- move with a release, with no one-tick reversal in a review sweep; not lifted and with no rider pose they
+    -- rose by up to 1.58 cm at a drawn pitch of .10 rad, 4.41 at .15, 7.27 at .20 and 10.16 at .30, lifted .05
+    -- by up to 2.87, 5.70, 8.57 and 10.26, and at most .18 cm in one release step at those pitches, except seated
+    -- back at .30 (1.82 cm). In t57 (level ground, all eight air
     -- tricks) the hips held 95.8 cm on every logged row at full weight; a pitched bike is untried in the game.
     local ankles_local = {bike_local(c.held_ankles[1]), bike_local(c.held_ankles[2])}
     local function knee_floor(p)

@@ -354,47 +354,60 @@ offline the game does not keep it, so set it again each launch.
 - The rider's pose uses the same current measured bike position and rotation as the bike visual, with current
   steering and crank articulation. This aligns the CPU pose targets with the requested bike transforms. Rendered
   foot-to-pedal fit, stronger turns and hard or steep-slope landings still need visual qualification.
-- The rider's torso, shoulders, neck and head are held on the hips. Before, the pose set only the hips, arms and
-  legs, and the game's own on-foot animation kept moving the spine, shoulders and head under the shoulders the arms
-  are pinned to, so the arms and body stretched. Measured joint by joint in trials t48 and t49, the link from the
-  shoulder to the upper arm (16.8 cm at rest) read 0.79 to 1.19 of its rest length with the bike standing, swung by
-  up to a third of it within a second (t48), and read 1.39 to 1.61 for about half a second at each of three hops
-  from a standstill (t49), while the chest turned up to 21 degrees against the hips at up to 2.7 degrees a tick. Now
-  the spine, shoulders, neck and head are one fixed shape on the hips every tick. In trial t50, over 345 logged rows
-  at full weight, one every sixth tick, from tick 18 to tick 2082 of the ride, about 2,070 ticks (standing, three
-  hops, rolling, a brake, a full-lock turn and a brake), the link read 0.998 to 1.002, the chest kept one angle to
-  the hips, the hands stayed within 0.1 cm of the grips (0.7 at full lock, as before) and the feet within 0.1 cm of
-  the pedals. The per-tick 5 s summaries agree, for example "TRIAL_BODY sum2 n=602 ... cl_l=0.998/0.998/0.999
-  cl_r=1.001/1.001/1.002" over its 300 ticks. In t50's screenshots, single frames a second apart taken from behind
-  the rider (chop-body-20-038s.png is a three-quarter view from behind), the torso leans forward with the head up
-  and level and the hands on the grips. Since then (2026-11-15, pad trials with trial copies of the mod): in t51, a
-  prototype with the same numbers on the runtime built from f2cb89db, and in t52 and t57, this pose on the runtime
-  whose DLL sha256 is b6111083, through all eight air tricks in t52 and t57 and the five that showed on the HUD in
-  t51, the link read 0.995 to 1.004 in t51's and t52's per-tick summaries after the blend-in, and 0.997 to 1.002 in
-  t57's logged rows (its summaries over the tricks were not kept), and the chest kept one angle to the hips in each
-  ride (7.28, 9.41 and 8.2 degrees from its first reads).
+- The rider's torso, shoulders, neck and head are held on the hips. Before, the pose set only the hips, arms and legs,
+  and the game's own on-foot animation kept moving the spine, shoulders and head under the shoulders the arms are
+  pinned to, so the arms and body stretched. Measured joint by joint in trials t48 and t49, the link from the shoulder
+  to the upper arm (16.8 cm at rest) read 0.79 to 1.19 of its rest length with the bike standing, swung by up to a
+  third of it within a second (t48), and read 1.39 to 1.61 for about half a second at each of three hops from a
+  standstill (t49), while the chest turned up to 21 degrees against the hips at up to 2.7 degrees a tick. Now the
+  spine, shoulders, neck and head are one fixed shape on the hips every tick. In trial t50, over 345 logged rows at
+  full weight, one every sixth tick, from tick 18 to tick 2082 of the ride, about 2,070 ticks (standing, three hops,
+  rolling, a brake, a full-lock turn and a brake), the link read 0.998 to 1.002, the chest kept one angle to the hips,
+  the hands stayed within 0.1 cm of the grips (0.7 at full lock, as before) and the feet within 0.1 cm of the pedals.
+  The per-tick 5 s summaries agree, for example "TRIAL_BODY sum2 n=602 ... cl_l=0.998/0.998/0.999
+  cl_r=1.001/1.001/1.002" over its 300 ticks. In t50's screenshots, single frames about two seconds apart (file times
+  09:32:53.1, 55.2, 57.1, 59.0 and so on) taken from behind the rider (chop-body-20-038s.png is a three-quarter view
+  from behind), the torso leans forward with the head up and level and the hands on the grips. Since then (2026-11-15,
+  pad trials with trial copies of the mod): in t51, a prototype with the same numbers on the runtime built from
+  f2cb89db, and in t52 and t57, this pose on the runtime whose DLL sha256 is b6111083, through all eight air tricks in
+  t52 and t57 and the five that showed on the HUD in t51, the link read 0.995 to 1.004 in t51's and t52's per-tick
+  summaries after the blend-in, and 0.997 to 1.002 in t57's logged rows (its summaries over the tricks were not kept),
+  and the chest kept one angle to the hips in each ride (7.28, 9.41 and 8.2 degrees from its first reads).
 - What that does not do, or has not been tried: the torso is rigid, so it does not give at a landing or move with
   pedalling. In a manual the head tips up with the hips, about 27 degrees, and in a nose manual down, about 34. To
-  keep the head level while seated the neck bends back about 50 degrees against the chest, more than the 37 the
-  game's own animation was seen to use; in t50's screenshots it did not look strained, but those are single frames,
-  a second apart. The rider's joint lengths were measured on one body in one outfit; other bodies have not been
-  tried. In the quarter second the pose blends in when mounting, the link still strays (0.98 to 1.02). Whether this
-  is all of the jerkiness reported in the rider has not been confirmed.
+  keep the head level while seated the neck bends back about 50 degrees against the chest, more than the 37 the game's
+  own animation was seen to use; in t50's screenshots it did not look strained, but those are single frames, about two
+  seconds apart. The rider's joint lengths were measured on one body in one outfit; other bodies have not been tried.
+  In the quarter second the pose blends in when mounting, the link still strays (0.98 to 1.02). Whether this is all of
+  the jerkiness reported in the rider has not been confirmed.
 - In trials t51 and t52 the hips jumped about 2 cm up for a single tick as each Tailwhip was caught, and in t52 3 cm
   as One Footer Left started, then came straight back (TRIAL_BODY event lines, for example t52's "hipjump=3.0" at
   10:14:02.555 and the return at .571): the floor that keeps a held foot's knee from folding too far was measured at
   the foot on its way off the pedal. It is now measured at the pedal. With the bike drawn level and not lifted, the
   floor never binds there seated, so a foot letting go does not move the hips. With the bike drawn pitched it still
-  binds at the pedals, and the hips move with the release, smoothly, with no one-tick reversal: in a review sweep of
-  the pose code, the largest raise was nothing at no pitch, 1.58 cm at a drawn pitch of 0.10 rad, 4.41 at 0.15, 7.27
-  at 0.20 and 10.16 at 0.30. Seen in the game in t57 (a trial copy with this change, from a standstill on level
-  pavement, all eight air tricks two seconds apart): at full blend weight the hips read 95.8 cm up on all 163 logged
-  rows, moved at most 0.01 cm between ticks, and no event line was logged; the only hip-jump event lines were in the
-  mount's blend-in. That session's log has 15 warnings that a second went over the plugin's 50 lines and the largest
-  gap between logged rows was 60 ticks, so this rests on the rows that were kept and on event lines being absent.
-  Not tried in the game: a pitched bike's hips moving with a release. t51's log also has the hips rising 3.8 to 4.8 cm
-  a tick for three to five ticks at 09:39:31.9 and from 09:39:38.8 to 09:39:39.1; what those were has not been worked
-  out, and t52 and t57 have none.
+  binds at the pedals, and the hips move with the release, with no one-tick reversal in any case of a review sweep of
+  the pose code (each foot's release and a tailwhip's ramped in 60 steps at 24 crank phases, with no rider pose, a
+  manual, a nose manual and seated back, the bike lifted 0.05 or not). There the floor raised the hips not at all at
+  no pitch; with the bike not lifted and no rider pose it raised them by up to 1.58 cm at a drawn pitch of 0.10 rad,
+  4.41 at 0.15, 7.27 at 0.20 and 10.16 at 0.30, and lifted 0.05 by up to 2.87, 5.70, 8.57 and 10.26; with the rider in
+  a manual or a nose manual it did not raise them. The hips moved at most 0.18 cm in one step at those pitches, except
+  with the rider seated back at 0.30, where one step was 1.82 cm (1.78 lifted). Seen in the game in t57 (a trial copy
+  with this change, from a standstill on level pavement, all eight air tricks two seconds apart): at full blend weight
+  the hips read 95.8 cm up on all 163 logged rows, moved at most 0.01 cm between ticks, and no event line was logged;
+  the only hip-jump event lines were in the mount's blend-in. That session's log has 15 warning lines that record 20
+  seconds over the plugin's 50 lines a second (8 plain lines and 7 "Repeated N more times" lines adding 12) and the
+  largest gap between logged rows was 60 ticks, so this rests on the rows that were kept and on event lines being
+  absent. Not tried in the game: a pitched bike's hips moving with a release. t51's log also has hip-jump event lines
+  (written, up to 8 a second, for a tick whose hips moved more than 2 cm in the bike's frame from the tick before) for
+  three ticks in a row at 09:39:31.94 to .98, moves of 3.8, 3.8 and 2.4 cm with the hips 99.5, 103.1 and 105.3 cm up;
+  for three at 09:39:38.84 to .88, 3.8, 3.8 and 3.9 cm, 99.5 to 106.7 cm up; and for five at 09:39:39.04 to .11, 4.8,
+  3.2, 2.6, 4.2 and 3.2 cm, the hips going from 105.8 to 98.7 cm up. The hips' x moved too: -28.0 to -25.7 and -27.9
+  to -25.0 cm over the first two, and back and forth between -31.6 and -26.8 over the last. The logged rows before the
+  first two read 95.8 cm, and the summaries over those ticks report no event line dropped by the 8-a-second cap. What
+  those were has not been worked out. t57 has none. Nor has t52: its full-weight rows read 95.8 cm up throughout and
+  moved at most 1.59 cm from the tick before, and its only full-weight hip-jump event lines are the one-tick moves
+  above; but its log also has 23 warning lines that record 33 seconds over the 50-line cap and the largest gap between
+  its logged rows was 120 ticks, so for t52 too this rests on the rows that were kept and on event lines being absent.
 - The visual ground-clearance correction eases in between 15 and 20 mm of measured tyre compression, so a tiny
   contact-depth change cannot switch on a 5 mm lift. Ordinary spring compression and deeper kerb clearance keep
   their previous targets. This changes the requested bike and rider pose without changing the physical forces.

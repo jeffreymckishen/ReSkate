@@ -4,8 +4,8 @@
   "flat_file_count": 108,
   "quota_file_count": 109,
   "expected_processes": 55,
-  "expected_cases": 1069,
-  "expected_assertions": 238245,
+  "expected_cases": 1071,
+  "expected_assertions": 239132,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -252,8 +252,8 @@
     {
       "source": "plugin/mounted_pose.lua",
       "destination": "mounted_pose.lua",
-      "bytes": 84395,
-      "sha256": "736360D8DA700DABC739F7C64A3CA4AA57FD7E138008F9735D451071A4BDFA6B"
+      "bytes": 85130,
+      "sha256": "53EBE6E9CCABA0AC146FB52197E8C2077AE7C095B1D85666CE14E7586A635AF0"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -412,10 +412,10 @@
       "sha256": "A55C3CB57DA291FECBBA2E777FDB6EA5A1C429BCA501ABC018AF45464B6D6784"
     },
     {
-      "bytes": 39640,
+      "bytes": 44876,
       "destination": "one_hander_integration_tests.lua",
       "source": "Test/one_hander_integration_tests.lua",
-      "sha256": "70B8F5F407941E011BACFA29431ACE21039F0B2CC565CE2D1526DE095735D07B"
+      "sha256": "7E2E26D4F86942844DFD9F211AFCA539AD6FA322CF19AC62827603A0FF07B841"
     },
     {
       "source": "Test/playable_grade_spawn_tests.lua",
@@ -474,14 +474,14 @@
     {
       "source": "Test/mounted_pose_fit_continuity_tests.lua",
       "destination": "mounted_pose_fit_continuity_tests.lua",
-      "bytes": 28794,
-      "sha256": "CF876847A353F0611A48E03070D8A792D38101297F8931C1DA3C0A4955C74F63"
+      "bytes": 31692,
+      "sha256": "A00BF18F1A8231626099716CA9BB29F7B1079E899DBA1F812E5F0721E895697F"
     },
     {
       "source": "Test/mounted_pose_tests.lua",
       "destination": "mounted_pose_tests.lua",
-      "bytes": 24410,
-      "sha256": "851484309FD38833142FEE991B6D222FE7F80CD2B1BEFABB4DDA97398610EDEA"
+      "bytes": 26244,
+      "sha256": "457BC41456868D7FD40FF39DD07221D817D65BC39B4E7D9C2F7D123B16AC1EC4"
     },
     {
       "source": "Test/mounted_pose_parent_fixture.lua",
@@ -789,8 +789,8 @@
     },
     {
       "source": "plugin/mounted_pose.lua",
-      "bytes": 84395,
-      "sha256": "736360D8DA700DABC739F7C64A3CA4AA57FD7E138008F9735D451071A4BDFA6B"
+      "bytes": 85130,
+      "sha256": "53EBE6E9CCABA0AC146FB52197E8C2077AE7C095B1D85666CE14E7586A635AF0"
     },
     {
       "source": "plugin/pump.lua",
@@ -824,8 +824,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 74440,
-      "sha256": "13F2BE822A800F093F4C53F7CA36018AC542870842A81EC25F6AE5997D5DFF91"
+      "bytes": 74863,
+      "sha256": "612376B16C2769968B27A97C1A63E6FEC35F5CB0A89B1CFD8C77BF605E7B6EBE"
     },
     {
       "source": "reskate-plugin.json",
@@ -1138,11 +1138,11 @@
       "expected_assertions": 60
     },
     {
-      "expected_assertions": 182,
+      "expected_assertions": 1057,
       "suite": "one_hander_integration_tests",
       "invoked": "one_hander_integration_tests",
       "context": "flat",
-      "expected_cases": 9
+      "expected_cases": 10
     },
     {
       "suite": "playable_grade_spawn_tests",
@@ -1190,15 +1190,15 @@
       "suite": "mounted_pose_fit_continuity_tests",
       "context": "flat",
       "invoked": "mounted_pose_fit_continuity_tests",
-      "expected_cases": 6,
-      "expected_assertions": 3071
+      "expected_cases": 7,
+      "expected_assertions": 3074
     },
     {
       "suite": "mounted_pose_tests",
       "invoked": "mounted_pose_tests",
       "context": "flat",
       "expected_cases": 9,
-      "expected_assertions": 7183
+      "expected_assertions": 7192
     },
     {
       "suite": "steered_hub_geometry_tests",

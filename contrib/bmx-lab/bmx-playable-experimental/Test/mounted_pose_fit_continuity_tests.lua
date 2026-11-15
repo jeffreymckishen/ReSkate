@@ -413,6 +413,49 @@ function Tests.run()
     check(not clamped and reach_miss<=1e-4,string.format("at the walk's lock both hands hold their grips: %.6f",reach_miss))
     check(short<=8,string.format("the near hand turns %.1f degrees short of its grip",short))
     check(bar_legs>=.05,string.format("the knees, thighs and shins stay %.3f off the bars",bar_legs))
-    return {cases=6,assertions=assertions}
+
+    -- A foot letting go does not move the hips. The knee floor raised the hips for the held share of a foot
+    -- measured at the ankle on its way to the tuck: the further the ankle went the more its knee folded and the
+    -- less of it was held, so the raise rose from nothing at release .5 to 3.9 cm near .55 and back to nothing at 1
+    -- (on a16f35c5, crank .38, the right foot), and the trick's release ramp, sampled every 1/60 s, lands one
+    -- tick on that hump. Seated with the feet on the pedals the 50 degree floor never binds (every crank phase
+    -- in steps of .02 rad, steer -.6 to .6), so the hips stay where they are at every release, in every channel,
+    -- at 48 crank phases and three steers.
+    local still,still_at=0,"none"
+    local channels={{"left foot",{"release_left_foot"}},{"right foot",{"release_right_foot"}},
+        {"tail",{"release_left_foot","release_right_foot","tailwhip_release"}},{"left hand",{"release_left_hand"}},
+        {"bars",{"release_left_hand","release_right_hand","barspin_release"}}}
+    for _,channel in ipairs(channels) do
+        for phase=0,47 do
+            for _,steer in ipairs({-.3,0,.3}) do
+                local first
+                for r=0,50 do
+                    local a={crank_phase=phase/48*2*math.pi,steer=steer}
+                    for _,field in ipairs(channel[2]) do a[field]=r/50 end
+                    local out=MP.compose({bike=level,articulation=a})
+                    first=first or out.targets.hips
+                    local moved=distance(out.targets.hips,first)
+                    if moved>still then
+                        still,still_at=moved,string.format("%s at crank %d/48, steer %.1f, release %.2f",channel[1],phase,steer,r/50)
+                    end
+                end
+            end
+        end
+    end
+    check(still<=1e-9,string.format("a hand or foot letting go leaves the hips where they are: %.4f m (%s)",still,still_at))
+    -- Where the floor does bind, a folded knee asked for (1.2 rad), its raise goes with the held share: all of it
+    -- with both feet on the pedals, none with both let go, in proportion between. Measured on a16f35c5 with both
+    -- feet on the pedals at crank .3927: 8.734 cm.
+    local folded={min_knee=1.2}
+    local held=MP.compose({bike=bike,articulation={crank_phase=math.pi/8,steer=0}},folded).diagnostics.knee_raise
+    check(math.abs(held-.08734075366274063)<1e-9,string.format("with both feet on the pedals the floor raises the hips as it did: %.6f m",held))
+    local share=0
+    for r=0,20 do
+        local a={crank_phase=math.pi/8,steer=0,release_left_foot=r/20,release_right_foot=r/20}
+        local raise=MP.compose({bike=bike,articulation=a},folded).diagnostics.knee_raise
+        share=math.max(share,math.abs(raise-(1-r/20)*held))
+    end
+    check(share<=1e-9,string.format("the raise goes with the held share of the feet: %.2e m off",share))
+    return {cases=7,assertions=assertions}
 end
 return table.freeze(Tests)

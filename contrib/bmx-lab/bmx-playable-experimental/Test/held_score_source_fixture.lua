@@ -14,7 +14,11 @@ return [==[
 -- - Ended in the air (a pop out of a manual, and any grind or stall), it waits for the measured landing's verdict,
 --   which Ride passes in, and banks on a qualified one or is lost on any other.
 -- A crash loses the segment and the chunk at once. A stop or a disable loses them and ends the ledger.
--- The points, thresholds and caps are the mod's own guesses from the design round; none has been tried in the game.
+-- The points, thresholds and caps are the mod's own guesses from the design round. In pad trials with trial copies
+-- of the mod (t38 to t40 and t46, 2026-11-15) manuals and nose manuals showed, grew and banked at x1.5, a grind
+-- showed 0.4 s after the pegs were on and banked at the wheel landing, a grind of about 0.23 s made no row, and a
+-- manual still to bank was lost when a car knocked the rider down. Stalls, a chunk of more than one kind and the caps
+-- have not been tried in the game.
 local Held={}
 -- A condition lost for longer than this ends the segment: a front wheel tapping down in a manual, or a peg bouncing
 -- on the rail, does not.

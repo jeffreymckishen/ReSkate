@@ -249,8 +249,10 @@ game's own score readers never see it. What it shows is the mod's own scoring of
 - The big number is the current hop's base points, scaled to a tenth and rounded down. It stays after landing
   until the next catch. Pending tricks can change this number and the names, but add nothing to LINE or its ring.
 - LINE is the sum of each banked hop's scaled base points, without multipliers. The ring is one effective multiplier
-  for the whole line: its scaled banked total divided by LINE, rounded to the nearest 0.1 (x1 before the first bank).
-  Thus LINE times the ring represents the bike's scaled bank, subject to that rounding. A Barspin banks 300 mod
+  for the whole line: its banked total divided by its base points as the mod scored them, before each is rounded down
+  for LINE, and rounded to the nearest 0.1 (x1 before the first bank). A hop's base points are a multiple of ten, so
+  for air hops that is the banked total divided by LINE. Thus LINE times the ring represents the bike's scaled bank,
+  subject to that rounding. A Barspin banks 300 mod
   points and shows LINE 20 x1.5; a Barspin and Tailwhip banks 1320 and shows LINE 55 x2.4. Chaining those hops shows
   LINE 75 x2.2: the exact scaled bank is 162, and rounding the ring makes the displayed product 165.
   Only the display is scaled; the mod's own scoring and totals are unchanged.
@@ -281,7 +283,10 @@ game's own score readers never see it. What it shows is the mod's own scoring of
   as a hop does, and are lost at one it does not count. The chunk's multiplier is x1.5 for one kind, x2 for two, x2.5
   for three and x3 for all four; repeats of a kind add their points but no step. A hop's air tricks and a held chunk
   bank side by side and do not multiply each other. A manual and a grind of those lengths bank 620 together.
-- A held bank adds to LINE and the ring as a hop's does and refills the timer. The timer waits while a held trick is
+- A held bank adds to LINE and the ring as a hop's does and refills the timer. Its base points need not be a multiple
+  of ten, so the ring is not its bank over what it adds to LINE: a grind of 95 banked as 142 adds 9 to LINE and the
+  ring reads x1.5, one kind's multiplier (tests only). In trial t40 that grind read x1.6, 142 over 9, before the ring
+  used the points before rounding. The timer waits while a held trick is
   still growing, and while a held chunk waits to bank with no shown held trick under way. A held trick that stops growing
   (at its cap, or a stall past its 1.5 s) stops holding the timer half a second later, so a very long stall can let
   the line run out with its points still to bank; they then bank into a new line. A held chunk the mod loses, at a landing it does not
@@ -290,7 +295,19 @@ game's own score readers never see it. What it shows is the mod's own scoring of
 - What is not in it yet: a manual that a landing goes straight into (back wheel first) cannot bank that landing, so
   the hop's air tricks are lost as before, and the manual opens a new line once it shows. On rides whose commands go
   every other step a landing after any flight may not bank (read from the code, not seen). The points, times and
-  caps are the mod's own guesses. All of this is from the tests; none of it has been tried in the game.
+  caps are the mod's own guesses.
+- What the game has shown of held tricks, in pad trials on one PC on 2026-11-15 with trial copies of the mod (they
+  log what the score line sends and the held ledger's banks): in t38 a Manual row grew from 5 to 12 on screen and
+  banked 143 as 214, LINE 14 x1.5. In t39, up a climbing street, a Nose Manual grew from 3 to 13 and banked 141 as
+  211, LINE 14 x1.5; a Manual then joined the line and was still to bank at the landing of a hop popped out of it
+  when a traffic car reached the bike (the log's rays had a vehicle at 0.0 m), the rider was knocked down, the
+  Manual's 42 points were lost and the line closed on LINE: 14. In t40 a Manual banked 103 as 154,
+  LINE 10; a Barspin hop then took LINE to 30, and a Manual after that landing started a new big number, 3 to 9, and
+  banked 90 as 135, LINE 39 x1.5. On the trial's test ledge a grind of about 0.23 s at 4.65 m/s made no row, and in a
+  second ride at 2.8 m/s a Double Peg Grind row showed 0.4 s after the pegs were on and banked 95 as 142 at the
+  wheel landing, LINE 9 (the ring then read x1.6: above). In t46 a Manual and a Nose Manual joined a line of five
+  air catches, which closed at the Return on LINE: 107. Not tried in the game: stalls; a chunk of more than one
+  kind; the caps; a held chunk banking as the rider crashes; and the same-tick orders the tests cover.
 - On the skateboard or on foot the score HUD is the game's. The bike's line also gives way while the game's own line
   is up, and it is not shown in multiplayer sessions, throwdowns, challenges and activities, the replay editor or a
   menu. Trick names show only once the game has shown a trick row of its own in the level, such as after a first board
@@ -498,8 +515,11 @@ offline the game does not keep it, so set it again each launch.
   Hold LB and press A again." (in bike mode, "Let go of the controls while the bike gets ready. Press Y again.").
   Before, every later Mount in that launch said the bike was stuck (trial t24, 2026-11-14; its log does not name
   what stopped that Mount, and the four seconds are inferred from its timing). A Mount stopped this way by a level
-  change still leaves the next Mount refused in the new level, as before. This has constructed tests only and still
-  needs a trial in the game.
+  change still leaves the next Mount refused in the new level, as before. Seen in the game once, in trial t41
+  (2026-11-15, a pad trial with a trial copy of this mod): after a Mount chord whose LB the pad's script kept held,
+  the Mount ended 4.0 s after the bike began waiting for the controls, the HUD gave the first of those lines, the
+  rider was back on the skateboard 6.4 s later, and the next Mount rode. A menu, an unplugged controller, bike mode
+  and a level change at that point have constructed tests only.
 - A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
   stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
 - Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll
@@ -616,12 +636,24 @@ offline the game does not keep it, so set it again each launch.
   through it. Before, it collided with the static world alone, and in trial t29 it rode through a pickup truck that
   stopped the rider, which ended the ride as the rider coming off. It needs a ReSkate whose
   `reskate.world.physics.limits` lists the `"camera"` collision preset (the runtime with `world.physics.collide`,
-  f2cb89db; an older one refuses to load the mod), and on one whose `limits` does not list it the body is made as
+  f2cb89db, or 5fa1e060 after it, which makes that permission need `world.physics` and rates it red and has not been
+  run in the game; an older one refuses to load the mod), and on one whose `limits` does not list it the body is made as
   before. A car can still knock the rider off: the rider's own collision is the game's, and in trials t25 to t27,
   before the preset, a passing car pushed the rider off a standing bike or knocked the rider down. Seen in the game with a hand-patched trial copy of the mod on that runtime (t37): at 4.2 m/s
   the bike stopped against the rear of a parked sedan in about a second with the rider still on, and the next press
-  of A rode on round it. Not yet seen with this mod as it is now; its tests check only that the body is asked for
-  with the preset.
+  of A rode on round it. Then in t41 to t46 (2026-11-15, pad trials with trial copies of this mod on the runtime
+  built from f2cb89db, DLL sha256 9f02f206) the mod loaded with `world.physics.collide` and asked for the preset at every create. In t45
+  the bike, pedalled from a standstill, rode into a standing traffic car at about 4 m/s and the ride ended "hit
+  something at 4.3 m/s", the rider coming off. In t46 a traffic car came up to the standing bike after the mount and
+  stood 1 to 2 m off; pedalled, the bike went 0.8 m to it and stopped, and it stood against the car, the
+  log's rays finding vehicle shapes within 0.6 m, for about 13 s. When the car moved off it pushed the bike along,
+  from 1.5 m/s to 9.8 m/s in under 4 s, faster than the bike's own top speed, with the rider still on, until it was
+  0.5 m off about 25 m on; the ride went on and ended at the Return. Of the eight air tricks the pad asked for in
+  that ride five were caught, and the three that were not (One Hander Left and both Tailwhips, by the pad's script)
+  were hopped while the car was against or pushing the bike, as were two of the five caught. In t42 a traffic car
+  drove into the standing bike and the rider was knocked down, as before the preset. In t41 and t43 the bike crashed
+  into things the rays did not class as traffic, at 4.3 and 6.7 m/s. Not seen in the game: the bike pushing a car
+  about, and the preset against anything but traffic and the scenery of those rides.
 - Obstacle braking uses the bike's speed relative to the measured surface. An object moving away at the bike's
   speed does not brake it as if it were parked, and a moving object cannot leave a stationary bumper hold behind.
   These cases have constructed tests; moving-object contact still needs an in-game trial. The forward checks do

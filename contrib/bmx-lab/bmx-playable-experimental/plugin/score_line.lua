@@ -11,8 +11,9 @@
 -- - A line opens at a hop's first catch. Its history keeps the newest 5 catches; the published list alternates
 --   between 4 and 5 after it first fills, so each further catch changes the native list's count.
 -- - The big number is the current hop's scaled base points, kept after landing until the next catch.
--- - LINE sums the scaled base points of banked hops, without their multipliers. The ring is the whole line's scaled
---   bank divided by that sum, rounded to a tenth (1 before the first bank). Pending or lost hops change neither.
+-- - LINE sums the scaled base points of banked hops, without their multipliers, each floored to a whole number. The
+--   ring is the whole line's bank divided by the sum of those base points before the floor, rounded to a tenth (1
+--   before the first bank). Pending or lost hops change neither.
 -- - The timer is full at the line's start and at each banked hop, and drains a tenth a second, as skate.'s does, so
 --   hops chain into one line while it runs. It holds while a hop is in the air with its tricks caught, so a line
 --   never runs out under a hop whose bank or loss is still to come.
@@ -32,8 +33,8 @@
 --   wheels, belongs with them). So after a hop and its held chunk bank on one landing, the next manual's row starts
 --   the big number again from that manual's points alone. A loss ends the line, and the next row or catch opens a
 --   new one with its own big number.
--- - A held bank adds its scaled base points to LINE and its scaled bank to the ring, as a hop's does, and refills the
---   timer. The timer holds while a shown held trick still grows, or while a held chunk waits to bank with no shown
+-- - A held bank adds its scaled base points to LINE and its bank and base points to the ring, as a hop's does, and
+--   refills the timer. The timer holds while a shown held trick still grows, or while a held chunk waits to bank with no shown
 --   held trick under way (held_score.lua view's holding). A shown trick that has stopped growing (at its cap, or a
 --   stall past 1.5 s) stops holding it half a second later, so a very long stall lets the timer run out with its
 --   points still to bank; they then bank into a new line.
@@ -88,7 +89,12 @@ end
 -- its whole number; the API floors what it is given.
 local function on_screen(raw) return math.clamp(math.floor(raw*DISPLAY_SCALE+1e-6),0,MOST_POINTS) end
 -- The ring belongs to the whole banked line. Weighting by its base sum includes each hop's combination bonus
--- without multiplying an already multiplied total again. Its tenth matches skate.'s displayed precision.
+-- without multiplying an already multiplied total again. Its tenth matches skate.'s displayed precision. The base
+-- is the line's mod points before the floor LINE takes (raw), scaled here: held chunks need not be multiples of ten,
+-- and in trial t40 (a trial copy of the mod) a grind of 95 banked as 142 read 142 / 9 = x1.6 over its floored 9, where
+-- one kind is x1.5. Air hops' bases are multiples of ten, so a line of hops reads exactly as it did when the ring
+-- divided by LINE: compared offline in doubles over every bank up to six times every hop base sum to 20,000 points,
+-- and 40 million samples to a billion, with no difference.
 local function ring(banked,base)
     local m=base>0 and banked*DISPLAY_SCALE/base or 1
     return math.clamp(math.floor(m*10+0.5)/10,LEAST_RING,MOST_RING)
@@ -129,8 +135,10 @@ function Line.new(R,bike)
     local next_row_id,row_ids_exhausted=0,false
     local object={}
     local function new_line()
-        -- held: the held points in the big number; held_open: whether they are still to bank.
-        return {rows={},row_ids={},visible_limit=MOST_TRICKS,banked=0,base=0,points=0,multiplier=1,timer=1,hop=nil,closed=false,closed_ms=0,
+        -- held: the held points in the big number; held_open: whether they are still to bank. raw: the banked base
+        -- points as the mod scored them, for the ring. It needs no cap: past ten times the bank's cap the ring is 1
+        -- whether or not LINE has stopped at its own.
+        return {rows={},row_ids={},visible_limit=MOST_TRICKS,banked=0,base=0,raw=0,points=0,multiplier=1,timer=1,hop=nil,closed=false,closed_ms=0,
             held=0,holding=false,held_open=false}
     end
     local function add_names(rows,n)
@@ -188,8 +196,9 @@ function Line.new(R,bike)
             line.points=count(c.points) or line.points
         end
         line.base=math.min(MOST_POINTS,line.base+on_screen(line.points))
+        line.raw+=line.points
         line.banked=math.min(MOST_POINTS,line.banked+gained)
-        line.multiplier=ring(line.banked,line.base)
+        line.multiplier=ring(line.banked,line.raw*DISPLAY_SCALE)
         line.hop,line.timer=nil,1
     end
     -- A new catch, or more tricks caught in the hop under way. True when the catch started a new big number with no
@@ -216,8 +225,9 @@ function Line.new(R,bike)
             line=new_line()
         end
         line.base=math.min(MOST_POINTS,line.base+on_screen(points))
+        line.raw+=points
         line.banked=math.min(MOST_POINTS,line.banked+score)
-        line.multiplier=ring(line.banked,line.base)
+        line.multiplier=ring(line.banked,line.raw*DISPLAY_SCALE)
         line.timer=1
     end
     -- After the air hops' logic: prev is the last tick's seen, fresh whether the air view is a new ride's, caught

@@ -191,11 +191,18 @@ trial t33, 2026-11-15), which share no bit with 0x101 and bits 9 and 30 with the
 With `"camera"` the BMX mod's bike stopped against the rear of a parked sedan at 4.2 m/s with its
 rider on (t37, a hand-patched trial copy of the mod). On an earlier experimental runtime that gave
 every owned body that mask, the bike hit the side of a moving bus (t34) and rode a traffic-free
-bike lane as before (t35). Not known: what else carries the camera filter's bits 1, 9, 19 and 30
-(props, fences, foliage, triggers and other dynamic objects are all candidates), whether a body
-pushes traffic about, and whether the skater, ragdolls and the skateboard pass through it in the
-game as the masks say. The presets are on the runtime branch feature/owned-body-collision-preset
-(f2cb89db), where they are tested against a constructed game.
+bike lane as before (t35). On the runtime built from f2cb89db, with trial copies of the mod asking
+for `"camera"` at every create (t41 to t46, 2026-11-15): the bike rode into a standing traffic car
+at about 4 m/s and crashed (t45); it stood against a traffic car, its rays finding vehicle shapes
+within 0.6 m for about 13 s, and when the car moved off the car pushed the bike from 1.5 to 9.8 m/s
+in under 4 s with its rider on (t46); and a car driving into the standing bike still knocked its
+rider down (t42), since the rider's collision is the game's. Not known: what else carries the
+camera filter's bits 1, 9, 19 and 30 (props, fences, foliage, triggers and other dynamic objects
+are all candidates), whether a body pushes traffic about (no trial has shown a car moved by one),
+and whether the skater, ragdolls and the skateboard pass through it in the game as the masks say.
+The presets are on the runtime branch feature/owned-body-collision-preset (f2cb89db), where they
+are tested against a constructed game; 5fa1e060 after it makes `"world.physics.collide"` need
+`"world.physics"` in the manifest and rates it red, and has not been run in the game.
 
 ### Re-activating a parked body
 

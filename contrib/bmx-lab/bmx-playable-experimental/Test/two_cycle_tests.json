@@ -4,8 +4,8 @@
   "flat_file_count": 106,
   "quota_file_count": 107,
   "expected_processes": 54,
-  "expected_cases": 1051,
-  "expected_assertions": 231037,
+  "expected_cases": 1055,
+  "expected_assertions": 231049,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -492,20 +492,20 @@
     {
       "source": "plugin/score_line.lua",
       "destination": "score_line.lua",
-      "bytes": 23139,
-      "sha256": "3CA3FD7E68902142F479CFF5EF9EC8517E90BBC4A5ADC0BB906F69C7F4D39ACE"
+      "bytes": 24034,
+      "sha256": "A6AD40DDB17302CC549DC176FDF86F7D03B6849A1FE5D9CA5159CD127E5099A7"
     },
     {
       "source": "plugin/held_score.lua",
       "destination": "held_score.lua",
-      "bytes": 11789,
-      "sha256": "2649FB33D14569147361858E9E063C69D892509801A61091E5438E0C1A419D70"
+      "bytes": 12171,
+      "sha256": "63BE4FF0FF3D5BAE699B4C81B2D717635CBFEE127E39C7ABCE7FFEF9AF0159EB"
     },
     {
       "source": "Test/score_line_tests.lua",
       "destination": "score_line_tests.lua",
-      "bytes": 79716,
-      "sha256": "E27D5578F8C0418B0D6802627156CB4CA2509D62799EDEFBBD71D94362F9B387"
+      "bytes": 84527,
+      "sha256": "0C2F8C9BED14E238E72C76F5B64D06F0A646BF01F78493BE195069BDD2A22935"
     },
     {
       "source": "Test/held_score_tests.lua",
@@ -516,8 +516,8 @@
     {
       "source": "Test/held_score_source_fixture.lua",
       "destination": "held_score_source_fixture.lua",
-      "bytes": 11806,
-      "sha256": "08572C80343C6BDFEB79BF5268C86841D3806C2A599E22788B26DC5D2B12777F"
+      "bytes": 12188,
+      "sha256": "9F450B2A198036DB593439CE08C567293DB34E52EF13F6937AADE570518B2DF5"
     },
     {
       "source": "Test/measured_landing_tests.lua",
@@ -812,8 +812,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 67113,
-      "sha256": "DC447EE5D611848E0BF81A665956852624DA85987BFCEE74294BC2B7F0A30FED"
+      "bytes": 70710,
+      "sha256": "F489D7620E4B139AD8E1FDADDB5FFD893BA0C967263CE19CD215AF4B022BFB6D"
     },
     {
       "source": "reskate-plugin.json",
@@ -832,13 +832,13 @@
     },
     {
       "source": "plugin/score_line.lua",
-      "bytes": 23139,
-      "sha256": "3CA3FD7E68902142F479CFF5EF9EC8517E90BBC4A5ADC0BB906F69C7F4D39ACE"
+      "bytes": 24034,
+      "sha256": "A6AD40DDB17302CC549DC176FDF86F7D03B6849A1FE5D9CA5159CD127E5099A7"
     },
     {
       "source": "plugin/held_score.lua",
-      "bytes": 11789,
-      "sha256": "2649FB33D14569147361858E9E063C69D892509801A61091E5438E0C1A419D70"
+      "bytes": 12171,
+      "sha256": "63BE4FF0FF3D5BAE699B4C81B2D717635CBFEE127E39C7ABCE7FFEF9AF0159EB"
     },
     {
       "source": "plugin/measured_landing.lua",
@@ -909,8 +909,8 @@
     {
       "source": "plugin/held_score.lua",
       "fixture": "Test/held_score_source_fixture.lua",
-      "source_sha256": "2649FB33D14569147361858E9E063C69D892509801A61091E5438E0C1A419D70",
-      "fixture_sha256": "08572C80343C6BDFEB79BF5268C86841D3806C2A599E22788B26DC5D2B12777F",
+      "source_sha256": "63BE4FF0FF3D5BAE699B4C81B2D717635CBFEE127E39C7ABCE7FFEF9AF0159EB",
+      "fixture_sha256": "9F450B2A198036DB593439CE08C567293DB34E52EF13F6937AADE570518B2DF5",
       "prefix": "return [==[\n",
       "suffix": "]==]\n"
     },
@@ -1199,8 +1199,8 @@
       "suite": "score_line_tests",
       "context": "flat",
       "invoked": "score_line_tests",
-      "expected_cases": 53,
-      "expected_assertions": 4181
+      "expected_cases": 57,
+      "expected_assertions": 4193
     },
     {
       "suite": "held_score_tests",

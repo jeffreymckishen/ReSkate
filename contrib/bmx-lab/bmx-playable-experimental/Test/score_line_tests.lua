@@ -823,8 +823,8 @@ function T.run()
         held=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=75,banked_total=112})
         w.tick()
         local t=w.last()
-        check(t.line==27 and t.multiplier==1.6 and t.points==27 and t.timer==1,
-            "both banks: LINE 20 + 7, ring 41.9 / 27 = 1.6: "..t.line.." x"..t.multiplier.." "..t.points)
+        check(t.line==27 and t.multiplier==1.5 and t.points==27 and t.timer==1,
+            "both banks: LINE 20 + 7, ring 419 / (205 + 75) = 1.5: "..t.line.." x"..t.multiplier.." "..t.points)
     end)
     case("held_lost_closes",function()
         local w=world()
@@ -1201,7 +1201,7 @@ function T.run()
             w.air=air({stopped=true})
             w.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=38,banked_total=57});w.tick()
             local t=w.last()
-            check(type(t)=="table" and t.closed and t.line==3 and t.multiplier==1.9,
+            check(type(t)=="table" and t.closed and t.line==3 and t.multiplier==1.5,
                 phase..": the line closes on the bank: "..(type(t)=="table" and tostring(t.closed).." LINE "..t.line or tostring(t)))
             w.tick(3)
             t=w.last()
@@ -1308,6 +1308,70 @@ function T.run()
         w.hold(30,"manual")
         t=w.last()
         check(names(t)=="Manual,Barspin,Manual" and big(w)==3 and t.line==30,"the next manual starts again at 3: "..big(w))
+    end)
+    -- The ring is the line's bank over its bases as the mod scored them, not over the whole numbers LINE adds up. In
+    -- trial t40 (a trial copy of mod 2375007a) a Double Peg Grind chunk of 95 banked as 142 and its trace line read
+    -- "line=9 x1.6": 142 / 9 after 95 was floored to 9 on screen, where a one-kind chunk is x1.5.
+    case("held_ring_t40_grind_chunk",function()
+        local w=pair_world()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Double Peg Grind"}},pending_points=95});w.tick()
+        w.hv=held_view({started=1,rows={{name="Double Peg Grind"}},banked_count=1,banked_points=95,banked_total=142});w.tick()
+        local t=w.last()
+        check(t.line==9 and t.points==9,"the chunk shows 9 and LINE 9, floored as before: "..t.points.." LINE "..t.line)
+        check(t.multiplier==1.5,"the t40 grind chunk, 95 banked as 142, reads x1.5: x"..t.multiplier)
+        w.seconds(10.5)
+        t=w.last()
+        check(t.closed and t.line==9 and t.multiplier==1.5,"the closed line keeps x1.5: x"..t.multiplier)
+        w.hv=held_view({started=1,rows={{name="Double Peg Grind"}},banked_count=2,banked_points=165,banked_total=247});w.tick()
+        t=w.last()
+        check(not t.closed and t.line==7 and t.multiplier==1.5,
+            "a bank on the closed line opens a new line with its own sum: LINE "..t.line.." x"..t.multiplier)
+    end)
+    case("held_ring_two_chunks",function()
+        -- A Manual of 35 banked as 52, then a Manual and a grind (two kinds, x2) of 105 banked as 210.
+        local w=pair_world()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});w.tick()
+        w.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=35,banked_total=52});w.tick()
+        check(w.last().line==3 and w.last().multiplier==1.5,"the first chunk: LINE 3, 52 / 35 = x1.5: x"..w.last().multiplier)
+        w.hv=held_view({active=true,holding=true,started=3,rows={{name="Manual"},{name="Manual"},{name="Double Peg Grind"}},
+            banked_count=1,banked_points=35,banked_total=52,pending_points=105});w.tick()
+        w.hv=held_view({started=3,rows={{name="Manual"},{name="Manual"},{name="Double Peg Grind"}},
+            banked_count=2,banked_points=140,banked_total=262});w.tick()
+        local t=w.last()
+        check(t.line==13 and t.multiplier==1.9,"both chunks: LINE 3 + 10, 262 / 140 = x1.9: LINE "..t.line.." x"..t.multiplier)
+    end)
+    case("held_ring_hop_and_chunk",function()
+        -- A Barspin hop of 200 banked as 300 and a Manual of 38 banked as 57, in both orders: 357 / 238 = x1.5.
+        local w=pair_world()
+        w.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});w.tick()
+        w.air=landed(1,300);w.tick()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=38});w.tick()
+        w.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=38,banked_total=57});w.tick()
+        local t=w.last()
+        check(t.line==23 and t.multiplier==1.5,"the hop, then the chunk: LINE 20 + 3, x1.5: LINE "..t.line.." x"..t.multiplier)
+        local x=pair_world()
+        x.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=38});x.tick()
+        x.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=38,banked_total=57});x.tick()
+        check(x.last().line==3 and x.last().multiplier==1.5,"the chunk alone: LINE 3 x1.5: x"..x.last().multiplier)
+        x.air=landed(1,300);x.tick()
+        t=x.last()
+        check(t.line==23 and t.multiplier==1.5,"the chunk, then the hop: LINE 3 + 20, x1.5: LINE "..t.line.." x"..t.multiplier)
+    end)
+    case("hop_ring_as_before",function()
+        -- Lines of air hops only read as they did when the ring divided by LINE. Hop bases are multiples of ten, so
+        -- the ring is unchanged; this pins its rounding too, to the last bit: 81 on a base of 60 is exactly 1.35,
+        -- and the ring has read x1.3 for it, as it still does.
+        local w=pair_world()
+        w.air=landed(1,81,60);w.tick()
+        local t=w.last()
+        check(t.line==6 and t.multiplier==1.3,"81 on 60 reads x1.3 as before: LINE "..t.line.." x"..t.multiplier)
+        -- At the caps: LINE stops at 999,999,999 and the bank at 999,999,999 mod points, so the ring reads x1.
+        local x=pair_world()
+        x.air=landed(1,999999999,999999990);x.tick()
+        check(x.last().line==99999999 and x.last().multiplier==1,"one huge hop: LINE "..x.last().line.." x"..x.last().multiplier)
+        for i=2,12 do x.air=landed(i,999999999,999999990);x.tick() end
+        t=x.last()
+        check(t.line==999999999 and t.multiplier==1,"twelve: LINE at its cap, x1: LINE "..t.line.." x"..t.multiplier)
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

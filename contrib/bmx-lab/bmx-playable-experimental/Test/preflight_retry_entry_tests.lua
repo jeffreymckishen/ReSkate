@@ -162,14 +162,24 @@ function Tests.run()
         check(s.mount_requested and f.mounts==1 and f.prepares==2 and s.attempts_used==1,
             "a new preparation and survey, then one mount")
     end)
-    case("10 unknown preparation and original timeout stay sticky",function()
+    case("10 unknown preparation stays sticky; the original timeout asks for a new first-ride Mount",function()
         for _,answer in ipairs({function()return false,"unknown"end,function()return true,"extra"end,
-            function()error("prepare failed")end,function()return false,"waiting for a fresh qualified 60 Hz physics step"end})do
+            function()error("prepare failed")end})do
             local f=fixture();f.on_prepare=answer
             check(f.entry:mount(),"first intent")
-            f.tick(200);check(f.entry:status().phase=="blocked" and not f.entry:mount() and f.mounts==0,"no preflight retry for prepare uncertainty/timeout")
+            f.tick(200);check(f.entry:status().phase=="blocked" and not f.entry:mount() and f.mounts==0,"no preflight retry for prepare uncertainty")
             check(f.prepares<=20,"original20call bound")
         end
+        -- Twenty answers not ready are the SDK not ready yet, and prepare keeps nothing: since t61 (2026-11-15) that ends
+        -- as a refusal the next Mount retries, with its own twenty calls.
+        local f=fixture();f.on_prepare=function()return false,"waiting for a fresh qualified 60 Hz physics step"end
+        check(f.entry:mount(),"first intent")
+        f.tick(200);local s=f.entry:status()
+        check(s.phase=="preflight_refused" and f.prepares==20 and f.mounts==0
+            and f.entry:help_line()=="The bike wasn't ready in time. Hold LB and press A to try again.","the timeout waits for the next Mount")
+        f.on_prepare=nil;f.rough=false
+        check(f.entry:mount(),"the next Mount retries");s=f.await()
+        check(s.mount_requested and f.mounts==1 and f.prepares==21 and s.attempts_used==1,"with its own preparation, then one mount")
     end)
     -- What the HUD and the log say to a first ride's rider who is not where the Mount can start.
     local STEP_OFF="Step off your skateboard with Y, then hold LB and press A."
@@ -179,7 +189,7 @@ function Tests.run()
         return false
     end
     -- Until 2026-11-04 a rider who moved after a passing survey ended the launch's rides ('stuck: restart the game').
-    case("11 freshness movement guard asks for a new first-ride Mount; a stale survey stays sticky",function()
+    case("11 freshness movement guard and a stale survey ask for a new first-ride Mount",function()
         local f=fixture();f.rough=false;f.overlay=true
         check(f.entry:mount(),"first intent");f.tick(100)
         check(f.entry:status().phase=="awaiting_mount","survey passes while overlay delays mount")
@@ -199,7 +209,13 @@ function Tests.run()
         local g=fixture();g.rough=false;g.overlay=true
         check(g.entry:mount(),"first intent");g.tick(100)
         g.now+=46000;g.overlay=false;g.tick()
-        check(g.entry:status().phase=="blocked" and not g.entry:mount() and g.mounts==0,"a survey too old to trust is not about where the rider is")
+        -- A survey grows too old only while the Mount waits, here for the overlay: since t61 (2026-11-15) that ends as a
+        -- refusal the next Mount retries with a new survey.
+        check(g.entry:status().phase=="preflight_refused" and g.mounts==0
+            and g.entry:help_line()=="The bike waited too long. Close menus and let go of the controls, then hold LB and press A.",
+            "a survey too old to trust asks for a new Mount")
+        check(g.entry:mount(),"the next Mount retries");s=g.await()
+        check(s.mount_requested and g.mounts==1 and g.prepares==2,"a new preparation and survey, then one mount")
     end)
     case("12 malformed or non-inert proof never gains terrain retry",function()
         local mutations={function(s)s.used=nil end,function(s)s.used=true end,function(s)s.cleanup_unknown=true end,
@@ -316,20 +332,20 @@ function Tests.run()
     -- ever answered the same thing.
     case("23 a first ride that cannot go on says the bike is stuck, not to mount again",function()
         local STUCK="The bike is stuck: restart the game to ride again."
-        local f=fixture();f.on_prepare=function()return false,"waiting for a fresh qualified 60 Hz physics step"end
+        -- A preparation the SDK refused outright (a timeout asks for a new Mount since t61, case 10).
+        local f=fixture();f.on_prepare=function()return false,"native body ABI or producer hook unavailable; another producer may own it"end
         check(f.entry:mount(),"first intent");f.tick(200)
-        check(f.entry:status().phase=="blocked" and f.mounts==0,"the preparation timed out")
+        check(f.entry:status().phase=="blocked" and f.mounts==0,"the preparation was refused")
         check(f.entry:help_line()==STUCK,"at once the HUD says what Mount would: "..tostring(f.entry:help_line()))
         f.stock=100
         local mounted,why=f.entry:mount()
         check(not mounted and why==STUCK,"which Mount does say, on the board too")
         f.now+=5000;f.tick()
         check(f.entry:help_line()==STUCK,"and after its notice: "..tostring(f.entry:help_line()))
-        -- A menu left open 46 s after the survey passed blocks the same way.
-        local g=fixture();g.rough=false;g.overlay=true
-        check(g.entry:mount(),"first intent");g.tick(100)
-        g.now+=46000;g.overlay=false;g.tick()
-        check(g.entry:status().phase=="blocked" and g.mounts==0 and g.entry:help_line()==STUCK,"a stale survey says so too")
+        -- A preparation that raised blocks the same way (a stale survey asks for a new Mount since t61, case 11).
+        local g=fixture();g.on_prepare=function()error("prepare raised")end
+        check(g.entry:mount(),"first intent");g.tick(10)
+        check(g.entry:status().phase=="blocked" and g.mounts==0 and g.entry:help_line()==STUCK,"a raised preparation says so too")
         -- A refusal that can be retried keeps its own line.
         local t=fixture();t.refuse();t.now+=5000;t.tick()
         check(t.entry:help_line()=="No room here or too steep: move, then hold LB and press A.","a terrain refusal still says to move")

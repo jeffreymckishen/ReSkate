@@ -601,6 +601,8 @@ function M.new(options)
         if m and options.observed_onfoot==false then
             m=setmetatable({observed_onfoot_policy=false},{__index=m})
         end
+        -- options.wrap_owner(m,w) may hand the Entry a wrapper over the facade, so a case can change one answer.
+        if m and options.wrap_owner then m=options.wrap_owner(m,w) end
         if m then return m end -- Entry requires exactly one return value here.
         return nil,why
     end

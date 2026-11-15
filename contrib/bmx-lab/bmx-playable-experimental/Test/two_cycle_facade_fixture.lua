@@ -26,14 +26,37 @@ local function new_runtime(services,options,two_cycle)
     end
     -- A two-cycle chain sets no mount limit of its own: the Entry keeps one only for an SDK that cannot reuse a
     -- parked body. The marker records that, as "entry".
-    local T={phase="idle",detail="Stock switching and inspection only; native bike qualification unavailable.",
-        generation=0,cancel_version=0,calls={},counts={},receipts={},omitted_calls=0,omitted_receipts=0,
-        remove_attempted={},remove_accepted={},experimental_attempt_limit=two_cycle and "entry" or nil}
+    local function first_state()
+        return {phase="idle",detail="Stock switching and inspection only; native bike qualification unavailable.",
+            generation=0,cancel_version=0,calls={},counts={},receipts={},omitted_calls=0,omitted_receipts=0,
+            remove_attempted={},remove_accepted={},experimental_attempt_limit=two_cycle and "entry" or nil}
+    end
+    local T=first_state()
     local object={}
     local core,api,pending,running,cancelling
     local session_owner,mounts_burned,next_preparation,next_admitted_at= nil,0,false,nil
     local next_onfoot=false
     local loaded={}
+    -- A first Mount the rider was not standing ready for, while no Core exists, is given back rather than spent:
+    -- the record this intent stored is removed and the owner is as it was before the press, so the Entry's own
+    -- proof (preflight_clear in bmx_playable_entry.lua) finds it inert and the next Mount is admitted afresh. Until
+    -- then such a Mount latched this owner for the launch, and every later Mount was told the bike was stuck: a
+    -- reviewer's constructed cases (V10 and V13 of the survey retry's review, 2026-11-15) pressed it ragdolled or in
+    -- the air. Nothing native was asked for by then: with no Core there is no Source, Spawn, lease, capture, pulse,
+    -- body, Follow or pose, and this owner's only writes were its own record. observed must be a read in its shape:
+    -- one that is not, or one in another level than the intent's, is not the rider's and still ends the intent.
+    -- The words match Core's RIDER_NOT_READY, which the Entry reads. Only the two-cycle chain, which the Entry
+    -- drives, gives back; the single-cycle owner still ends such a refusal at admission.
+    local RIDER_NOT_READY="Rider is not standing ready"
+    local function give_back(kind,observed)
+        if not two_cycle or kind~="mount" or core or type(observed)~="table" or T.level~=nil and observed.level~=T.level then return false end
+        local removed=pcall(function() R.storage.set("bmx_bike_lifecycle_v1",nil) end)
+        if not removed then T.storage_fault=true;return false end
+        -- With no Core this is the launch's first Mount, which admission takes only while vm_attempt_used is false.
+        T=first_state();T.detail=RIDER_NOT_READY
+        api=nil;pending=nil;vm_attempt_used=false
+        return true
+    end
     local function status()
         if core then return core:status() end
         if Admission then return Admission.snapshot(T,qualification_only) end
@@ -111,8 +134,10 @@ local function new_runtime(services,options,two_cycle)
         if now then now=api.clock() end
         local ready=Admission.ready(observed) -- Pure policy; no additional SDK observation.
         local arm_at=kind=="mount" and two_cycle and (T.experimental_session or 0)>=2 and next_admitted_at or now
-        local accepted=clear and ok and generation==T.generation and not T.unloaded and not T.storage_fault
-            and not T.clock_unknown and ready and now~=nil and finite(arm_at) and arm_at<=now and now-arm_at<60000
+        -- Everything the intent needs but the rider. Refused with these holding, the rider is the only reason.
+        local others=clear and ok and generation==T.generation and not T.unloaded and not T.storage_fault
+            and not T.clock_unknown and now~=nil and finite(arm_at) and arm_at<=now and now-arm_at<60000
+        local accepted=others and ready
         T.startup_admission={kind=kind,clear=clear==true,api_available=ok==true,missing_api=missing,
             clock_present=now~=nil,generation_match=generation==T.generation,unloaded=T.unloaded==true,
             storage_fault=T.storage_fault==true,clock_unknown=T.clock_unknown==true,ready=ready==true,
@@ -133,6 +158,8 @@ local function new_runtime(services,options,two_cycle)
             -- No transaction or authority was started. A later explicit click may try fresh readiness.
             T.startup_pending=false;T.phase=T.used and T.bike_cleanup_complete and "done" or "idle"
             T.detail="Stock request refused by fresh readiness; no transaction started."
+        elseif others and give_back(kind,observed) then
+            running=false;return false,T.detail
         elseif not T.reload_blocked and not T.marker_unknown then
             cancel(not ok and "Required API unavailable: "..tostring(missing) or "Startup intent refused, cancelled or readiness lost")
         else T.startup_pending=false end
@@ -323,6 +350,8 @@ local function new_runtime(services,options,two_cycle)
         if pending then
             local observed=api.facts()
             if not Admission.ready(observed) or not Admission.matches(T.admitted_facts,observed) then
+                -- Down or off the ground before Core is made: given back, as at admission.
+                if give_back(intent.kind,observed) then return end
                 cancel("sampled startup readiness or bound direction changed")
             end
         end

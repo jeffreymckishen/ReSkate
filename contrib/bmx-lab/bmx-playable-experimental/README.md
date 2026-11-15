@@ -582,6 +582,16 @@ offline the game does not keep it, so set it again each launch.
   log now has the reason on a line that starts "Mount cannot start:". The get-up line was seen in the game (trial
   t17, 2026-11-14: hanging from a planter ledge, then the next Mount accepted once standing). The stand-still line
   has constructed tests only and still needs a trial in the game.
+- The first Mount of a launch that finds the rider in the air or knocked down after it was pressed, while the bike
+  gets ready and before any bike is asked for, no longer leaves the bike stuck. The mod clears its own record, the
+  HUD gives the get-up or stand-still line above, the log says "Mount cannot start: Rider is not standing ready",
+  none of the launch's eight mounts is used, and the next Mount starts again as the launch's first. Pressing again
+  while still down or in the air is refused the same way. Before, that Mount ended "Startup intent refused,
+  cancelled or readiness lost" and every later Mount of that launch was told "The bike is stuck: restart the game to
+  ride again." This was found by a reviewer's constructed cases (V10 and V13), not in a game trial, and the change
+  has constructed tests only until it is tried in the game. Once the bike's runtime has been made, a rider leaving
+  the ground still ends that Mount through the cleanup and, on the first ride of a launch, still leaves the bike
+  stuck, as before; so do a level change, a record the mod did not write, and a record that cannot be cleared.
 - A Mount stopped while the bike waits for the controls to be at rest, before any bike is made, no longer leaves
   the bike stuck, whatever stopped it: four seconds with a stick pushed or a button held, a menu opened, the
   controller unplugged and plugged back in. The rider goes back to the skateboard and the next Mount goes ahead.

@@ -542,6 +542,26 @@ function Entry.new(R,Runtime,Survey,options)
         tell(words[message])
         return true
     end
+    -- Core's reason when the old ride is proven clean and only the rider, read at that moment, is not standing ready
+    -- (RIDER_NOT_READY in bike_runtime_core.lua, passed on by bike_runtime.lua). The two are the same text, and
+    -- Test/remount_routes_tests.lua runs them together. Only a mount on foot is refused this way: the board's gate
+    -- reads nothing of the rider. The facade gives the same reason when it gives back the launch's first Mount.
+    local RIDER_NOT_READY="Rider is not standing ready"
+    -- The facade gives back a first Mount the rider was not standing ready for, before any Core (give_back in
+    -- bike_runtime.lua): at its admission, when request_mount answers RIDER_NOT_READY, or during its startup, when its
+    -- status turns inert again. That Mount then waits for the next one, as a terrain refusal does, told to get up or to
+    -- stand still in the words a later ride uses. The facade's word is not the proof: first_ride_retry's
+    -- preflight_clear reads the owner inert and storage holding nothing of a ride, and without that the Mount ends as
+    -- before. Before this, every Mount after such a first one was told the bike was stuck (the survey retry's review,
+    -- constructed cases V10 and V13, 2026-11-15; not seen in a game trial).
+    local function given_back()
+        trace("Mount cannot start: "..RIDER_NOT_READY)
+        mount_issued=false
+        if first_ride_retry(RIDER_NOT_READY.."; no mount requested. Stand on the ground, then choose Mount again.",
+            ragdolled() and "get_up" or "not_standing") then return true end
+        mount_issued=true
+        return false
+    end
     local function survey_finish(verdict,now)
         -- Keep S2d's display rule for lab owners. The closed playable owner
         -- instead requires a measured gentle plane and aligned Spawn placement.
@@ -707,7 +727,10 @@ function Entry.new(R,Runtime,Survey,options)
         if grade then out=call(owner.request_mount,owner,slot,grade)
         else out=call(owner.request_mount,owner,slot) end
         if generation~=version or cancelled or unloaded then return end
-        if not out[1] or out[2]~=true then fail(text(out[3],"Mount refused; no retry in this session."));return end
+        if not out[1] or out[2]~=true then
+            if out[3]==RIDER_NOT_READY and given_back() then return end
+            fail(text(out[3],"Mount refused; no retry in this session."));return
+        end
         phase,detail="mounting","Mount armed. Keep controls released while the lifecycle takes ownership."
     end
     local function handback_step(version)
@@ -1179,11 +1202,6 @@ function Entry.new(R,Runtime,Survey,options)
         end
         return "The bike is stuck: restart the game to ride again."
     end
-    -- Core's reason when the old ride is proven clean and only the rider, read at that moment, is not standing ready
-    -- (RIDER_NOT_READY in bike_runtime_core.lua, passed on by bike_runtime.lua). The two are the same text, and
-    -- Test/remount_routes_tests.lua runs them together. Only a mount on foot is refused this way: the board's gate
-    -- reads nothing of the rider.
-    local RIDER_NOT_READY="Rider is not standing ready"
     -- What decides a Mount outside a terrain retry before anything is asked of the rider: whether a ride that ended
     -- can be reopened, whether a mount is left, whether the mod is free, and which state the ride starts from. It
     -- changes nothing, so next_start_state() can ask it every tick, and mount() acts on its answers: nil and the
@@ -1533,7 +1551,10 @@ function Entry.new(R,Runtime,Survey,options)
                     elseif phase=="awaiting_mount" then mount_step(now) end
                 end
             elseif mount_issued and known and phase~="skateboard" and phase~="spent" then
-                if latest.phase=="following" and latest.stop_latched~=true then
+                -- Only the facade's give_back turns an asked-for owner inert again.
+                if inert(latest) then
+                    if not given_back() then fail("The first Mount was given back, but the owner or storage is not clear; no retry.") end
+                elseif latest.phase=="following" and latest.stop_latched~=true then
                     fallen=nil;phase,detail="riding","One-session bike active. Return or Cancel remains available."
                 elseif latest.stop_latched==true or latest.phase=="done" then
                     -- A refused create is not a fall, even on the remount after one: the board comes back, and a

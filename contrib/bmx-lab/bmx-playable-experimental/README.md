@@ -315,7 +315,19 @@ game's own score readers never see it. What it shows is the mod's own scoring of
   second ride at 2.8 m/s a Double Peg Grind row showed 0.4 s after the pegs were on and banked 95 as 142 at the
   wheel landing, LINE 9 (the ring then read x1.6: above). In t46 a Manual and a Nose Manual joined a line of five
   air catches, which closed at the Return on LINE: 107. Not tried in the game: stalls; a chunk of more than one
-  kind; the caps; a held chunk banking as the rider crashes; and the same-tick orders the tests cover.
+  kind; the caps; a held chunk banking as the rider crashes; the ring reading x1.5 for a held chunk on its own, now
+  that it uses the points before rounding; and the same-tick orders the tests cover.
+- What the game has shown of air tricks since, in pad trials on 2026-11-15 with trial copies of the mod, the pad's
+  script asking for all eight (both Barspins, both One Handers, both Tailwhips, both One Footers). In t51, on a street
+  on the runtime built from f2cb89db (that copy logged no TRIAL_LINE), the HUD showed Barspin, One Hander and Tailwhip
+  rows with LINE: 85 (chop-alltricks2-18-034s.png), then One Hander, Tailwhip and Tailwhip with LINE: 120
+  (19-036s.png), and no One Footer row before a car knocked the rider down (20-038s.png). In t52, on the runtime whose
+  DLL sha256 is b6111083, all eight were caught (TRIAL_LINE from 10:13:49.903 to 10:14:05.054). The fourth, One Hander
+  Right, hopped with the bike pitched about 7 degrees nose up and at 0.3 to 1.9 m/s in the pose lines around it,
+  showed its row at 10:13:55.954 and the line closed 33 ms later on LINE: 50 without banking it; the other four made a
+  new line that closed on LINE: 90. In t57, hopped from a standstill on level pavement two seconds apart, all eight
+  banked and the line closed on LINE: 150 at 12:03:07.725. Its log has TRIAL_LINE lines only from the sixth catch on
+  (it keeps at most 50 lines a second); chop-poptricks-08-023s.png shows the first Barspin's row and LINE: 20.
 - On the skateboard or on foot the score HUD is the game's. The bike's line also gives way while the game's own line
   is up, and it is not shown in multiplayer sessions, throwdowns, challenges and activities, the replay editor or a
   menu. Trick names show only once the game has shown a trick row of its own in the level, such as after a first board
@@ -348,11 +360,19 @@ offline the game does not keep it, so set it again each launch.
   shoulder to the upper arm (16.8 cm at rest) read 0.79 to 1.19 of its rest length with the bike standing, swung by
   up to a third of it within a second (t48), and read 1.39 to 1.61 for about half a second at each of three hops
   from a standstill (t49), while the chest turned up to 21 degrees against the hips at up to 2.7 degrees a tick. Now
-  the spine, shoulders, neck and head are one fixed shape on the hips every tick. In trial t50, over 345 ticks at
-  full weight (standing, three hops, rolling, a brake, a full-lock turn and a brake), the link read 0.998 to 1.002,
-  the chest kept one angle to the hips, the hands stayed within 0.1 cm of the grips (0.7 at full lock, as before)
-  and the feet within 0.1 cm of the pedals. In t50's screenshots, from behind and side-on, the torso leans forward
-  with the head up and level and the hands on the grips.
+  the spine, shoulders, neck and head are one fixed shape on the hips every tick. In trial t50, over 345 logged rows
+  at full weight, one every sixth tick, from tick 18 to tick 2082 of the ride, about 2,070 ticks (standing, three
+  hops, rolling, a brake, a full-lock turn and a brake), the link read 0.998 to 1.002, the chest kept one angle to
+  the hips, the hands stayed within 0.1 cm of the grips (0.7 at full lock, as before) and the feet within 0.1 cm of
+  the pedals. The per-tick 5 s summaries agree, for example "TRIAL_BODY sum2 n=602 ... cl_l=0.998/0.998/0.999
+  cl_r=1.001/1.001/1.002" over its 300 ticks. In t50's screenshots, single frames a second apart taken from behind
+  the rider (chop-body-20-038s.png is a three-quarter view from behind), the torso leans forward with the head up
+  and level and the hands on the grips. Since then (2026-11-15, pad trials with trial copies of the mod): in t51, a
+  prototype with the same numbers on the runtime built from f2cb89db, and in t52 and t57, this pose on the runtime
+  whose DLL sha256 is b6111083, through all eight air tricks in t52 and t57 and the five that showed on the HUD in
+  t51, the link read 0.995 to 1.004 in t51's and t52's per-tick summaries after the blend-in, and 0.997 to 1.002 in
+  t57's logged rows (its summaries over the tricks were not kept), and the chest kept one angle to the hips in each
+  ride (7.28, 9.41 and 8.2 degrees from its first reads).
 - What that does not do, or has not been tried: the torso is rigid, so it does not give at a landing or move with
   pedalling. In a manual the head tips up with the hips, about 27 degrees, and in a nose manual down, about 34. To
   keep the head level while seated the neck bends back about 50 degrees against the chest, more than the 37 the
@@ -360,10 +380,21 @@ offline the game does not keep it, so set it again each launch.
   a second apart. The rider's joint lengths were measured on one body in one outfit; other bodies have not been
   tried. In the quarter second the pose blends in when mounting, the link still strays (0.98 to 1.02). Whether this
   is all of the jerkiness reported in the rider has not been confirmed.
-- In trials t51 and t52 the hips jumped about 2 cm up for a single tick as a Tailwhip was caught, and 3 cm as a One
-  Footer started, then came straight back: the floor that keeps a held foot's knee from folding too far was measured
-  at the foot on its way off the pedal. It is now measured at the pedal, so a foot letting go no longer moves the hips;
-  this is shown by tests only and has not been tried in the game yet.
+- In trials t51 and t52 the hips jumped about 2 cm up for a single tick as each Tailwhip was caught, and in t52 3 cm
+  as One Footer Left started, then came straight back (TRIAL_BODY event lines, for example t52's "hipjump=3.0" at
+  10:14:02.555 and the return at .571): the floor that keeps a held foot's knee from folding too far was measured at
+  the foot on its way off the pedal. It is now measured at the pedal. With the bike drawn level and not lifted, the
+  floor never binds there seated, so a foot letting go does not move the hips. With the bike drawn pitched it still
+  binds at the pedals, and the hips move with the release, smoothly, with no one-tick reversal: in a review sweep of
+  the pose code, the largest raise was nothing at no pitch, 1.58 cm at a drawn pitch of 0.10 rad, 4.41 at 0.15, 7.27
+  at 0.20 and 10.16 at 0.30. Seen in the game in t57 (a trial copy with this change, from a standstill on level
+  pavement, all eight air tricks two seconds apart): at full blend weight the hips read 95.8 cm up on all 163 logged
+  rows, moved at most 0.01 cm between ticks, and no event line was logged; the only hip-jump event lines were in the
+  mount's blend-in. That session's log has 15 warnings that a second went over the plugin's 50 lines and the largest
+  gap between logged rows was 60 ticks, so this rests on the rows that were kept and on event lines being absent.
+  Not tried in the game: a pitched bike's hips moving with a release. t51's log also has the hips rising 3.8 to 4.8 cm
+  a tick for three to five ticks at 09:39:31.9 and from 09:39:38.8 to 09:39:39.1; what those were has not been worked
+  out, and t52 and t57 have none.
 - The visual ground-clearance correction eases in between 15 and 20 mm of measured tyre compression, so a tiny
   contact-depth change cannot switch on a 5 mm lift. Ordinary spring compression and deeper kerb clearance keep
   their previous targets. This changes the requested bike and rider pose without changing the physical forces.
@@ -558,7 +589,17 @@ offline the game does not keep it, so set it again each launch.
   concrete blocks and a tree grate, logged entry=surveying at 11:23:04.301 and "Stopped: Survey floor changed;
   attempt ended." at 11:23:04.351, with nothing asked of ReSkate yet, and from 11:23:13.185 every Mount in that
   launch, standing in the same place, was told "The bike is stuck: restart the game to ride again." The log does not
-  say which part of the ground read differently. Fixed in the tests only; not yet tried in the game. A Mount whose
+  say which part of the ground read differently. Seen again and then fixed in the game, in pad trials with the rider
+  placed by a trial helper on a pavement beside a mailbox (601.29, 199.90, 1104.52), the pad's script pressing
+  Mount 3 and 9 s in, the helper moving the rider to the pavement by the spawn 14 s after the first press, and Mount
+  pressed again there. In t58, a trial
+  copy of the plugin before this change: "Stopped: Survey floor changed; attempt ended." and entry=blocked at
+  12:29:30.092, then "The bike is stuck: restart the game to ride again." at 12:29:35.926 and, after the move, at
+  12:29:50.925; no ride. In t59, the same with this change: "The ground here won't do for the bike. Move to open
+  ground, then hold LB and press A." with entry=preflight_refused at 12:40:07.271 and 12:40:13.170 (the line is on
+  screen beside the mailbox in chop-survey-03-008s.png), the move at 12:40:21.170, entry=riding at 12:40:29.507, and
+  back on the skateboard at 12:40:45.171 after the Return. Not tried in the game: this on a later ride of the same
+  launch, and bike mode's words for it. A Mount whose
   survey grows too old while a menu stays open, and failures that are faults rather than the spot (a clock read
   backwards, a rider position the game cannot give), still end that Mount and, on the first ride of a launch, still
   leave the bike stuck, as before.
@@ -678,8 +719,8 @@ offline the game does not keep it, so set it again each launch.
   through it. Before, it collided with the static world alone, and in trial t29 it rode through a pickup truck that
   stopped the rider, which ended the ride as the rider coming off. It needs a ReSkate whose
   `reskate.world.physics.limits` lists the `"camera"` collision preset (the runtime with `world.physics.collide`,
-  f2cb89db, or 5fa1e060 after it, which makes that permission need `world.physics` and rates it red and has not been
-  run in the game; an older one refuses to load the mod), and on one whose `limits` does not list it the body is made as
+  f2cb89db, or 5fa1e060 after it, which makes that permission need `world.physics` and rates it red; an older one
+  refuses to load the mod), and on one whose `limits` does not list it the body is made as
   before. A car can still knock the rider off: the rider's own collision is the game's, and in trials t25 to t27,
   before the preset, a passing car pushed the rider off a standing bike or knocked the rider down. Seen in the game with a hand-patched trial copy of the mod on that runtime (t37): at 4.2 m/s
   the bike stopped against the rear of a parked sedan in about a second with the rider still on, and the next press
@@ -702,8 +743,33 @@ offline the game does not keep it, so set it again each launch.
   Tailwhips, 36.5 and 38.5 s, named by the pad's script) and three that were caught (both Barspins, 27.5 and 29.5 s,
   and One Hander Right, 33.5 s). In t42 a traffic car
   drove into the standing bike and the rider was knocked down, as before the preset. In t41 and t43 the bike crashed
-  into things the rays did not class as traffic, at 4.3 and 6.7 m/s. Not seen in the game: the bike pushing a car
-  about, and the preset against anything but traffic and the scenery of those rides.
+  into things the rays did not class as traffic, at 4.3 and 6.7 m/s. A runtime DLL with sha256 b6111083, given in
+  the trial notes as built from 5fa1e060, first ran in the game in t52: the plugin loaded with
+  `world.physics.collide`, and every ride from t52 to t59 logged TRIAL_COLLIDE preset=camera at its create. Not
+  seen in the game: the bike pushing a car about, and the preset against anything but traffic and the scenery of
+  those rides.
+- Traffic, as pad trials on one PC on 2026-11-15 found it, with trial copies of the mod whose log has the bike's ray
+  samples and the collision category of what each ray met (0x40003EF0 is a traffic vehicle). A car reaching a riding
+  bike has knocked the rider down: in t39 (see The score HUD), and in t51, where a car is in the frame behind the bike
+  in chop-alltricks2-19-036s.png, the rider is down against a taxi in 20-038s.png and the ride ended "rider was
+  knocked down" 31.3 s after it started. In t46 the bike was moved along with the rider still on while the rays met
+  vehicle shapes within 0.6 m (the item above). In t54, standing 2.3 s after the mount with nothing pressed by the pad's script, the rays met vehicle shapes
+  0.1 m from the bike at 11:33:45.689; the rider was moved off it, 0.13 m from it at 11:33:45.721 and 3.2 m at
+  11:33:46.821, the bike was moved too, at up to about 3.0 m/s, a truck's mirror is right behind the bike in
+  chop-alltricks2-03-008s.png, and the ride ended "rider came off the bike" 3.5 s after it started. In t55 the rays
+  met vehicle shapes 0.0 and 0.9 m off at 11:43:50.707 and the ride ended "hit something at 4.2 m/s" 0.9 s later,
+  11.2 s in. In t55 and t56 the rider, placed on a spot in the street by a trial helper, was 22 m and 33 m from it when the
+  bike was made, in t56 after a first Mount was refused; the log does not say what moved them. t56's ride ended "rider
+  was knocked down": that is the stop its state line gives at 11:53:23.333; the line saying so when it happened is not
+  in the log, the ride's last pose line is at 11:53:17.966, and the log went over its 50 lines a second twice from
+  11:53:17 on. In t47, standing in the road at a junction with a pickup's front beside the rider
+  (chop-mountpose-04-011s.png), Mounts were refused (entry=preflight_refused at 08:30:01.669 and 08:31:10.103) and the
+  HUD said "Something is too close to the bike. Step away from it and try again." On the pavement by the spawn point
+  traffic did not reach the bike: in t57 (33 s riding, hops from a standstill) the first ray sample, 0.3 s into the
+  ride, met a vehicle shape 4.6 m off and the six kept after it met none, and in t59 (11 s) none of the three samples
+  met one. The ray samples are mostly four seconds apart and some are missing where a second went over the log's cap,
+  so a car between samples would not show. Not tried on purpose: riding along a street in traffic, and a car meeting a
+  riding bike from the side or head on.
 - Obstacle braking uses the bike's speed relative to the measured surface. An object moving away at the bike's
   speed does not brake it as if it were parked, and a moving object cannot leave a stationary bumper hold behind.
   These cases have constructed tests; moving-object contact still needs an in-game trial. The forward checks do

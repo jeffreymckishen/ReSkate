@@ -252,8 +252,8 @@
     {
       "source": "plugin/mounted_pose.lua",
       "destination": "mounted_pose.lua",
-      "bytes": 85130,
-      "sha256": "53EBE6E9CCABA0AC146FB52197E8C2077AE7C095B1D85666CE14E7586A635AF0"
+      "bytes": 85659,
+      "sha256": "292D1119CE0CC9C8CAD80B417956936ACD6882B78B1F19DF3C4C2B17809D0530"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -789,8 +789,8 @@
     },
     {
       "source": "plugin/mounted_pose.lua",
-      "bytes": 85130,
-      "sha256": "53EBE6E9CCABA0AC146FB52197E8C2077AE7C095B1D85666CE14E7586A635AF0"
+      "bytes": 85659,
+      "sha256": "292D1119CE0CC9C8CAD80B417956936ACD6882B78B1F19DF3C4C2B17809D0530"
     },
     {
       "source": "plugin/pump.lua",
@@ -824,8 +824,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 76154,
-      "sha256": "19029730B8F5341B2622D87ED6CCB6DF715072DC96E920532B3558EEC532EE76"
+      "bytes": 83418,
+      "sha256": "BC53FAFE748E10FF33F7029140D011A622A3FAC39C5B411C8BFC2A7C5D9AA80F"
     },
     {
       "source": "reskate-plugin.json",

@@ -264,8 +264,9 @@ MP.DEFAULT_RIG = freeze({
 --   chest, more than the 37 the capture ever showed: the idle head looks about 16 degrees down and the
 --   seated hips lean 31.5 degrees forward, so a level head needs it.
 --
--- What the game showed (trial t50, the same numbers, TRIAL_BODY): over 345 ticks at full weight
--- (standing, three hops, rolling, a brake, a full-lock turn, a brake) the clavicle links read 0.998 to
+-- What the game showed (trial t50, the same numbers, TRIAL_BODY): over 345 logged rows at full weight,
+-- one every sixth tick, about 2,070 ticks (standing, three hops, rolling, a brake, a full-lock turn, a
+-- brake; the per-tick 5 s summaries agree) the clavicle links read 0.998 to
 -- 1.000 on the left and 1.000 to 1.002 on the right, the chest stayed at one angle to the hips (7.3
 -- degrees from its first reads, 0.00 a tick), the hands stayed within 0.1 cm of their grips (0.7 at full
 -- lock, as before) and the feet within 0.1 cm of the pedals. While the mount blends in (0.25 s) the links
@@ -892,7 +893,11 @@ function MP.compose(input, options)
     -- raise rose from nothing at release .5 to 3.9 cm near .55 and fell back to nothing at 1 (crank .38, right
     -- foot), and a trick's release ramp landed one tick on it. In t52 the hips went 2.1 cm up for one tick as a
     -- tailwhip was caught and 3.0 cm as a One Footer started; offline, the tailwhip's catch tick (release .722)
-    -- rose 2.08 cm. At the pedals the 50 degree floor never binds seated (every crank phase, steer -.6 to .6).
+    -- rose 2.08 cm. At the pedals, with the bike drawn level and not lifted, the 50 degree floor never binds
+    -- seated (every crank phase, steer -.6 to .6). With the bike drawn pitched it still binds there and the hips
+    -- move with a release, smoothly and with no one-tick reversal (a review sweep's largest raise: 1.58 cm at a
+    -- drawn pitch of .10 rad, 4.41 at .15, 7.27 at .20, 10.16 at .30). In t57 (level ground, all eight air
+    -- tricks) the hips held 95.8 cm on every logged row at full weight; a pitched bike is untried in the game.
     local ankles_local = {bike_local(c.held_ankles[1]), bike_local(c.held_ankles[2])}
     local function knee_floor(p)
         local raise = 0

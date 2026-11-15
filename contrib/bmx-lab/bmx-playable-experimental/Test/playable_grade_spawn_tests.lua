@@ -176,6 +176,8 @@ local function spawn_fixture(grade,options)
             rotation=f.definition.rotation,velocity=vector.create(0,0,0),angular_velocity=vector.create(0,0,0),inertia=vector.create(unpack(G.inertia))}
     end
     function api.world.physics.release(body) assert(body==f.body);f.releases+=1;return true end
+    -- options.limits: this runtime's reskate.world.physics.limits, or anything else in its place; none by default.
+    if options.limits~=nil then api.world.physics.limits=options.limits end
     f.owner=Spawn.new(api,{session_renewable=true,parked_bike=options.parked_bike})
     function f.drive()
         assert(f.owner:request())
@@ -340,6 +342,106 @@ function Tests.run()
     check(made.phase=="spawned" and made.origin=="allocated" and made.reuse_miss=="definition_differs",
         "the SDK's origin and why it did not reuse are kept")
     reported.owner:stop("constructed reuse cleanup")
+    -- The bike asks for the "camera" collision preset (the game's camera filter: the static world and traffic among
+    -- what the camera treats as solid) only when the runtime's limits() lists it. Anything else leaves the definition
+    -- exactly as it was before the preset existed. Tests only here.
+    local collide_cases=0
+    local function collide_case(name,fn)
+        collide_cases+=1
+        local ok,why=pcall(fn);assert(ok,name..": "..tostring(why))
+    end
+    local function same_value(a,b)
+        if typeof(a)~=typeof(b) then return false end
+        if type(a)~="table" then return a==b end
+        for k,x in pairs(a) do if not same_value(x,b[k]) then return false end end
+        for k in pairs(b) do if a[k]==nil then return false end end
+        return true
+    end
+    local function without_preset(d)
+        local out={} for k,x in pairs(d) do if k~="collision_preset" then out[k]=x end end return out
+    end
+    local today=spawn_fixture(nil)
+    check(today.drive().phase=="spawned" and today.definition.collision_preset==nil,"with no limits the definition has no preset")
+    today.owner:stop("constructed preset cleanup")
+    local function reading(answer)
+        local reads={n=0,arguments=0}
+        return reads,function(...)
+            reads.n+=1;reads.arguments+=select("#",...)
+            return answer(...)
+        end
+    end
+    collide_case("a runtime whose limits lists camera gets the camera preset, the definition otherwise today's",function()
+        local reads,limits=reading(function() return {pending_commands=2,collision_presets={"world","camera"}} end)
+        local f=spawn_fixture(nil,{limits=limits})
+        check(f.drive().phase=="spawned" and f.creates==1,"the camera bike spawns with one create")
+        check(f.definition.collision_preset=="camera","limits lists camera: the definition asks for the camera preset")
+        check(reads.n==1 and reads.arguments==0,"limits is read once for the one create, with no argument: "..reads.n)
+        check(same_value(without_preset(f.definition),today.definition),
+            "apart from the preset the camera definition is today's, field for field")
+        check(f.create_args.n==2 and f.create_args[1]==f.definition and type(f.create_args[2])=="table"
+            and f.create_args[2].reuse==true,"the preset keeps create's {reuse=true}")
+        local only={} for k in pairs(f.create_args[2]) do only[#only+1]=k end
+        check(#only==1,"the options still hold reuse alone")
+        f.owner:stop("constructed preset cleanup")
+    end)
+    collide_case("a runtime with a parked bike to reuse still gets the camera preset and keeps where the body came from",function()
+        local _,limits=reading(function() return {collision_presets={"camera","world"}} end)
+        local f=spawn_fixture(nil,{limits=limits,create=function() return newproxy(),nil,"reused" end})
+        local s=f.drive()
+        check(s.phase=="spawned" and s.origin=="reused" and f.definition.collision_preset=="camera"
+            and f.create_args[2].reuse==true,"a reused body is asked for with the camera preset and reports reused")
+        f.owner:stop("constructed preset cleanup")
+    end)
+    collide_case("any other answer leaves the definition today's, field for field",function()
+        local answers={
+            ["limits that is not a function"]="camera",
+            ["limits that is a callable table"]=setmetatable({},{__call=function() return {collision_presets={"camera"}} end}),
+            ["limits that raises"]=function() error("limits unavailable",0) end,
+            ["limits that raises true"]=function() error(true) end,
+            ["limits answering no table"]=function() return "camera" end,
+            ["limits answering nothing"]=function() return nil end,
+            ["collision_presets missing"]=function() return {pending_commands=2} end,
+            ["collision_presets not a table"]=function() return {pending_commands=2,collision_presets="camera"} end,
+            ["collision_presets listing only world"]=function() return {pending_commands=2,collision_presets={"world"}} end,
+            ["collision_presets naming camera as a key"]=function() return {collision_presets={camera=true}} end,
+            ["collision_presets listing Camera"]=function() return {collision_presets={"world","Camera"}} end,
+            ["camera beside the list, not in it"]=function() return {collision_presets={"world",extra="camera"}} end,
+        }
+        for name,answer in pairs(answers) do
+            local f=spawn_fixture(nil,{limits=answer})
+            check(f.drive().phase=="spawned" and f.creates==1,"the bike still spawns: "..name)
+            check(f.definition.collision_preset==nil,"no preset: "..name)
+            check(same_value(f.definition,today.definition),"the definition is today's, field for field: "..name)
+            check(f.create_args.n==2 and f.create_args[2].reuse==true,"create still gets {reuse=true}: "..name)
+            f.owner:stop("constructed preset cleanup")
+        end
+    end)
+    collide_case("a create the SDK refuses still behaves as today with the camera preset",function()
+        for _,why in ipairs({"body_preallocation_unavailable","body_reuse_pending","body_slots_exhausted",
+            "native body creation failed closed"}) do
+            local plain=spawn_fixture(nil,{create=function() return nil,why end})
+            local was=plain.drive()
+            local reads,limits=reading(function() return {collision_presets={"world","camera"}} end)
+            local f=spawn_fixture(nil,{limits=limits,create=function() return nil,why end})
+            local s=f.drive()
+            check(f.definition.collision_preset=="camera" and reads.n==f.creates,"the refused create asked for camera: "..why)
+            check(s.phase==was.phase and s.detail==was.detail and s.creation_unknown==was.creation_unknown
+                and s.creation_refusal==was.creation_refusal and s.clock_retry_available==was.clock_retry_available
+                and s.creation_attempts==was.creation_attempts,"the refusal's phase, words and retry are today's: "..why)
+            check(f.creates==plain.creates and f.releases==plain.releases and f.removes==plain.removes,
+                "the refusal creates, releases and removes as today: "..why)
+        end
+    end)
+    collide_case("the manifest asks for world.physics.collide",function()
+        local text=require("./reskate_plugin_manifest_fixture")
+        local list=type(text)=="string" and text:match('"permissions"%s*:%s*(%b[])')
+        check(type(list)=="string","the manifest has a permissions list")
+        local names={} for name in list:gmatch('"([^"]+)"') do names[#names+1]=name end
+        check(table.concat(names,",")=="input,input.control,input.lease,input.capture,skater.read,skater.teleport,"
+            .."skater.animation,menu,overlay,storage,world.physics,world.physics.follow,world.physics.follow.renew,"
+            .."world.physics.reuse,world.physics.collide,world.entities,world.raycast,board,hud.score",
+            "the manifest lists world.physics.collide beside the permissions it had: "..table.concat(names,","))
+    end)
     -- A refusal that leaves no body and nothing to clean up is clean; any other leaves the body unknown.
     for why,class in pairs({body_preallocation_unavailable="retry",body_reuse_pending="retry",
         body_slots_exhausted="restart",body_allocation_prohibited="change_level",
@@ -1054,6 +1156,6 @@ function Tests.run()
         check(stopped.detail:find("checked mounting area",1,true) and drift.long_queries[1].x==-.25,
             "allowed25cm drift plus actual head-capsule tilt refuses at the checked-area boundary without new geometry")
     end)
-    return {cases=7+parked_slope_cases+parked_persistence_cases+long_platform_cases,assertions=assertions,constructed=true,native_qualified=false}
+    return {cases=7+collide_cases+parked_slope_cases+parked_persistence_cases+long_platform_cases,assertions=assertions,constructed=true,native_qualified=false}
 end
 return table.freeze(Tests)

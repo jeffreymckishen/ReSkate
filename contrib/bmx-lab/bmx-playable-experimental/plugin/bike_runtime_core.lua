@@ -1850,6 +1850,18 @@ function object:prepare_backend()
             return table.unpack(r,2,r.n)
         end
     end
+    -- The SDK's limits, for Spawn to read once a create whether the runtime offers the "camera" collision preset
+    -- (bike_spawn.lua camera_preset). As for Ride, only a runtime that has reskate.world.physics.limits gives Spawn
+    -- one, it is not among the calls a mount requires, and a call that raises raises to Spawn, which then asks for
+    -- no preset.
+    local limits=lookup("world.physics.limits")
+    if limits then
+        spawn_api.world.physics.limits=function()
+            local r=call("spawn.body.limits",limits)
+            if not r[1] then error("body limits unavailable",0) end
+            return table.unpack(r,2,r.n)
+        end
+    end
     spawn_api.time={now=function() return T.now end} -- Existing guarded clock cache; no new SDK call.
     create_refusal=BikeSpawn.create_refusal
     spawn=BikeSpawn.new(spawn_api,{session_renewable=session_renewable,parked_bike=parked_bike})
@@ -2183,8 +2195,11 @@ local function tick(dt)
                         elseif not lease_live(now) then stop_all("ride window or Follow lease ended during visual update")
                         -- S2 declared change: the rider posed on the bike just drawn, in the same pose.
                         elseif poser then pose_tick(r[2],pose,now) end
-                        -- The rider's own collision can catch on what the bike rolls through, a parked car say.
-                        -- A rider left behind has come off: the same stop as a fall, so the ride recovers.
+                        -- With the camera collision preset the bike stops at traffic too (a parked sedan, trial t37),
+                        -- but the rider's own collision can still catch on what the bike does not collide with, and
+                        -- where limits does not list the preset the bike rolls through cars the rider stops at (t29;
+                        -- a runtime that does not know world.physics.collide refuses the manifest). A rider left
+                        -- behind has come off: the same stop as a fall, so the ride recovers.
                         if current(generation) then
                             local a=call("skater.get",lookup("skater.get"))
                             local at=a[1] and type(a[2])=="table" and a[2].position or nil

@@ -5,8 +5,9 @@ ReSkate's general plugin APIs.
 
 The bike comes with it. The mod folder holds the plugin and the bike's own native pack (`layout.toc`,
 `.reskate-studio-patch`, `BMX-NATIVE.txt` and `Win32`), so there is nothing else to install. It needs a ReSkate build
-with the session follow API, body reuse (`world.physics.reuse`) and the score line in the game's HUD (`hud.score`,
-`reskate.hud.score_line`): an older one refuses to load it. The bike is "BMX (Free)" by Ermakov, CC BY 4.0: see
+with the session follow API, body reuse (`world.physics.reuse`), the camera collision preset for its body
+(`world.physics.collide`) and the score line in the game's HUD (`hud.score`, `reskate.hud.score_line`): an older one
+refuses to load it. The bike is "BMX (Free)" by Ermakov, CC BY 4.0: see
 `CREDITS.md`.
 
 An older separate `BMX_Prototype` pack is no longer needed. Remove it from `Mods`, or turn it off: both add the same
@@ -576,6 +577,16 @@ offline the game does not keep it, so set it again each launch.
   them.
 - Riding into a parked car stops the bike at the bumper, in a nose manual too: the back wheel comes down with the
   front tyre at the bumper. Faster than about 4 m/s it is a crash, over the bars.
+- The bike's body now stops at traffic, and at whatever else the game's camera treats as solid, instead of rolling
+  through it. Before, it collided with the static world alone, and in trial t29 it rode through a pickup truck that
+  stopped the rider, which ended the ride as the rider coming off. It needs a ReSkate whose
+  `reskate.world.physics.limits` lists the `"camera"` collision preset (the runtime with `world.physics.collide`,
+  f2cb89db; an older one refuses to load the mod), and on one whose `limits` does not list it the body is made as
+  before. A car can still knock the rider off: the rider's own collision is the game's, and in trials t25 to t27,
+  before the preset, a passing car pushed the rider off a standing bike or knocked the rider down. Seen in the game with a hand-patched trial copy of the mod on that runtime (t37): at 4.2 m/s
+  the bike stopped against the rear of a parked sedan in about a second with the rider still on, and the next press
+  of A rode on round it. Not yet seen with this mod as it is now; its tests check only that the body is asked for
+  with the preset.
 - Obstacle braking uses the bike's speed relative to the measured surface. An object moving away at the bike's
   speed does not brake it as if it were parked, and a moving object cannot leave a stationary bumper hold behind.
   These cases have constructed tests; moving-object contact still needs an in-game trial. The forward checks do

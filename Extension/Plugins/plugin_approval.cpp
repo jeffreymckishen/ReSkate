@@ -54,9 +54,11 @@ constexpr Capability capabilities[] = {
     {"world.physics", "WORLD", Risk::red, "Create physical bodies in your world and push them around"},
     {"world.physics.multiplayer", "WORLD", Risk::red, "Use its own physical bodies during ReSkate multiplayer sessions"},
     {"world.physics.observe", "WORLD", Risk::red, "See what its rays hit, other skaters' shapes included"},
-    // Amber: its own bodies, on this PC, stopped by traffic and what else your camera treats as
-    // solid, and so able to push them; the mask leaves out the categories named for skaters.
-    {"world.physics.collide", "WORLD", Risk::amber, "Make its own physical bodies hit traffic and other solid things"},
+    // Red, like the world.physics it extends: it lets a plugin's bodies meet traffic and whatever
+    // else your camera treats as solid. In trial t37 a camera body stopped at a parked car, but
+    // what such a body does to moving traffic, and what else carries the camera filter's bits, has
+    // not been seen. The mask does leave out the categories named for skaters.
+    {"world.physics.collide", "WORLD", Risk::red, "Make its own physical bodies hit traffic and other solid things"},
     {"world.physics.follow", "WORLD", Risk::red, "Move your skater with a physical body the plugin owns"},
     {"world.physics.follow.renew", "WORLD", Risk::red, "Extend that movement using renewable leases"},
     {"world.physics.follow.session", "WORLD", Risk::red, "Renew that movement without a fixed lifetime"},

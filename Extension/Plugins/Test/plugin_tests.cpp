@@ -1694,6 +1694,13 @@ void effects_require_resident_roots() {
     try { (void)parse_manifest(manifest(R"("world.physics.reuse")")); }
     catch (const std::exception&) { denied = true; }
     check(denied, "Body reuse does not come without the world physics permission");
+    // world.physics.collide only widens create, as reuse and multiplayer do, so like them it is
+    // refused without the world.physics permission that create needs.
+    std::string collide_alone;
+    try { (void)parse_manifest(manifest(R"("world.physics.collide")")); }
+    catch (const std::exception& error) { collide_alone = error.what(); }
+    check(collide_alone == "world.physics.collide also needs the world.physics permission",
+        "A manifest asking for world.physics.collide alone was not refused for the missing world.physics: " + collide_alone);
     const auto collide = parse_manifest(manifest(R"("world.physics", "world.physics.collide")"));
     check(collide.permissions.contains("world.physics.collide") && collide.permissions.contains("world.physics"),
         "A manifest naming world.physics.collide does not load");
@@ -2046,6 +2053,12 @@ void plugin_approval_follows_the_plugins_own_files() {
           "Permissions come under a category each, the riskiest first");
     const auto sound = std::find_if(groups.begin(), groups.end(), [](const auto& g) { return g.category == "SOUND"; });
     check(sound != groups.end() && sound->phrases.size() == 2 && sound->risk == Risk::grey, "A category lists each of its permissions once");
+    // world.physics.collide is red like the world.physics it extends: both of the WORLD category's
+    // phrases are at its own risk, so the collide phrase is not listed among the lesser ones.
+    const auto collide_groups = permission_groups(parse_manifest(manifest(R"("world.physics", "world.physics.collide")")));
+    check(collide_groups.size() == 1 && collide_groups.front().category == "WORLD" && collide_groups.front().risk == Risk::red &&
+              collide_groups.front().phrases.size() == 2 && collide_groups.front().loud == 2,
+          "world.physics.collide is not rated red beside world.physics");
     const auto input_groups = permission_groups(parse_manifest(manifest(R"("input", "input.write")")));
     check(input_groups.size() == 1 && input_groups.front().category == "INPUT" &&
           input_groups.front().phrases.size() == 2 && input_groups.front().risk == Risk::amber &&
@@ -2112,6 +2125,7 @@ void plugin_approval_follows_the_plugins_own_files() {
         if (name == "events.physics.geometry") requested = R"("events.physics", "events.physics.geometry")";
         if (name == "world.physics.reuse") requested = R"("world.physics", "world.physics.reuse")";
         if (name == "world.physics.multiplayer") requested = R"("world.physics", "world.physics.multiplayer")";
+        if (name == "world.physics.collide") requested = R"("world.physics", "world.physics.collide")";
         if (name == "world.physics.follow") requested = R"("world.physics", "world.physics.follow")";
         if (name == "world.physics.follow.renew")
             requested = R"("world.physics", "world.physics.follow", "world.physics.follow.renew")";

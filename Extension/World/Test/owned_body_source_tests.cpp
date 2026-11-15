@@ -1679,6 +1679,7 @@ int main() {
         run("command_cleanup_uses_exact_immutable_history_without_native_reread", command_cleanup_uses_exact_immutable_history_without_native_reread);
         run("command_cleanup_rejects_changed_identity_busy_hold_and_quarantine", command_cleanup_rejects_changed_identity_busy_hold_and_quarantine);
         run("park_observation_compares_spin_xyz_and_preserves_other_guards", park_observation_compares_spin_xyz_and_preserves_other_guards);
+        run("park_observation_refuses_a_shape_with_its_own_preset_mask", park_observation_refuses_a_shape_with_its_own_preset_mask);
         run("held_body_waits_for_its_dependency_before_reuse", held_body_waits_for_its_dependency_before_reuse);
         run("a_body_held_across_a_world_generation_is_not_reused", a_body_held_across_a_world_generation_is_not_reused);
         run("service_contact_opt_in_and_read_only", service_contact_opt_in_and_read_only);

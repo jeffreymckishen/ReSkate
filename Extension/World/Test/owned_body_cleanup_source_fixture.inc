@@ -84,6 +84,35 @@ void park_observation_compares_spin_xyz_and_preserves_other_guards() {
     }
 }
 
+// park() writes mask 0 to every shape, so a parked shape found carrying a mask was not left that
+// way by park(), even when the mask is the slot's own preset's. The pool check inside
+// fresh_cleanup and the shape_current check after shape_collision_zero both accept 0 or the
+// slot's own mask, so for the slot's own mask shape_collision_zero is the only check that refuses
+// it. The other preset's mask is refused earlier, at fresh_allocation, as this test found when it
+// first ran. The slot's preset is set by hand on the parked fixture; no camera body is armed or
+// parked here.
+void park_observation_refuses_a_shape_with_its_own_preset_mask() {
+    const std::pair<CollisionPreset, std::uint32_t> presets[] = {{CollisionPreset::world, world_mask}, {CollisionPreset::camera, camera_mask}};
+    for (const auto& [preset, mask] : presets) {
+        const auto name = std::string(preset == CollisionPreset::world ? "world" : "camera");
+        const auto other = mask == world_mask ? camera_mask : world_mask;
+        const std::pair<std::uint32_t, ParkObservationCheck> masks_found[] = {
+            {0, ParkObservationCheck::passed}, {mask, ParkObservationCheck::shape_collision_zero}, {other, ParkObservationCheck::fresh_allocation}};
+        for (const auto& [found, expected] : masks_found) {
+            ParkedCommandFixture p;
+            p.f.slot().definition.collision = preset;
+            put(p.f.collisions + shape_index * 4, found);
+            RetainedParkReceipt observed;
+            ParkObservationDiagnostic diagnostic;
+            const bool minted = observe_retained_park(owner, p.basis, observed, diagnostic);
+            const bool want = expected == ParkObservationCheck::passed;
+            check(minted == want && observed.available() == want && diagnostic.check == expected,
+                ("a " + name + " slot's parked shape with mask " + std::to_string(found) + " ended at check " +
+                    std::to_string(static_cast<unsigned>(diagnostic.check)) + ", not " + std::to_string(static_cast<unsigned>(expected))).c_str());
+        }
+    }
+}
+
 void held_body_waits_for_its_dependency_before_reuse() {
     ReuseFixture f;
     test_clock::now=10010;service.tick_at=test_clock::now;f.step();

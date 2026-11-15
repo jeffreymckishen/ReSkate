@@ -33,7 +33,8 @@ namespace {
 // query_preset "all" (a filter that tests every shape with a category, actors' shapes included).
 // It grants no force, raw filter, exclusion or actor identity. probe_batch's
 // require_named_actor_categories_absent shows no category and needs only "world.physics" and
-// "world.raycast". "world.physics.collide" lets create name the collision preset "camera", so its
+// "world.raycast". "world.physics.collide" needs "world.physics" too, since like reuse and
+// multiplayer it only widens create: it lets create name the collision preset "camera", so its
 // body collides with what the game's camera treats as solid (traffic among it) as well as the
 // static world; "world" and a definition with no preset need only "world.physics". It grants no
 // mask, category, force or other body. "world.physics.reuse" needs "world.physics" too and lets create re-activate
@@ -159,6 +160,8 @@ Manifest parse_manifest(std::string_view text) {
         throw std::runtime_error("world.physics.reuse also needs the world.physics permission");
     if (result.permissions.contains("world.physics.multiplayer") && !result.permissions.contains("world.physics"))
         throw std::runtime_error("world.physics.multiplayer also needs the world.physics permission");
+    if (result.permissions.contains("world.physics.collide") && !result.permissions.contains("world.physics"))
+        throw std::runtime_error("world.physics.collide also needs the world.physics permission");
     if (json.contains("effects")) {
         const auto& list = json.at("effects");
         if (!result.permissions.contains("effects") || !list.is_array() || list.size() > 128)

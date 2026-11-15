@@ -1,5 +1,6 @@
 #pragma once
 #include "Engine/Game/Build/fingerprint.h"
+#include "park_editor.h"
 #include "physics_bodies.h"
 #include <array>
 #include <cstdint>
@@ -78,4 +79,29 @@ inline constexpr std::uintptr_t component_collection = 0x18, component_core = 0x
 inline constexpr std::uintptr_t core_context = 0x3c0, core_rig = 0x438, rig_core = 0x4630;
 inline constexpr std::uintptr_t context_seconds = 0x17ec;
 inline constexpr std::uint32_t safe_categories = 0, safe_world_collisions = 0x101;
+// The masks of an owned body's collision presets (owned_body::CollisionPreset). A shape keeps
+// categories 0 under every preset, so nothing tests it by its own categories; the pair collides
+// when the shape's collides-with mask shares a bit with the other shape's categories.
+// world is safe_world_collisions, which every owned body had before presets. It shares no bit
+// with traffic: in trial t29 (BmxBeta_20261115_t29, 2026-11-15 03:13) a mod's body rode
+// straight through a traffic pickup truck that stopped the player's own on-foot body, and in
+// trial t33 (BmxBeta_20261115_t33) rays a plugin cast with probe_batch include_shape_categories
+// read 0x40003EF0 on all 90 hits on the traffic passing a standing body (bits 4 to 7, 9 to 13
+// and 30). The "all" and "camera" query presets hit them; "terrain" did not.
+// camera is the native camera ray's query filter (park_editor.h camera_query_filter), named here
+// rather than copied so the two cannot drift apart. It shares bits 9 and 30 with that traffic.
+// In trial t34 (BmxBeta_20261115_t34, 2026-11-15 03:45) an experimental build (local branch
+// probe/solid-collisions, 6040f8ac) that set this mask in place of 0x101 had the same mod's body
+// ride into the side of a traffic bus and stop against it ("hit something at 4.8 m/s"), with the
+// body's own categories still 0: the one-sided mask was enough for the pair to collide.
+// Not known: what else in the world carries bits 1, 9, 19 and 30, so what else a camera body
+// collides with. This header's preset, as opposed to that experiment's patch, has not been run
+// in the game.
+inline constexpr std::uint32_t camera_solid_collisions = park_editor::camera_query_filter;
+// The camera preset is the world preset and more, never less.
+static_assert((camera_solid_collisions & safe_world_collisions) == safe_world_collisions);
+// It shares no bit with the categories named for the skater, a ragdoll, a character proxy or the
+// skateboard, so a camera body still cannot collide with an actor by those categories.
+static_assert((camera_solid_collisions & park_editor::named_actor_categories) == 0);
+static_assert((safe_world_collisions & park_editor::named_actor_categories) == 0);
 } // namespace dingosdk::game::build::v20260929::rigid_bodies

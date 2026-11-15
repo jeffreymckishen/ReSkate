@@ -54,6 +54,9 @@ constexpr Capability capabilities[] = {
     {"world.physics", "WORLD", Risk::red, "Create physical bodies in your world and push them around"},
     {"world.physics.multiplayer", "WORLD", Risk::red, "Use its own physical bodies during ReSkate multiplayer sessions"},
     {"world.physics.observe", "WORLD", Risk::red, "See what its rays hit, other skaters' shapes included"},
+    // Amber: its own bodies, on this PC, stopped by traffic and what else your camera treats as
+    // solid, and so able to push them; the mask leaves out the categories named for skaters.
+    {"world.physics.collide", "WORLD", Risk::amber, "Make its own physical bodies hit traffic and other solid things"},
     {"world.physics.follow", "WORLD", Risk::red, "Move your skater with a physical body the plugin owns"},
     {"world.physics.follow.renew", "WORLD", Risk::red, "Extend that movement using renewable leases"},
     {"world.physics.follow.session", "WORLD", Risk::red, "Renew that movement without a fixed lifetime"},
@@ -293,6 +296,7 @@ std::string approval_prompt(const std::vector<PermissionGroup>& groups) {
             if (has("world.physics")) actions.push_back("create physical bodies in your world and push them around");
             if (has("world.physics.multiplayer")) actions.push_back("use its own physical bodies during ReSkate multiplayer sessions");
             if (has("world.physics.observe")) actions.push_back("see what its rays hit, other skaters' shapes included");
+            if (has("world.physics.collide")) actions.push_back("make its own physical bodies hit traffic and other solid things");
             if (has("world.physics.follow.session"))
                 actions.push_back("move your skater with its own physical bodies without a fixed lifetime");
             else if (has("world.physics.follow.renew"))

@@ -1533,6 +1533,183 @@ function T.run()
         check(w.lease_n==leases and w.captures_admitted==admitted and #w.creates==1 and w.capture==nil and w.passive==nil,
             "level: and asks the SDK for nothing")
     end)
+    -- t53 (2026-11-15, BmxBeta_20261115_t53): the first Mount of the launch, on foot on a pavement beside a mailbox, two
+    -- concrete blocks and a tree grate. 11:23:04.201 entry=preparing, .301 entry=surveying, .351 "Stopped: Survey floor
+    -- changed; attempt ended." and entry=blocked attempts=1 core=idle bike_clean=nil. Nothing had been asked of the
+    -- SDK: no lease, capture, body, Follow, pose or board. The next Mount, 9 s later in the same place, was told the
+    -- bike was stuck, and so was every Mount after it. The log does not say which closing ray disagreed.
+    local GROUND={lb_a="The ground here won't do for the bike. Move to open ground, then hold LB and press A.",
+        y="The ground here won't do for the bike. Move to open ground, then press Y."}
+    local FLOOR_STOP="Survey floor changed; attempt ended."
+    local FLOOR_DETAIL="Survey floor changed; no mount requested. Move to open ground, then choose Mount again."
+    local SURVEYS={{"older survey",nil},{"mount_surface",require("./mount_surface")}}
+    -- Flat ground under every vertical ray and nothing in the way, as the chain's own probe, with the fraction
+    -- world.probe gives on a hit (mount_surface.lua reads it). A closing check is the vertical ray, or the first of
+    -- three, cast after an obstacle tick's horizontal ones (survey_step): while w.bad_closings is above zero, the
+    -- next one reads the ground 1 m below the floor the survey measured, and w.closings_failed counts them.
+    -- w.poses counts what is asked of the rider's pose.
+    local function closing_ground(w)
+        local after_obstacle=false
+        w.bad_closings,w.closings_failed,w.poses=0,0,0
+        w.R.world.probe=function(from,to)
+            if from.y-to.y<=1 then after_obstacle=true;return {status="clear"} end
+            local y=0
+            if after_obstacle and w.bad_closings>0 then w.bad_closings-=1;w.closings_failed+=1;y=-1 end
+            after_obstacle=false
+            return {status="hit",position=vector.create(from.x,y,from.z),fraction=(from.y-y)/(from.y-to.y)}
+        end
+        local pose=w.R.skater.pose
+        w.R.skater.pose=function(...) w.poses+=1;return pose(...) end
+    end
+    -- What the SDK has been asked for so far: leases, captures, Y pulses, bodies, Follows and poses.
+    local function asked(w)
+        return string.format("leases=%d captures=%d admitted=%d pulses=%d creates=%d follow=%s poses=%d",w.lease_n,
+            w.capture_calls,w.captures_admitted,w.pulse_n,w.creates and #w.creates or 0,tostring(w.follow~=nil),w.poses)
+    end
+    local function survey_chain(survey,kind,options)
+        local lines={}
+        options=options or {}
+        options.survey=survey;options.log=function(line) lines[#lines+1]=line end
+        local w=Chain.new(options)
+        closing_ground(w)
+        check(w.entry:set_controls(kind),"controls: "..kind)
+        return w,lines
+    end
+    -- Ticks until the Entry rides a mount after `from`, or stops for good.
+    local function until_rides(w,from)
+        for _=1,3000 do
+            w.tick()
+            if riding(w,from) or w.entry:status().phase=="blocked" then break end
+        end
+        return riding(w,from)
+    end
+    case(function() -- t53: the first Mount's survey reads its floor changed, then a Mount on good ground rides.
+        for _,row in ipairs(SURVEYS) do for _,kind in ipairs({"lb_a","y"}) do
+            local name=row[1].." "..kind
+            local w,lines=survey_chain(row[2],kind)
+            w.bad_closings=1
+            check(w.entry:mount(),"t53: the first Mount starts: "..name)
+            until_refused(w)
+            local s,core=w.entry:status(),w.manager:status()
+            check(w.closings_failed==1,"t53: its survey's closing check read the floor changed: "..name)
+            check(s.phase=="preflight_refused" and s.attempts_used==1 and s.detail==FLOOR_DETAIL,
+                "t53: the attempt waits for the next Mount rather than block: "..name.." "..s.phase.." "..tostring(s.detail))
+            check(told(lines,"told: "..GROUND[kind]) and w.entry:help_line()==GROUND[kind] and not told(lines,"Stopped: "..FLOOR_STOP),
+                "t53: the rider is told to move, not that anything broke: "..name.." "..tostring(w.entry:help_line()))
+            check(w.lease_n==0 and w.capture_calls==0 and w.pulse_n==0 and w.follow==nil and w.poses==0 and w.session_owner==nil,
+                "t53: the SDK was asked for nothing: "..name.." "..asked(w))
+            check(core.phase=="idle" and core.used==false and core.startup.core_ready==false and next(w.records)==nil,
+                "t53: no Core was made and nothing was stored: "..name.." "..tostring(core.phase))
+            check(w.entry:next_start_state()==504,"t53: bike mode hands the next Y to the Mount: "..name)
+            w.tick(math.ceil(9000/16))
+            check(w.entry:help_line()==GROUND[kind],"t53: the line stays until a Mount starts again: "..name)
+            local mounted,why=w.entry:mount()
+            check(mounted and w.entry:status().phase=="preparing","t53: the next Mount surveys afresh: "..name.." "..tostring(why))
+            check(until_rides(w,0),"t53: and rides: "..name.." "..w.entry:status().phase.." "..tostring(w.entry:status().detail))
+            s=w.entry:status()
+            check(s.attempts_used==1 and w.lease_n==1 and w.captures_admitted==1 and w.closings_failed==1,
+                "t53: as the launch's first mount: "..name.." attempts="..s.attempts_used.." "..asked(w))
+        end end
+    end)
+    case(function() -- The same after a ride and a Return, mounting on foot and from the board, the survey failing twice.
+        for _,row in ipairs(SURVEYS) do for _,lane in ipairs({"on foot","from the board"}) do
+            local name=row[1].." "..lane
+            local w,lines=survey_chain(row[2],"lb_a",{create=reusing_sdk})
+            w.mount_and_ride();w.ride_ms(500)
+            check(w.entry:return_to_skateboard(),"Return accepted: "..name)
+            until_board_or_blocked(w)
+            check(w.entry:status().phase=="skateboard" and w.stock==100,"the Return reaches the board: "..name)
+            if lane=="on foot" then w.stock=504 end
+            w.tick(70)
+            local before,pulses,from=asked(w),w.pulse_n,w.entry:status().attempts_used
+            local fails=lane=="on foot" and 2 or 1
+            w.bad_closings=fails
+            check(w.entry:mount(),"Mount 2 starts: "..name)
+            for attempt=1,fails do
+                until_refused(w)
+                local s=w.entry:status()
+                check(w.closings_failed==attempt and s.phase=="preflight_refused" and s.attempts_used==from+1,
+                    "survey "..attempt.." refused, and the cycle waits for the next Mount: "..name.." "..s.phase.." "..tostring(s.detail))
+                check(times_told(lines,"told: "..GROUND.lb_a)==attempt and w.entry:help_line()==GROUND.lb_a,
+                    "and the rider is told to move each time: "..name.." "..tostring(w.entry:help_line()))
+                check(w.pulse_n==pulses+(lane=="on foot" and 0 or 1),"the only pulse is the step-off's own: "..name)
+                check(asked(w)==(before:gsub("pulses=%d+","pulses="..w.pulse_n)),
+                    "nothing else was asked of the SDK: "..name.." "..asked(w).." / "..before)
+                w.tick(60)
+                local mounted,why=w.entry:mount()
+                check(mounted and w.entry:status().phase=="preparing","the next Mount surveys afresh: "..name.." "..tostring(why))
+            end
+            check(until_rides(w,from),"and rides: "..name.." "..w.entry:status().phase.." "..tostring(w.entry:status().detail))
+            check(w.entry:status().attempts_used==from+1 and #w.creates==2 and w.captures_admitted==2,
+                "as the launch's second mount: "..name.." "..asked(w))
+        end end
+    end)
+    case(function() -- A refused survey uses none of the launch's mounts, and the cap of eight still holds for real ones.
+        -- An older SDK that returns the body alone keeps the defensive cap (attempt_limit).
+        local w=survey_chain(nil,"lb_a",{create=older_sdk})
+        for used=1,8 do
+            if used>1 then
+                check(w.entry:return_to_skateboard(),"Return "..(used-1).." accepted")
+                until_board_or_blocked(w)
+                check(w.entry:status().phase=="skateboard","Return "..(used-1).." reaches the board")
+                w.stock=504;w.tick(70)
+            end
+            w.bad_closings=1
+            check(w.entry:mount(),"Mount "..used.." starts")
+            until_refused(w)
+            local s=w.entry:status()
+            check(s.phase=="preflight_refused" and s.attempts_used==used and #w.creates==used-1,
+                "Mount "..used.."'s survey is refused before a body: "..s.phase.." attempts="..s.attempts_used)
+            w.tick(60)
+            check(w.entry:mount(),"Mount "..used.." is pressed again")
+            check(until_rides(w,used-1) and w.entry:status().attempts_used==used and #w.creates==used,
+                "and rides as mount "..used..": "..w.entry:status().phase.." "..tostring(w.entry:status().detail))
+            w.ride_ms(300)
+        end
+        local s=w.entry:status()
+        check(s.attempt_limit==8 and s.body_reuse==false and w.closings_failed==8,"eight refused surveys and eight rides")
+        check(w.entry:return_to_skateboard(),"the eighth Return accepted")
+        until_board_or_blocked(w)
+        w.stock=504;w.tick(70)
+        local leases=w.lease_n
+        local mounted,why=w.entry:mount()
+        check(not mounted and why=="All 8 mounts are used: restart the game to ride again." and w.lease_n==leases,
+            "a ninth Mount is refused before anything is asked: "..tostring(why))
+    end)
+    case(function() -- A real fault in the same survey still ends the attempt, and the next Mount still refuses.
+        for _,row in ipairs(SURVEYS) do
+            local name=row[1]
+            -- A record the first ride's proof does not allow, appearing while the survey runs: no ride writes one
+            -- before its bike is asked for, so the floor change is no longer the only thing wrong.
+            local w,lines=survey_chain(row[2],"lb_a")
+            w.bad_closings=1
+            w.on_tick=function()
+                if w.entry:status().phase=="surveying" then w.records.bmx_bike_lifecycle_v1={schema=1,phase="following"} end
+            end
+            check(w.entry:mount(),"marker: the first Mount starts: "..name)
+            until_refused(w)
+            w.on_tick=nil
+            local s=w.entry:status()
+            check(w.closings_failed==1 and s.phase=="blocked" and s.detail==FLOOR_STOP and told(lines,"Stopped: "..FLOOR_STOP),
+                "marker: the floor change with a record the proof refuses ends the attempt: "..name.." "..s.phase.." "..tostring(s.detail))
+            check(not told(lines,"told: "..GROUND.lb_a),"marker: and is not told as somewhere to move: "..name)
+            w.records.bmx_bike_lifecycle_v1=nil
+            w.tick(60)
+            local mounted,why=w.entry:mount()
+            check(not mounted and why==STUCK and w.lease_n==0,"marker: the next Mount is refused: "..name.." "..tostring(why))
+            -- The clock read backwards while the survey runs: the attempt ends there, before any closing check.
+            w,lines=survey_chain(row[2],"lb_a")
+            w.on_tick=function() if w.entry:status().phase=="surveying" then w.clock_offset=-1000 end end
+            check(w.entry:mount(),"clock: the first Mount starts: "..name)
+            until_refused(w)
+            w.on_tick=nil
+            s=w.entry:status()
+            check(s.phase=="blocked" and s.detail=="Clock unavailable or reversed; attempt ended." and w.closings_failed==0,
+                "clock: ends the attempt: "..name.." "..s.phase.." "..tostring(s.detail))
+            mounted,why=w.entry:mount()
+            check(not mounted and why==STUCK and w.lease_n==0,"clock: the next Mount is refused: "..name.." "..tostring(why))
+        end
+    end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end
 return T

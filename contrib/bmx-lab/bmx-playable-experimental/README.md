@@ -550,6 +550,18 @@ offline the game does not keep it, so set it again each launch.
   the Mount ended 4.0 s after the bike began waiting for the controls, the HUD gave the first of those lines, the
   rider was back on the skateboard 6.4 s later, and the next Mount rode. A menu, an unplugged controller, bike mode
   and a level change at that point have constructed tests only.
+- A Mount whose check of the ground finds the ground reading differently from what it had just measured, before any
+  bike is asked for, no longer leaves the bike stuck. The HUD says "The ground here won't do for the bike. Move to
+  open ground, then hold LB and press A." (in bike mode, "The ground here won't do for the bike. Move to open ground,
+  then press Y."), nothing is used up, and the next Mount checks the ground again from where the rider is. Seen
+  failing in trial t53 (2026-11-15): the first Mount of the launch, on foot on a pavement beside a mailbox, two
+  concrete blocks and a tree grate, logged entry=surveying at 11:23:04.301 and "Stopped: Survey floor changed;
+  attempt ended." at 11:23:04.351, with nothing asked of ReSkate yet, and from 11:23:13.185 every Mount in that
+  launch, standing in the same place, was told "The bike is stuck: restart the game to ride again." The log does not
+  say which part of the ground read differently. Fixed in the tests only; not yet tried in the game. A Mount whose
+  survey grows too old while a menu stays open, and failures that are faults rather than the spot (a clock read
+  backwards, a rider position the game cannot give), still end that Mount and, on the first ride of a launch, still
+  leave the bike stuck, as before.
 - A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
   stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
 - Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll

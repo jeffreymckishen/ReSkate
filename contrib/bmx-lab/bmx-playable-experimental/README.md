@@ -632,10 +632,26 @@ offline the game does not keep it, so set it again each launch.
   ground, then hold LB and press A." with entry=preflight_refused at 12:40:07.271 and 12:40:13.170 (the line is on
   screen beside the mailbox in chop-survey-03-008s.png), the move at 12:40:21.170, entry=riding at 12:40:29.507, and
   back on the skateboard at 12:40:45.171 after the Return. Not tried in the game: this on a later ride of the same
-  launch, and bike mode's words for it. A Mount whose
-  survey grows too old while a menu stays open, and failures that are faults rather than the spot (a clock read
+  launch, and bike mode's words for it. Failures that are faults rather than the spot (a clock read
   backwards, a rider position the game cannot give), still end that Mount and, on the first ride of a launch, still
   leave the bike stuck, as before.
+- The first Mount of a launch pressed while the game is not in plain play no longer leaves the bike stuck: with the
+  opening hub up, a menu open or another window in front, the bike waits to get ready, and the HUD says "Getting the
+  bike ready once menus are closed." If that lasts 30 s, the HUD says "The bike can't get ready while a menu is open
+  or the game is in the background. Close menus, then hold LB and press A." (in bike mode, "... then press Y."). If
+  ReSkate's body service does not answer ready in time (its 20 tries, or 30 s), it says "The bike wasn't ready in
+  time. Hold LB and press A to try again." (in bike mode, "Press Y to try again."). A Mount whose check of the ground
+  passed but then grew older than 45 s while it waited for a menu, the overlay or a held button says "The bike waited
+  too long. Close menus and let go of the controls, then hold LB and press A." (in bike mode, "... then press Y.").
+  Each time nothing is used up, the next Mount gets a fresh 30 s and a fresh check of the ground, and it rides as the
+  launch's first. While the bike gets ready or waits to be asked for with the rider down, the HUD says "Press A to get
+  up." Seen failing in game trial t61 (2026-11-15): the first Mount was pressed at 15:56:27.8 under the opening hub
+  with the rider falling and then down, "Stopped: Preparation timed out; no mount was requested." came at
+  15:56:57.8, and every later Mount, also once the rider stood, was told "The bike is stuck: restart the game to ride
+  again." The log does not say which of the game's in-play facts was false. The change has constructed tests only
+  until it is tried in the game. A later ride of the launch ends at the same points as before, and faults (ReSkate's
+  prepare raising or refusing outright, focus or menu unreadable, the clock read backwards, a record the mod did not
+  write) still end the first Mount and leave the bike stuck.
 - A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
   stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
 - Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll

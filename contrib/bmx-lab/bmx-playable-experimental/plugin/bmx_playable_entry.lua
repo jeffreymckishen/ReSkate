@@ -136,7 +136,10 @@ function Entry.new(R,Runtime,Survey,options)
     local return_get_up=false
     -- Whether the game has the rider ragdolled while Entry waits on the player outside a Return (DOWN_WAITS), read at
     -- most every 250 ms in step(). help_line runs every frame and reads nothing itself.
-    local DOWN_WAITS={blocked=true,spent=true,fallen=true,stopped=true,preflight_refused=true}
+    -- A first ride that waits to prepare, survey or ask for the bike is in it too: a Mount pressed by a rider who is down
+    -- is given back when the bike is asked for (given_back), so getting up is what that rider has to do next.
+    local DOWN_WAITS={blocked=true,spent=true,fallen=true,stopped=true,preflight_refused=true,
+        preparing=true,surveying=true,awaiting_mount=true}
     local rider_down,down_read_at=false,nil
     local notice,notice_until,last_clock=nil,0,nil
     local mount_charged,last_stop,logged_phase,logged_line=false,nil,nil,nil
@@ -162,6 +165,9 @@ function Entry.new(R,Runtime,Survey,options)
     -- HUD's own "Press A to get up.", and not_standing for one in the air or with the game not in front or in play.
     -- "Down" there is the game's ragdoll flag, which is wider than knocked down (ragdolled below, t17): a rider
     -- hanging from a ledge reads the same, and get_up's words still fit, as A is what stands them up there too.
+    -- menu_wait and prep_late answer a first ride's preparation that ran out of time (prep_timed_out): menu_wait when
+    -- its last tick found the game not in plain play, prep_late when the SDK's prepare had not answered ready. stale
+    -- answers a first ride's passing survey that grew too old while the Mount waited to ask for the bike.
     local WORDS={
         lb_a={ride_stopped="The ride stopped. Hold LB and press A to ride again.",
             step_off="Step off your skateboard with Y, then hold LB and press A.",
@@ -176,6 +182,9 @@ function Entry.new(R,Runtime,Survey,options)
             controller="Check the controller is connected and let go of the controls, then hold LB and press A.",
             get_up="Press A to get up, then hold LB and press A.",
             not_standing="Stand still on the ground with menus closed, then hold LB and press A.",
+            menu_wait="The bike can't get ready while a menu is open or the game is in the background. Close menus, then hold LB and press A.",
+            prep_late="The bike wasn't ready in time. Hold LB and press A to try again.",
+            stale="The bike waited too long. Close menus and let go of the controls, then hold LB and press A.",
             help={fallen="The ride ended. Hold LB and press A to ride again.",
                 preflight_refused="No room here or too steep: move, then hold LB and press A.",
                 blocked="That didn't finish. Get on your skateboard, then hold LB and press A.",
@@ -193,6 +202,9 @@ function Entry.new(R,Runtime,Survey,options)
             controller="Check the controller is connected and let go of the controls, then press Y.",
             get_up="Press A to get up, then press Y.",
             not_standing="Stand still on the ground with menus closed, then press Y.",
+            menu_wait="The bike can't get ready while a menu is open or the game is in the background. Close menus, then press Y.",
+            prep_late="The bike wasn't ready in time. Press Y to try again.",
+            stale="The bike waited too long. Close menus and let go of the controls, then press Y.",
             -- In bike mode a second Y is the likely mistake. y_button.lua keeps Y from the game while a Mount waits with
             -- nothing asked of the game's input, but it cannot while the step-off's own Y or the mount is under way,
             -- and a Y the game sees then steps the rider off or brings out the board and ends the attempt. So these
@@ -261,6 +273,10 @@ function Entry.new(R,Runtime,Survey,options)
         return "Mounting was blocked. Stop other movement tools, then restart the game to try again."
     end
     local prep_at,prep_last,prep_calls,survey=nil,nil,0,nil
+    -- Whether the last tick that read the game for a preparation or a survey found it out of plain play (environment):
+    -- a game menu open, the game not in front, or not in play, as in the opening hub. help_line and prep_timed_out
+    -- read it. A retried Mount clears it, so its HUD line does not name a menu from the attempt before.
+    local env_waiting=false
     local object={}
     local return_plan,return_position
     -- Terrain refusals of one Mount intent: each new intent starts a new list.
@@ -666,11 +682,29 @@ function Entry.new(R,Runtime,Survey,options)
             survey_finish(judge(survey.heading,survey.floor,survey.misses,survey.plane,survey.hits+survey.unavailable,survey.p),now)
         end
     end
+    -- A preparation that ran out of its 30 s or its 20 calls. On the launch's first ride nothing has been asked of the
+    -- SDK by then but reads and world.physics.prepare, and the SDK's prepare keeps no owner, definition, slot or body
+    -- (owned_bodies.cpp prepare: it only asks once for the process's producer setup), so the Mount waits for the next
+    -- one, as a terrain refusal does, once first_ride_retry's own proof holds. What held it is a game menu, the game
+    -- out of play or out of front, or the SDK not ready yet: in t61 (2026-11-15 15:56:27.832 to 15:56:57.832) the first
+    -- Mount was pressed under the opening hub, prepare was never asked, and the timeout made every later Mount of the
+    -- launch say the bike was stuck. A later cycle keeps its end.
+    local function prep_timed_out()
+        local menu=env_waiting
+        if not first_ride_retry("Preparation timed out; no mount requested. "
+            ..(menu and "A menu was open, or the game was not in play or in front." or "The native body service did not answer ready.")
+            .." Choose Mount again.",menu and "menu_wait" or "prep_late") then
+            fail("Preparation timed out; no mount was requested.")
+        end
+    end
     local function prep_step(now)
-        if now-prep_at>=30000 or prep_calls>=20 then fail("Preparation timed out; no mount was requested.");return end
+        if now-prep_at>=30000 or prep_calls>=20 then prep_timed_out();return end
         if prep_last and now-prep_last<100 then return end
         local version=generation
-        if not environment(true) or generation~=version or cancelled or unloaded or phase~="preparing" then return end
+        local ready=environment(true)
+        if generation~=version or cancelled or unloaded or phase~="preparing" then return end
+        env_waiting=not ready
+        if not ready then return end
         prep_calls+=1;prep_last=now
         local out=call(R.world and R.world.physics and R.world.physics.prepare)
         if generation~=version or cancelled or unloaded then return end
@@ -679,7 +713,7 @@ function Entry.new(R,Runtime,Survey,options)
         end
         local returned=clock()
         if not returned or generation~=version or cancelled or unloaded then return end
-        if returned-prep_at>=30000 then fail("Preparation timed out; no mount was requested.");return end
+        if returned-prep_at>=30000 then prep_timed_out();return end
         if out[2] then start_survey();return end
         if out[3]~=PREP_COLD and out[3]~=PREP_CLOCK and out[3]~=PREP_PHASE then
             fail(text(out[3],"Native preparation refused."));return
@@ -705,7 +739,13 @@ function Entry.new(R,Runtime,Survey,options)
             -- Moved or turned since the survey is only where the rider is. A survey too old to trust, or one that
             -- cannot be read, is not, and still ends the attempt.
             local moved=type(why)=="string" and (string.find(why,"^rider moved")~=nil or string.find(why,"^rider turned")~=nil)
-            if not (moved and first_ride_retry(text(why).."; no mount requested. Stand still, then choose Mount again.","moved")) then
+            -- A passing survey grows too old only while this step waits: above for a menu, the overlay or the game out of
+            -- play or front, below for a button the mod keeps from the game, or across a stall of the game's clock. The
+            -- first ride has asked nothing of the SDK by then but reads, prepare and world.probe, so it waits for the next
+            -- Mount and a new survey, as a rider who moved does. Before this it ended the launch's rides.
+            local stale=type(why)=="string" and string.find(why,"^survey older than ")~=nil
+            if not (moved and first_ride_retry(text(why).."; no mount requested. Stand still, then choose Mount again.","moved")
+                or stale and first_ride_retry(text(why).."; no mount requested. Close menus and let go of the controls, then choose Mount again.","stale")) then
                 fail(text(why,"Survey is no longer fresh."))
             end
             return
@@ -1287,7 +1327,7 @@ function Entry.new(R,Runtime,Survey,options)
                 local here=actor();if not here then return false,detail end
                 second_origin={here.position.x,here.position.z}
             end
-            generation+=1;prep_at=now;prep_last=nil;prep_calls=0;survey=nil;hold_waiting=false
+            generation+=1;prep_at=now;prep_last=nil;prep_calls=0;survey=nil;hold_waiting=false;env_waiting=false
             -- A notice still up said why an earlier Mount or retry did not start, and this one has (as below).
             notice=nil
             second_terrain_pending=attempts_used>=2
@@ -1556,7 +1596,11 @@ function Entry.new(R,Runtime,Survey,options)
                         if second_terrain_pending then second_terrain_step(now) else prep_step(now) end
                     elseif phase=="surveying" then
                         local version=generation
-                        if environment(true) and generation==version and not cancelled and not unloaded and phase=="surveying" then survey_step(now) end
+                        local ready=environment(true)
+                        if generation==version and not cancelled and not unloaded and phase=="surveying" then
+                            env_waiting=not ready
+                            if ready then survey_step(now) end
+                        end
                     elseif phase=="awaiting_mount" then mount_step(now) end
                 end
             elseif mount_issued and known and phase~="skateboard" and phase~="spent" then
@@ -1673,6 +1717,9 @@ function Entry.new(R,Runtime,Survey,options)
             -- asked for Y in a moment. Until then the line says only what is under way.
             if words.help.remount_on_foot then return words.help.remount_on_foot end
         end
+        -- A preparation or survey that waits for the game says so: a menu, the opening hub or another window is in
+        -- front, and getting up cannot happen there. env_waiting is the last such read (prep_step, step).
+        if env_waiting and (phase=="preparing" or phase=="surveying") then return "Getting the bike ready once menus are closed." end
         -- Whatever this phase asks for next, a rider still lying down has to get up first.
         if rider_down and DOWN_WAITS[phase] then return "Press A to get up." end
         if mount_blocked then return mount_blocked end

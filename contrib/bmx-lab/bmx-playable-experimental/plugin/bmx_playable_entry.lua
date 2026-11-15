@@ -1649,7 +1649,8 @@ function Entry.new(R,Runtime,Survey,options)
     function object:score_view()
         local ride=known and plain(latest) and latest.ride or nil
         if not plain(ride) then return nil,"ride_unavailable","unavailable" end
-        return ride.mod_score,ride.mod_score_issue,ride.mod_landing_phase
+        -- The fourth value is the held-trick ledger's view (held_score.lua), nil when the ride has none.
+        return ride.mod_score,ride.mod_score_issue,ride.mod_landing_phase,ride.held_score
     end
     function object:status()
         local history=table.clone(terrain_refusals);table.freeze(history)

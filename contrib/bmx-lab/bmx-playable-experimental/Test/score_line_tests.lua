@@ -5,7 +5,14 @@
 -- Nothing here is the plugin Host, the SDK's line, the game's HUD or a real landing.
 local Line=require("./score_line")
 local Score=require("./score_runtime")
+local Held=require("./held_score")
 local T={}
+-- What score_view gives as its fourth value when a case sets no w.held: "three" gives no fourth value (as before
+-- held tricks), "idle" a real held ledger's view with nothing held, "nil" an explicit nil. held_absent_differential
+-- runs every case before it in each mode, recording each world it makes.
+local HELD_MODE="three"
+local recorded=nil
+local IDLE_HELD=Held.new():view()
 local H=1/60
 local TICK=1000/60
 -- The first five grow normally; every later new catch persists at the other visible count.
@@ -144,9 +151,15 @@ local function world(options)
         end
     end
     local bike={}
+    -- w.held: the held view score_view gives as its fourth value, or a function giving it each read.
     function bike:score_view()
         w.view_reads+=1
         if not w.ride then return nil,"ride_unavailable","unavailable" end
+        local held=w.held
+        if type(held)=="function" then held=held() end
+        if held~=nil then return w.ride.score:view(),"none","airborne",held end
+        if HELD_MODE=="idle" then return w.ride.score:view(),"none","airborne",IDLE_HELD end
+        if HELD_MODE=="nil" then return w.ride.score:view(),"none","airborne",nil end
         return w.ride.score:view(),"none","airborne"
     end
     function bike:status() w.status_reads+=1;return {phase=w.phase} end
@@ -168,17 +181,60 @@ local function world(options)
     function w.seconds(s) w.tick(math.round(s*60)) end
     function w.last() return w.calls[#w.calls] end
     function w.count() return #w.calls end
+    if recorded then recorded[#recorded+1]=w end
+    return w
+end
+-- A constructed held view (held_score.lua view's shape), with o's fields on top of an idle one.
+local function held_view(o)
+    local v={scope="authored_mod_held_score_only",native_score=false,active=false,holding=false,stopped=false,
+        started=0,banked_count=0,banked_points=0,banked_total=0,lost_count=0,pending_points=0,rows={}}
+    for k,x in pairs(o or {}) do v[k]=x end
+    return v
+end
+local function deep_equal(a,b)
+    if type(a)~=type(b) then return false end
+    if type(a)~="table" then return a==b end
+    for k,x in pairs(a) do if not deep_equal(x,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+-- One frame of the real held ledger in a world, then one tick of the line. o: the frame's facts, on the wheels at
+-- 4 m/s unless it says otherwise.
+local function held_world()
+    local w=world()
+    local ledger=Held.new()
+    w.ledger,w.held_time=ledger,1
+    w.held=function() return ledger:view() end
+    local KINDS={idle={},manual={front=false,manual=true},air={grounded=false,front=false,rear=false},
+        grind={grounded=false,front=false,rear=false,touch=true},hop={grounded=false,front=false,rear=false,peg_hop=true}}
+    function w.hold(k,kind,extra)
+        local o=KINDS[kind]
+        local function get(name,default)
+            if extra and extra[name]~=nil then return extra[name] end
+            if o[name]~=nil then return o[name] end
+            return default
+        end
+        for _=1,k do
+            w.held_time+=H
+            ledger:step(w.held_time,H,get("grounded",true),get("front",true),get("rear",true),4,get("manual",false),false,
+                get("touch",false),4,get("peg_hop",false),get("crash",false),get("verdict",0))
+            w.tick()
+        end
+    end
     return w
 end
 local function names(t) return table.concat(t.tricks,",") end
 function T.run()
     local cases,n=0,0
+    local replaying=false
     local function check(ok,why) n+=1;assert(ok,why) end
     local function case(name,fn)
-        cases+=1
+        if not replaying then cases+=1 end
         local ok,why=pcall(fn)
-        if not ok then error(name..": "..tostring(why),0) end
+        if not ok then error(name.." (held mode "..HELD_MODE.."): "..tostring(why),0) end
     end
+    -- Every case written before held tricks, run once here and again in each held mode by held_absent_differential.
+    local function existing()
     case("nothing to show sends nothing, and Entry's status is read only while there is a score view",function()
         local w=world()
         w.ride=nil;w.tick(30)
@@ -675,6 +731,497 @@ function T.run()
         local x=world()
         x.line:unload()
         check(x.count()==0,"nothing to clear, nothing sent")
+    end)
+    end
+    existing()
+    case("held_absent_differential",function()
+        -- The main guarantee: with no held view, an idle one, or an explicit nil, every case above sends the same
+        -- calls, nil clears included, makes the same SDK-model rows and logs the same lines.
+        local runs={}
+        replaying=true
+        for _,mode in ipairs({"three","idle","nil"}) do
+            HELD_MODE,recorded=mode,{}
+            existing()
+            runs[mode]=recorded
+        end
+        HELD_MODE,recorded,replaying="three",nil,false
+        local worlds,calls=#runs.three,0
+        check(worlds>=27,"every case's worlds were recorded: "..worlds)
+        for _,mode in ipairs({"idle","nil"}) do
+            check(#runs[mode]==worlds,mode..": the same worlds")
+            for i,a in ipairs(runs.three) do
+                local b=runs[mode][i]
+                check(deep_equal(a.calls,b.calls),mode..": world "..i.." sends the same calls")
+                check(a.sdk.made==b.sdk.made and deep_equal(a.sdk.rows,b.sdk.rows),mode..": world "..i.." makes the same rows")
+                check(deep_equal(a.lines,b.lines),mode..": world "..i.." logs the same lines")
+                calls+=#a.calls
+            end
+        end
+        check(calls>1000,"over a thousand calls compared: "..calls)
+    end)
+    case("held_show_opens_line",function()
+        local w=world()
+        w.held=held_view();w.tick(5)
+        check(w.count()==0,"an idle held view opens nothing")
+        w.held=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35})
+        w.tick()
+        local t=w.last()
+        check(w.count()==1 and names(t)=="Manual" and #t.trick_ids==1 and t.trick_ids[1]==1,"one call with the Manual row and a fresh id")
+        check(t.points==3 and t.line==0 and t.multiplier==1 and t.timer==1 and not t.closed,"35 points read 3, nothing banked")
+        check(w.sdk.made==1,"one SDK-model row")
+    end)
+    case("held_growth_keeps_rows",function()
+        local w=world()
+        w.held=held_view();w.tick()
+        local shown={active=true,holding=true,started=1,rows={{name="Manual"}}}
+        local first
+        for i,pending in ipairs({35,60,105}) do
+            shown.pending_points=pending;w.held=held_view(shown);w.tick()
+            local t=w.last()
+            first=first or t
+            check(t.points==({3,6,10})[i],"the big number follows the held points: "..t.points)
+            check(same(t.tricks,first.tricks) and same(t.trick_ids,first.trick_ids),"the same rows and ids while only points change")
+        end
+        check(w.sdk.made==1,"no new SDK-model row")
+    end)
+    case("held_timer_holds",function()
+        local w=world()
+        w.held=held_view();w.tick()
+        w.held=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});w.tick()
+        local timer=w.last().timer
+        w.tick(600)
+        check(w.last().timer==timer and timer==1,"holding keeps the timer for 600 ticks")
+        w.held=held_view({active=true,holding=false,started=1,rows={{name="Manual"}},pending_points=600})
+        w.seconds(1)
+        check(math.abs(w.last().timer-.9)<.002,"not holding, it drains a tenth a second: "..w.last().timer)
+    end)
+    case("held_bank_adds_to_line",function()
+        local w=world()
+        w.held=held_view()
+        w.ride:catch({"barspin"});w.tick();w.ride:land();w.tick()
+        check(w.last().line==20 and w.last().multiplier==1.5,"LINE 20 x1.5 from the Barspin")
+        w.held=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=105});w.tick()
+        check(names(w.last())=="Barspin,Manual" and w.last().points==10,"the Manual row starts a new big number: "..w.last().points)
+        w.held=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=105,banked_total=157});w.tick()
+        local t=w.last()
+        check(t.line==30 and t.multiplier==1.5 and t.timer==1 and not t.closed,
+            "LINE 20 + 10, ring 45.7 / 30 = 1.5, full timer: "..t.line.." x"..t.multiplier)
+        check(t.points==10 and names(t)=="Barspin,Manual","the banked held points stay in the big number")
+    end)
+    case("held_and_air_bank_same_tick",function()
+        local w=world()
+        local air={active=false,stopped=false,tricks=0,landed_combos=0,banked_total=0,pending_points=0,rows={}}
+        local held=held_view()
+        function w.bike:score_view() return air,"none","airborne",held end
+        w.tick()
+        air={active=true,stopped=false,tricks=1,landed_combos=0,banked_total=0,pending_points=205,rows={{name="Barspin"}}}
+        held=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=75})
+        w.tick()
+        check(w.last().points==27 and names(w.last())=="Barspin,Manual","20 + 7, the sum of two floors, not 28")
+        air={active=false,stopped=false,tricks=0,landed_combos=1,banked_total=307,pending_points=0,rows={},
+            last_closed={outcome="landed",rows={{name="Barspin"}},tricks=1,points=205}}
+        held=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=75,banked_total=112})
+        w.tick()
+        local t=w.last()
+        check(t.line==27 and t.multiplier==1.6 and t.points==27 and t.timer==1,
+            "both banks: LINE 20 + 7, ring 41.9 / 27 = 1.6: "..t.line.." x"..t.multiplier.." "..t.points)
+    end)
+    case("held_lost_closes",function()
+        local w=world()
+        w.held=held_view()
+        w.ride:catch({"barspin"});w.tick();w.ride:land();w.tick()
+        w.held=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=105});w.tick()
+        w.held=held_view({started=1,rows={{name="Manual"}},lost_count=1});w.tick()
+        local t=w.last()
+        check(t.closed and t.line==20 and t.multiplier==1.5,"lost after a bank: closed on LINE: 20")
+        local x=world()
+        x.held=held_view();x.tick()
+        x.held=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=105});x.tick()
+        x.held=held_view({started=1,rows={{name="Manual"}},lost_count=1});x.tick()
+        check(x.last()=="nil" and x.count()==2,"lost with nothing banked: nil at once")
+    end)
+    case("held_row_in_full_list",function()
+        local w=world()
+        w.held=held_view()
+        for _=1,5 do w.ride:catch({"barspin"});w.tick();w.ride:land();w.tick() end
+        local made=w.sdk.made
+        w.held=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});w.tick()
+        check(#w.last().tricks==VISIBLE_COUNTS[6] and w.sdk.made==made+1 and w.sdk.rows[1].name=="Manual",
+            "a sixth row that is held sends four, as a catch does")
+        w.held=held_view({active=true,holding=true,started=2,rows={{name="Manual"},{name="Nose Manual"}},pending_points=70});w.tick()
+        check(#w.last().tricks==VISIBLE_COUNTS[7] and w.sdk.made==made+2 and names(w.last())=="Barspin,Barspin,Barspin,Manual,Nose Manual",
+            "a seventh sends five: "..names(w.last()))
+    end)
+    case("held_bank_when_closed_opens_line",function()
+        local w=world()
+        w.held=held_view();w.tick()
+        w.held=held_view({banked_count=1,banked_points=70,banked_total=105});w.tick()
+        local t=w.last()
+        check(t and t~="nil" and t.line==7 and t.multiplier==1.5 and not t.closed and #t.tricks==0,"a bank with no line opens one: LINE 7 x1.5")
+        w.seconds(10.5)
+        check(w.last().closed,"which runs out")
+        w.held=held_view({banked_count=2,banked_points=140,banked_total=210});w.tick()
+        t=w.last()
+        check(not t.closed and t.line==7 and t.multiplier==1.5,"a bank on a closed line opens a new one")
+    end)
+    case("held_fresh_ride_baseline",function()
+        local w=world()
+        w.held=held_view();w.tick()
+        w.held=held_view({active=true,holding=true,started=3,rows={{name="Manual"},{name="Manual"},{name="Manual"}},
+            banked_count=2,banked_points=140,banked_total=210,pending_points=35});w.tick()
+        local made,calls=w.sdk.made,w.count()
+        local before=w.last()
+        w.held=held_view();w.tick()
+        local t=w.last()
+        check(w.sdk.made==made and t.line==before.line and same(t.tricks,before.tricks),"counters that fall are a baseline: no row, no bank")
+        w.held=held_view({active=true,holding=true,started=1,rows={{name="Nose Manual"}},pending_points=30});w.tick()
+        check(w.sdk.made==made+1 and w.sdk.rows[1].name=="Nose Manual" and w.count()>calls,"the new ledger's first row shows")
+        -- A held view first seen with its counters already up (none before it, or a new ride's air view) is a
+        -- baseline too: its old banks and rows are not shown again.
+        local x=world()
+        x.tick()
+        x.held=held_view({started=2,rows={{name="Manual"},{name="Manual"}},banked_count=2,banked_points=140,banked_total=210})
+        x.tick(3)
+        check(x.count()==0 and x.sdk.made==0,"a first held view with old counters opens nothing")
+        local y=world()
+        y.held=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=70,banked_total=105})
+        y.ride:catch({"barspin"});y.tick();y.ride:land();y.tick()
+        y.ride=ledger()
+        y.held=held_view({started=2,rows={{name="Manual"},{name="Manual"}},banked_count=2,banked_points=140,banked_total=210})
+        y.tick()
+        check(y.last().line==20 and y.sdk.made==1,"a new ride's first view is a baseline for held counters too")
+        -- Any counter that falls makes a baseline, even with another one up in the same view.
+        local z=world()
+        z.held=held_view();z.tick()
+        z.held=held_view({active=true,holding=true,started=3,rows={{name="Manual"},{name="Manual"},{name="Manual"}},pending_points=35});z.tick()
+        local made_z=z.sdk.made
+        z.held=held_view({started=1,rows={{name="Nose Manual"}},banked_count=1,banked_points=70,banked_total=105});z.tick()
+        check(z.last().line==0 and z.sdk.made==made_z,"started fell: the bank beside it is a baseline, not a bank")
+    end)
+    local function walk(variant)
+        local w=held_world()
+        local function tuple(tricks,points,line,multiplier,why)
+            local t=w.last()
+            check(type(t)=="table" and names(t)==tricks and t.points==points and t.line==line and t.multiplier==multiplier,
+                why..": "..(type(t)=="table" and (names(t).." | "..t.points.." | "..t.line.." | x"..t.multiplier) or tostring(t)))
+            return t
+        end
+        w.hold(10,"idle")
+        -- 1. A hop and a Barspin caught.
+        w.hold(5,"air");w.ride:catch({"barspin"});w.hold(1,"air")
+        check(tuple("Barspin",20,0,1,"step 1").timer==1,"step 1: held by the hop")
+        -- 2. A qualified landing on both wheels: the air bank is 300.
+        w.hold(3,"idle");w.ride:land();w.hold(1,"idle")
+        check(tuple("Barspin",20,20,1.5,"step 2").timer==1,"step 2: full")
+        -- 3. A manual: it shows at 0.5 s and 2 m with 35, and the big number starts again.
+        w.hold(29,"manual")
+        check(w.last().points==20 and names(w.last())=="Barspin","step 3: nothing before 0.5 s")
+        w.hold(1,"manual")
+        local held=tuple("Barspin,Manual",3,20,1.5,"step 3 shown").timer
+        check(held<1 and held>.9,"step 3: the timer drained until the show: "..held)
+        w.hold(60,"manual")
+        check(tuple("Barspin,Manual",10,20,1.5,"step 3 at 1.5 s").timer==held,"step 3: held while it grows")
+        -- 4. A pop out of the manual: after the gap it ends into flight.
+        w.hold(10,"air")
+        check(tuple("Barspin,Manual",10,20,1.5,"step 4").timer==held,"step 4: held while the chunk waits")
+        if variant=="crash" then
+            w.hold(1,"air",{crash=true})
+            local t=w.last()
+            check(t.closed and t.line==20,"crash: the line closes on LINE: 20")
+            return w
+        end
+        -- 5. The pegs take the rail: the grind shows at 0.25 s and 1 m with 80.
+        w.hold(15,"grind")
+        tuple("Barspin,Manual,Double Peg Grind",18,20,1.5,"step 5 shown")
+        w.hold(45,"grind")
+        check(tuple("Barspin,Manual,Double Peg Grind",27,20,1.5,"step 5 at 1 s").timer==held,"step 5: held")
+        -- 6. A peg hop ends the grind into flight.
+        w.hold(1,"hop");w.hold(10,"air")
+        check(tuple("Barspin,Manual,Double Peg Grind",27,20,1.5,"step 6").timer==held,"step 6: held")
+        if variant=="bad_landing" then
+            w.hold(4,"idle");w.hold(1,"idle",{verdict=2})
+            local t=w.last()
+            check(t.closed and t.line==20,"bad landing: the line closes on LINE: 20")
+            return w
+        end
+        -- 7. A qualified wheel landing banks floor(275 * 2) = 550.
+        w.hold(4,"idle")
+        check(w.ledger:view().banked_count==0,"step 7: no verdict yet")
+        w.hold(1,"idle",{verdict=1})
+        check(w.ledger:view().banked_total==550,"step 7: the chunk banks 550")
+        local t=tuple("Barspin,Manual,Double Peg Grind",27,47,1.8,"step 7")
+        check(t.timer==1 and not t.closed,"step 7: full, draining")
+        if variant=="air_catch" then
+            w.hold(5,"air");w.ride:catch({"barspin"});w.hold(1,"air")
+            tuple("Barspin,Manual,Double Peg Grind,Barspin",20,47,1.8,"a catch after a held bank")
+            return w
+        end
+        -- 8. Ten seconds later the line closes on LINE: 47 for 2 s, then goes.
+        w.hold(594,"idle")
+        check(not w.last().closed,"step 8: still running at 9.9 s")
+        w.hold(12,"idle")
+        t=w.last()
+        check(t.closed and t.line==47,"step 8: closed on LINE: 47 by 10.1 s")
+        w.hold(125,"idle")
+        check(w.last()=="nil","step 8: then gone")
+        return w
+    end
+    case("combo_walk",function()
+        walk()
+        walk("crash")
+        walk("bad_landing")
+    end)
+    case("air_catch_resets_held",function()
+        walk("air_catch")
+    end)
+    -- A world whose score_view gives w.air and w.hv, constructed views set by the case before each tick.
+    local function air(o)
+        local v={active=false,stopped=false,tricks=0,landed_combos=0,banked_total=0,pending_points=0,rows={}}
+        for k,x in pairs(o or {}) do v[k]=x end
+        return v
+    end
+    local BARSPIN={{name="Barspin"}}
+    local function landed(count,total,points)
+        return air({landed_combos=count,banked_total=total,
+            last_closed={outcome="landed",rows=BARSPIN,tricks=1,points=points or 200}})
+    end
+    local function pair_world()
+        local w=world()
+        w.air,w.hv=air(),held_view()
+        function w.bike:score_view() return w.air,"none","airborne",w.hv end
+        w.tick()
+        return w
+    end
+    local function big(w) return w.last().points end
+    case("big_number_after_hop_and_chunk_bank_together",function()
+        -- The reviewers' probe: a manual popped into a hop with a Barspin caught, both banked on one landing, then a
+        -- new manual on its own. Its row starts the big number again from its own 35 (3 on screen).
+        local w=pair_world()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});w.tick()
+        w.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=105});w.tick()
+        w.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});w.tick()
+        check(big(w)==30,"the hop and the manual it popped from are one go: 20 + 10: "..big(w))
+        w.air=landed(1,300)
+        w.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=105,banked_total=157});w.tick()
+        check(big(w)==30 and w.last().line==30,"both bank: the big number keeps 30, LINE 20 + 10: "..big(w))
+        w.hv=held_view({active=true,holding=true,started=2,rows={{name="Manual"},{name="Manual"}},
+            banked_count=1,banked_points=105,banked_total=157,pending_points=35});w.tick()
+        local t=w.last()
+        check(t.points==3 and t.line==30 and names(t)=="Manual,Barspin,Manual",
+            "the next manual starts a new big number at 3, not 23: "..t.points.." | "..names(t))
+        check(w.line:status().points==3 and w.line:status().held==3,"status gives the same: "..w.line:status().points)
+    end)
+    case("big_number_air_catch_then_held_show",function()
+        -- A grind after a catch joins that hop's big number; once both bank the next catch starts again.
+        local w=pair_world()
+        w.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});w.tick()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Double Peg Grind"}},pending_points=80});w.tick()
+        check(big(w)==28 and names(w.last())=="Barspin,Double Peg Grind","20 + 8: "..big(w))
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Double Peg Grind"}},pending_points=170});w.tick()
+        check(big(w)==37,"20 + 17: "..big(w))
+        w.air=landed(1,300)
+        w.hv=held_view({started=1,rows={{name="Double Peg Grind"}},banked_count=1,banked_points=170,banked_total=255});w.tick()
+        check(big(w)==37 and w.last().line==37,"both bank and stay up: "..big(w).." LINE "..w.last().line)
+        w.air=air({active=true,tricks=1,landed_combos=1,banked_total=300,pending_points=350,rows={{name="Tailwhip"}}});w.tick()
+        check(big(w)==35,"the next catch starts a new big number at 35: "..big(w))
+    end)
+    case("big_number_held_show_then_air_catch",function()
+        -- A manual popped into a hop: the catch keeps the held points still to bank in the big number.
+        local w=pair_world()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=105});w.tick()
+        check(big(w)==10,"the manual alone: "..big(w))
+        w.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=105})
+        w.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});w.tick()
+        check(big(w)==30 and w.line:status().held==10,"the catch keeps the held 10: "..big(w))
+        -- With nothing held still to bank, the same catch starts again without it.
+        local x=pair_world()
+        x.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=105});x.tick()
+        x.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=105,banked_total=157});x.tick()
+        check(big(x)==10,"the banked manual stays up: "..big(x))
+        x.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});x.tick()
+        check(big(x)==20 and x.line:status().held==0,"a catch after the bank starts again: "..big(x))
+    end)
+    case("big_number_bank_and_show_in_one_tick",function()
+        -- Bank first, then a new row (a manual held back while the verdict was due): the row starts a new number.
+        local w=pair_world()
+        w.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});w.tick()
+        w.air=landed(1,300);w.tick()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});w.tick()
+        check(big(w)==3,"a row after an air bank starts a new number: "..big(w))
+        w.hv=held_view({active=true,holding=true,started=2,rows={{name="Manual"},{name="Manual"}},
+            banked_count=1,banked_points=35,banked_total=52,pending_points=40});w.tick()
+        check(big(w)==4 and w.last().line==23,"the bank goes to LINE and the new row starts at 4: "..big(w).." LINE "..w.last().line)
+        -- A row that joined a chunk still on the wheels, then the whole chunk banked, in one tick: it stays up.
+        local x=pair_world()
+        x.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});x.tick()
+        x.air=landed(1,300);x.tick()
+        x.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=35});x.tick()
+        check(big(x)==3,"the first manual: "..big(x))
+        x.hv=held_view({started=2,rows={{name="Manual"},{name="Manual"}},banked_count=1,banked_points=75,banked_total=112});x.tick()
+        check(big(x)==7 and x.last().line==27,"the chunk of both banks and stays up as 7: "..big(x))
+        -- A second manual joining a chunk still to bank adds to it.
+        local y=pair_world()
+        y.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});y.tick()
+        y.air=landed(1,300);y.tick()
+        y.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=35});y.tick()
+        y.hv=held_view({active=true,holding=true,started=2,rows={{name="Manual"},{name="Manual"}},pending_points=75});y.tick()
+        check(big(y)==7 and y.last().line==20,"a second manual joins the chunk still to bank: "..big(y))
+        -- The hop banks a tick before the grind caught after it: the hop's banked 20 and the grind still to bank are
+        -- one go. A second grind joining that chunk adds to it; a new row after the chunk banks starts again.
+        local function hop_then_grind()
+            local u=pair_world()
+            u.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});u.tick()
+            u.hv=held_view({active=true,holding=true,started=1,rows={{name="Double Peg Grind"}},pending_points=80});u.tick()
+            u.air=landed(1,300)
+            u.hv=held_view({holding=true,started=1,rows={{name="Double Peg Grind"}},pending_points=80});u.tick()
+            check(big(u)==28 and u.last().line==20,"the hop has banked, its grind is still to bank: "..big(u))
+            return u
+        end
+        local u=hop_then_grind()
+        u.hv=held_view({active=true,holding=true,started=2,rows={{name="Double Peg Grind"},{name="Double Peg Grind"}},
+            pending_points=160});u.tick()
+        check(big(u)==36,"a second grind joins the go still to bank: 20 + 16: "..big(u))
+        local q=hop_then_grind()
+        q.hv=held_view({active=true,holding=true,started=2,rows={{name="Double Peg Grind"},{name="Manual"}},
+            banked_count=1,banked_points=80,banked_total=120,pending_points=35});q.tick()
+        check(big(q)==3 and q.last().line==28,"the chunk banks and a manual shows in one tick: it starts at 3: "..big(q))
+        -- Bank, then a new catch, in one tick: the catch starts a new number without the banked chunk.
+        local z=pair_world()
+        z.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=35});z.tick()
+        z.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=35,banked_total=52})
+        z.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});z.tick()
+        check(big(z)==20 and z.last().line==3,"the catch alone: "..big(z))
+    end)
+    case("big_number_after_a_loss",function()
+        local w=pair_world()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=105});w.tick()
+        w.hv=held_view({started=1,rows={{name="Manual"}},lost_count=1,last_outcome="lost"});w.tick()
+        check(w.last()=="nil","lost with nothing banked: gone")
+        w.hv=held_view({active=true,holding=true,started=2,rows={{name="Manual"},{name="Manual"}},lost_count=1,
+            last_outcome="lost",pending_points=35});w.tick()
+        check(big(w)==3 and names(w.last())=="Manual","the next manual opens a new line at 3: "..big(w))
+        -- A row shown and lost in one tick (a crash just after it showed) opens nothing.
+        local x=pair_world()
+        x.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});x.tick()
+        x.air=landed(1,300);x.tick()
+        x.hv=held_view({started=1,rows={{name="Manual"}},lost_count=1,last_outcome="lost"});x.tick()
+        local t=x.last()
+        check(t.closed and t.line==20 and names(t)=="Barspin","a row lost in its own tick is not shown: "..names(t))
+    end)
+    case("held_bank_and_loss_one_tick",function()
+        -- The bank came first: it is in the line the loss then closes.
+        local w=pair_world()
+        w.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});w.tick()
+        w.air=landed(1,300);w.tick()
+        w.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=105});w.tick()
+        w.hv=held_view({started=2,rows={{name="Manual"},{name="Manual"}},banked_count=1,banked_points=105,banked_total=157,
+            lost_count=1,last_outcome="lost"});w.tick()
+        local t=w.last()
+        check(t.closed and t.line==30,"bank then loss: closed on LINE: 30: "..tostring(t.closed).." "..t.line)
+        -- The loss came first: it closes the line, and the bank after it opens a new one.
+        local x=pair_world()
+        x.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});x.tick()
+        x.air=landed(1,300);x.tick()
+        x.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=105});x.tick()
+        x.hv=held_view({started=2,rows={{name="Manual"},{name="Manual"}},banked_count=1,banked_points=70,banked_total=105,
+            lost_count=1,last_outcome="banked"});x.tick()
+        t=x.last()
+        check(not t.closed and t.line==7 and t.points==7,"loss then bank: a new line with LINE 7: "..tostring(t.closed).." "..t.line)
+    end)
+    case("held_view_goes_away",function()
+        -- Ride drops a held ledger that faults: with no held view the held points leave the big number, the timer
+        -- drains and the line goes as an air-only line does.
+        local w=pair_world()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});w.tick(30)
+        check(w.line:status().holding and w.last().timer==1 and big(w)==3,"a shown manual holds the line")
+        w.hv=nil;w.tick()
+        local s=w.line:status()
+        check(not s.holding and s.held==0 and s.points==0 and big(w)==0,"no held view: nothing held: "..s.points)
+        w.seconds(1)
+        check(math.abs(w.last().timer-.9)<.002,"the timer drains: "..w.last().timer)
+        w.seconds(9.2)
+        check(w.last()=="nil","with nothing banked the line goes when the timer runs out")
+        -- With a bank before it, the line closes on what was banked.
+        local x=pair_world()
+        x.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});x.tick()
+        x.air=landed(1,300);x.tick()
+        x.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});x.tick()
+        x.hv=nil;x.seconds(10.3)
+        check(x.last().closed and x.last().line==20,"closed on LINE: 20")
+        -- A view that comes back is a baseline: its rows and banks are not shown again.
+        local y=pair_world()
+        y.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});y.tick()
+        local made=y.sdk.made
+        y.hv=nil;y.tick()
+        y.hv=held_view({started=2,rows={{name="Manual"},{name="Manual"}},banked_count=1,banked_points=70,banked_total=105});y.tick()
+        check(y.sdk.made==made and y.last().line==0,"a returning view adds no row and no bank")
+    end)
+    case("held_follow_while_not_riding",function()
+        -- Once the ride has ended (fallen), a held bank opens no line and a held row adds no row.
+        local w=pair_world()
+        w.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});w.tick()
+        w.air=landed(1,300);w.tick()
+        w.phase="fallen";w.tick()
+        check(w.last().closed,"the fall closes the line")
+        w.hv=held_view({banked_count=1,banked_points=70,banked_total=105});w.tick()
+        local t=w.last()
+        check(t.closed and t.line==20,"a bank after the fall changes nothing shown: "..tostring(t.closed).." "..t.line)
+        local x=pair_world()
+        x.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});x.tick()
+        x.air=landed(1,300);x.tick()
+        x.phase="fallen"
+        x.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});x.tick()
+        t=x.last()
+        check(type(t)=="table" and t.closed and names(t)=="Barspin","a row after the fall is not added")
+        -- On the board nothing opens either.
+        local y=pair_world()
+        y.phase="skateboard"
+        y.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35,
+            banked_count=1,banked_points=70,banked_total=105});y.tick(3)
+        check(y.count()==0,"nothing is sent off the bike")
+    end)
+    case("held_two_shows_one_tick",function()
+        local w=pair_world()
+        w.hv=held_view({active=true,holding=true,started=2,rows={{name="Double Peg Grind"},{name="Manual"}},pending_points=115})
+        w.tick()
+        check(names(w.last())=="Double Peg Grind,Manual" and w.sdk.made==2 and big(w)==11,"two rows from one tick: "..names(w.last()))
+        w.hv=held_view({active=true,holding=true,started=5,rows={{name="Manual"},{name="Nose Manual"},{name="Manual"},{name="Nose Manual"}},
+            pending_points=200});w.tick()
+        check(names(w.last())=="Double Peg Grind,Manual,Nose Manual,Manual,Nose Manual" and w.sdk.made==5,
+            "three more shown with four in the view's rows: the newest three join: "..names(w.last()))
+    end)
+    case("held_status_and_scope",function()
+        local w=pair_world()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});w.tick()
+        local s=w.line:status()
+        check(s.points==3 and s.held==3 and s.holding and s.line==0,"status points include the held 3")
+        local x=pair_world()
+        local wrong=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35})
+        wrong.scope="authored_mod_score_only"
+        x.hv=wrong;x.tick(3)
+        check(x.count()==0,"a view of another scope is not read")
+        wrong=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35})
+        wrong.native_score=true
+        x.hv=wrong;x.tick(3)
+        check(x.count()==0,"nor one that claims native score")
+    end)
+    case("combo_walk_barspin_in_pop",function()
+        -- Section E's variant on the real held ledger: a Barspin caught in the pop out of the manual banks beside the
+        -- chunk on the same landing; a manual after that starts the big number again.
+        local w=held_world()
+        w.hold(10,"idle")
+        w.hold(30,"manual")
+        check(names(w.last())=="Manual" and big(w)==3,"the manual shows at 3")
+        w.hold(60,"manual")
+        w.hold(10,"air");w.ride:catch({"barspin"});w.hold(1,"air")
+        check(names(w.last())=="Manual,Barspin" and big(w)==30,"the Barspin joins the manual's go: "..big(w))
+        w.hold(4,"idle");w.ride:land();w.hold(1,"idle",{verdict=1})
+        local t=w.last()
+        check(w.ledger:view().banked_count==1 and t.line==30 and big(w)==30,"both bank: LINE "..t.line.." big "..big(w))
+        w.hold(40,"idle")
+        w.hold(30,"manual")
+        t=w.last()
+        check(names(t)=="Manual,Barspin,Manual" and big(w)==3 and t.line==30,"the next manual starts again at 3: "..big(w))
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

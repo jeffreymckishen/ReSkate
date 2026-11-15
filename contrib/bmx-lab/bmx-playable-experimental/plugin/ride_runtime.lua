@@ -10,6 +10,7 @@ local InFlight = require("./ride_inflight")
 local TrickAdapter = require("./trick_adapter")
 local ModScore = require("./score_runtime")
 local MeasuredLanding = require("./measured_landing")
+local HeldScore = require("./held_score")
 local GrindProbe = require("./grind_probe")
 local Grind = require("./grind_runtime")
 local Ride, Object = {}, {}
@@ -804,6 +805,8 @@ local function score_disable(s,why)
     s.score_disabled=true;s.score_stopped=true;s.score_issue=detail(why);s.score_sequences={}
     if s.score_ledger then pcall(s.score_ledger.cancel,s.score_ledger,s.score_issue) end
     if s.score_landing then pcall(s.score_landing.cancel,s.score_landing,s.score_issue) end
+    -- Held points go with the air points: what was held is lost, and the held ledger is off for the ride.
+    if s.held then pcall(s.held.lose,s.held,s.score_issue);s.held=nil end
     local old=s.mod_score
     s.mod_score=freeze({scope="authored_mod_score_only",calibration="C0_UNRUN",native_score=false,
         active=false,stopped=true,issue=s.score_issue,pending_points=0,pending_score=0,eligible_pending_score=0,
@@ -823,6 +826,7 @@ local function score_stop(s,why)
     s.score_stopped=true;s.score_sequences={};s.score_accept_catches=false;s.score_frame_serial=nil
     if s.score_ledger then pcall(s.score_ledger.cancel,s.score_ledger,detail(why)) end
     if s.score_landing then pcall(s.score_landing.cancel,s.score_landing,detail(why)) end
+    if s.held then pcall(s.held.lose,s.held,detail(why)) end
     score_refresh(s)
 end
 local function score_action(s,name,...)
@@ -850,6 +854,33 @@ local function score_queue(s,frame,presentation)
         s.score_sequences[presentation.accepted_sequence]=true
     end
 end
+-- One measured frame for the held ledger (held_score.lua), under score_frame's gate. Each wheel's support is the
+-- same measured test the landing producer uses (measured_landing.lua contact_facts). The manual flags and the peg
+-- facts are the last accepted step's, used only while that step is at most 2 serials old, so a ride whose steps go
+-- unsent cannot keep a manual or a grind going. Touch is the accepted grind result's own reason, not its phase:
+-- support_steps starts again after any skipped serial (grind_runtime.lua), so a ride that runs every other step
+-- would stay in peg_contact. A held ledger that raises is off for the rest of the ride; the air points go on.
+local function held_frame(s,frame,contact,verdict)
+    local samples=contact.samples
+    local front_sample=type(samples)=="table" and samples[1] or nil
+    local rear_sample=type(samples)=="table" and samples[2] or nil
+    local front=type(front_sample)=="table" and type(front_sample.contact)=="table"
+        and Forces.eligible_support(frame.body,front_sample,.005,.10) or false
+    local rear=type(rear_sample)=="table" and type(rear_sample.contact)=="table"
+        and Forces.eligible_support(frame.body,rear_sample,.005,.10) or false
+    local fresh_model=Identity.bounded_delta(frame.serial,s.held_model_serial,2)
+    fresh_model=fresh_model==1 or fresh_model==2
+    local fresh_grind=Identity.bounded_delta(frame.serial,s.held_grind_serial,2)
+    fresh_grind=fresh_grind==1 or fresh_grind==2
+    local velocity=type(frame.body)=="table" and frame.body.linear_velocity
+    local vx,vz=type(velocity)=="table" and velocity[1] or 0,type(velocity)=="table" and velocity[3] or 0
+    local ground_speed=M.finite(vx) and M.finite(vz) and math.clamp(math.sqrt(vx*vx+vz*vz),0,12) or 0
+    local rail_speed=M.finite(s.held_rail_speed) and math.clamp(s.held_rail_speed,0,12) or 0
+    local ok=pcall(s.held.step,s.held,frame.time,frame.seconds,contact.grounded==true,front==true,rear==true,ground_speed,
+        fresh_model and s.manual_active==true,fresh_model and s.nose_manual_active==true,
+        fresh_grind and s.held_touch==true,rail_speed,fresh_grind and s.held_peg_hop==true,s.crash~=nil,verdict)
+    if not ok then s.held=nil end
+end
 local function score_frame(s,frame,contact,proofs,authored_steer)
     if not s.score_ledger or s.score_disabled or s.score_stopped or s.stopped or not frame or not contact then return end
     s.score_frame_serial=frame.serial;s.score_accept_catches=false
@@ -861,6 +892,8 @@ local function score_frame(s,frame,contact,proofs,authored_steer)
             if s.score_disabled or s.score_stopped or s.stopped then return end
         end
     end
+    -- The held ledger's landing verdict this frame: 0 none, 1 qualified, 2 any other.
+    local verdict=0
     if s.score_landing then
         local generation=s.generation
         local out=table.pack(pcall(s.score_landing.step,s.score_landing,frame,contact,{applied_successors=proofs or {},authored_steer=authored_steer}))
@@ -877,6 +910,11 @@ local function score_frame(s,frame,contact,proofs,authored_steer)
             end
             s.score_sequences={}
         end
+        -- The producer answers landed on every frame while its air observations have failed, airborne ones too
+        -- (measured_landing.lua), so only a grounded frame's answer is a landing.
+        if value.landed and contact.grounded==true then
+            verdict=type(value.quality)=="table" and value.quality.qualified==true and 1 or 2
+        end
     else
         -- Pending HUD facts may still be shown without a landing producer.
         -- Known recontact discards them; missing quality never becomes credit.
@@ -884,8 +922,10 @@ local function score_frame(s,frame,contact,proofs,authored_steer)
         if s.score_grounded==false and contact.grounded==true then
             if s.mod_score and s.mod_score.active then score_action(s,"land",frame,{available=false}) end
             s.score_sequences={}
+            verdict=2
         end
     end
+    if s.held and not pcall(held_frame,s,frame,contact,verdict) then s.held=nil end
     s.score_grounded=contact.grounded
 end
 local pad_keys={left_x=true,left_y=true,right_x=true,right_y=true,left_trigger=true,right_trigger=true,playstation=true,buttons=true}
@@ -1211,6 +1251,7 @@ local function stop(s, reason)
         s.stopped=true;s.generation+=1;s.issue=detail(text)
         s.grind:reset()
         s.grind_state={active=false,phase="none",reason="stopped",native_grind=false,wheel_grounded=false}
+        s.held_touch=false;s.held_peg_hop=false
         score_stop(s,text)
         if s.accepted_barspin then
             pcall(s.accepted_barspin.cancel,s.accepted_barspin,text)
@@ -1317,6 +1358,12 @@ local function force_refusal(s,issue,d,sample,measured,folded,contact)
     end
     s.last_force_refusal=freeze(out)
 end
+-- The held ledger's frozen view for status, or nil with no held ledger or one whose view raises.
+local function held_view(s)
+    if not s.held then return nil end
+    local ok,view=pcall(s.held.view,s.held)
+    return ok and type(view)=="table" and view or nil
+end
 local function status(s)
     metrics_inflight(s)
     local p=s.pending[1]
@@ -1343,6 +1390,7 @@ local function status(s)
         presentation_pose=s.pose,presentation_trick=s.barspin_presentation,
         grind=s.grind_state,
         mod_score=s.mod_score,mod_score_issue=s.score_issue,mod_landing_phase=s.score_landing_phase,
+        held_score=held_view(s),
         model={trick_status=s.trick_status,trick_fallbacks=s.trick_fallbacks,
             accepted_barspin=s.barspin_state,barspin_issue=s.barspin_issue,
             alignment_status=s.alignment_status,recovery_status=s.recovery_status}})
@@ -2485,6 +2533,12 @@ local function observe(s,source_frame,raw,context)
                 forecast_front_separation=grind_result.forecast_front_separation,forecast_rear_separation=grind_result.forecast_rear_separation,
                 serial=sample.serial,accepted_sequence=sequence,hop_applied=grind_result.hop_applied,
                 native_grind=false,wheel_grounded=false,prediction_only=true,scope="measured_peg_support"}
+            -- The next frames' held ledger reads these, as the reset at the top of the step replaces grind_state
+            -- before score_frame runs.
+            s.held_touch=grind_result.active==true and grind_result.reason=="measured_double_peg_support"
+            s.held_rail_speed=math.abs(grind_result.speed or 0)
+            s.held_peg_hop=grind_result.hop_applied==true
+            s.held_grind_serial=sample.serial
         end
         if s.barspin_candidate then
             local accepted=invoke(s,s.accepted_barspin.adopt,s.accepted_barspin,s.barspin_candidate,sequence)
@@ -2514,6 +2568,7 @@ local function observe(s,source_frame,raw,context)
         -- The accepted step's manual, which the next step's look ahead reads.
         s.manual_active=model.manual_active==true
         s.nose_manual_active=model.nose_manual_active==true
+        s.held_model_serial=sample.serial
         -- The pose follows the accepted prediction, with the wheels it adopts;
         -- model_history names that step.
         s.pose=freeze(pose);s.drawn_ground=ground;s.drawn_motion=motion
@@ -2606,6 +2661,16 @@ function Ride.new(force_api,models,options)
                         or type(s.score_landing.cancel)~="function" then
                         s.score_landing=nil;s.score_issue="measured mod landing unavailable"
                     end
+                end
+                -- Held tricks keep a ledger of their own beside the air points, and only beside them. false: none.
+                if models.held_score~=false then
+                    s.held=models.held_score
+                    if s.held==nil then
+                        local held=table.pack(pcall(HeldScore.new))
+                        s.held=held[1] and held.n==2 and held[2] or nil
+                    end
+                    if type(s.held)~="table" or type(s.held.step)~="function" or type(s.held.lose)~="function"
+                        or type(s.held.view)~="function" then s.held=nil end
                 end
                 score_refresh(s)
             end

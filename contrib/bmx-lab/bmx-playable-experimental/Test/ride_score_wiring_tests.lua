@@ -3,6 +3,8 @@
 local Fixtures=require("./ride_runtime_tests")
 local Identity=require("./lease_identity")
 local Score=require("./score_runtime")
+local Held=require("./held_score")
+local Line=require("./score_line")
 local Tests={}
 local function copy(v)
     if type(v)~="table" then return v end
@@ -38,7 +40,7 @@ local function fixture(options)
             landed=land==true,quality=quality,accepting_catches=not contact.grounded}
     end
     function landing:cancel() self.cancelled+=1 end
-    local models={tricks=false,score_landing=landing}
+    local models={tricks=false,score_landing=landing,held_score=options.held}
     if options.no_landing then models.score_landing=false end
     if options.disabled then models.scoring=false end
     if options.throw_score then
@@ -188,7 +190,7 @@ local function fixture(options)
     end
     function observer:cancel(...) return actual_landing:cancel(...) end
     local stage=Stage.new()
-    f=Fixtures.fixture({actual_contact=true,models={tricks=false,force=stage,score_landing=observer}})
+    f=Fixtures.fixture({actual_contact=true,models={tricks=false,force=stage,score_landing=observer,held_score=options.held}})
     f.force=stage
     assert(f.category_lane,"this suite must reach the actual named-category lane")
     if options.integrated_body then
@@ -319,7 +321,11 @@ local function fixture(options)
     end
     f.hud_calls={};f.hud_frames={};f.sdk=options.integrated_body and sdk_rows() or nil
     local entry={}
-    function entry:score_view() return f.ride:score_view() end
+    -- As Entry does, the held view is the latest Ride status's (nil before the first, or with no held ledger).
+    function entry:score_view()
+        local view,issue,phase=f.ride:score_view()
+        return view,issue,phase,f.latest and f.latest.held_score
+    end
     function entry:status() return {phase="riding"} end -- Constructed lifecycle only.
     f.line=Line.new({log=function()end,hud={score_line=function(row)
         f.hud_calls[#f.hud_calls+1]=row and copy(row) or "nil"
@@ -355,6 +361,7 @@ local function fixture(options)
         f.pad.buttons.lb=selection=="bar" or selection=="hand";f.pad.buttons.rb=false
         f.pad.left_trigger=0;f.pad.right_trigger=0
         local result=f.observe()
+        f.latest=result
         f.line:step(1000/60)
         f.drain_hud()
         return result
@@ -393,8 +400,13 @@ function Tests.run()
     local function case(name,fn)
         cases+=1;local ok,why=pcall(fn);if not ok then error(name..": "..tostring(why),0) end
     end
-    case("seven raw R3 barspins each reach the real ledger and a fresh HUD row",function()
-        local f=fixture({integrated_body=true})
+    -- The seven-Barspin ride, run with the default held ledger (held nil) or another (false: none). Each run keeps its
+    -- fixture and every step's mod_score and held view for held_off_differential.
+    local seven_runs={}
+    local function seven(held)
+        local f=fixture({integrated_body=true,held=held})
+        local run={f=f,views={},held={}}
+        seven_runs[#seven_runs+1]=run
         local catches,banks,phases={},{},{}
         local catch_sequences={}
         local visible_counts={1,2,3,4,5,4,5}
@@ -408,6 +420,7 @@ function Tests.run()
         local function tick(selection,quick)
             check(f.frames<FRAME_CEILING,"integrated pipeline remains inside its fixed 900-frame ceiling")
             local row=f.tick(nil,selection,quick)
+            run.views[#run.views+1]=copy(row.mod_score);run.held[#run.held+1]=row.held_score or false
             check(not row.stop_requested,"ordinary integrated Ride continues: "..tostring(row.issue))
             check(f.pad.buttons.a==false and f.pad.left_x==0 and f.pad.left_y==0,
                 "the raw pad supplies no forward power or steering")
@@ -542,6 +555,35 @@ function Tests.run()
             initial_coast_speed=0,frames=f.frames,accepted_impulses=accepted,
             integrated_impulses=copy(f.integrated_impulses),measured_phases=phases,
             authored_catches=catches,measured_banks=banks,hud_rows=copy(f.sdk.additions)}
+    end
+    case("seven raw R3 barspins each reach the real ledger and a fresh HUD row",function() seven(nil) end)
+    case("held_off_differential",function()
+        -- With the held ledger off (models.held_score=false) the same ride gives the same air points every step, the
+        -- same force packets and the same score line calls. With it on, a ride with no manual and no grind holds
+        -- nothing, so the score line is the same as well.
+        local function same(a,b)
+            if type(a)~=type(b) then return false end
+            if type(a)~="table" then return a==b end
+            for k,x in pairs(a) do if not same(x,b[k]) then return false end end
+            for k in pairs(b) do if a[k]==nil then return false end end
+            return true
+        end
+        seven(false)
+        local on,off=seven_runs[1],seven_runs[2]
+        check(on and off and #on.views==#off.views and #on.views>300,"both rides ran every step: "..#on.views)
+        check(same(on.views,off.views),"the same mod_score view every step")
+        check(#on.f.commands==#off.f.commands and same(on.f.commands,off.f.commands),"the same submitted force packets")
+        check(#on.f.hud_calls==#off.f.hud_calls and same(on.f.hud_calls,off.f.hud_calls),"the same score line calls")
+        local held_steps=0
+        for i,view in ipairs(on.held) do
+            check(off.held[i]==false,"no held view with the ledger off")
+            if view then
+                held_steps+=1
+                check(view.started==0 and view.banked_count==0 and view.lost_count==0 and view.pending_points==0
+                    and view.scope=="authored_mod_held_score_only","a ride of hops alone holds nothing")
+            end
+        end
+        check(held_steps==#on.held,"the default ride has a held view every step")
     end)
     case("only measured clear is cached exactly one epoch",function()
         local f=fixture()
@@ -835,6 +877,79 @@ function Tests.run()
                 mode.." channel refusal disables scoring only, not the existing drive/cleanup owner")
             bad.ride:stop("constructed unknown One Footer consumer cleanup")
         end
+    end)
+    case("held_stop_loses",function()
+        -- A real held ledger with a manual shown on it (primed here with constructed frames, not by this ride):
+        -- Ride's stop loses it and ends the ledger, as it ends the air points.
+        local held=Held.new()
+        for i=0,40 do held:step(i/60,1/60,true,false,true,4,true,false,false,0,false,false,0) end
+        check(held:view().active and held:view().started==1,"a shown manual")
+        local f=fixture({held=held})
+        check(f.ride:status().held_score.active,"Ride's status carries the held view")
+        local stopped=f.ride:stop("constructed stop during a manual")
+        check(stopped.held_score and stopped.held_score.lost_count==1 and stopped.held_score.stopped
+            and stopped.held_score.pending_points==0,"stop loses the shown manual and stops the held ledger")
+        check(stopped.mod_score.stopped,"as it stops the air points")
+    end)
+    case("held_fault_isolated",function()
+        local steps=0
+        local idle=Held.new():view()
+        local raising={step=function() steps+=1;error("constructed held fault") end,lose=function() end,
+            view=function() return idle end}
+        local f=fixture({held=raising})
+        local row=catch(f,check)
+        check(steps==1 and row.held_score==nil,"a held step that raises turns the held ledger off, once")
+        check(not row.stop_requested and row.mod_score.active and row.mod_score.tricks==1,"and the air points go on")
+        f.tick(false);f.tick(false);f.want_land=true
+        local landed=f.tick(true)
+        check(landed.mod_score.banked_total==300 and steps==1,"the air hop still banks")
+        f.ride:stop("constructed held fault cleanup")
+        local blind={step=function() return true end,lose=function() end,view=function() error("constructed view fault") end}
+        local g=fixture({held=blind})
+        local first=g.tick(true)
+        check(not first.stop_requested and first.held_score==nil and first.mod_score~=nil,"a view that raises shows no held view and stops nothing")
+        g.ride:stop("constructed view fault cleanup")
+        local h=fixture({held=false})
+        check(h.ride:status().held_score==nil and h.tick(true).held_score==nil,"held_score=false: no held ledger")
+        h.ride:stop("constructed held off cleanup")
+        -- At the HUD: a held ledger showing a manual faults mid-line. Ride drops it, the status has no held view, and
+        -- the score line lets the manual's points and its hold on the timer go, so the line drains and goes.
+        local faults=false
+        local shown=table.freeze({scope="authored_mod_held_score_only",native_score=false,active=true,holding=true,
+            stopped=false,started=1,rows=table.freeze({table.freeze({name="Manual"})}),pending_points=105,
+            banked_count=0,banked_points=0,banked_total=0,lost_count=0})
+        local baseline=table.freeze({scope="authored_mod_held_score_only",native_score=false,active=false,holding=false,
+            stopped=false,started=0,rows=table.freeze({}),pending_points=0,banked_count=0,banked_points=0,banked_total=0,
+            lost_count=0})
+        local held_steps=0
+        local failing={step=function() held_steps+=1;if faults then error("constructed held fault") end;return true end,
+            lose=function() end,view=function() return held_steps>1 and shown or baseline end}
+        local k=fixture({held=failing})
+        local latest
+        local entry={}
+        function entry:score_view()
+            local view,issue,phase=k.ride:score_view()
+            return view,issue,phase,latest and latest.held_score
+        end
+        function entry:status() return {phase="riding"} end
+        local hud={}
+        local line=Line.new({log=function() end,hud={score_line=function(row) hud[#hud+1]=row or "nil";return true end}},entry)
+        local function ride_tick()
+            latest=k.tick(true)
+            line:step(1000/60)
+            return latest
+        end
+        for _=1,5 do ride_tick() end
+        local s=line:status()
+        check(s.shown and s.holding and s.held==10 and s.points==10 and hud[#hud]~="nil","the shown manual holds the line at 10")
+        faults=true
+        local row=ride_tick()
+        check(row.held_score==nil and not row.stop_requested,"the fault drops the held ledger and the ride goes on")
+        s=line:status()
+        check(s.shown and not s.holding and s.held==0 and s.points==0,"the HUD lets the held points go: "..s.points)
+        for _=1,60*10+10 do line:step(1000/60) end
+        check(not line:status().shown and hud[#hud]=="nil","with nothing banked the line drains and goes")
+        k.ride:stop("constructed held fault HUD cleanup")
     end)
     local actor=ActorProofTests.run()
     return {cases=cases+actor.cases,assertions=assertions+actor.assertions,constructed=true,native_authority=false,

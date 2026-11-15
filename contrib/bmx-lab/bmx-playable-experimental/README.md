@@ -189,7 +189,9 @@ Ordinary air damping returns when peg support ends.
 Peg support is separate from wheel support: it enables a hop off the rail. Once the pegs are lifting clear, that
 press cannot give another pop. The trick score still waits for
 an actual wheel landing. A measured peg approach ends unfinished air-trick poses, even if the rail is missed.
-Touch down on the wheels with neutral controls before starting another air trick. Grinds do not add score yet.
+Touch down on the wheels with neutral controls before starting another air trick. A grind or stall held for a
+quarter of a second adds to the bike's score line and banks at the next measured wheel landing (see The score HUD);
+in the tests only, not yet in the game.
 The contact solver and delayed rail-entry cases have
 automated tests; the new grind path still needs in-game qualification.
 
@@ -259,6 +261,34 @@ game's own score readers never see it. What it shows is the mod's own scoring of
 - A hop the mod does not bank, because it does not count the landing or the rider crashes with a trick in the air,
   is lost: the line ends on the base sum it had banked, shown as "LINE: N" for 2 seconds, or goes at once if it had banked
   nothing. Going back to the skateboard ends the line the same way.
+- Manuals, nose manuals, double-peg grinds and double-peg stalls join the same line. Each shows as a row once held
+  long enough: a manual 0.5 s on the back wheel alone, a nose manual 0.4 s on the front alone, a grind or stall a
+  quarter of a second on the pegs with no wheel down. The lift with both wheels still down does not count, nor does
+  a held trick shorter than that, and a wheel tapping down or a peg bouncing for up to a tenth of a second does not
+  end one. A grind is a stall when its mean speed along the rail is under 0.3 m/s when it shows.
+- A held trick's mod points grow while it is held: a manual 30 a second and 10 a metre, up to 600; a nose manual 40
+  and 12, up to 750; a grind 50, then 40 a second and 20 a metre, up to 1000; a stall 50, then 60 a second of stall,
+  up to 140. Time counts up to 8 s. They show at a tenth in the big number, added to the hop's, and the row's name
+  never changes while they grow. A manual of 2 s at 4 m/s is 140 (14 on screen); a grind of 1 s at 4 m/s is 170.
+- The big number is one go at a time: the hop in the air and the held points still to bank, and once those bank it
+  keeps showing what they banked until the next go starts. A catch starts a new one unless held points are still to
+  bank (a manual popped into the hop stays in it), and a held row starts a new one unless a hop is in the air or held
+  points from before are still to bank (a grind after a catch stays with it). So a manual after a hop that banked
+  with its own manual starts again from the new manual's points.
+- Held tricks bank as a chunk. A manual put down on both wheels banks once the wheels have held 12 frames with
+  nothing held. A manual popped into the air, and any grind or stall, bank at the next wheel landing the mod counts,
+  as a hop does, and are lost at one it does not count. The chunk's multiplier is x1.5 for one kind, x2 for two, x2.5
+  for three and x3 for all four; repeats of a kind add their points but no step. A hop's air tricks and a held chunk
+  bank side by side and do not multiply each other. A manual and a grind of those lengths bank 620 together.
+- A held bank adds to LINE and the ring as a hop's does and refills the timer. The timer waits while a held trick is
+  still growing, and while a held chunk waits to bank with no shown held trick under way. A held trick that stops growing
+  (at its cap, or a stall past its 1.5 s) stops holding the timer half a second later, so a very long stall can let
+  the line run out with its points still to bank; they then bank into a new line. A held chunk the mod loses, at a landing it does not
+  count, in a crash or at a Return, ends the line as a lost hop does.
+- What is not in it yet: a manual that a landing goes straight into (back wheel first) cannot bank that landing, so
+  the hop's air tricks are lost as before, and the manual opens a new line once it shows. On rides whose commands go
+  every other step a landing after any flight may not bank (read from the code, not seen). The points, times and
+  caps are the mod's own guesses. All of this is from the tests; none of it has been tried in the game.
 - On the skateboard or on foot the score HUD is the game's. The bike's line also gives way while the game's own line
   is up, and it is not shown in multiplayer sessions, throwdowns, challenges and activities, the replay editor or a
   menu. Trick names show only once the game has shown a trick row of its own in the level, such as after a first board

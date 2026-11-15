@@ -285,7 +285,8 @@ game's own score readers never see it. What it shows is the mod's own scoring of
   still growing, and while a held chunk waits to bank with no shown held trick under way. A held trick that stops growing
   (at its cap, or a stall past its 1.5 s) stops holding the timer half a second later, so a very long stall can let
   the line run out with its points still to bank; they then bank into a new line. A held chunk the mod loses, at a landing it does not
-  count, in a crash or at a Return, ends the line as a lost hop does.
+  count, in a crash or at a Return, ends the line as a lost hop does. A held chunk that banks as the rider crashes is
+  in the line the crash closes.
 - What is not in it yet: a manual that a landing goes straight into (back wheel first) cannot bank that landing, so
   the hop's air tricks are lost as before, and the manual opens a new line once it shows. On rides whose commands go
   every other step a landing after any flight may not bank (read from the code, not seen). The points, times and

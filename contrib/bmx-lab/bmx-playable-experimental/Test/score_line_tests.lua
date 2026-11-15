@@ -1128,6 +1128,92 @@ function T.run()
         t=x.last()
         check(not t.closed and t.line==7 and t.points==7,"loss then bank: a new line with LINE 7: "..tostring(t.closed).." "..t.line)
     end)
+    -- Three orders a HUD tick can batch (found by last night's behaviour review's probes, landcatch_tests.lua and
+    -- orders_tests.lua). Constructed views only: these orders cannot be forced in a game trial.
+    case("held_bank_then_catch_landed_in_one_view",function()
+        -- A manual has banked and stays up (3); the next hop's catch and its bank come in one view. The catch was a
+        -- new trick in the air with nothing held still to bank, so it starts a new go: 20, not 23.
+        local w=pair_world()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});w.tick()
+        w.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=35});w.tick()
+        w.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=35,banked_total=52});w.tick()
+        check(big(w)==3,"the banked manual stays up: "..big(w))
+        w.air=landed(1,300);w.tick()
+        local t=w.last()
+        check(t.points==20 and t.line==23 and names(t)=="Manual,Barspin" and w.line:status().held==0,
+            "the hop caught and banked in one view starts its own go: "..t.points.." LINE "..t.line)
+        -- A manual still to bank when the hop it popped into lands with it, catch unseen: one go, 20 + 10.
+        local x=pair_world()
+        x.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=105});x.tick()
+        x.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=105});x.tick()
+        x.air=landed(1,300)
+        x.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=105,banked_total=157});x.tick()
+        t=x.last()
+        check(t.points==30 and t.line==30,"the manual still to bank stays in the hop's go: "..t.points.." LINE "..t.line)
+        -- The two ledgers can bank a tick apart: a manual popped into a seen hop banks a tick before the hop does.
+        -- The go was settled at the catch, so the hop's landing keeps the manual's 10 in it.
+        local y=pair_world()
+        y.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=105});y.tick()
+        y.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=105})
+        y.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});y.tick()
+        y.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=105,banked_total=157});y.tick()
+        check(big(y)==30,"the manual banks with the hop still in the air: "..big(y))
+        y.air=landed(1,300);y.tick()
+        t=y.last()
+        check(t.points==30 and t.line==30,"the seen hop lands and keeps the manual: "..t.points.." LINE "..t.line)
+    end)
+    case("grind_shows_and_banks_with_the_hop_in_one_tick",function()
+        -- A Barspin in the air; a grind's row shows and the landing banks the hop and the grind, all in one tick. The
+        -- grind came while the hop was in the air, so it is that hop's go: 20 + 6, not 6.
+        local w=pair_world()
+        w.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});w.tick()
+        w.air=landed(1,300)
+        w.hv=held_view({started=1,rows={{name="Double Peg Grind"}},banked_count=1,banked_points=60,banked_total=90});w.tick()
+        local t=w.last()
+        check(t.points==26 and t.line==26 and names(t)=="Barspin,Double Peg Grind",
+            "the hop and its grind bank as one go: "..t.points.." LINE "..t.line)
+        -- A row still to bank after that landing came after it: it starts a new go, as before.
+        local x=pair_world()
+        x.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});x.tick()
+        x.air=landed(1,300)
+        x.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=35});x.tick()
+        t=x.last()
+        check(t.points==3 and t.line==20,"a manual still to bank after the landing starts at 3: "..t.points.." LINE "..t.line)
+        -- The hop and its grind bank and a manual shows still to bank, all in one tick: the manual came after the
+        -- landing and starts at 3.
+        local y=pair_world()
+        y.air=air({active=true,tricks=1,pending_points=200,rows=BARSPIN});y.tick()
+        y.hv=held_view({active=true,holding=true,started=1,rows={{name="Double Peg Grind"}},pending_points=80});y.tick()
+        y.air=landed(1,300)
+        y.hv=held_view({active=true,holding=true,started=2,rows={{name="Double Peg Grind"},{name="Manual"}},
+            banked_count=1,banked_points=80,banked_total=120,pending_points=35});y.tick()
+        t=y.last()
+        check(t.points==3 and t.line==28,"the manual after the landing starts at 3: "..t.points.." LINE "..t.line)
+    end)
+    case("held_bank_in_the_crash_tick",function()
+        -- A manual banks on the wheels and the rider crashes in the same tick. The bank came first (a stopped ride
+        -- banks nothing), so the line closes with it in: LINE: 3, whether Entry already reads fallen or still riding.
+        for _,phase in {"fallen","riding"} do
+            local w=pair_world()
+            w.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=38});w.tick()
+            w.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=38});w.tick()
+            w.phase=phase
+            w.air=air({stopped=true})
+            w.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=38,banked_total=57});w.tick()
+            local t=w.last()
+            check(type(t)=="table" and t.closed and t.line==3 and t.multiplier==1.9,
+                phase..": the line closes on the bank: "..(type(t)=="table" and tostring(t.closed).." LINE "..t.line or tostring(t)))
+            w.tick(3)
+            t=w.last()
+            check(type(t)=="table" and t.closed and t.line==3,phase..": and stays closed")
+        end
+        -- The chunk lost in the crash instead, with nothing banked: the line goes, as before.
+        local x=pair_world()
+        x.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=38});x.tick()
+        x.air=air({stopped=true})
+        x.hv=held_view({started=1,rows={{name="Manual"}},lost_count=1,last_outcome="lost"});x.tick()
+        check(x.last()=="nil","a lost chunk with nothing banked: gone")
+    end)
     case("held_view_goes_away",function()
         -- Ride drops a held ledger that faults: with no held view the held points leave the big number, the timer
         -- drains and the line goes as an air-only line does.

@@ -39,7 +39,8 @@
 --   points still to bank; they then bank into a new line.
 -- - A held chunk the mod loses (a bad landing, a crash, a Return) ends the line as a lost hop does. When a bank and a
 --   loss come in one tick, the held view's last_outcome says which came last, so a bank before the loss is in the
---   closed line and one after it opens a new line.
+--   closed line and one after it opens a new line. A held bank in the tick the ride's scoring stops came before the
+--   stop (a stopped ride banks nothing), so it is in the line the stop closes.
 -- With no held view, or one this module cannot read, the line is exactly the air hops' line, and a held view that
 -- goes away mid-line (Ride drops a held ledger that faults) takes its held points and its hold on the timer with it.
 -- The line belongs to the bike: it opens only while Entry rides, an ended ride's line finishes closing while the ride
@@ -178,6 +179,10 @@ function Line.new(R,bike)
         end
         local c=type(closed)=="table" and closed.outcome=="landed" and closed or nil
         if c then
+            -- A catch first seen in its own landing's view was still a new trick in the air, so a banked held chunk
+            -- still showing leaves the big number, as at catch(). Held points that were still to bank are put back
+            -- from the held view after this (follow_held), so they stay in this hop's go.
+            if not line.hop then line.held=0 end
             -- A catch that came in the same step as the landing is named from the banked record.
             add_names(c.rows,(count(c.tricks) or 0)-(line.hop and line.hop.tricks or 0))
             line.points=count(c.points) or line.points
@@ -216,8 +221,9 @@ function Line.new(R,bike)
         line.timer=1
     end
     -- After the air hops' logic: prev is the last tick's seen, fresh whether the air view is a new ride's, caught
-    -- whether a catch this tick started a new big number (the rule is in the header).
-    local function follow_held(h,riding,fresh,prev,caught)
+    -- whether a catch this tick started a new big number, air_banked whether a hop banked this tick (the rule is in
+    -- the header).
+    local function follow_held(h,riding,fresh,prev,caught,air_banked)
         -- A new ride's ledger, or one whose counters went back, is a baseline: nothing banked, lost or shown.
         if fresh or prev==nil or prev.hs==nil or h.started<prev.hs or h.banked_count<prev.hb
             or h.banked_points<prev.hbp or h.banked_total<prev.hbt or h.lost_count<prev.hl then return end
@@ -232,8 +238,11 @@ function Line.new(R,bike)
             local n=math.min(h.started-prev.hs,#h.rows)
             if not line or line.closed then line=new_line() end
             -- After a bank in this tick, any points still to bank came after it. Without a hop in the air or held
-            -- points from before still to bank, the row starts a new big number.
-            local joins=line.hop~=nil or line.held_open and not (banked and h.pending_points>0)
+            -- points from before still to bank, the row starts a new big number. A row shown in a tick whose landing
+            -- banked a hop, with nothing held left to bank, banked on that landing too: it came while that hop was in
+            -- the air, so it is in that hop's go.
+            local joins=line.hop~=nil or air_banked and h.pending_points==0
+                or line.held_open and not (banked and h.pending_points>0)
             if not joins then line.points,line.held=0,0 end
             add_names(h.rows,n)
         end
@@ -253,21 +262,23 @@ function Line.new(R,bike)
             or v.landed_combos<seen.landed or v.banked_total<seen.banked
         if fresh and seen~=nil then close() end
         local base=fresh and {landed=v.landed_combos,banked=v.banked_total,stopped=false} or seen
-        if v.landed_combos>base.landed then bank(v.last_closed,v.banked_total-base.banked,riding)
+        local air_banked=v.landed_combos>base.landed
+        if air_banked then bank(v.last_closed,v.banked_total-base.banked,riding)
         elseif line and line.hop and (not v.active or v.tricks<line.hop.tricks) then close() end
-        -- The ride's scoring stopped (a crash, a Return, a fault): it banks nothing more for this ride.
-        if v.stopped and not base.stopped then close() end
         local caught=riding and v.active and not v.stopped and catch(v,h) or false
         local prev=seen
         seen={landed=v.landed_combos,banked=v.banked_total,stopped=v.stopped}
         if h then
-            follow_held(h,riding,fresh,prev,caught)
+            follow_held(h,riding,fresh,prev,caught,air_banked)
             seen.hs,seen.hb,seen.hbp,seen.hbt,seen.hl=h.started,h.banked_count,h.banked_points,h.banked_total,h.lost_count
         elseif line then
             -- No held view (none, unreadable, or gone after a fault): nothing held is shown or holds the timer, so the
             -- line drains and closes as an air-only line does. A view that comes back is a baseline (seen.hs is nil).
             line.held,line.holding,line.held_open=0,false,false
         end
+        -- The ride's scoring stopped (a crash, a Return, a fault): it banks nothing more for this ride. It closes the
+        -- line after the held view is followed, since a held bank in the same tick came before the stop.
+        if v.stopped and not base.stopped then close() end
     end
     local function send(t)
         if broken then return end

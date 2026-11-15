@@ -77,5 +77,5 @@ inline constexpr std::uintptr_t entity_handle_target = 8;
 inline constexpr std::uintptr_t component_collection = 0x18, component_core = 0x70;
 inline constexpr std::uintptr_t core_context = 0x3c0, core_rig = 0x438, rig_core = 0x4630;
 inline constexpr std::uintptr_t context_seconds = 0x17ec;
-inline constexpr std::uint32_t safe_categories = 0, safe_world_collisions = 0x101;
+inline constexpr std::uint32_t safe_categories = 0, safe_world_collisions = 0x40080303; // PROBE ONLY (2026-11-15): the camera query filter, to see whether the body then collides with traffic. Was 0x101.
 } // namespace dingosdk::game::build::v20260929::rigid_bodies

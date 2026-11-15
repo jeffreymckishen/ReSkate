@@ -1485,7 +1485,11 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     -- command that follows a step with none, and that is now the fallback: every command of a ride that goes
     -- every other step, on a runtime whose inbox holds one command, and the command after a single unsent step on
     -- any runtime. A steady ride on an inbox of two has a command every step and never sets it (ride_runtime.lua
-    -- command_backpressure; model only). The balance spring and the manual laws are forces that act all
+    -- command_backpressure). So it was in game trials t21 and t22 (2026-11-14): the trial copy's count of
+    -- commands standing for two steps read 0 on every 120-step line of ten rides, and the four that sent each
+    -- command behind a queued one, which on an inbox of one go every other step, stood hands off 7 to 13 s with
+    -- the y of the bike's left axis within 0.01 after their first second.
+    -- The balance spring and the manual laws are forces that act all
     -- the time, and a command that reaches the body one step in two gave half of them. The spring then held 800
     -- N*m a radian against the 904 gravity tips the bike with, and a hands-off bike rolled over: in game t14
     -- (2026-11-14) at 0.466 a second from standing through 0.64 m/s, down 13.6 s after its mount, and in

@@ -89,8 +89,20 @@ expire and the second still be applied. In some rides the plugin's tick comes be
 synchronizer in every frame (seen in game, 2026-11-14), and a command is then still queued when the
 next sample is read; with an inbox of one such a plugin can send only every other step. On a
 runtime without `limits` a second `submit` behind a queued command is refused. The two-deep inbox
-(runtime a6f6f1ea) is tested against its own mailbox and by the BMX mod against a model of it; it
-has not been run in the game.
+(runtime a6f6f1ea) is tested against its own mailbox and by the BMX mod against a model of it.
+
+It has run in the game under that mod, in two trials on one PC on 2026-11-14: eight rides on a
+diagnostic build that counts what the inbox does (93233262) and two on the clean build (2764ab39,
+the commit after a6f6f1ea). In four of the ten rides every command after the ride's first was
+accepted behind a queued one: 4792 commands in 80 s, one for every step, each receipt the mod read
+saying `applied` on the step after its sample, and no ride ended by a refused or expired command.
+In the three of those on the diagnostic build no synchronizer call came between the clock's step
+and the tick in any frame, and the runtime counted, in every 120 steps after a ride's first 120,
+120 commands accepted behind a pending one and 120 consumed, 11 to 21 ms after the clock's step,
+none refused, expired or rejected. The other six rides never used the second place. Not seen in
+the game: a refusal or an expiry with two commands pending, a tick that spans two steps, and an
+impulse sent behind a queued command (the rides had no hop). The mod's README has the rides
+themselves (`bmx-lab/bmx-playable-experimental/README.md`, What to expect).
 
 A command computed from sample epoch **N** targets only native step **N+1**, with the same step
 length and time `sample.time + h`. A step still at N waits; a missed N+1 or 100 ms of wall time

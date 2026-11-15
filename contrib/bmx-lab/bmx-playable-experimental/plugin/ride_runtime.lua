@@ -23,7 +23,9 @@ local MAX_SAFE = 9007199254740991
 -- ones included, and Core takes no fourth of its own (bike_runtime_core.lua FORCE_PIPELINE_CAPACITY), so with three
 -- here no submit meets a full ring. In ride_fall_tests' model of the SDK's inbox a steady ride holds two after each
 -- submit, whichever way its frames run: the command just sent and the one before it, whose receipt cannot be
--- acknowledged before the sample after its step has been read.
+-- acknowledged before the sample after its step has been read. The game's logs do not count what Ride holds. In
+-- trials t21 and t22 (2026-11-14) none of ten rides had a step held back for this or for anything else, the four
+-- that sent behind a queued command among them (backpressure_steps 0 on the trial copy's line every 120 steps).
 local MAX_PENDING = 3
 -- The rider tripwire's cadence in measured epochs: every second one.
 local TRIPWIRE_EVERY = 2
@@ -1478,9 +1480,16 @@ end
 -- steps), still wait: the SDK refuses a third pending command and one that skips a step, and a refused submit ends
 -- the ride. The receipts are this tick's, read by poll_pending just before; the SDK can only have produced or
 -- expired a command since, which leaves room and never takes it. A command the SDK expires still ends the ride,
--- each on its own receipt (poll_pending, "force command expired"), as with an inbox of one. Model only:
--- ride_fall_tests' inbox follows the SDK's Mailbox header (runtime a6f6f1ea), and no ride has yet sent a command
--- behind a queued one in the game. In that model the frames that expire a command of such a ride are the ones that
+-- each on its own receipt (poll_pending, "force command expired"), as with an inbox of one.
+-- In game, 2026-11-14 (the fuller account is in the README, What to expect): of ten rides in trials t21, on the
+-- two-deep runtime's SYNC_PHASE diagnostic build (93233262), and t22, on its clean build (2764ab39), four sent
+-- every command after their first behind a queued one: 4792 commands in 80 s, one for every step, none held back,
+-- and no ride ended by a command. In t21's three the runtime counted 120 accepted behind a pending command and
+-- 120 consumed in every window of 120 steps after a ride's first, none refused, expired or rejected. The plugin
+-- was this one with trial log lines and helper files added.
+-- Not seen in game in such a ride, and still only in ride_fall_tests' model of the inbox (written from the SDK's
+-- Mailbox header, runtime a6f6f1ea): a command expired or refused, a tick that saw two body steps, a frame order
+-- that changed in mid ride. In that model the frames that expire a command of such a ride are the ones that
 -- expire a full-rate ride's: a frame with no synchronizer call, two clock steps with no call between, 100 ms.
 local function command_backpressure(s,serial)
     if #s.pending>=MAX_PENDING then return "receipt_capacity" end
@@ -2338,9 +2347,10 @@ local function observe(s,source_frame,raw,context)
     -- The steps this command stands for: itself, and the step before it when that one had no command. This is
     -- now the fallback. On a runtime whose inbox holds two commands (inbox_depth 2, command_backpressure above) a
     -- command goes on every step whichever way the frame runs, and this is 1 throughout: that is what
-    -- ride_fall_tests' model of that inbox shows, and it has not been run in the game. This still counts on a
-    -- runtime whose inbox holds one, where some rides go every other step, and on either for a single step that
-    -- went unsent.
+    -- ride_fall_tests' model of that inbox shows, and what game trials t21 and t22 (2026-11-14) showed on such a
+    -- runtime: the trial copy's count of commands standing for two steps read 0 on every 120-step line of all ten
+    -- rides, the four that sent each command behind a queued one included. This still counts on a runtime whose
+    -- inbox holds one, where some rides go every other step, and on either for a single step that went unsent.
     -- On an inbox of one, in some rides the receipt of the last command still reads queued when this tick reads
     -- the next sample; the gate above then sends nothing (native_inbox_queued), every second step goes without a
     -- command, and each command's force acts for one step in two. In game t14 (2026-11-14) the third ride ran
@@ -2536,7 +2546,9 @@ end
 -- api's (bike_runtime_core.lua create_ride) and Ride reads it here, once for the ride. A runtime before the
 -- two-deep inbox (the beta's 8eb8cb00) has no limits at all, and there a second command behind a queued one is
 -- refused, which ends the ride: so anything but exactly the number 2, and a limits that throws or answers no
--- table, is 1, the gate as it was. Not run in the game on either kind of runtime.
+-- table, is 1, the gate as it was. In game it has read 2 on the two-deep runtime, on every 120-step line of all
+-- ten rides of trials t21 (the diagnostic build, 93233262) and t22 (the clean build, 2764ab39), 2026-11-14. It
+-- has not run in the game on a runtime without limits.
 local function inbox_depth(force_api)
     local ok,depth=pcall(function()
         local limits=force_api.limits

@@ -385,7 +385,47 @@ offline the game does not keep it, so set it again each launch.
   `pending_commands = 2`) and then sends each step's command behind the one still queued: one at most, only for the
   very next sample, each receipt read by its own sequence and acknowledged in the order sent. A ReSkate without
   `limits` refuses a second pending command, so there the mod keeps to one. In the tests' model of that inbox the
-  ride is then the full-rate ride, step for step; none of this has been run in the game.
+  ride is then the full-rate ride, step for step. The game has run it in two trials: the next item says what they
+  showed and what they did not.
+- What the game has shown of that two-command inbox is two pad trials on one PC on 2026-11-14: t21, eight rides on a
+  private diagnostic build of such a ReSkate that counts what its inbox does (runtime 93233262), and t22, two rides on
+  the clean build (2764ab39). The mod was this plugin with trial log lines added (and three trial helper files, which
+  placed nothing and pressed nothing during a ride): every 120 physics steps, the steps it had read, the commands it
+  had sent, the steps it had held back and the commands it had sent behind a queued one; four times a second, where
+  the bike was, its speed and its axes. In four of the ten rides, three in t21 and one in t22, every command after the
+  ride's first went behind a queued one: 4,792 commands in the 80 s those lines cover (rides of 26, 23, 16 and 16 s),
+  one for every step, none held back, and each receipt the mod read said the command was applied on the step after its
+  sample. None of the ten rides ended on a refused or expired command. For t21's three the diagnostic build shows why
+  they went that way, no synchronizer call between the physics clock's step and the mod's tick in any frame, and it
+  counted from its own side: in every 120 steps after a ride's first 120, 120 commands accepted behind a pending one
+  and 120 taken, 11 to 21 ms after the clock stepped, none refused, expired or rejected. The other six rides sent
+  nothing behind a queued command and had a command for every step too (in t21's five the synchronizer's calls came on
+  both sides of the tick, and each command was taken 0.1 to 0.5 ms after the clock stepped).
+  What the four rides did, read from those lines. Each stood hands off from the mount to the first press, 7 to 13 s,
+  without rolling or leaning, one of them on ground falling 10% ahead; the t22 one first settled, in its first second,
+  from a lean of about 3 degrees. A from a standstill gave 2.5 m/s2 where it had room: 2.46 m/s after 1 s, and 3.76
+  and 3.82 m/s after 1.5 s, on ground falling 0.7 to 1.6%. One t21 ride went through its whole script. A second press,
+  of 2 s, took it from 2.37 to 6.52 m/s. Full lock held 1.5 s from 6.44 m/s swung it 77 degrees, 83 by half a second
+  after the stick was centred, leaning up to about 25 degrees; it came out at 6.16 m/s and was upright again 1.5 s
+  after the stick was centred. B held 1.5 s took it from 5.15 to 0.70 m/s. The t22 ride dropped 0.2 m in half a second
+  at 3.85 m/s (a kerb or a short ramp: the log cannot tell them apart, and no picture of it was kept) and carried on.
+  Full lock held 1.5 s from there swung it 81 degrees, 86 in all, leaning up to about 17 degrees, up a rise that
+  steepened to 8% and took its speed to 2.78 m/s. A for 1.5 s then took it to 4.99 m/s up a rise of 8 to 9%, and B
+  from 4.47 to 0.23 m/s in 1 s on a 10% rise, where it stood until the return. The other two t21 rides ran into
+  things, which says nothing about their commands. One stopped dead 1.2 m into its first press of A, having reached
+  1.9 m/s: a screenshot saved half a second into that press shows the white kerb of a round planter straight ahead of
+  its front wheel, and it stayed there through the rest of the script. The other stopped dead within a second of going
+  to full lock at 3.7 m/s, 37 degrees round on its last moving line: a screenshot saved 1.6 s after its first stopped
+  line shows it at the corner of a white planter. From there A for 1.5 s took it to 2.66 m/s, the last of it up a rise
+  of about 4%, and B on that rise from 2.41 to 0.05 m/s in three quarters of a second. All four ended on the return to
+  the skateboard.
+  Not seen in the game in a ride that sends behind a queued command: a command the ReSkate expired or refused, after
+  which the mod ends the ride as it always has (only the tests have run that); a frame long enough for the mod's tick
+  to see two physics steps, which happened in none of the ten rides; a ride changing in mid ride from one way of
+  sending to the other, as it would if the order of tick and synchronizer changed (each of the ten went one way on
+  every line it logged); and a hop, a manual, a grind, a trick, a weave or a crash that ends the ride, since the pad
+  pressed only A, B, full lock one way and the return. It is four rides and 80 s, on one PC on one evening. The mod as
+  it stands has not been run on a ReSkate without `limits`.
 - After a crash (the bike going over, a hit at speed, or the rider being knocked off), press A to get up and
   release the controls for the return to the skateboard. The bike stays at the last measured position, then rests
   on its side along consistent ground, including banks up to 35 degrees. Missing, uneven or steeper ground keeps

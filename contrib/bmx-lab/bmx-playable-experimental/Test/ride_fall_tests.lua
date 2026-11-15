@@ -26,8 +26,10 @@ local function pitch_of(angle) return {math.sin(angle/2),0,0,math.cos(angle/2)} 
 -- receipts, the second pending command taken only for exactly the step after the first's, each produced only by a
 -- call that reads the step after its own epoch, each with its own 100 ms and its own verdict, acknowledged oldest
 -- first and an applied one only with its successor. An epoch is {serial=,time=}. Not here: a native setter that
--- fails (partial, and the body quarantined), release and unload. Written from the header: none of it has been run
--- against the game or the runtime.
+-- fails (partial, and the body quarantined), release and unload. Written from the header, and never run against
+-- the runtime itself. The game has shown its steady case and no other: in trials t21 and t22 (2026-11-14) four
+-- rides sent 4792 commands each behind a queued one, every receipt read said applied on the step after the
+-- command's sample, and none was refused or expired. Its refusals, expiries and 100 ms have not happened there.
 local function inbox(depth)
     local m={rows={},pending={},last_submitted=0,last_impulse=0,sequence=5000}
     local function target(e) return {serial=e.serial+1,time=e.time+h} end
@@ -4023,7 +4025,11 @@ function T.run()
     -- Rides on the SDK's own inbox (harness sdk, w.frame). FULL is a frame of a ride at full rate: the synchronizer's
     -- calls come before the tick as well as after it. AFTER is a frame whose calls come only after the tick, the
     -- order game trial t19 (2026-11-14) showed in the ride that went every other step. All of it is this file's
-    -- model of the SDK, written from its header: nothing here has run in the game.
+    -- model of the SDK, written from its header. The game has since run steady rides on an inbox of two (trials
+    -- t21 and t22, the same day): hands off, A, full lock and B, with a command on every step in both orders,
+    -- and in four rides of ten every command after the first behind a queued one, three of them logged in the
+    -- AFTER order. The manual, hop, trick and wall of the cases below, their frames out of step and their
+    -- expiries have not happened in the game.
     local FULL,AFTER="CSTS","CTS"
     -- One ride of o.frames frames from 0 m/s (or o.speed) on flat ground (or o.ground), on an inbox of o.depth.
     -- o.order: every frame's events, or a function of the frame's number giving them and, when it is not 16, the

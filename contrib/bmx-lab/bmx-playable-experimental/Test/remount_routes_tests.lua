@@ -1970,6 +1970,24 @@ function T.run()
         end)
         check(s.phase=="blocked" and s.mount_requested==true and not told(lines,"told: "..stand_line("lb_a")),
             "answer: the rider's reason with an owner that is not as before ends the Mount: "..s.phase)
+        -- An owner that reads as before the press again, during its startup, with a reason the Entry has no words for.
+        w,lines,s=wrapped(function(v)
+            local before=table.clone(v.manager:status())
+            before.detail="constructed reason"
+            return function(k,m,...)
+                if k=="request_mount" then
+                    v.airborne=false
+                    local out=table.pack(m:request_mount(...))
+                    v.answer=function(name) if name=="status" or name=="step" then return table.pack(table.clone(before)) end end
+                    return out
+                end
+            end
+        end)
+        check(s.phase=="blocked" and times_told(lines,NOT_READY)==0 and not told(lines,"told: "..stand_line("lb_a"))
+            and s.detail=="The first Mount was given back, but the owner or storage is not clear; no retry."
+            and times_told(lines,CANNOT.."constructed reason")==0,
+            "answer: an owner as before again, with a reason the Entry has no words for, ends the Mount: "..s.phase.." "
+            ..tostring(s.detail))
         -- The clock read backwards inside the facade's admission, with the rider in the air.
         w,lines,s=wrapped(function(v)
             return function(k,m,...)
@@ -1989,6 +2007,157 @@ function T.run()
         w.airborne=true;w.tick(3)
         check(w.manager:status().stock_toggle_blocked==true and w.manager:status().startup.pending==false,
             "stock: and that request, losing the rider, is not given back")
+    end)
+    -- The review of the first-Mount give-back (2026-11-15, constructed cases R1 to R3; not a game trial) found Mounts
+    -- given back that something other than the rider had ended, and a given-back Mount whose words were not true of
+    -- the rider. Each case below ends as before the give-back when anything but the rider went wrong.
+    local function until_settled(w)
+        for _=1,3000 do
+            w.tick();local p=w.entry:status().phase
+            if p=="preflight_refused" or p=="blocked" or p=="riding" or p=="spent" or p=="skateboard" then break end
+        end
+        return w.entry:status().phase
+    end
+    local GIVEN=" given back before the game was asked for a bike. "
+    case(function() -- R1: the record the facade's admission writes for a rider standing ready cannot be written.
+        for _,row in ipairs(SURVEYS) do for _,mode in ipairs({"raises","answers false"}) do
+            local name=row[1]..", the second write "..mode
+            local w,lines=survey_chain(row[2],"lb_a")
+            local set,writes=w.R.storage.set,0
+            w.R.storage.set=function(k,v)
+                if k==KEY and v~=nil then
+                    writes+=1
+                    if writes==2 then if mode=="raises" then error("storage refused",0) end;return false end
+                end
+                return set(k,v)
+            end
+            check(w.entry:mount(),"write: starts: "..name)
+            until_refused(w)
+            w.R.storage.set=set
+            local s,m=w.entry:status(),w.manager:status()
+            -- The admission writes its record a second time only once it has read the rider standing ready.
+            check(writes==2,"write: the admission read the rider standing ready and wrote its record again: "..name.." "..writes)
+            check(s.phase=="blocked" and m.phase=="blocked" and m.used==true and m.cleanup_unknown==true,
+                "write: a record that cannot be written ends the Mount, with the fault kept: "..name.." "..s.phase.." "
+                ..tostring(m.phase).." cleanup_unknown="..tostring(m.cleanup_unknown))
+            check(times_told(lines,NOT_READY)==0 and not told(lines,"told: "..stand_line("lb_a"))
+                and not told(lines,"told: "..get_up_line("lb_a")),"write: and nothing is said about standing: "..name)
+            local mounted,why=w.entry:mount()
+            check(not mounted and why==STUCK,"write: and the next Mount is refused: "..name.." "..tostring(why))
+        end end
+    end)
+    case(function() -- R2: removing the record answers false, without raising, at admission and during startup.
+        for _,row in ipairs(SURVEYS) do for _,at in ipairs({"admission","startup"}) do
+            local name=row[1]..", at "..at
+            local w,lines=survey_chain(row[2],"lb_a")
+            local set=w.R.storage.set
+            w.R.storage.set=function(k,v) if k==KEY and v==nil then return false end;return set(k,v) end
+            if at=="admission" then w.airborne=true else during_startup(w,12,function() w.airborne=true end) end
+            check(w.entry:mount(),"removal: starts: "..name)
+            until_refused(w);w.on_tick=nil
+            local s,m=w.entry:status(),w.manager:status()
+            check(w.records[KEY]~=nil and m.phase=="blocked" and m.used==true and m.cleanup_unknown==true,
+                "removal: an answer other than none is a removal that failed, and the facade keeps the fault: "..name.." "
+                ..tostring(m.phase).." cleanup_unknown="..tostring(m.cleanup_unknown))
+            check(s.phase=="blocked" and times_told(lines,NOT_READY)==0 and not told(lines,"told: "..stand_line("lb_a")),
+                "removal: and the Mount ends: "..name.." "..s.phase)
+            w.R.storage.set=set;w.airborne=false;w.tick(30)
+            local mounted,why=w.entry:mount()
+            check(not mounted and why==STUCK,"removal: and the next Mount is refused: "..name.." "..tostring(why))
+        end end
+    end)
+    case(function() -- A Stop or an unload that comes inside the facade's own SDK calls, with the rider then in the air.
+        for _,row in ipairs(SURVEYS) do for _,at in ipairs({"admission","startup"}) do for _,how in ipairs({"Stop","unload"}) do
+            local name=row[1]..", "..how.." inside the "..at
+            local w,lines=survey_chain(row[2],"lb_a",{wrap_owner=answering})
+            local inside,done=false,false
+            -- request_mount is the facade's admission; step runs its startup. Only a call made from inside one counts.
+            w.answer=function(k,m,...)
+                if at=="admission" and k=="request_mount" or at=="startup" and k=="step" then
+                    inside=true;local out=table.pack(m[k](m,...));inside=false;return out
+                end
+            end
+            local telemetry=w.R.skater.telemetry
+            w.R.skater.telemetry=function(...)
+                local st=w.manager:status()
+                if inside and not done and (at=="admission" and st.phase=="armed"
+                    or at=="startup" and st.phase=="startup" and (st.startup.loaded or 0)>=12) then
+                    done=true;w.airborne=true
+                    if how=="Stop" then w.manager:request_stop("constructed Stop") else w.manager:unload() end
+                end
+                return telemetry(...)
+            end
+            check(w.entry:mount(),"inside: starts: "..name)
+            local p=until_settled(w)
+            local m=w.manager:status()
+            check(done,"inside: the "..how.." came inside the "..at..": "..name)
+            check(m.stop_latched==true and m.phase~="idle" and (how~="unload" or m.unloaded==true),
+                "inside: the facade keeps the "..how.." and does not give the Mount back: "..name.." "..tostring(m.phase)
+                .." stop="..tostring(m.stop_reason).." unloaded="..tostring(m.unloaded))
+            check(p~="preflight_refused" and times_told(lines,NOT_READY)==0 and not told(lines,"told: "..stand_line("lb_a")),
+                "inside: and the Entry is not told the rider was the reason: "..name.." "..p)
+        end end end
+    end)
+    -- A rider still standing ready whose bound facts changed while the facade staged its modules: they got on the board
+    -- (stock state 504 to 100), or the game counted a wipeout. Nothing native is owed, so the Mount is given back, in
+    -- words true of what was read. Any other change of those facts is not known to be the rider's and ends the Mount.
+    local CHANGED={
+        {"onto the board","Rider got on the skateboard while the bike got ready","step_off",
+            {lb_a="Step off your skateboard with Y, then hold LB and press A.",y="Press Y to get on the bike."},
+            "Step off the skateboard, then choose Mount again.",function(w) w.stock=100 end},
+        {"a wipeout counted","Rider wiped out while the bike got ready","moved",
+            {lb_a=moved_line("lb_a"),y=moved_line("y")},"Stand still, then choose Mount again.",function(w) w.wipeouts+=1 end}}
+    case(function() -- R3: still standing ready, on the board or with a wipeout counted during startup.
+        for _,row in ipairs(SURVEYS) do for _,change in ipairs(CHANGED) do for _,kind in ipairs({"lb_a","y"}) do
+            local name=row[1]..", "..change[1]..", "..kind
+            local w,lines=survey_chain(row[2],kind)
+            during_startup(w,12,function() change[6](w) end)
+            check(w.entry:mount(),"changed: starts: "..name)
+            until_refused(w);w.on_tick=nil
+            local s=w.entry:status()
+            check(s.phase=="preflight_refused" and s.attempts_used==1 and s.detail==change[2]..";"..GIVEN..change[5],
+                "changed: the Mount ends as a refusal the next Mount retries, saying what was read: "..name.." "..s.phase
+                .." "..tostring(s.detail))
+            check(times_told(lines,CANNOT..change[2])==1 and times_told(lines,NOT_READY)==0,"changed: the log says why, once: "..name)
+            check(told(lines,"told: "..change[4][kind]) and w.entry:help_line()==change[4][kind] and not told(lines,"told: "..stand_line(kind))
+                and not told(lines,"told: "..STUCK),"changed: the rider is told what to do: "..name.." "..tostring(w.entry:help_line()))
+            check(untouched(w),"changed: nothing was asked of the SDK and nothing is stored: "..name.." "..asked(w))
+            w.stock=504;w.tick(30)
+            check(w.entry:mount() and until_rides(w,0),"changed: on foot again, the next Mount rides: "..name.." "..w.entry:status().phase)
+            check(w.entry:status().attempts_used==1 and w.lease_n==1,"changed: as the launch's first mount: "..name.." "..asked(w))
+        end end end
+    end)
+    case(function() -- A rider not standing ready, at admission and during startup: the detail says the Mount was given back.
+        for _,row in ipairs(SURVEYS) do for _,at in ipairs({"admission","startup"}) do
+            local name=row[1]..", in the air at "..at
+            local w=survey_chain(row[2],"lb_a")
+            if at=="admission" then w.airborne=true else during_startup(w,12,function() w.airborne=true end) end
+            check(w.entry:mount(),"not ready: starts: "..name)
+            until_refused(w);w.on_tick=nil
+            local s=w.entry:status()
+            check(s.phase=="preflight_refused" and s.detail=="Rider is not standing ready;"..GIVEN.."Stand on the ground, then choose Mount again.",
+                "not ready: the detail says the Mount was given back: "..name.." "..tostring(s.detail))
+        end end
+    end)
+    case(function() -- Changes not known to be the rider's: the count going down, and on the board with a wipeout counted too.
+        local OTHER={{"the wipeout count going down",function(w) w.wipeouts-=1 end,function(w) w.wipeouts=2 end},
+            {"onto the board with a wipeout counted",function(w) w.stock=100;w.wipeouts+=1 end},
+            {"the wipeout count unreadable at the press, then read",function(w) w.wipeouts=1 end,function(w) w.wipeouts=nil end},
+            {"the wipeout count read at the press, then unreadable",function(w) w.wipeouts=nil end}}
+        for _,row in ipairs(SURVEYS) do for _,other in ipairs(OTHER) do
+            local name=row[1]..", "..other[1]
+            local w,lines=survey_chain(row[2],"lb_a")
+            if other[3] then other[3](w) end
+            during_startup(w,12,function() other[2](w) end)
+            check(w.entry:mount(),"other change: starts: "..name)
+            until_refused(w);w.on_tick=nil
+            local s,m=w.entry:status(),w.manager:status()
+            check(s.phase=="blocked" and m.used==true and m.stop_latched==true and times_told(lines,NOT_READY)==0
+                and times_told(lines,CANNOT..CHANGED[1][2])==0 and times_told(lines,CANNOT..CHANGED[2][2])==0
+                and m.stop_reason=="sampled startup readiness or bound direction changed",
+                "other change: a change not known to be the rider's ends the Mount as before: "..name.." "..s.phase.." "
+                ..tostring(m.stop_reason))
+        end end
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

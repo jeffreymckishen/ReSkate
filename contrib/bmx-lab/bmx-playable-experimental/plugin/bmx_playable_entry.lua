@@ -547,18 +547,27 @@ function Entry.new(R,Runtime,Survey,options)
     -- Test/remount_routes_tests.lua runs them together. Only a mount on foot is refused this way: the board's gate
     -- reads nothing of the rider. The facade gives the same reason when it gives back the launch's first Mount.
     local RIDER_NOT_READY="Rider is not standing ready"
-    -- The facade gives back a first Mount the rider was not standing ready for, before any Core (give_back in
-    -- bike_runtime.lua): at its admission, when request_mount answers RIDER_NOT_READY, or during its startup, when its
-    -- status turns inert again. That Mount then waits for the next one, as a terrain refusal does, told to get up or to
-    -- stand still in the words a later ride uses. The facade's word is not the proof: first_ride_retry's
-    -- preflight_clear reads the owner inert and storage holding nothing of a ride, and without that the Mount ends as
-    -- before. Before this, every Mount after such a first one was told the bike was stuck (the survey retry's review,
-    -- constructed cases V10 and V13, 2026-11-15; not seen in a game trial).
-    local function given_back()
-        trace("Mount cannot start: "..RIDER_NOT_READY)
+    -- The facade gives back a first Mount for what the rider did, before any Core (give_back in bike_runtime.lua): at
+    -- its admission, when request_mount answers RIDER_NOT_READY, or during its startup, when its status turns inert
+    -- again with the reason as its detail. That Mount then waits for the next one, as a terrain refusal does, told
+    -- what to do in the words a later ride uses: to get up or to stand still for a rider not standing ready, to step
+    -- off for one who got on the board, to stand still for one the game counted a wipeout for. A reason the facade
+    -- has no words for here ends the Mount. The facade's word is not the proof: first_ride_retry's preflight_clear
+    -- reads the owner inert and storage holding nothing of a ride, and without that the Mount ends as before. Before
+    -- this, every Mount after such a first one was told the bike was stuck (the survey retry's review, constructed
+    -- cases V10 and V13, 2026-11-15; not seen in a game trial). request_mount was asked, so the detail says the Mount
+    -- was given back rather than that none was requested.
+    -- Each reason: what the detail asks for, and the words told (for RIDER_NOT_READY, chosen by the ragdoll read).
+    local GIVEN_BACK={[RIDER_NOT_READY]={"Stand on the ground, then choose Mount again."},
+        ["Rider got on the skateboard while the bike got ready"]={"Step off the skateboard, then choose Mount again.","step_off"},
+        ["Rider wiped out while the bike got ready"]={"Stand still, then choose Mount again.","moved"}}
+    local function given_back(why)
+        local row=type(why)=="string" and GIVEN_BACK[why]
+        if not row then return false end
+        trace("Mount cannot start: "..why)
         mount_issued=false
-        if first_ride_retry(RIDER_NOT_READY.."; no mount requested. Stand on the ground, then choose Mount again.",
-            ragdolled() and "get_up" or "not_standing") then return true end
+        if first_ride_retry(why.."; given back before the game was asked for a bike. "..row[1],
+            row[2] or ragdolled() and "get_up" or "not_standing") then return true end
         mount_issued=true
         return false
     end
@@ -728,7 +737,7 @@ function Entry.new(R,Runtime,Survey,options)
         else out=call(owner.request_mount,owner,slot) end
         if generation~=version or cancelled or unloaded then return end
         if not out[1] or out[2]~=true then
-            if out[3]==RIDER_NOT_READY and given_back() then return end
+            if out[3]==RIDER_NOT_READY and given_back(out[3]) then return end
             fail(text(out[3],"Mount refused; no retry in this session."));return
         end
         phase,detail="mounting","Mount armed. Keep controls released while the lifecycle takes ownership."
@@ -1553,7 +1562,7 @@ function Entry.new(R,Runtime,Survey,options)
             elseif mount_issued and known and phase~="skateboard" and phase~="spent" then
                 -- Only the facade's give_back turns an asked-for owner inert again.
                 if inert(latest) then
-                    if not given_back() then fail("The first Mount was given back, but the owner or storage is not clear; no retry.") end
+                    if not given_back(latest.detail) then fail("The first Mount was given back, but the owner or storage is not clear; no retry.") end
                 elseif latest.phase=="following" and latest.stop_latched~=true then
                     fallen=nil;phase,detail="riding","One-session bike active. Return or Cancel remains available."
                 elseif latest.stop_latched==true or latest.phase=="done" then

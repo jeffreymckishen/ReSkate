@@ -586,12 +586,22 @@ offline the game does not keep it, so set it again each launch.
   gets ready and before any bike is asked for, no longer leaves the bike stuck. The mod clears its own record, the
   HUD gives the get-up or stand-still line above, the log says "Mount cannot start: Rider is not standing ready",
   none of the launch's eight mounts is used, and the next Mount starts again as the launch's first. Pressing again
-  while still down or in the air is refused the same way. Before, that Mount ended "Startup intent refused,
-  cancelled or readiness lost" and every later Mount of that launch was told "The bike is stuck: restart the game to
-  ride again." This was found by a reviewer's constructed cases (V10 and V13), not in a game trial, and the change
-  has constructed tests only until it is tried in the game. Once the bike's runtime has been made, a rider leaving
-  the ground still ends that Mount through the cleanup and, on the first ride of a launch, still leaves the bike
-  stuck, as before; so do a level change, a record the mod did not write, and a record that cannot be cleared.
+  while still down or in the air is refused the same way. A rider still standing who gets on the skateboard while
+  the bike gets ready is given back the same way, with the log saying "Mount cannot start: Rider got on the
+  skateboard while the bike got ready" and the HUD "Step off your skateboard with Y, then hold LB and press A." (in
+  bike mode, "Press Y to get on the bike."); so is one the game counts a wipeout for meanwhile, with "Mount cannot
+  start: Rider wiped out while the bike got ready" and "Stand still while the bike gets ready. Hold LB and press A
+  again." (in bike mode, "Stand still while the bike gets ready. Press Y again."). Before, that Mount ended "Startup
+  intent refused, cancelled or readiness lost" and every later Mount of that launch was told "The bike is stuck:
+  restart the game to ride again." This was found by a reviewer's constructed cases (V10 and V13), not in a game
+  trial, and the change has constructed tests only until it is tried in the game. Once the bike's runtime has been
+  made, a rider leaving the ground still ends that Mount through the cleanup and, on the first ride of a launch,
+  still leaves the bike stuck, as before. So do a level change, a record the mod did not write, a record that cannot
+  be written or cleared (also with the rider standing ready, and also when clearing it answers anything instead of
+  nothing), a Stop or an unload that comes while the mod is reading the game, and any other change of the rider's
+  state or wipeout count while the bike gets ready (on the board with a wipeout counted too, or a count that goes
+  down or cannot be read). Each of these has constructed tests only; the review of this change (2026-11-15) found
+  the write, the clearing and the board as its constructed cases R1 to R3.
 - A Mount stopped while the bike waits for the controls to be at rest, before any bike is made, no longer leaves
   the bike stuck, whatever stopped it: four seconds with a stick pushed or a button held, a menu opened, the
   controller unplugged and plugged back in. The rider goes back to the skateboard and the next Mount goes ahead.

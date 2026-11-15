@@ -4,8 +4,8 @@
   "flat_file_count": 108,
   "quota_file_count": 109,
   "expected_processes": 55,
-  "expected_cases": 1080,
-  "expected_assertions": 239655,
+  "expected_cases": 1086,
+  "expected_assertions": 239841,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -137,8 +137,8 @@
     {
       "source": "plugin/bmx_playable_entry.lua",
       "destination": "bmx_playable_entry.lua",
-      "bytes": 123239,
-      "sha256": "0374BCF7ED902B34D06192B6CEA8DBF022CE2C311128CD6F900B11B6A47A3269"
+      "bytes": 124121,
+      "sha256": "4FC21F9801BF6E46D71978034E61FA795227DC486766571F047DBDB4F6772F4C"
     },
     {
       "source": "plugin/ride_r1_record.lua",
@@ -197,14 +197,14 @@
     {
       "source": "Test/two_cycle_facade_fixture.lua",
       "destination": "two_cycle_facade_fixture.lua",
-      "bytes": 26993,
-      "sha256": "3E5EDD103A34524513C9518F066F9A8326E8B14946CC17573D29BB48E830A2EF"
+      "bytes": 29717,
+      "sha256": "B164FBA2E8FA398CF0998C338A02242FAE15061CEDA828FB55F9BB33EB570B29"
     },
     {
       "source": "plugin/bike_runtime.lua",
       "destination": "bike_runtime.lua",
-      "bytes": 26963,
-      "sha256": "8D3ADCE0791C09E79B1AE9D891CB1DDC1B9612B476D4604D4ABC1647DFF5AD05"
+      "bytes": 29687,
+      "sha256": "4C16D1515096AB4DB7F3791B26EC77547F408A3997F975DF1A2CDDDFCD874B13"
     },
     {
       "source": "plugin/equipment_runtime.lua",
@@ -570,8 +570,8 @@
     {
       "source": "Test/remount_routes_tests.lua",
       "destination": "remount_routes_tests.lua",
-      "bytes": 134291,
-      "sha256": "55DB8FA1F8FC66E5A091913FAD4B9A6C47BC116FC6E7C9A81B040FA367D4BD2C"
+      "bytes": 146417,
+      "sha256": "1E1BBA64E67F84B891D8AE709A1BA11528249B23F16C424029E657F5B949D5F5"
     },
     {
       "source": "Test/bike_physics_tests.lua",
@@ -689,8 +689,8 @@
     },
     {
       "source": "plugin/bike_runtime.lua",
-      "bytes": 26963,
-      "sha256": "8D3ADCE0791C09E79B1AE9D891CB1DDC1B9612B476D4604D4ABC1647DFF5AD05"
+      "bytes": 29687,
+      "sha256": "4C16D1515096AB4DB7F3791B26EC77547F408A3997F975DF1A2CDDDFCD874B13"
     },
     {
       "source": "plugin/bike_spawn.lua",
@@ -704,8 +704,8 @@
     },
     {
       "source": "plugin/bmx_playable_entry.lua",
-      "bytes": 123239,
-      "sha256": "0374BCF7ED902B34D06192B6CEA8DBF022CE2C311128CD6F900B11B6A47A3269"
+      "bytes": 124121,
+      "sha256": "4FC21F9801BF6E46D71978034E61FA795227DC486766571F047DBDB4F6772F4C"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -824,8 +824,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 86248,
-      "sha256": "C2A2FBAE050EBADA16E7412DE0A3CC9E7F21EA0AB3272FFB705B52520010649C"
+      "bytes": 87357,
+      "sha256": "F3696C4FBFE8A84E2317B1DED5C14BC889B41504A50B3827B73091EB1B67C8AB"
     },
     {
       "source": "reskate-plugin.json",
@@ -905,8 +905,8 @@
     {
       "source": "plugin/bike_runtime.lua",
       "fixture": "Test/two_cycle_facade_fixture.lua",
-      "source_sha256": "8D3ADCE0791C09E79B1AE9D891CB1DDC1B9612B476D4604D4ABC1647DFF5AD05",
-      "fixture_sha256": "3E5EDD103A34524513C9518F066F9A8326E8B14946CC17573D29BB48E830A2EF",
+      "source_sha256": "4C16D1515096AB4DB7F3791B26EC77547F408A3997F975DF1A2CDDDFCD874B13",
+      "fixture_sha256": "B164FBA2E8FA398CF0998C338A02242FAE15061CEDA828FB55F9BB33EB570B29",
       "prefix": "return function(require)\n",
       "suffix": "\nend\n"
     },
@@ -1267,8 +1267,8 @@
       "suite": "remount_routes_tests",
       "invoked": "remount_routes_tests",
       "context": "flat",
-      "expected_cases": 71,
-      "expected_assertions": 1349
+      "expected_cases": 77,
+      "expected_assertions": 1535
     },
     {
       "suite": "bike_physics_tests",

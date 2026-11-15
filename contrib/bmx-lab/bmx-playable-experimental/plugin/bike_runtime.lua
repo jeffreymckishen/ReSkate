@@ -44,15 +44,25 @@ local function new_runtime(services,options,two_cycle)
     -- the air. Nothing native was asked for by then: with no Core there is no Source, Spawn, lease, capture, pulse,
     -- body, Follow or pose, and this owner's only writes were its own record. observed must be a read in its shape:
     -- one that is not, or one in another level than the intent's, is not the rider's and still ends the intent.
-    -- The words match Core's RIDER_NOT_READY, which the Entry reads. Only the two-cycle chain, which the Entry
-    -- drives, gives back; the single-cycle owner still ends such a refusal at admission.
+    -- reason is what the rider did, in words true of the read that refused, and becomes the detail the Entry reads:
+    -- RIDER_NOT_READY matches Core's, and the two others are read only at a startup tick (startup_reason). With no
+    -- reason the intent ends as before. Only the two-cycle chain, which the Entry drives, gives back; the single-cycle
+    -- owner still ends such a refusal at admission. The review of this give-back (2026-11-15, constructed cases R1 to
+    -- R3; not a game trial) found it given a Mount whose record write had failed with the rider standing ready, a
+    -- removal that answered false taken as done, and a rider who had stepped onto the board told to stand still.
     local RIDER_NOT_READY="Rider is not standing ready"
-    local function give_back(kind,observed)
-        if not two_cycle or kind~="mount" or core or type(observed)~="table" or T.level~=nil and observed.level~=T.level then return false end
-        local removed=pcall(function() R.storage.set("bmx_bike_lifecycle_v1",nil) end)
-        if not removed then T.storage_fault=true;return false end
+    local RIDER_ON_BOARD="Rider got on the skateboard while the bike got ready"
+    local RIDER_WIPED_OUT="Rider wiped out while the bike got ready"
+    local function give_back(kind,observed,reason)
+        if not two_cycle or kind~="mount" or core or type(observed)~="table" or T.level~=nil and observed.level~=T.level
+            or reason==nil then return false end
+        -- The SDK's storage.set answers nothing when it stored and raises when it did not (storage_set in
+        -- Extension/Plugins/plugin_api.cpp). Admission's persist takes any other answer as a failed write, and so does
+        -- this: pcall gives back true alone only for a call that neither raised nor answered anything.
+        local removed=table.pack(pcall(function() return R.storage.set("bmx_bike_lifecycle_v1",nil) end))
+        if removed.n~=1 then T.storage_fault=true;return false end
         -- With no Core this is the launch's first Mount, which admission takes only while vm_attempt_used is false.
-        T=first_state();T.detail=RIDER_NOT_READY
+        T=first_state();T.detail=reason
         api=nil;pending=nil;vm_attempt_used=false
         return true
     end
@@ -133,7 +143,9 @@ local function new_runtime(services,options,two_cycle)
         if now then now=api.clock() end
         local ready=Admission.ready(observed) -- Pure policy; no additional SDK observation.
         local arm_at=kind=="mount" and two_cycle and (T.experimental_session or 0)>=2 and next_admitted_at or now
-        -- Everything the intent needs but the rider. Refused with these holding, the rider is the only reason.
+        -- Everything the intent needs but the rider. It is read before the record's second write below, which only a
+        -- rider read standing ready reaches, so a give-back also needs the rider not ready: that write failing is a
+        -- storage fault and ends the intent (case R1 of the review).
         local others=clear and ok and generation==T.generation and not T.unloaded and not T.storage_fault
             and not T.clock_unknown and now~=nil and finite(arm_at) and arm_at<=now and now-arm_at<60000
         local accepted=others and ready
@@ -157,7 +169,7 @@ local function new_runtime(services,options,two_cycle)
             -- No transaction or authority was started. A later explicit click may try fresh readiness.
             T.startup_pending=false;T.phase=T.used and T.bike_cleanup_complete and "done" or "idle"
             T.detail="Stock request refused by fresh readiness; no transaction started."
-        elseif others and give_back(kind,observed) then
+        elseif not ready and others and give_back(kind,observed,RIDER_NOT_READY) then
             running=false;return false,T.detail
         elseif not T.reload_blocked and not T.marker_unknown then
             cancel(not ok and "Required API unavailable: "..tostring(missing) or "Startup intent refused, cancelled or readiness lost")
@@ -337,6 +349,19 @@ local function new_runtime(services,options,two_cycle)
         if pending or T.startup_pending then cancel(type(why)=="string" and #why>0 and #why<=200 and why or "explicit Stop") end
         return true
     end
+    -- What the rider did, when a startup tick's read is refused for that alone; nil for anything else, which ends the
+    -- intent as before. The Entry admits the first Mount on foot (504), so a rider read still standing ready at 100
+    -- has got on the board (a read at 100 before as well differs only in its level, which give_back refuses), and a
+    -- wipeout count that went up was counted by the game since. A count that went down or could not be read, or a
+    -- change of both, is not known to be the rider's. Admission.facts gives wipeouts as a whole number or nil.
+    local function startup_reason(observed)
+        if not Admission.ready(observed) then return RIDER_NOT_READY end
+        local before=T.admitted_facts
+        if observed.state==100 and observed.wipeouts==before.wipeouts then return RIDER_ON_BOARD end
+        if observed.state==before.state and before.wipeouts~=nil and observed.wipeouts~=nil
+            and observed.wipeouts>before.wipeouts then return RIDER_WIPED_OUT end
+        return nil
+    end
     local function startup_tick(dt)
         local intent=pending
         if not finite(dt) or dt<=0 or dt>250 then cancel("invalid startup wall tick") end
@@ -349,8 +374,11 @@ local function new_runtime(services,options,two_cycle)
         if pending then
             local observed=api.facts()
             if not Admission.ready(observed) or not Admission.matches(T.admitted_facts,observed) then
-                -- Down or off the ground before Core is made: given back, as at admission.
-                if give_back(intent.kind,observed) then return end
+                -- Down, off the ground, on the board or after a wipeout before Core is made: given back, as at admission.
+                -- A Stop or an unload made from inside those reads (a call back into this owner) has already ended the
+                -- intent and moved its generation on, and that end is kept. Every other end of it before here (the
+                -- tick, the clock, a write in cancel) also goes through cancel, which moves the generation on.
+                if intent.generation==T.generation and give_back(intent.kind,observed,startup_reason(observed)) then return end
                 cancel("sampled startup readiness or bound direction changed")
             end
         end

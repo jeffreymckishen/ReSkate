@@ -1358,9 +1358,10 @@ function T.run()
         check(t.line==23 and t.multiplier==1.5,"the chunk, then the hop: LINE 3 + 20, x1.5: LINE "..t.line.." x"..t.multiplier)
     end)
     case("hop_ring_as_before",function()
-        -- Lines of air hops only read as they did when the ring divided by LINE. Hop bases are multiples of ten, so
-        -- the ring is unchanged; this pins its rounding too, to the last bit: 81 on a base of 60 is exactly 1.35,
-        -- and the ring has read x1.3 for it, as it still does.
+        -- A hop whose base is a multiple of ten reads as it did when the ring divided by LINE, since LINE then holds
+        -- its base at a tenth exactly. This pins the rounding too, to the last bit: 81 on a base of 60 is exactly
+        -- 1.35, and the ring has read x1.3 for it, as it still does. A hop with a repeated trick is not such a hop
+        -- (hop_ring_repeated_trick below).
         local w=pair_world()
         w.air=landed(1,81,60);w.tick()
         local t=w.last()
@@ -1372,6 +1373,93 @@ function T.run()
         for i=2,12 do x.air=landed(i,999999999,999999990);x.tick() end
         t=x.last()
         check(t.line==999999999 and t.multiplier==1,"twelve: LINE at its cap, x1: LINE "..t.line.." x"..t.multiplier)
+    end)
+    case("hop_ring_repeated_trick",function()
+        -- The real ledger scores a trick repeated in one hop at 1 - 0.25 a repeat of its base (score_runtime.lua
+        -- totals), so two One Footers are 100 + 75 = 175, a base that is not a multiple of ten. The ring is the bank
+        -- over 175 as scored, not over the 170 LINE's floor of 17 stands for.
+        local w=world()
+        w.ride:catch({"one_footer"});w.ride:catch({"one_footer"});w.tick()
+        check(w.last().points==17,"two One Footers in one hop are 175 base, 17 on screen: "..w.last().points)
+        local ok,closed=w.ride:land();w.tick()
+        local t=w.last()
+        check(ok and closed.points==175 and closed.score==262,"the mod banks 175 as 262: "..tostring(closed.points).." "..tostring(closed.score))
+        check(t.line==17 and t.multiplier==1.5,"alone: LINE 17, 26.2 / 17.5 reads x1.5: LINE "..t.line.." x"..t.multiplier)
+        -- A second hop, a Tailwhip and a One Footer: 450 banked as 1080. The line has banked 1342 on 625 as scored.
+        w.ride:catch({"tailwhip","one_footer"});w.tick()
+        ok,closed=w.ride:land();w.tick()
+        t=w.last()
+        check(ok and closed.points==450 and closed.score==1080 and w.ride.score:view().banked_total==1342,"the second hop banks 1080")
+        check(t.line==62 and t.multiplier==2.1,
+            "in a line: LINE 17 + 45, 134.2 / 62.5 reads x2.1, where 134.2 / 62 would read x2.2: LINE "..t.line.." x"..t.multiplier)
+    end)
+    -- The big number's rule for a row the held view shows in the tick a hop banks, with nothing held left to bank.
+    -- A Manual or Nose Manual needs a wheel on the ground (held_score.lua step), so one cannot show while a hop is in
+    -- the air: after a catch seen in the air before this tick, it came after that hop's landing and starts its own go.
+    -- A grind or stall shows on the pegs in the air, so it can belong to the hop, as grind_shows_and_banks_with_the_
+    -- hop_in_one_tick shows. Constructed views only, from the reviewers' edgeorders probe (N2).
+    case("manual_after_a_seen_hop_lands_in_one_tick",function()
+        -- One long view: the Tailwhip hop seen in the air lands and banks 700; then a Manual shows, is put down and
+        -- banks on the wheels, 47 as 70. The manual came after the landing: its own go, 4, with LINE 35 + 4.
+        local w=world()
+        w.air,w.hv=air(),held_view({started=1,rows={{name="Double Peg Grind"}},banked_count=1,banked_points=60,banked_total=90})
+        function w.bike:score_view() return w.air,"none","airborne",w.hv end
+        w.tick()
+        w.air=air({active=true,tricks=1,pending_points=350,rows={{name="Tailwhip"}}});w.tick()
+        check(big(w)==35 and w.last().line==0,"the Tailwhip in the air: "..big(w))
+        w.air=air({landed_combos=1,banked_total=700,last_closed={outcome="landed",rows={{name="Tailwhip"}},tricks=1,points=350}})
+        w.hv=held_view({started=2,rows={{name="Double Peg Grind"},{name="Manual"}},banked_count=2,banked_points=107,banked_total=160})
+        w.tick()
+        local t=w.last()
+        check(t.points==4 and t.line==39 and names(t)=="Tailwhip,Manual",
+            "the manual after the landing starts its own go: "..t.points.." LINE "..t.line.." | "..names(t))
+        -- A Nose Manual is the same.
+        local x=pair_world()
+        x.air=air({active=true,tricks=1,pending_points=350,rows={{name="Tailwhip"}}});x.tick()
+        x.air=air({landed_combos=1,banked_total=700,last_closed={outcome="landed",rows={{name="Tailwhip"}},tricks=1,points=350}})
+        x.hv=held_view({started=1,rows={{name="Nose Manual"}},banked_count=1,banked_points=47,banked_total=70});x.tick()
+        t=x.last()
+        check(t.points==4 and t.line==39,"a nose manual after the landing starts its own go: "..t.points.." LINE "..t.line)
+    end)
+    case("row_and_bank_after_an_earlier_hop_bank",function()
+        -- The hop banked in an earlier view and stays up (35); then one view: a Manual shows, is put down and banks
+        -- on the wheels. No hop is in the air or banked in this tick, and nothing held was waiting: the row starts a
+        -- new go, 4, not 39.
+        local w=pair_world()
+        w.air=air({active=true,tricks=1,pending_points=350,rows={{name="Tailwhip"}}});w.tick()
+        w.air=air({landed_combos=1,banked_total=700,last_closed={outcome="landed",rows={{name="Tailwhip"}},tricks=1,points=350}})
+        w.tick()
+        check(big(w)==35 and w.last().line==35,"the banked hop stays up: "..big(w))
+        w.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=47,banked_total=70});w.tick()
+        local t=w.last()
+        check(t.points==4 and t.line==39,"a row and its bank with no hop in this tick start a new go: "..t.points.." LINE "..t.line)
+    end)
+    case("manual_with_a_hop_caught_and_banked_in_one_view",function()
+        -- One long view holds a Manual's row, the hop's catch and the landing that banks both. Its catch was not seen
+        -- in the air, so the Manual may have been popped into the hop (held_score.lua banks a popped manual at the
+        -- hop's landing) and is kept in the hop's go: 35 + 10. If the Manual came after the landing instead, the view
+        -- is the same and 45 shows where 10 is right; the README states that limit.
+        local w=pair_world()
+        w.air=air({landed_combos=1,banked_total=700,last_closed={outcome="landed",rows={{name="Tailwhip"}},tricks=1,points=350}})
+        w.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=105,banked_total=157});w.tick()
+        local t=w.last()
+        check(t.points==45 and t.line==45,"the manual stays in the unseen hop's go: "..t.points.." LINE "..t.line)
+    end)
+    case("held_bank_before_the_catch_in_one_view",function()
+        -- The reviewers' N1 order: a Manual (105) shows and waits to bank; then one view holds its bank and a catch
+        -- still in the air. The held ledger banks only on a grounded frame (a chunk ended on the wheels waits once the
+        -- bike is off the ground, held_score.lua step), and Ride gives a landing's verdict to both ledgers in one
+        -- frame (ride_runtime.lua score_frame), so this bank came before the hop left the ground. At the catch nothing
+        -- held was still to bank, and by the README the catch starts its own go: 35, then LINE 10 + 35.
+        local w=pair_world()
+        w.hv=held_view({active=true,holding=true,started=1,rows={{name="Manual"}},pending_points=105});w.tick()
+        w.hv=held_view({holding=true,started=1,rows={{name="Manual"}},pending_points=105});w.tick()
+        w.air=air({active=true,tricks=1,pending_points=350,rows={{name="Tailwhip"}}})
+        w.hv=held_view({started=1,rows={{name="Manual"}},banked_count=1,banked_points=105,banked_total=157});w.tick()
+        check(big(w)==35 and w.last().line==10,"the bank, then the catch: the catch's own go: "..big(w).." LINE "..w.last().line)
+        w.air=air({landed_combos=1,banked_total=700,last_closed={outcome="landed",rows={{name="Tailwhip"}},tricks=1,points=350}})
+        w.tick()
+        check(big(w)==35 and w.last().line==45,"the hop lands: 35, LINE 45: "..big(w).." LINE "..w.last().line)
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

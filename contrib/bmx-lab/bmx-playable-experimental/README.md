@@ -250,9 +250,12 @@ game's own score readers never see it. What it shows is the mod's own scoring of
   until the next catch. Pending tricks can change this number and the names, but add nothing to LINE or its ring.
 - LINE is the sum of each banked hop's scaled base points, without multipliers. The ring is one effective multiplier
   for the whole line: its banked total divided by its base points as the mod scored them, before each is rounded down
-  for LINE, and rounded to the nearest 0.1 (x1 before the first bank). A hop's base points are a multiple of ten, so
-  for air hops that is the banked total divided by LINE. Thus LINE times the ring represents the bike's scaled bank,
-  subject to that rounding. A Barspin banks 300 mod
+  for LINE, and rounded to the nearest 0.1 (x1 before the first bank). For a line of hops whose tricks each score a
+  multiple of ten that is the banked total divided by LINE. A trick repeated in one hop scores less each time (a
+  second One Footer 75, a second Tailwhip 262), so such a hop's base need not be a multiple of ten, and its line can
+  read lower than its bank over LINE: a hop of two One Footers (175, banked as 262) and then a Tailwhip and a One
+  Footer (450, banked as 1080) show LINE 62 x2.1, where 134.2 over 62 would be x2.2 (tests only). Thus LINE times the
+  ring represents the bike's scaled bank, subject to that rounding. A Barspin banks 300 mod
   points and shows LINE 20 x1.5; a Barspin and Tailwhip banks 1320 and shows LINE 55 x2.4. Chaining those hops shows
   LINE 75 x2.2: the exact scaled bank is 162, and rounding the ring makes the displayed product 165.
   Only the display is scaled; the mod's own scoring and totals are unchanged.
@@ -277,7 +280,12 @@ game's own score readers never see it. What it shows is the mod's own scoring of
   keeps showing what they banked until the next go starts. A catch starts a new one unless held points are still to
   bank (a manual popped into the hop stays in it), and a held row starts a new one unless a hop is in the air or held
   points from before are still to bank (a grind after a catch stays with it). So a manual after a hop that banked
-  with its own manual starts again from the new manual's points.
+  with its own manual starts again from the new manual's points. When one HUD tick holds a held row and a hop's
+  landing, with nothing held left to bank, the row is taken as part of that hop's go, unless it is a manual or nose
+  manual and the hop was already seen in the air: those need a wheel down, so it came after the landing and starts
+  its own go. A known limit (tests only): a tick that also holds the hop's catch cannot say whether a manual came
+  before the hop or after its landing, and keeps it in the hop's go; nor can it tell a grind after the landing from
+  one during the hop.
 - Held tricks bank as a chunk. A manual put down on both wheels banks once the wheels have held 12 frames with
   nothing held. A manual popped into the air, and any grind or stall, bank at the next wheel landing the mod counts,
   as a hop does, and are lost at one it does not count. The chunk's multiplier is x1.5 for one kind, x2 for two, x2.5
@@ -662,13 +670,21 @@ offline the game does not keep it, so set it again each launch.
   of A rode on round it. Then in t41 to t46 (2026-11-15, pad trials with trial copies of this mod on the runtime
   built from f2cb89db, DLL sha256 9f02f206) the mod loaded with `world.physics.collide` and asked for the preset at every create. In t45
   the bike, pedalled from a standstill, rode into a standing traffic car at about 4 m/s and the ride ended "hit
-  something at 4.3 m/s", the rider coming off. In t46 a traffic car came up to the standing bike after the mount and
-  stood 1 to 2 m off; pedalled, the bike went 0.8 m to it and stopped, and it stood against the car, the
-  log's rays finding vehicle shapes within 0.6 m, for about 13 s. When the car moved off it pushed the bike along,
-  from 1.5 m/s to 9.8 m/s in under 4 s, faster than the bike's own top speed, with the rider still on, until it was
-  0.5 m off about 25 m on; the ride went on and ended at the Return. Of the eight air tricks the pad asked for in
-  that ride five were caught, and the three that were not (One Hander Left and both Tailwhips, by the pad's script)
-  were hopped while the car was against or pushing the bike, as were two of the five caught. In t42 a traffic car
+  something at 4.3 m/s", the rider coming off. In t46 (times are the log's, 07:35) the rays found a vehicle shape
+  4.9 m off at 16.7 s, 5.7 s after the mount, and 1.0 to 1.1 m off at 23.0 s. Pedalled, the bike went 0.83 m toward
+  it and stopped at 25.3 s, and at 27.0 s the rays had vehicle shapes 0.1 and 0.2 m off. It stood there, moving 4 cm
+  apart from two hops in place, until 30.3 s, about 5 s. From about 31.0 s it was moved, nearly the opposite way to
+  the 0.83 m it had been pedalled, with the rider still on: at 1.5 to 2.8 m/s from 31.3 to 36.3 s (0.36 m/s at
+  35.0 s), then from 1.55 m/s to 9.78 m/s at 39.0 s, faster than the bike's pedalled top speed of 7.7 m/s. The log
+  does not record the pad; by the pad's script, lined up on the first hop, A (pedal) was held only from about 34.6 to
+  35.9 s between 27.0 and 40.0 s, so by that script nothing pedalled the bike from 31.0 to 34.6 s or from 35.9 to
+  40.0 s. Every ray sample the log kept from 27.0 to 40.0 s (27.0, 31.0, 35.0, 36.4, 37.0, 39.0,
+  39.4 and 40.0 s) found vehicle shapes within 0.6 m; at 40.4 s the nearest was 1.4 m and at 43.0 s there was none.
+  The bike went 33 m between 27.0 and 40.0 s. The log cannot say whether those shapes were one vehicle. The ride went
+  on and ended at the Return. Of the eight air tricks the pad asked for in that ride five were caught. In that span
+  from 27.0 to 40.0 s six of the eight hops were made: the three not caught (One Hander Left at 31.5 s and both
+  Tailwhips, 36.5 and 38.5 s, named by the pad's script) and three that were caught (both Barspins, 27.5 and 29.5 s,
+  and One Hander Right, 33.5 s). In t42 a traffic car
   drove into the standing bike and the rider was knocked down, as before the preset. In t41 and t43 the bike crashed
   into things the rays did not class as traffic, at 4.3 and 6.7 m/s. Not seen in the game: the bike pushing a car
   about, and the preset against anything but traffic and the scenery of those rides.

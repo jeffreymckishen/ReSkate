@@ -31,8 +31,10 @@
 --   hop, or a grind before it, belongs with that hop). A held row starts one unless a hop is in the air or held
 --   points from before it are still to bank (a grind after a catch, or a second manual joining a chunk still on the
 --   wheels, belongs with them). So after a hop and its held chunk bank on one landing, the next manual's row starts
---   the big number again from that manual's points alone. A loss ends the line, and the next row or catch opens a
---   new one with its own big number.
+--   the big number again from that manual's points alone. A row and a hop's bank in one tick, with nothing held left
+--   to bank, are one go, unless the row is a manual or nose manual and the hop was seen in the air before: those need
+--   a wheel down, so it came after the landing. A loss ends the line, and the next row or catch opens a new one with
+--   its own big number.
 -- - A held bank adds its scaled base points to LINE and its bank and base points to the ring, as a hop's does, and
 --   refills the timer. The timer holds while a shown held trick still grows, or while a held chunk waits to bank with no shown
 --   held trick under way (held_score.lua view's holding). A shown trick that has stopped growing (at its cap, or a
@@ -79,6 +81,9 @@ local MOST_REASONS=16
 -- phase it goes.
 local RIDING="riding"
 local ENDING=table.freeze({fallen=true,stopped=true,returning=true})
+-- The held rows that show only with a wheel on the ground: held_score.lua's names for a manual and a nose manual.
+-- Its grinds and stalls show on the pegs with no wheel down.
+local ON_THE_WHEELS=table.freeze({Manual=true,["Nose Manual"]=true})
 local function finite(v) return type(v)=="number" and v==v and math.abs(v)<math.huge end
 local function count(v) return finite(v) and v>=0 and v<=MOST_POINTS and v%1==0 and v or nil end
 local function call(fn,...)
@@ -92,9 +97,12 @@ local function on_screen(raw) return math.clamp(math.floor(raw*DISPLAY_SCALE+1e-
 -- without multiplying an already multiplied total again. Its tenth matches skate.'s displayed precision. The base
 -- is the line's mod points before the floor LINE takes (raw), scaled here: held chunks need not be multiples of ten,
 -- and in trial t40 (a trial copy of the mod) a grind of 95 banked as 142 read 142 / 9 = x1.6 over its floored 9, where
--- one kind is x1.5. Air hops' bases are multiples of ten, so a line of hops reads exactly as it did when the ring
--- divided by LINE: compared offline in doubles over every bank up to six times every hop base sum to 20,000 points,
--- and 40 million samples to a billion, with no difference.
+-- one kind is x1.5. Where every hop's base is a multiple of ten, LINE holds the base exactly and the ring reads as it
+-- did when it divided by LINE: compared offline in doubles over every bank up to six times every base sum that is a
+-- multiple of ten up to 20,000 points, and 40 million samples to a billion, with no difference. A trick repeated in
+-- one hop scores less each time (score_runtime.lua totals: two One Footers are 175), so such a hop's base is not a
+-- multiple of ten and its line can read lower than over LINE, never higher (Test/score_line_tests.lua
+-- hop_ring_repeated_trick: x2.1, where LINE would give x2.2).
 local function ring(banked,base)
     local m=base>0 and banked*DISPLAY_SCALE/base or 1
     return math.clamp(math.floor(m*10+0.5)/10,LEAST_RING,MOST_RING)
@@ -185,6 +193,8 @@ function Line.new(R,bike)
             -- A hop banked without a catch seen before it (both in one step) still opens a line.
             line=new_line()
         end
+        -- Whether this hop was seen in the air, with its tricks caught, before the view that banks it.
+        local seen_hop=line.hop~=nil
         local c=type(closed)=="table" and closed.outcome=="landed" and closed or nil
         if c then
             -- A catch first seen in its own landing's view was still a new trick in the air, so a banked held chunk
@@ -200,6 +210,7 @@ function Line.new(R,bike)
         line.banked=math.min(MOST_POINTS,line.banked+gained)
         line.multiplier=ring(line.banked,line.raw*DISPLAY_SCALE)
         line.hop,line.timer=nil,1
+        return seen_hop
     end
     -- A new catch, or more tricks caught in the hop under way. True when the catch started a new big number with no
     -- held points in it.
@@ -231,9 +242,9 @@ function Line.new(R,bike)
         line.timer=1
     end
     -- After the air hops' logic: prev is the last tick's seen, fresh whether the air view is a new ride's, caught
-    -- whether a catch this tick started a new big number, air_banked whether a hop banked this tick (the rule is in
-    -- the header).
-    local function follow_held(h,riding,fresh,prev,caught,air_banked)
+    -- whether a catch this tick started a new big number, air_banked whether a hop banked this tick, seen_hop whether
+    -- that hop was seen in the air before this tick (the rule is in the header).
+    local function follow_held(h,riding,fresh,prev,caught,air_banked,seen_hop)
         -- A new ride's ledger, or one whose counters went back, is a baseline: nothing banked, lost or shown.
         if fresh or prev==nil or prev.hs==nil or h.started<prev.hs or h.banked_count<prev.hb
             or h.banked_points<prev.hbp or h.banked_total<prev.hbt or h.lost_count<prev.hl then return end
@@ -249,9 +260,14 @@ function Line.new(R,bike)
             if not line or line.closed then line=new_line() end
             -- After a bank in this tick, any points still to bank came after it. Without a hop in the air or held
             -- points from before still to bank, the row starts a new big number. A row shown in a tick whose landing
-            -- banked a hop, with nothing held left to bank, banked on that landing too: it came while that hop was in
-            -- the air, so it is in that hop's go.
-            local joins=line.hop~=nil or air_banked and h.pending_points==0
+            -- banked a hop, with nothing held left to bank, is taken as banked on that landing, so in that hop's go,
+            -- unless it could not have come before the landing: a manual or nose manual needs a wheel down
+            -- (held_score.lua step), so after a catch seen in the air before this tick one came after the landing.
+            -- The newest row decides, as the one shown last. A view can hold orders this cannot tell apart (README,
+            -- The score HUD).
+            local newest=name_of(h.rows[#h.rows])
+            local joins=line.hop~=nil
+                or air_banked and h.pending_points==0 and not (seen_hop and ON_THE_WHEELS[newest or ""])
                 or line.held_open and not (banked and h.pending_points>0)
             if not joins then line.points,line.held=0,0 end
             add_names(h.rows,n)
@@ -273,13 +289,14 @@ function Line.new(R,bike)
         if fresh and seen~=nil then close() end
         local base=fresh and {landed=v.landed_combos,banked=v.banked_total,stopped=false} or seen
         local air_banked=v.landed_combos>base.landed
-        if air_banked then bank(v.last_closed,v.banked_total-base.banked,riding)
+        local seen_hop=false
+        if air_banked then seen_hop=bank(v.last_closed,v.banked_total-base.banked,riding)==true
         elseif line and line.hop and (not v.active or v.tricks<line.hop.tricks) then close() end
         local caught=riding and v.active and not v.stopped and catch(v,h) or false
         local prev=seen
         seen={landed=v.landed_combos,banked=v.banked_total,stopped=v.stopped}
         if h then
-            follow_held(h,riding,fresh,prev,caught,air_banked)
+            follow_held(h,riding,fresh,prev,caught,air_banked,seen_hop)
             seen.hs,seen.hb,seen.hbp,seen.hbt,seen.hl=h.started,h.banked_count,h.banked_points,h.banked_total,h.lost_count
         elseif line then
             -- No held view (none, unreadable, or gone after a fault): nothing held is shown or holds the timer, so the

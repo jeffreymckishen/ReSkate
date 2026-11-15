@@ -193,9 +193,12 @@ rider on (t37, a hand-patched trial copy of the mod). On an earlier experimental
 every owned body that mask, the bike hit the side of a moving bus (t34) and rode a traffic-free
 bike lane as before (t35). On the runtime built from f2cb89db, with trial copies of the mod asking
 for `"camera"` at every create (t41 to t46, 2026-11-15): the bike rode into a standing traffic car
-at about 4 m/s and crashed (t45); it stood against a traffic car, its rays finding vehicle shapes
-within 0.6 m for about 13 s, and when the car moved off the car pushed the bike from 1.5 to 9.8 m/s
-in under 4 s with its rider on (t46); and a car driving into the standing bike still knocked its
+at about 4 m/s and crashed (t45); in t46 the bike, pedalled 0.83 m toward a vehicle shape in its
+rays, stood about 5 s, and from then, with no pedal held by the pad's script for most of it, it
+was moved nearly the opposite way with its rider on, at 1.5 to 2.8 m/s for about 5 s and then up to
+9.78 m/s, above its pedalled top speed of 7.7 m/s, 33 m in all, while every ray sample the log kept
+over those 13 s (27.0 to 40.0 s) found vehicle shapes within 0.6 m (the log cannot say they were
+one vehicle); and a car driving into the standing bike still knocked its
 rider down (t42), since the rider's collision is the game's. Not known: what else carries the
 camera filter's bits 1, 9, 19 and 30 (props, fences, foliage, triggers and other dynamic objects
 are all candidates), whether a body pushes traffic about (no trial has shown a car moved by one),

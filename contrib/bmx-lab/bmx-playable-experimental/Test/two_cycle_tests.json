@@ -4,8 +4,8 @@
   "flat_file_count": 108,
   "quota_file_count": 109,
   "expected_processes": 55,
-  "expected_cases": 1064,
-  "expected_assertions": 238232,
+  "expected_cases": 1069,
+  "expected_assertions": 238245,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -504,8 +504,8 @@
     {
       "source": "plugin/score_line.lua",
       "destination": "score_line.lua",
-      "bytes": 24034,
-      "sha256": "A6AD40DDB17302CC549DC176FDF86F7D03B6849A1FE5D9CA5159CD127E5099A7"
+      "bytes": 25578,
+      "sha256": "64ABD1E10966E04694C473985C12DDC1FB91C485DBC491DF439C7AAE3BB45F7B"
     },
     {
       "source": "plugin/held_score.lua",
@@ -516,8 +516,8 @@
     {
       "source": "Test/score_line_tests.lua",
       "destination": "score_line_tests.lua",
-      "bytes": 84527,
-      "sha256": "0C2F8C9BED14E238E72C76F5B64D06F0A646BF01F78493BE195069BDD2A22935"
+      "bytes": 91812,
+      "sha256": "10C36CEB858BD38BE44465809D5290B59270359129BB2EB3D1C3232BE2B0A7ED"
     },
     {
       "source": "Test/held_score_tests.lua",
@@ -824,8 +824,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 72672,
-      "sha256": "59CE0A7C869EEDA12265E64E272746140BFFB1951101C7357B0337ECF3048260"
+      "bytes": 74440,
+      "sha256": "13F2BE822A800F093F4C53F7CA36018AC542870842A81EC25F6AE5997D5DFF91"
     },
     {
       "source": "reskate-plugin.json",
@@ -844,8 +844,8 @@
     },
     {
       "source": "plugin/score_line.lua",
-      "bytes": 24034,
-      "sha256": "A6AD40DDB17302CC549DC176FDF86F7D03B6849A1FE5D9CA5159CD127E5099A7"
+      "bytes": 25578,
+      "sha256": "64ABD1E10966E04694C473985C12DDC1FB91C485DBC491DF439C7AAE3BB45F7B"
     },
     {
       "source": "plugin/held_score.lua",
@@ -1218,8 +1218,8 @@
       "suite": "score_line_tests",
       "context": "flat",
       "invoked": "score_line_tests",
-      "expected_cases": 57,
-      "expected_assertions": 4193
+      "expected_cases": 62,
+      "expected_assertions": 4206
     },
     {
       "suite": "held_score_tests",

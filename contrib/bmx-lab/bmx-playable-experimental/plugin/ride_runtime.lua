@@ -95,13 +95,28 @@ local LIFT_SLACK, LIFT_RATE, LIFT_LEAST, LIFT_TILT, LIFT_TURN = .01, 3, .005, ma
 -- and comes onto other ground of the same height is drawn as before. A hub that moves more than FIT_LEAP, in metres,
 -- from where its own velocity takes it in a step (a teleport, a respawn) forgets it all and is not held; so do both
 -- hubs when both rays find ground more than FIT_JUMP higher on one step, the ground coming up under the whole bike (a
--- level change) rather than a kerb under one wheel. In 4656 closed-loop rides swept in scratch, with a probe of
--- each hub's held time, the longest hold was 13 steps (0.217 s), at rest with a tyre 1 cm past a 5 cm top's edge, as
--- 42054c02 held it; in a roll-off, 10 steps (0.167 s). No hold ran to FIT_HOLD, and a held tyre was drawn at most
--- 0.24 m inside the top, where the body has it (HELD_FLAT_FLOOR bounds a held row). FIT_HOLD, a quarter second, is the
--- least of the kernel's climb out of a kerb (.25 to .6 s), so a bike come to rest with a ray over a kerb it fell
--- beside is drawn in it no longer than that.
-local FIT_FALL, FIT_JUMP, FIT_ABOVE, FIT_HOLD = .25, .025, .01, .25
+-- level change) rather than a kerb under one wheel.
+-- A wheel stalled at a kerb's lip is neither falling nor clearly going either way. Game trials t95 and t98 saw the
+-- drawn bike pop there, and t112 recorded it (TRIAL_FIT: every input of this function, every tick): the front crept
+-- over a kerb's lip under short taps of the pedal, stalled and rolled back, for 1.8 s its hub within 1.3 cm, across
+-- the ground, of where its tyre left the top, and its tyre touching nothing (n=2250 to 2356). Its ray found the top for
+-- three ticks about every twelve. Most were held as falling, but at n=2327, 2336 and 2343 the hub came down at 0.21
+-- and 0.09 m/s, then went up at 0.09, and its travel along the bike, under 0.3 mm a step, was noise with its step back
+-- along the way it left. f95c455c drew each as a climb: the bike lifted 8.8 and 7.5 cm and set down within six ticks,
+-- then 5.6 cm and let down over 14 (published lift, n=2329, 2337 and 2344). So a hub also keeps whether its tyre is away from the ground it left: from the step that ground is
+-- remembered until its ray finds ground within ON_GROUND of its tyre on a step it is not held. While it is away it
+-- keeps where its hub was last held beside that top (flick); a ray that comes back onto the top's level is then held
+-- whichever way the hub goes, and the top is forgotten only past a wheel radius both from where the tyre left it and
+-- from where the hub was last held. A tyre that has touched down since is judged by its travel, as above.
+-- A hold lasts no longer than FIT_HOLD seconds, the most of the kernel's climb out of a kerb (.25 to .6 s): t112's
+-- last ran 16 steps (0.267 s) as its tyre came up to the top, past the quarter second this was, and a stall that
+-- sits longer at the lip is held as long as the slowest climb. A hold that runs out is not let go at once, which
+-- drew the wheel up out of the top at LIFT_RATE, 5 cm a step: it is eased up toward its ray at FIT_EASE, in m/s, 5 mm
+-- a step, about the rate the kernel lifted t112's front tyre there (5.4 to 5.8 mm a tick at n=2346 to 2352), while
+-- its ray stays on that top with its tyre under it, then drawn as before. A held tyre is drawn at most 0.24 m inside
+-- the top, where the body has it (HELD_FLAT_FLOOR bounds a held row).
+local FIT_FALL, FIT_JUMP, FIT_ABOVE, FIT_HOLD = .25, .025, .01, .6
+local FIT_EASE = .3
 local FIT_LEAP = .25
 -- A tyre that strikes a kerb loses speed to it, where the held row alone lifted the wheel and let it roll on as if
 -- the kerb were not there. A wheel whose gap closes by CURB_STEP or more onto a flat top (normal up at least
@@ -549,7 +564,8 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
     -- 2.8 m/s along that normal, and is a wheel meeting a kerb (ride_fall_tests). Against the bike's travel is across
     -- the ground, so a hub that is falling does not count its fall as travel. fit keeps each hub, its true gap, the
     -- point and normal its ray found, how long it has been held, whether its tyre stood on its ground and the ground it
-    -- last left (left), for the next step.
+    -- last left (left), whether its tyre has stayed off that ground since (away) and where its hub was last held
+    -- meanwhile (flick), and how far a hold run out has been eased up (eased), for the next step.
     local fit=motion.fit or NO_MOTION
     local hubs,step={},{}
     for i=1,2 do
@@ -564,30 +580,39 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
     for i=1,2 do
         local row,at,t=samples[i],centers[i],step[i]
         local last,went,gap,moved,came=t.last,t.went,t.gap,t.moved,t.came
-        local beside,left=nil,last and last.left
+        local beside,eased,left=nil,nil,last and last.left
         if left then
-            local off=M.sub(at,left.at)
-            if M.length(M.sub(off,M.mul(left.normal,M.dot(off,left.normal))))>geometry.wheel_radius then left=nil end
+            local function across(p) local off=M.sub(at,p) return M.length(M.sub(off,M.mul(left.normal,M.dot(off,left.normal)))) end
+            if across(left.at)>geometry.wheel_radius and not (last.flick and across(last.flick)<=geometry.wheel_radius) then left=nil end
         end
         if last and moved then
-            if last.beside then
-                if math.abs(gap-came)<=FIT_JUMP and gap< -FIT_ABOVE and last.beside+h<=FIT_HOLD then beside=last.beside+h end
+            if last.beside or last.eased then
+                if math.abs(gap-came)<=FIT_JUMP and gap< -FIT_ABOVE then
+                    if last.beside and last.beside+h<=FIT_HOLD then beside=last.beside+h
+                    else
+                        eased=(last.eased or 0)+FIT_EASE*h
+                        if eased<want[i] then want[i]=eased else eased=nil end
+                    end
+                end
             elseif (not came or gap<came-FIT_JUMP) and gap-moved< -FIT_ABOVE then
                 local v=body.linear_velocity
                 local along=M.dot(went,v)-M.dot(went,up)*M.dot(v,up)
                 if came and along<=0 and M.dot(M.point_velocity(body,at),up)< -FIT_FALL then beside=h
                 elseif left and math.abs(M.dot(M.sub(row.ray_point or row.contact.point,left.point),left.normal))<=FIT_JUMP
-                    and (along<=0 or M.dot(went,left.out)>=0 and M.dot(M.sub(at,left.at),left.out)<=M.dot(left.out,left.out)) then beside=h end
+                    and (along<=0 or last.flick~=nil or M.dot(went,left.out)>=0 and M.dot(M.sub(at,left.at),left.out)<=M.dot(left.out,left.out)) then beside=h end
             end
             if beside then want[i]=0 end
         end
+        local away=left~=nil and last.away
         if last and last.on and (not moved or gap>came+FIT_JUMP) then
             left={point=last.point,normal=last.normal,at=last.at,out=M.sub(went,M.mul(last.normal,M.dot(went,last.normal)))}
+            away=true
         end
         local hit=gap~=math.huge
+        local on=came~=nil and math.abs(gap)<=ON_GROUND and math.abs(gap-came)<=FIT_JUMP
         hubs[i]={at=at,gap=hit and gap or nil,point=hit and (row.ray_point or row.contact.point) or nil,
-            normal=hit and row.contact.normal or nil,beside=beside,left=left,
-            on=came~=nil and math.abs(gap)<=ON_GROUND and math.abs(gap-came)<=FIT_JUMP}
+            normal=hit and row.contact.normal or nil,beside=beside,eased=eased,left=left,on=on}
+        if away and (beside or not (hit and math.abs(gap)<=ON_GROUND)) then hubs[i].away,hubs[i].flick=true,beside and at or last.flick end
     end
     local want_front,want_back=want[1],want[2]
     if front_down and not back_down then want_back=math.min(want_front,clearance(samples[2])-ON_GROUND)

@@ -20,7 +20,8 @@
 -- a hop landing beside the edge is drawn as a landing, and a held front is let go when its ray leaves the top's level,
 -- a tick after its hub stops coming down. t87's log, read for 42054c02's form, has no TRIAL_KERB line after n=1 and
 -- does not show a kerb crossing. The crawl cases (the review's rides A1 to A3, B1 and B2) and the teleport and
--- level-shift rides are this form's; it has not been trialled.
+-- level-shift rides are this form's; it has not been trialled. The stall at a kerb's lip that game trial t112
+-- recorded is replayed in kerb_replay_tests; the rest case here is drawn by the hold and the ease it set.
 local Fall=require("./ride_fall_tests")
 local Geometry=require("./bike_geometry")
 local Visual=require("./bike_visual")
@@ -801,7 +802,7 @@ function T.run()
         local opts={height=function(_,z) return dir*z>0 and 0 or top end,
             place={speed=dir*speed,yaw=yaw,z=-dir*lead-(axle[3]-COM[3])*c},
             steps=o.steps or math.floor(math.min(o.cap or 1500,(lead+WB*c+(o.after or .4))/(speed*c)/h+40)),
-            teleport=o.teleport,shift=o.shift,hips=o.hips,speed_at=o.speed_at}
+            teleport=o.teleport,shift=o.shift,hips=o.hips,speed_at=o.speed_at,steer=o.steer,steer_when=o.steer_when}
         return closed(opts)
     end
     -- Each step a wheel's drawn tyre is off the body's by more than 1 mm, as "step k front/rear +0.0500".
@@ -850,6 +851,34 @@ function T.run()
             end
             for _,r in ipairs(rows) do check(not r.stop,what..": the ride goes on at step "..r.k) end
         end
+    end)
+    case(function() -- Closed loop: rolled off a 15 cm kerb at 45 degrees with the bars turned full at the edge, a wheel whose ray keeps coming back onto the top it left is drawn on the body.
+        -- The motion review of f95c455c's form (round 3) found these rides: the front at 0.2 m/s, the bars full left 0.1 m
+        -- before the edge, and the rear first at 0.1 m/s, the bars full right. The turned wheel creeps along the edge,
+        -- its hub within a few centimetres of it, and its ray comes back onto the top every few steps, the hub drifting
+        -- either way. f95c455c drew the front of the first lifted over 5 mm on 64 steps from step 78 on, up to 3.6 cm,
+        -- and the rear of the second on 98, up to 2.7 cm, each lift set down again within a few steps. The front of the
+        -- first lands on the road at about step 315 and climbs the kerb's foot there, drawn as before.
+        local c=math.cos(math.rad(45))
+        local function from(k0) local seen=0 return function() seen+=1 return seen>=k0 end end
+        local rows=review_kerb(.15,.2,1,45,{steer=-1,steer_when=from(math.max(1,math.floor(.1/(.2*c)/h)))})
+        -- Lifted, as a climb: a tyre drawn more than 5 mm over the body's (a held tyre is drawn where the body has it).
+        local function lifted(rows,i,to)
+            local out,most=0,0
+            for _,r in ipairs(rows) do
+                if r.k<=to and r.u[i]>.005 then out+=1 end
+                if r.k<=to then most=math.max(most,r.u[i]) end
+            end
+            return out,most
+        end
+        local count,most=lifted(rows,1,300)
+        print(string.format("MEASURE turned off at 45 degrees, front first: drawn lifted over 5 mm at %d steps before step 300, at most %.4f m",count,most))
+        check(count==0,string.format("turned off at 45 degrees, front first: the front is not drawn lifted before it lands on the road: %d steps, at most %.4f m",count,most))
+        rows=review_kerb(.15,.1,-1,45,{steer=1,steer_when=from(math.max(1,math.floor(.1/(.1*c)/h)))})
+        count,most=lifted(rows,2,math.huge)
+        print(string.format("MEASURE turned off at 45 degrees, rear first: the rear drawn lifted over 5 mm at %d steps, at most %.4f m",count,most))
+        check(count==0,string.format("turned off at 45 degrees, rear first: the rear is not drawn lifted: %d steps, at most %.4f m",count,most))
+        for _,r in ipairs(rows) do check(not r.stop,"turned off at 45 degrees: the ride goes on at step "..r.k) end
     end)
     case(function() -- Closed loop: rolled off a kerb and back up it, the front climbing back onto the top is drawn climbing, not held in it.
         -- Front first off 15 or 20 cm at 0.4 m/s, the held speed reversed when the front hub is 15 cm past the edge. The
@@ -918,29 +947,38 @@ function T.run()
     end
     local LEVEL=T77_TOP+R-REAR[2]+COM[2]
     local function front_of(pose) return hub_of({center_of_mass=pose.position,orientation=pose.rotation},FRONT) end
-    case(function() -- A bike come to rest with its front ray over a kerb it fell beside is drawn in it a quarter second, then drawn up onto it at LIFT_RATE.
+    case(function() -- A bike come to rest with its front ray over a kerb it fell beside is drawn in it FIT_HOLD, 0.6 s, then eased up onto it at FIT_EASE, 0.3 m/s.
+        -- Game trial t112's front, stalled at a kerb's lip, was held 0.267 s before its tyre touched the top
+        -- (kerb_replay_tests); a quarter second let go of it a tick before and drew it up 5 cm in one step. Let go, it
+        -- is eased up 5 mm a step, about the rate the kernel lifted t112's front tyre there, never LIFT_RATE's 5 cm.
         local poses,edge=from_t77(function(last)
             local out={}
-            for i=1,40 do out[i]={com=last.com,phi=last.phi} end
+            for i=1,100 do out[i]={com=last.com,phi=last.phi} end
             return out
         end)
         local steps=run(kerb(T77_TOP,edge),poses,check,"come to rest beside a kerb")
         check(front_of(poses[#poses])[3]<edge,"at rest, the front ray is over the top")
-        -- FIT_HOLD, a quarter second: the step it is first held and the 14 after it are the body's, the 16th is drawn.
-        local held=math.floor(.25/h+.5)
+        -- FIT_HOLD: the step it is first held and the 35 after it are the body's, the 37th is drawn.
+        local held=math.floor(.6/h+.5)
         for k=at579,at579+held-1 do
             check(not drawn(steps[k].shown),string.format("step %d of the rest, held beside the kerb, is the body's",k-at579+1))
         end
-        check(drawn(steps[at579+held].shown),"the step after the quarter second is drawn")
+        check(drawn(steps[at579+held].shown),"the step after FIT_HOLD is drawn")
+        local ease=.3*h
         local last,full=0,nil
         for k=at579+held,#steps do
             local up=steps[k].front[2]-steps[k].body_front[2]
-            check(up-last<=STEP_RISE+1e-6,string.format("step %d of the rest: drawn up %.4f, no more than one LIFT_RATE step on %.4f",k-at579+1,up,last))
-            if not full and k>at579+held and math.abs(up-last)<1e-6 then full=k-at579-held end
+            check(up-last<=ease+1e-6,string.format("step %d of the rest: drawn up %.4f, no more than one FIT_EASE step on %.4f",k-at579+1,up,last))
+            -- The first step that rises less than a whole FIT_EASE step is the one that reaches the top.
+            if not full then
+                if up-last<ease-1e-6 then full=k-at579-held end
+            elseif k>at579+held+full then
+                check(math.abs(up-last)<1e-6,string.format("step %d of the rest: once on the top it stays there, %.4f on %.4f",k-at579+1,up,last))
+            end
             last=up
         end
-        print(string.format("MEASURE come to rest beside a kerb: held %d steps, then drawn up to %.4f, %s steps after",held,last,tostring(full)))
-        check(last>.15 and full and full<=6,string.format("and is drawn up out of it within six steps, to %.4f",last))
+        print(string.format("MEASURE come to rest beside a kerb: held %d steps, then eased up to %.4f, reached %s steps after",held,last,tostring(full)))
+        check(last>.15 and full and full>=30 and full<=40,string.format("and is eased up out of it in 30 to 40 steps, to %.4f (%s)",last,tostring(full)))
     end)
     case(function() -- A front held beside a kerb stays held when its ray crosses a 1 cm seam on the top: the ground under it moved less than FIT_JUMP.
         local poses,edge=from_t77(function(last)
@@ -1262,6 +1300,80 @@ function T.run()
                 check(held>=10 and lifted==0,string.format("%s: drawn on the body on the steps its ray is over the kerb: %d held, %d lifted",what,held,lifted))
             else
                 check(lifted>=10 and held==0,string.format("%s: drawn up 5 cm on the steps its ray is over the kerb, as before: %d lifted, %d held",what,lifted,held))
+            end
+        end
+    end)
+    case(function() -- A front that left a top and never touched down since is still beside it within a tyre's radius of where it was last held there, and no further.
+        -- The front tyre stands on a 19.8 cm top, its hub 1 cm short of the edge; the hub passes the edge and sinks at
+        -- 0.2 m/s while it slides 0.2 m along the kerb, until its tyre is 5 cm under the top; it swings 1 cm back over
+        -- the top falling at 0.5 m/s (held, the hub's last place held beside the top), and out again; then it rolls on,
+        -- its tyre 14 cm over the road and touching nothing, to a second kerb of the same height d past the first,
+        -- where its ray crosses that kerb's foot every other step, the hub coming down at 0.15 m/s and moving no way
+        -- along the ground (as foot_after poses it). From where its tyre left the top the foot is more than a tyre's
+        -- radius away; from where it was last held, d. Landed on the road first, its tyre has touched down since it
+        -- left: it is judged by its travel again, and crossing the foot rolling forward it is drawn up as before.
+        -- Come down to hover over the road, its tyre 3 cm over it is still away (ON_GROUND is 2 cm), 1.5 cm over it has
+        -- touched down; with the ray finding nothing over the road (a drop past its reach) it is still away. Landed,
+        -- then up off the road again and swung back over the top a second time, falling (held), it has touched down
+        -- since it left: where it was held that second time does not keep the top remembered.
+        local rel=M.sub(FRONT,COM)
+        local top=T77_TOP
+        for _,row in ipairs({{.20,"held"},{.35,"as before"},{.20,"as before",0},{.20,"held",.03},{.20,"as before",.015},
+            {.20,"held",nil,true},{.20,"as before",0,false,true}}) do
+            local d,want,land,miss,bounce=row[1],row[2],row[3],row[4],row[5]
+            local track,over={},{}
+            local function at(x,y,z,velocity) track[#track+1]={com={x-rel[1],y-rel[2],z-rel[3]},phi=0,velocity=velocity} end
+            local y=top+R
+            for k=1,4 do at(0,y,-.05+.01*k) end
+            local x=0
+            while y-R>top-.05 do y-=.2*h;x=math.min(.2,x+.01);at(x,y,.005) end
+            while x<.2 do x=math.min(.2,x+.01);at(x,y,.005) end
+            y-=.5*h;at(x,y,-.005,{0,-.5,0})
+            local flick=#track
+            at(x,y,.005)
+            local z=.005
+            if land then while y>R+land do y=math.max(R+land,y-.2*h);at(x,y,z) end end
+            if bounce then
+                while y<R+.05 do y=math.min(R+.05,y+.2*h);at(x,y,z) end
+                y-=.5*h;at(x,y,-.005,{0,-.5,0})
+                flick=#track
+                at(x,y,.005)
+            end
+            while z<d-.003 do z=math.min(d-.003,z+.01);at(x,y,z) end
+            local start=#track
+            for k=1,24 do
+                local up=k%2==0
+                at(x,y,d+(up and .003 or -.003),land~=0 and {0,-.15,0} or nil)
+                over[#track]=up
+            end
+            local ground=function(from,to,count,i)
+                if count~=2 then return hit(from,to,0) end
+                if i==2 then return hit(from,to,from.y-R+.005) end
+                if from.z<0 then return hit(from,to,top) end
+                if from.z<d and miss then return {status="clear"} end
+                return hit(from,to,from.z>=d and top or 0)
+            end
+            local how=bounce and "landed, bounced and held again" or land==0 and "landed on the road" or land and string.format("hovering %.3f over the road",land) or miss and "away over a drop" or "away"
+            local what=string.format("a front %s from a top, last held 0.2 m along it, a kerb's foot %.2f m on",how,d)
+            local steps=run(ground,posed(track,0),check,what)
+            check(not drawn(steps[flick].shown),what..": swung back over the top it left, falling, it is held")
+            -- ride_runtime.lua's ON_GROUND, 2 cm: no step's tyre is within it of the ground under its hub.
+            for k=5,(land==0 or land==.015 or miss or bounce) and 0 or #steps do
+                local hz=track[k].com[3]+rel[3]
+                local gap=steps[k].body_front[2]-((hz<0 or hz>=d) and top or 0)
+                check(math.abs(gap)>.02,string.format("%s: step %d, the tyre touches nothing: %.4f",what,k,gap))
+            end
+            local lifted,held=0,0
+            for k=start+1,#steps do
+                local up=steps[k].front[2]-steps[k].body_front[2]
+                if over[k] then
+                    if up>.02 then lifted+=1 elseif math.abs(up)<.001 then held+=1 end
+                end
+            end
+            if want=="held" then
+                check(held==12 and lifted==0,string.format("%s: within a tyre's radius of where it was held, drawn on the body over the kerb: %d held, %d lifted",what,held,lifted))
+            else
+                check(lifted==12 and held==0,string.format("%s: past a tyre's radius from where it was held, drawn up as before: %d lifted, %d held",what,lifted,held))
             end
         end
     end)

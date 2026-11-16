@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "matrix": "closed-experimental-two-cycle-v1",
-  "flat_file_count": 108,
-  "quota_file_count": 109,
-  "expected_processes": 55,
-  "expected_cases": 1134,
-  "expected_assertions": 241550,
+  "flat_file_count": 109,
+  "quota_file_count": 110,
+  "expected_processes": 56,
+  "expected_cases": 1175,
+  "expected_assertions": 299494,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -113,8 +113,8 @@
     {
       "source": "Test/bmx_playable_main_tests.lua",
       "destination": "bmx_playable_main_tests.lua",
-      "bytes": 40386,
-      "sha256": "D0F84977DC6B46B1EACF984E094B91F6FAE6E2AE2F9FAEC26AE21A721DB37A6A"
+      "bytes": 42815,
+      "sha256": "8E6E835F99417FB569AC5A61C14DB32E43F21214E05E7EE974C26226C4E84462"
     },
     {
       "source": "Test/source_cleanup_reconcile_tests.lua",
@@ -227,14 +227,14 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime.lua",
-      "bytes": 180105,
-      "sha256": "A27D690A40E929856A0F894D58696FC4001E2E1A60527490EF2A2D32FD9F19AE",
+      "bytes": 184938,
+      "sha256": "7CD7EFD811AA444CD561FD593081B8313C7B08F6C815CC231F2EAD7A3EB58DCF",
       "test_transform": {
         "kind": "inert_raw_ride_fixture",
         "before": "local ACTIVATION_QUALIFIED = true",
         "after": "local ACTIVATION_QUALIFIED = false",
-        "bytes": 180106,
-        "sha256": "5C5E374E735B86E4D681086312542042A866AE7D0545F9534677CF4BB90F4645"
+        "bytes": 184939,
+        "sha256": "D82ECE4B85CBB68489C552A61BB9AB9EBBD8F23D1C02352B0FF12ABC4FDF3270"
       }
     },
     {
@@ -390,8 +390,8 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime_qualified_fixture.lua",
-      "bytes": 180105,
-      "sha256": "A27D690A40E929856A0F894D58696FC4001E2E1A60527490EF2A2D32FD9F19AE"
+      "bytes": 184938,
+      "sha256": "7CD7EFD811AA444CD561FD593081B8313C7B08F6C815CC231F2EAD7A3EB58DCF"
     },
     {
       "source": "Test/barspin_rider_pose_integration_tests.lua",
@@ -444,8 +444,8 @@
     {
       "source": "plugin/y_button.lua",
       "destination": "y_button.lua",
-      "bytes": 22586,
-      "sha256": "DC0E4E585D833F23DD82DA1B5085B055115EF3CBDF41C368B7CCA3493DCBB35D"
+      "bytes": 30097,
+      "sha256": "40FADBA563F540B44C0D27C25621FD7435B6550F6C8262E6F2AF7E9C55DFECBF"
     },
     {
       "source": "Test/pedal_brake_priority_tests.lua",
@@ -599,10 +599,16 @@
       }
     },
     {
+      "source": "Test/kerb_fit_tests.lua",
+      "destination": "kerb_fit_tests.lua",
+      "bytes": 60501,
+      "sha256": "A2EF706646F46F993F17A7C9B4EEBF8A21679EE9AA293D19BE83FE6B70362C28"
+    },
+    {
       "source": "Test/y_button_tests.lua",
       "destination": "y_button_tests.lua",
-      "bytes": 87029,
-      "sha256": "7D53E6ECBAC20A63C869C4DCC14640E49D425F284FD00122A7779DE8BEFDEE93"
+      "bytes": 121829,
+      "sha256": "C99D8551482EB400EA5C2C0A59CB8B5CCF5CB60C9C9BA3EB7F6084E21305405B"
     },
     {
       "source": "plugin/mount_surface.lua",
@@ -814,8 +820,8 @@
     },
     {
       "source": "plugin/ride_runtime.lua",
-      "bytes": 180105,
-      "sha256": "A27D690A40E929856A0F894D58696FC4001E2E1A60527490EF2A2D32FD9F19AE"
+      "bytes": 184938,
+      "sha256": "7CD7EFD811AA444CD561FD593081B8313C7B08F6C815CC231F2EAD7A3EB58DCF"
     },
     {
       "source": "plugin/tire.lua",
@@ -824,8 +830,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 93779,
-      "sha256": "4BA5D86B53334B261D4AE50F8BD0F8C17D137992DA9E13027F810042206E6A2E"
+      "bytes": 98331,
+      "sha256": "7474A9B53F2EAA22F47A31B3B07EE33A541408B7AAA05642D72356067525FAB0"
     },
     {
       "source": "reskate-plugin.json",
@@ -859,8 +865,8 @@
     },
     {
       "source": "plugin/y_button.lua",
-      "bytes": 22586,
-      "sha256": "DC0E4E585D833F23DD82DA1B5085B055115EF3CBDF41C368B7CCA3493DCBB35D"
+      "bytes": 30097,
+      "sha256": "40FADBA563F540B44C0D27C25621FD7435B6550F6C8262E6F2AF7E9C55DFECBF"
     },
     {
       "source": "plugin/mount_surface.lua",
@@ -1071,8 +1077,8 @@
       "suite": "bmx_playable_main_tests",
       "invoked": "bmx_playable_main_tests",
       "context": "flat",
-      "expected_cases": 20,
-      "expected_assertions": 450
+      "expected_cases": 21,
+      "expected_assertions": 474
     },
     {
       "suite": "source_cleanup_reconcile_tests",
@@ -1292,11 +1298,18 @@
       "expected_assertions": 110809
     },
     {
+      "suite": "kerb_fit_tests",
+      "invoked": "kerb_fit_tests",
+      "context": "flat",
+      "expected_cases": 19,
+      "expected_assertions": 23578
+    },
+    {
       "suite": "y_button_tests",
       "invoked": "y_button_tests",
       "context": "flat",
-      "expected_cases": 47,
-      "expected_assertions": 7556
+      "expected_cases": 68,
+      "expected_assertions": 41898
     },
     {
       "suite": "grind_contact_tests",

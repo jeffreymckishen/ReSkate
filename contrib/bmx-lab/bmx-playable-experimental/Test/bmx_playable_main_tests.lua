@@ -67,6 +67,13 @@ function Tests.run()
             function R.menu.game() return {open=false} end
             function R.input.gamepad() return world.pad end
             function R.input.game_buttons(hidden,held,pause)
+                -- Only y_button.lua calls it: the first frame below this fake outside this file.
+                local from=""
+                for _,line in string.split(debug.traceback(),"\n") do
+                    if line~="" and not line:find("bmx_playable_main_tests.lua",1,true) and not line:find("[C]",1,true) then from=line;break end
+                end
+                world.callers=world.callers or {}
+                world.callers[#world.callers+1]=from
                 world.masks[#world.masks+1]={hidden,held,pause};f.events[#f.events+1]="mask "..hidden
             end
             function R.skater.telemetry()
@@ -473,6 +480,29 @@ function Tests.run()
         f.callbacks.unload()
         check(#world.masks==2 and world.masks[2][1]==0 and f.events[#f.events]=="unload" and f.events[#f.events-1]=="mask 0"
             and f.hold()==false,"unload gives Y back, then unloads Entry")
+        for _,from in world.callers do check(from:find("/y_button.lua:",1,true)~=nil,"only y_button.lua calls game_buttons: "..from) end
+    end)
+    case("bike mode off, on the board: main's tick keeps the chord's A from the game after LB, before the chord's action",function()
+        -- The SDK delivers a bind's press before the plugin's tick (plugin_host.cpp follow_game), and the game polls the
+        -- pad before either, so A must be hidden by a tick that saw LB alone.
+        local world={records={},writes=0,now=0,pad=pad(),masks={},state=100}
+        local f=setup(nil,world)
+        f.report={phase="skateboard",admitted=true,detail="",core_phase="idle",cleanup_pending=false,cleanup_unknown=false}
+        f.start=100
+        for _=1,5 do world.now+=16;f.callbacks.tick(16) end
+        check(#world.masks==0,"no LB: nothing hidden")
+        world.pad.buttons.lb=true;world.now+=16;f.callbacks.tick(16)
+        check(#world.masks==1 and world.masks[1][1]==0x1000 and world.masks[1][2]==0 and world.masks[1][3]==false
+            and f.hold()==true,"LB held: A is kept from the game, and the Entry's hold says so")
+        world.pad.buttons.a=true;f.callbacks.action("bmx_mount_pad")
+        check(f.mounts==1 and f.events[#f.events]=="mount" and #world.masks==1,"the chord asks the Entry for the Mount, with A kept")
+        world.pad.buttons.lb=false;world.pad.buttons.a=false;world.now+=16;f.callbacks.tick(16)
+        check(#world.masks==2 and world.masks[2][1]==0,"the refused Mount left the mod idle; let go, A is given back")
+        world.pad.buttons.lb=true;world.now+=16;f.callbacks.tick(16)
+        f.callbacks.unload()
+        check(#world.masks==4 and world.masks[4][1]==0 and f.events[#f.events]=="unload" and f.events[#f.events-1]=="mask 0",
+            "unload gives A back, then unloads Entry")
+        for _,from in world.callers do check(from:find("/y_button.lua:",1,true)~=nil,"only y_button.lua calls game_buttons: "..from) end
     end)
     case("while the bike rides its hop goes to skate.'s score HUD every tick, and unload clears the line once",function()
         -- A hop in the air with a barspin and a tailwhip caught, as Entry's score view gives it.

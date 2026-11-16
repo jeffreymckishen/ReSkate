@@ -979,7 +979,8 @@ local function pose_step(sample,pose,now)
     -- Use the same measured frame and current articulation as the bike visual.
     -- Delaying only the rider's body shifts its CPU targets away from the requested grips and pedals.
     local body=sample
-    local input={bike={center_of_mass=body.position,rotation=body.rotation},articulation=articulation}
+    -- The body's velocity too, from the same read: the Poser's give answers its vertical change (MP.give_step).
+    local input={bike={center_of_mass=body.position,rotation=body.rotation},articulation=articulation,velocity=body.velocity}
     -- In a manual Ride publishes how far the physics shifts the rider's weight; the rider is posed there,
     -- standing as far as Ride has it up on the pedals, which it eases in and out with the manual, and in a
     -- nose manual on the front wheel as far as Ride has it, forward over the bars as far as the cranks allow.

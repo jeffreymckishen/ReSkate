@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "matrix": "closed-experimental-two-cycle-v1",
-  "flat_file_count": 108,
-  "quota_file_count": 109,
-  "expected_processes": 55,
-  "expected_cases": 1093,
-  "expected_assertions": 240236,
+  "flat_file_count": 110,
+  "quota_file_count": 111,
+  "expected_processes": 56,
+  "expected_cases": 1110,
+  "expected_assertions": 276315,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -179,8 +179,8 @@
     {
       "source": "plugin/bike_runtime_core.lua",
       "destination": "bike_runtime_core.lua",
-      "bytes": 158781,
-      "sha256": "6B932A317D92DD1C6B627EA99F734953216AABA8BFCE55E38339BEBDAF57F26B"
+      "bytes": 158917,
+      "sha256": "00D2361ED465D9B7CFCE5EEBDA35A1FA573529BAEF42055C726DD92D19A6A55D"
     },
     {
       "source": "plugin/force_math.lua",
@@ -252,8 +252,8 @@
     {
       "source": "plugin/mounted_pose.lua",
       "destination": "mounted_pose.lua",
-      "bytes": 85843,
-      "sha256": "87762D55820A583E5CE65CC564140F5987E2A093CC316E8A15A806BFAF2355FA"
+      "bytes": 96423,
+      "sha256": "735E47AC6779883906E53C0B952C8FAC6B39E58FDDB7196BF96BB8516B94D29E"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -396,26 +396,26 @@
     {
       "source": "Test/barspin_rider_pose_integration_tests.lua",
       "destination": "barspin_rider_pose_integration_tests.lua",
-      "bytes": 28791,
-      "sha256": "946101B5B77245359C76BBD85796D623BEB090E6AD0011AF1E1BDDD81138D53C"
+      "bytes": 28984,
+      "sha256": "8BBCF0010A1F0A5D66277A21DC12BA129636D2B18F8A33EEAB11F513A4D51540"
     },
     {
       "source": "Test/core_session_renewable_fixture.lua",
       "destination": "core_session_renewable_fixture.lua",
-      "bytes": 158811,
-      "sha256": "F217924540B5B8D3544D67B05D0F22FBF0AD7454A28B6A7A0928F6679A56F01B"
+      "bytes": 158947,
+      "sha256": "2F598EACC737195E22A4C102F83D1F4842C5FCDB0380770BD164E16F0AD334A9"
     },
     {
       "source": "Test/tailwhip_integration_tests.lua",
       "destination": "tailwhip_integration_tests.lua",
-      "bytes": 22296,
-      "sha256": "A55C3CB57DA291FECBBA2E777FDB6EA5A1C429BCA501ABC018AF45464B6D6784"
+      "bytes": 22489,
+      "sha256": "D4E21D41FE9C08F51E967FC89B5F809FE50E0598AB3029511756523C0C77F07A"
     },
     {
-      "bytes": 44876,
+      "bytes": 45069,
       "destination": "one_hander_integration_tests.lua",
       "source": "Test/one_hander_integration_tests.lua",
-      "sha256": "7E2E26D4F86942844DFD9F211AFCA539AD6FA322CF19AC62827603A0FF07B841"
+      "sha256": "9C0C2DE01AF9AF40E141067999AA480E733CDA16BF5B36A6D1BE15A61AAA4855"
     },
     {
       "source": "Test/playable_grade_spawn_tests.lua",
@@ -426,8 +426,8 @@
     {
       "source": "Test/core_session_renewable_tests.lua",
       "destination": "core_session_renewable_tests.lua",
-      "bytes": 50771,
-      "sha256": "01669D9D61A434B59D9501BE0903EFD9118277581DC2FC3F5E44BE5D57207F93"
+      "bytes": 52150,
+      "sha256": "A5FC11D01F6AA5D920879B6950B57687E30115B36803F92A5438C44DF4142ACA"
     },
     {
       "source": "plugin/score_runtime.lua",
@@ -488,6 +488,18 @@
       "destination": "mounted_pose_parent_fixture.lua",
       "bytes": 74587,
       "sha256": "A210C69BB859B5EEB89F7BE5E671797C0737AA7E414DCB2CB6FFB6D14C3E9BFB"
+    },
+    {
+      "source": "Test/mounted_pose_give_tests.lua",
+      "destination": "mounted_pose_give_tests.lua",
+      "bytes": 56426,
+      "sha256": "F930EE8815B8BE3D912FB75CCC4F6537C83BB15BF954C0000C16BD5DCF9CA4AF"
+    },
+    {
+      "source": "Test/mounted_pose_give_parent_fixture.lua",
+      "destination": "mounted_pose_give_parent_fixture.lua",
+      "bytes": 85843,
+      "sha256": "87762D55820A583E5CE65CC564140F5987E2A093CC316E8A15A806BFAF2355FA"
     },
     {
       "source": "Test/steered_hub_geometry_tests.lua",
@@ -684,8 +696,8 @@
     },
     {
       "source": "plugin/bike_runtime_core.lua",
-      "bytes": 158781,
-      "sha256": "6B932A317D92DD1C6B627EA99F734953216AABA8BFCE55E38339BEBDAF57F26B"
+      "bytes": 158917,
+      "sha256": "00D2361ED465D9B7CFCE5EEBDA35A1FA573529BAEF42055C726DD92D19A6A55D"
     },
     {
       "source": "plugin/bike_runtime.lua",
@@ -789,8 +801,8 @@
     },
     {
       "source": "plugin/mounted_pose.lua",
-      "bytes": 85843,
-      "sha256": "87762D55820A583E5CE65CC564140F5987E2A093CC316E8A15A806BFAF2355FA"
+      "bytes": 96423,
+      "sha256": "735E47AC6779883906E53C0B952C8FAC6B39E58FDDB7196BF96BB8516B94D29E"
     },
     {
       "source": "plugin/pump.lua",
@@ -824,8 +836,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 89209,
-      "sha256": "1840AA41A3F756FE522CCD24BA2481F56C2A74ED048A0661E656F80A672B484E"
+      "bytes": 90132,
+      "sha256": "9D1F16B1B807185C1FA7DE8E3E465EC647BF20D73309740FC18D7D36B2302B1C"
     },
     {
       "source": "reskate-plugin.json",
@@ -913,8 +925,8 @@
     {
       "source": "plugin/bike_runtime_core.lua",
       "fixture": "Test/core_session_renewable_fixture.lua",
-      "source_sha256": "6B932A317D92DD1C6B627EA99F734953216AABA8BFCE55E38339BEBDAF57F26B",
-      "fixture_sha256": "F217924540B5B8D3544D67B05D0F22FBF0AD7454A28B6A7A0928F6679A56F01B",
+      "source_sha256": "00D2361ED465D9B7CFCE5EEBDA35A1FA573529BAEF42055C726DD92D19A6A55D",
+      "fixture_sha256": "2F598EACC737195E22A4C102F83D1F4842C5FCDB0380770BD164E16F0AD334A9",
       "prefix": "return function(require)\n",
       "suffix": "\nend\n"
     },
@@ -1155,8 +1167,8 @@
       "suite": "core_session_renewable_tests",
       "invoked": "core_session_renewable_tests",
       "context": "flat",
-      "expected_cases": 23,
-      "expected_assertions": 306
+      "expected_cases": 24,
+      "expected_assertions": 470
     },
     {
       "suite": "pedal_brake_priority_tests",
@@ -1199,6 +1211,13 @@
       "context": "flat",
       "expected_cases": 9,
       "expected_assertions": 7192
+    },
+    {
+      "suite": "mounted_pose_give_tests",
+      "invoked": "mounted_pose_give_tests",
+      "context": "flat",
+      "expected_cases": 16,
+      "expected_assertions": 35915
     },
     {
       "suite": "steered_hub_geometry_tests",

@@ -318,6 +318,8 @@ function Tests.run()
         return c.pose_input
     end
     local function plan(input)
+        -- The Poser takes the body's velocity for its give (MP.give_step) and composes without it, as here.
+        if input.velocity~=nil then input=table.clone(input);input.velocity=nil end
         local out,why=MP.compose(input);check(out~=nil,"existing mounted pose: "..tostring(why));return out
     end
     local input=capture(posing.presentation_pose)

@@ -105,7 +105,7 @@ local function fixture(session,options)
         local sample={serial=tostring(f.body_reads+1),epoch=not f.omit_epoch and f.epoch or nil,
             time=f.native_time or f.now/1000,seconds=options.real_pose and 1/60 or .2,
             position=f.body_position or vector.create(0,1,0),rotation=f.body_rotation or {0,0,0,1},
-            velocity=vector.create(0,0,0),angular_velocity=vector.create(0,0,0),mass=106,inertia=vector.create(26,32,10)}
+            velocity=f.body_velocity or vector.create(0,0,0),angular_velocity=vector.create(0,0,0),mass=106,inertia=vector.create(26,32,10)}
         f.sample=sample;return sample
     end
     function P.probe_batch(body,epoch)
@@ -691,6 +691,26 @@ function Tests.run()
             local dot=0;for i=1,4 do dot+=q[i]*want[i] end
             check(math.abs(1-math.abs(dot))<1e-10,"the requested right-foot world turn uses current measured rotation")
         end
+    end)
+    case("public Core hands the actual Poser the body's velocity: a landing's change of vertical speed sinks the hips",function()
+        local f=pose_fixture()
+        -- Going down at a steady 2.6 m/s for half a second (no change of speed, so the give settles), then a landing's
+        -- change of 1.6 m/s in one 17 ms tick, then still: the body read's own velocity is all that changes, the
+        -- position held.
+        f.body_position=vector.create(.06,1,.12);f.body_velocity=vector.create(0,-2.6,0)
+        for _=1,30 do aligned_pose(f,f.tick(17)) end
+        f.body_velocity=vector.create(0,-1,0)
+        aligned_pose(f,f.tick(17))
+        f.body_velocity=vector.create(0,0,0)
+        local out=f.tick(17)
+        aligned_pose(f,out)
+        local expected=assert(MP.compose({bike={center_of_mass=f.sample.position,rotation=f.sample.rotation},
+            articulation={crank_phase=f.presentation_pose.crank_phase,steer=f.presentation_pose.steer}}))
+        local sent=out.pose.plan.hips
+        check(expected.targets.hips[2]-sent[2]>.001,
+            "the hips sent sit lower than the pose with no give: "..tostring(expected.targets.hips[2]-sent[2]))
+        check(math.abs(expected.targets.hips[1]-sent[1])<1e-3 and math.abs(expected.targets.hips[3]-sent[3])<1e-3,
+            "on a level bike the give moves the hips down, not along")
     end)
     case("public current-frame pose preserves stop and unload release lifecycle",function()
         for _,action in ipairs({"stop","unload"}) do

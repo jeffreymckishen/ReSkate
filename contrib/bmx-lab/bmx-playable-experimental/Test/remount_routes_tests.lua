@@ -2858,6 +2858,87 @@ function T.run()
             "menu later: its preparation does not begin with the menu line: "..tostring(seen).." "..tostring(w.entry:help_line()))
         w.on_tick=nil
     end)
+    -- A Return beside a kerb (t87's: the rider set down on foot 0.35 m in front of a 0.196 m kerb's face, facing away)
+    -- through the real Core, and one on open ground, side by side. The kerb Return gives the board by one placement
+    -- with on_board=true, which the constructed game carries out as t92's act 2 was seen to: pending for 27 ticks, then
+    -- the rider on the board where it was sent.
+    local function stand_world(w,kerb)
+        local position,heading=vector.create(0,0,0),0
+        w.sent,w.placed={},0
+        w.R.world.probe=function(from,to)
+            if from.y-to.y>1 then
+                return {status="hit",position=vector.create(from.x,kerb and from.z<-.35 and .196 or 0,from.z),fraction=.8}
+            end
+            -- A level line: it hits the kerb when it is lower than its top and reaches past its face.
+            if kerb and from.y<.196 and math.min(from.z,to.z)<-.35 then return {status="hit",position=vector.create(from.x,from.y,-.35),fraction=.5} end
+            return {status="clear"}
+        end
+        local P=w.R.world.physics
+        local base=P.probe_batch
+        P.probe_batch=function(body,epoch,rays,settings)
+            if #rays~=4 then return base(body,epoch,rays,settings) end
+            local from=rays[1].from
+            local batch={status="available",epoch=epoch,native_casts=4,budget_exhausted=false,local_actor_excluded=false,
+                owned_bodies_excluded=true,requested_query_preset="camera",named_actor_categories_absent=true,rays={}}
+            batch.rays[1]={status="hit",fraction=from.y/(from.y-rays[1].to.y),position=vector.create(from.x,0,from.z),normal_available=true,
+                normal=vector.create(0,1,0),motion="measured",surface_velocity_available=true,surface_velocity=vector.create(0,0,0)}
+            for i=2,4 do batch.rays[i]={status="clear"} end
+            return batch
+        end
+        local queued
+        w.R.skater.teleport=function(p,h,options)
+            w.sent[#w.sent+1]={at=p,heading=h,on_board=options and options.on_board,stock=w.stock}
+            if w.stock==100 then position,heading=p,h;w.placed+=1;return true end
+            queued={at=p,heading=h,ticks=27};return true
+        end
+        w.R.skater.get=function() return {airborne=w.airborne,position=position,heading=heading} end
+        local telemetry=w.R.skater.telemetry
+        w.R.skater.telemetry=function() local t=telemetry();t.teleport_pending=queued~=nil;return t end
+        w.on_tick=function()
+            if queued then
+                queued.ticks-=1
+                if queued.ticks<=0 then position,heading=queued.at,queued.heading;w.stock=100;queued=nil end
+            end
+        end
+    end
+    case(function() -- t87's kerb, through the real Core: a placement, then a Mount, a ride and a second Return as after any Return.
+        local status={}
+        for _,kerb in ipairs({false,true}) do
+            local lines={}
+            local w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end});stand_world(w,kerb)
+            local pulses=w.pulse_n
+            check(w.entry:return_to_skateboard() and w.entry:status().return_position~=nil,"the Return measured a placement")
+            for _=1,3000 do w.tick();local p=w.entry:status().phase;if p=="skateboard" or p=="blocked" then break end end
+            local s=w.entry:status()
+            local where=kerb and "beside the kerb" or "on open ground"
+            check(s.phase=="skateboard" and w.stock==100,where..": the Return ends on the board: "..tostring(s.detail))
+            if kerb then
+                check(w.pulse_n==pulses and #w.sent==1 and w.sent[1].on_board==true and w.sent[1].stock==504 and w.placed==0,
+                    where..": by one placement from on foot and no Y: "..(w.pulse_n-pulses).." Y, "..#w.sent.." teleports")
+                check(math.abs(w.sent[1].at.z-1.05)<1e-6 and math.abs(w.sent[1].at.y-.01)<1e-6,where..": 1.05 m ahead of the kerb")
+                check(told(lines,"Return look: the game is done with the placement; the rider is on the board at 0.000,0.010,1.050, 0.000 m from it."),
+                    where..": the log says the game was done with it")
+            else
+                check(w.pulse_n==pulses+1 and #w.sent==1 and w.sent[1].stock==100 and w.placed==1,
+                    where..": one Y and the measured placement once on the board, as before")
+            end
+            status[kerb]={s.phase,s.detail,s.attempts_used,s.return_requested,s.recovery_pending,w.entry:next_start_state(),
+                w.entry:help_line(),w.manager:status().phase}
+            -- On flat ground again: a Mount from the board, a ride, and a second Return with its own Y.
+            w.on_tick=nil;stand_world(w,false)
+            check(player_remounts(w,1),where..": the next Mount rides")
+            w.ride_ms(500)
+            pulses=w.pulse_n
+            check(w.entry:return_to_skateboard(),where..": the second Return is accepted")
+            for _=1,3000 do w.tick();local p=w.entry:status().phase;if p=="skateboard" or p=="blocked" then break end end
+            check(w.entry:status().phase=="skateboard" and w.pulse_n==pulses+1 and w.stock==100,
+                where..": the second Return gets the board with one Y: "..tostring(w.entry:status().detail))
+        end
+        for i=1,8 do
+            check(status[true][i]==status[false][i],"after the placement the Entry and Core read as after an ordinary Return, field "..i
+                ..": "..tostring(status[true][i]).." / "..tostring(status[false][i]))
+        end
+    end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end
 return T

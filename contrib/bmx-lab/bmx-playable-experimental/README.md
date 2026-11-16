@@ -686,24 +686,38 @@ offline the game does not keep it, so set it again each launch.
   no Y reaching the game, in the tests: there the unplugged pad still reads neutral, so the repeat asks ReSkate for
   one pulse, which ReSkate refuses, where before the Mount had already ended and asked for none. What ReSkate does
   with a controller really unplugged in that wait is not verified.
-- A Return that leaves the rider on foot right beside a kerb or another step first stands them, on foot, on level
-  ground about 1 m away, then asks the game for the board. The fault is from game trials t82 and t87 (2026-11-15 and
-  16): the bike stopped on the road just past a 0.196 m kerb, the game answered the Return's Y by gliding the rider
-  backward onto the kerb's top with no board, the next Y did nothing, and after 16 s the mod stopped with the rider on
-  foot. In t88 the rider, teleported on foot, got no board at that spot or on the kerb's edge, and got it at 0.70 m
-  from the kerb (2 of 2) or facing the kerb (8 of 8). Before its first Y a Return now casts 12 rays down round the
-  rider at 0.60 m. Level all round, and the Return goes on exactly as before, with the same calls on the same ticks.
-  Raised or lower ground beside level ground starts a search, one place a tick, ahead first, 1.05 m away: a place is
-  taken only when nothing stands between, over it lower than 2 m or within 0.60 m of it, and its own ring is level at
-  the rider's height. The rider is moved there once, on foot, and the board is asked for once the game is done with
-  the move, at most 6 s later. The Return's measured placement is then not sent. Anything the rays cannot say (no
-  answer, something that is not ground, no level ground at all), a refused move, or a rider who moves during the
-  search lets the Return go on as before. If the game still keeps the rider on foot after a Y and nobody has been
-  moved yet, the stand looks once more from where the game put them; otherwise, or after that second look, the Return
-  stops at once rather than pressing again in place for 16 s, and the HUD says "The game wouldn't give the board
-  here. Walk to open ground, then press Y for your board." (in bike mode, "... then press Y to ride."). A Mount works
-  from there as after the old stop. The fix has constructed tests only: none of its numbers has been tried in the
-  game, and water at the rider's height is not told from ground.
+- A Return that leaves the rider on foot right beside a kerb or another step gives them the board by placing them on
+  it, on level ground about 1 m away, instead of asking for it with Y. The fault is from game trials t82 and t87
+  (2026-11-15 and 16): the bike stopped on the road just past a 0.196 m kerb, the game answered the Return's Y by
+  gliding the rider backward onto the kerb's top with no board, the next Ys only shuffled them, and after 16 s the
+  mod stopped with the rider on foot. In t88 the rider, teleported on foot, got no board from Y at that spot facing away
+  or on the kerb's edge, and got it 0.70 m from the kerb (2 of 2) and at the failing spot itself facing the kerb (7
+  of 7). In t92 (2026-11-16), at that spot, a teleport with on_board=true sent with the rider on foot arrived 0.43 to
+  0.45 s later with the rider on the board, read 0.57 m from where it was sent and drawn back to 0.074 m from it about
+  0.4 s after that; the rider then read a hop (state 200) and had rolled 3.6 m by 7.8 s. The same teleport onto the
+  plaza landed 0.08 m off, at rest. One with on_board=false left the rider on foot, and teleports that leave the
+  option out kept whichever was asked last, so the mod always sends on_board=true.
+  Before its first Y a Return now casts 12 rays down round the rider at 0.60 m. Level all round, or anything the rays
+  cannot say, and the Return makes exactly the calls it made before, on the same ticks, on success and on failure
+  (tested call by call against the previous version). Raised or lower ground beside level ground starts a search,
+  one place a tick, 1.05 m away: ahead first (at t87's spot the place with the most room from the kerb, and the
+  rider's own heading), then 45 degrees right and left, 90, 135 and straight back. A place is taken only when seven
+  level lines from the rider to it, 0.30 to 1.80 m up, are clear, nothing over it is lower than 2 m, its ground and
+  12 points 0.60 m round it are level at the rider's height, and 24 level spokes out to those points, at 1.0 m and
+  at 0.55 m turned half a step, are clear: 45 rays in a tick, under the SDK's 64. The rider is then placed there once,
+  on the board, with no Y, and the Return ends as when a Y gives the board, once the game is done with the teleport
+  and the rider has read the same way for 250 ms (6 s at most). The Return's measured placement is not sent after
+  it. If the game leaves the rider on foot there, the Return asks with Y from where they stand, as before. When a Y
+  is answered with the rider still on foot after the whole switch, a look made while it settled may place the rider
+  in place of the next Y, once a Return, at no cost in tries. With nowhere to place the rider, the five Ys and the
+  stop are as before, and the stop's HUD says "The game wouldn't give the board here. Walk to open ground, then press
+  Y for your board." (in bike mode, "... then press Y to ride.").
+  Known limits: the rays use the camera preset, which does not see people (character proxies), so someone standing at
+  the place is not seen; moving traffic is seen only where it was when its ray was cast; something thin between the
+  rays, away from the place's centre, can still be missed; water at the rider's height is not told from ground. The
+  SDK cannot withdraw a queued teleport, so a Cancel or unload while the placement is queued still lets the game carry
+  it out; nothing of the mod acts on its arrival. The placement beside a kerb has constructed tests only: t92 tried
+  its teleport by hand, not this Return.
 - On the skateboard, LB + A no longer pushes the board before the Mount. In game trials t76, t83 and t85 (2026-11-15
   and 16, LB, then A 240 ms later) the game took the chord's A as its push, and the rider rolled off at up to about
   5 m/s and dropped off the raised pavement. In t83 and t85 the rider was 11 m away in the road when the step-off's Y

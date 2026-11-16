@@ -86,34 +86,53 @@ local function lifecycle_line(s)
         tostring(capture.phase),tostring(capture.reason),tostring(capture.debt),tostring(capture.quarantined),
         tostring(lease.status),tostring(lease.reason))
 end
--- The Return's stand: where the rider stands on foot before the Return asks the game for the board.
--- In t82 (2026-11-15) and t87 (2026-11-16) the bike stopped on the road just past a 0.196 m kerb (its top read y
--- 199.890, the road 199.694), and the Return left the rider on foot where the bike stood, facing away from the kerb,
--- its face about 0.35 m behind them. The game's answer to the Return's Y was to glide the rider backward and up onto
--- the kerb's top within 0.25 s and to give no board; the next Y there only shuffled them 5 cm. In t88 (2026-11-16,
--- the rider teleported on foot to spots while a pad pressed Y every 6 s) that spot failed again, so did the spot
--- 2.5 cm further out where the board had come in t79 and t81, and four presses on the kerb's top at its edge failed;
--- 0.70 m from the face, facing away (t84's spot), the rider stepped 0.25 m forward onto the board, 2 of 2; and at the
--- failing spot turned to face the kerb the rider stepped up onto it and onto the board, 8 of 8. Right after the
--- teleport to the failing spots the rider's root read the kerb's height for one tick, and at 0.70 m it did not: the
--- game resolves a body that overlaps the step onto the higher ground.
--- So, before the first stock request of a Return, rays look at the ground round the rider. Level all round within
--- ring_m and the Return goes on as before. Otherwise the rider is stood, with one on-foot teleport, on the first place
--- reach_m away, ahead along their heading first, whose own ring is level at the height they stand at.
--- ring_m: sees a face 0.375 m away (t88's failing spots) with 0.22 m to spare, and leaves the 0.70 m that worked
--- 0.10 m clear. level_m: the kerb rose 0.196 m; the on-foot root read 199.689 to 199.714 on the flat road in t84,
--- t87 and t88. step_m: higher than a kerb a rider steps onto is not taken for ground (a car, a bench, a wall), and the
--- stand then cannot say. top_m: rays start 2 m above, over a rider's height, so a roof or a car lower than that is
--- hit. depth_m: no ground within 0.5 m below is a drop. body_m: the inner 0.75 m of the Mount's survey keeps its rays
--- off the rider; nothing here is cast nearer the rider than 0.45 m, past the board the rider holds at their side
--- (chop-kerb-08-023s.png, t87). reach_m=ring_m+body_m is the one distance at which a place's whole ring can be seen.
--- queue_ms: the SDK's 5 s teleport queue lifetime and 100 ms, as the Return's placement waits (handback_step).
--- wait_ms bounds the whole wait for the teleport; settle_ms and settle_samples are the rider read standing on foot
--- after it, before the board is asked for. One place a tick keeps a tick's rays to 12 for the rider's ring or 29 for
--- a place, under the SDK's 64. None of these numbers has been tried in the game.
+-- The Return's look: what is round the rider when the Return asks the game for the board, and where to put them.
+-- The fault. In game trials t82 (2026-11-15) and t87 (2026-11-16) the bike stopped on the road 0.35 m in front of a
+-- 0.196 m kerb's face, and the Return left the rider on foot there (state 504), facing away from the kerb. The game
+-- answered the Return's Y by gliding the rider back and up onto the kerb's top, still on foot, with no board; the next
+-- Y only shuffled them, and after five requests in 16.5 s the mod stopped with the rider on foot. In t88 (an on-foot
+-- rider teleported to spots while the pad pressed Y) the game's own Y failed the same way at that spot, 2.5 cm further
+-- out and on the kerb's top at its edge, and gave the board 0.70 m from the face (2 of 2) and at the failing spot with
+-- the rider facing the kerb (7 of 7).
+-- What a teleport does there. In t92 (2026-11-16 06:40, eight teleports, the pad's Y between some of them; TRIAL_BOARD
+-- and TRIAL_STATE lines of its ReSkate.log) each teleport arrived 26 or 27 ticks (0.43 to 0.45 s) after the send, its
+-- pending flag true until then. With on_board=true a rider on foot arrived on the board (state 100), 3 of 3: on the
+-- plaza's open ground at rest, 0.08 m from the target (acts 5 and 7); at the failing spot, where the board overlaps the
+-- kerb, first read 0.57 m from it, a hop 1.0 to 1.3 s after the send and a slow roll, 3.6 m away 7.8 s later (act 2).
+-- With on_board=false, 1.05 m ahead of the failing spot, the rider arrived on foot and the pad's Y gave the board 0.75 s
+-- later (act 3). And the engine keeps the option: a teleport that left it out after one with false took a rider who was
+-- on the board off it (act 4), and after one with true kept them on (act 6).
+-- So before the Return's first stock request rays look round the rider. Level all round, or anything the rays cannot
+-- say, and the Return asks with Y as before, on the same tick. A step beside level ground starts a search for a place
+-- reach_m away that is level at the rider's height and clear round them (stand_place), and on the first one found one
+-- teleport with on_board=true gives the board there, by placement. Once the game is done with it, a rider read on the
+-- board ends the Return on the skateboard; one still on foot is asked for the board with Y, as before, from there.
+-- While a request is under way the look is made again from wherever the game leaves the rider, so a request the game
+-- answers by keeping them on foot can be followed by the placement in place of the next Y, once a Return.
+-- The placement beside a kerb has constructed tests only (Test/two_cycle_entry_tests.lua, Test/remount_routes_tests.lua)
+-- until a game trial shows it.
+-- ring_m: sees a face 0.375 m away (t88's failing spots) with 0.22 m to spare, and leaves the 0.70 m that worked 0.10 m
+-- clear. level_m: on foot the rider's root read 199.688 to 199.694 on that road and 199.887 to 199.899 on the kerb's top
+-- (t87, t92), a rise of about 0.20 m; 0.08 m keeps a step of that size out of level ground. step_m: higher than a kerb
+-- a rider steps onto is not taken for ground (a car, a bench, a wall), and the look then cannot say. top_m: rays start 2 m
+-- above, over a rider's height, so a roof or a car lower than that is hit. depth_m: no ground within 0.5 m below is a
+-- drop. body_m: nothing is cast nearer the rider than 0.45 m, past the board they hold at their side (t87's screenshot
+-- chop-kerb-08-023s.png). reach_m=ring_m+body_m is the one distance at which a place's whole ring can be seen.
+-- paths: lines from body_m out to the place every 0.25 m from 0.30 m (over a kerb) to 1.80 m (a rider's height), so a
+-- rail 0.25 m tall or more between them is crossed (the review's rail 0.45 to 0.70 m high). spokes: two rings of rays
+-- level out from the place's centre to ring_m, at 1.0 m and at 0.55 m turned half a step, 24 directions 15 deg apart, so
+-- a post 4 cm thick standing through both is hit wherever it stands within 0.15 m of the centre (0.15 m * sin 7.5 deg
+-- is under its 2 cm half-width); further out the gap between neighbouring spokes grows to 0.16 m at the ring.
+-- One place a tick keeps a tick's rays to 12 for the rider's ring or 45 for a place, under the SDK's 64.
+-- queue_ms: the SDK's 5 s teleport queue lifetime and 100 ms, as the Return's placement waits (handback_step). wait_ms
+-- bounds the whole wait for the teleport; settle_ms and settle_samples are the rider read the same way (on the board, or
+-- standing on foot) for that long before the Return goes on. looks: the most looks a Return makes. move_m and turn_rad:
+-- a rider who moves or turns more than this since a look is not placed from it. None of these numbers has been tried in
+-- the game.
 local STAND=table.freeze({ring_m=.60,rays=12,level_m=.08,step_m=.45,top_m=2.0,depth_m=.5,body_m=.45,reach_m=1.05,
-    lift_m=.01,move_m=.05,turn_rad=math.rad(5),queue_ms=5100,wait_ms=6000,settle_ms=250,settle_samples=3,gap_ms=250,
-    directions=table.freeze({0,45,-45,90,-90,135,-135,180}),paths=table.freeze({.30,1.0,1.7}),spoke_m=1.0,up_m=.30})
+    lift_m=.01,move_m=.05,turn_rad=math.rad(5),queue_ms=5100,wait_ms=6000,settle_ms=250,settle_samples=3,gap_ms=250,looks=8,
+    directions=table.freeze({0,45,-45,90,-90,135,-135,180}),paths=table.freeze({.30,.55,.80,1.05,1.30,1.55,1.80}),
+    spokes=table.freeze({table.freeze({1.0,0}),table.freeze({.55,15})}),up_m=.30})
 -- The unit direction deg degrees round from heading (the SDK's atan2 of the facing's x and z), as the Mount's survey turns.
 local function stand_dir(heading,deg)
     local a=math.rad(deg)
@@ -133,6 +152,12 @@ local function stand_class(raw,from,to,h)
     if d<0 then return "drop" end
     if d<=STAND.step_m then return "step" end
     return "high"
+end
+-- Whether r has moved or turned since o, or is not read standing (nil).
+local function stand_moved(r,o)
+    if not r then return true end
+    local turn=(r.heading-o.heading+math.pi)%(2*math.pi)-math.pi
+    return (r.x-o.x)^2+(r.z-o.z)^2>STAND.move_m^2 or math.abs(r.y-o.y)>STAND.move_m or math.abs(turn)>STAND.turn_rad
 end
 function Entry.new(R,Runtime,Survey,options)
     assert(type(R)=="table" and type(Runtime)=="table" and type(Survey)=="table","entry dependencies required")
@@ -242,7 +267,8 @@ function Entry.new(R,Runtime,Survey,options)
             prep_late="The bike wasn't ready in time. Hold LB and press A to try again.",
             prep_online="The game wasn't ready for the bike. Leave any online session, wait, then hold LB and press A.",
             stale="The bike waited too long. Close menus and let go of the controls, then hold LB and press A.",
-            -- A Return the game kept on foot where it stood (end_on_foot): Y on foot is the game's here, and brings the board.
+            -- The fifth request's stop where the last look found a step beside the rider and nowhere to place them
+            -- (stock_stop): Y on foot is the game's own there, and brings the board. 88 characters.
             no_board="The game wouldn't give the board here. Walk to open ground, then press Y for your board.",
             help={fallen="The ride ended. Hold LB and press A to ride again.",
                 preflight_refused="No room here or too steep: move, then hold LB and press A.",
@@ -266,6 +292,7 @@ function Entry.new(R,Runtime,Survey,options)
             prep_online="The game wasn't ready for the bike. Leave any online session, wait, then press Y.",
             stale="The bike waited too long. Close menus and let go of the controls, then press Y.",
             -- In bike mode a Y from the stopped Return asks for the bike again (mount_gate reopens it, y_button.lua).
+            -- 81 characters.
             no_board="The game wouldn't give the board here. Walk to open ground, then press Y to ride.",
             -- In bike mode a second Y is the likely mistake. y_button.lua keeps Y from the game while a Mount waits with
             -- nothing asked of the game's input, but it cannot while the step-off's own Y or the mount is under way,
@@ -287,7 +314,7 @@ function Entry.new(R,Runtime,Survey,options)
     local words=WORDS.lb_a
     local RIDE_RETURNING="The ride stopped. Going back to the skateboard."
     local stock_retries,stock_retry_at=0,nil
-    -- This Return's stand (STAND), made new by each Return: nothing of one Return's carries into the next.
+    -- This Return's look (STAND), made new by each Return: nothing of one Return's carries into the next.
     local stand=nil
     local second_prepare_pending,second_terrain_pending=false,false
     local second_admitted_at,second_quiet_at,second_quiet_last,second_quiet_samples=nil,nil,nil,0
@@ -1015,15 +1042,15 @@ function Entry.new(R,Runtime,Survey,options)
         else return_position.first_settled=nil;return_position.settled_samples=0 end
         return false,"pending"
     end
-    -- A Return the game keeps on foot where it stands: the stop after the fifth request, with the line that says
-    -- what to do. stock_attempted makes fail() ask the lifecycle to stop as that stop does, so what follows (a
-    -- reopened Mount from 'blocked', mount_gate) is the same.
-    local function end_on_foot(why)
+    -- The stop after the fifth request, as it was at ca345253: the same fail, so the same stop call (stock_attempted is
+    -- set as it was then, when the failed request's flag was still up). Only where the last look found a step beside
+    -- the rider and nowhere to place them does the HUD say what helps: Y on foot is the game's own, and brings the board.
+    local function stock_stop()
         stock_attempted=true
-        fail(why)
-        blocked_help="no_board";announce(words.no_board)
+        fail("Stock transition ended without an observed skateboard.")
+        if stand and stand.last and stand.last.verdict=="none" then blocked_help="no_board";announce(words.no_board) end
     end
-    -- The rider as the stand reads them: standing on foot (504, not ragdolled, on the ground, no teleport pending),
+    -- The rider as the look reads them: standing on foot (504, not ragdolled, on the ground, no teleport pending),
     -- with a position and heading, or nil. A read that fails ends nothing. The telemetry read is the second answer.
     local function stand_rider()
         local t=call(R.skater and R.skater.telemetry)
@@ -1054,8 +1081,8 @@ function Entry.new(R,Runtime,Survey,options)
         return raw.status
     end
     -- The rider's own ring: "level" all round, "search" (raised or lower ground beside level ground), or "unknown"
-    -- when a ray gave no answer, hit something that is not ground (over step_m: a car, a wall, a pole, a person), or no
-    -- ray found ground at the rider's own height, so the rays cannot say where the rider stands. Also the counts.
+    -- when a ray gave no answer, hit something that is not ground (over step_m: a car, a wall, a pole), or no ray found
+    -- ground at the rider's own height, so the rays cannot say where the rider stands. Also the counts.
     local function stand_ring(r,live)
         local n={level=0,step=0,drop=0,high=0,unknown=0}
         for i=0,STAND.rays-1 do
@@ -1070,11 +1097,11 @@ function Entry.new(R,Runtime,Survey,options)
         return "search",said
     end
     -- The place reach_m from the rider at deg round from their heading: "place" with its ground's y and x, z; "refused"
-    -- with why; "unknown" when a ray gave no answer. A place is refused when anything is between the rider and it
-    -- (three lines from body_m out, over the kerb's height, at the knee and the head), under a roof lower than top_m
-    -- (a ray up from its centre, and the rays down start there), when its centre or any of its ring is not level at the
-    -- rider's height (a step, a ledge, a drop, a car or a wall's top), or when anything stands within ring_m of its
-    -- centre at body height (spokes out to the ring, for walls taller than top_m that a ray down would start inside).
+    -- with why; "unknown" when a ray gave no answer. A place is refused when anything is between the rider and it (a
+    -- line from body_m out at each height in paths), under a roof lower than top_m (a ray up from its centre, and the
+    -- rays down start there), when its centre or any of its ring is not level at the rider's height (a step, a ledge, a
+    -- drop, a car or a wall's top), or when anything stands within ring_m of its centre (the spokes, for a rail or a
+    -- post a ray down misses, and walls taller than top_m that a ray down would start inside). 45 rays, on one tick.
     local function stand_place(r,deg,live)
         local ux,uz=stand_dir(r.heading,deg)
         local cx,cz=r.x+STAND.reach_m*ux,r.z+STAND.reach_m*uz
@@ -1082,7 +1109,7 @@ function Entry.new(R,Runtime,Survey,options)
         for _,dy in STAND.paths do
             local line=stand_line(sx,r.y+dy,sz,cx,r.y+dy,cz);if not live() then return "cancelled" end
             if line=="unknown" then return "unknown" end
-            if line=="hit" then return "refused","something between" end
+            if line=="hit" then return "refused",string.format("something between, %.2f m up",dy) end
         end
         local up=stand_line(cx,r.y+STAND.up_m,cz,cx,r.y+STAND.top_m,cz);if not live() then return "cancelled" end
         if up=="unknown" then return "unknown" end
@@ -1092,117 +1119,205 @@ function Entry.new(R,Runtime,Survey,options)
         if class~="level" then return "refused","its ground is not at the rider's height" end
         for i=0,STAND.rays-1 do
             local vx,vz=stand_dir(r.heading,i*360/STAND.rays)
-            local px,pz=cx+STAND.ring_m*vx,cz+STAND.ring_m*vz
-            local spoke=stand_line(cx,r.y+STAND.spoke_m,cz,px,r.y+STAND.spoke_m,pz);if not live() then return "cancelled" end
-            if spoke=="unknown" then return "unknown" end
-            if spoke=="hit" then return "refused","something stands beside it" end
-            local k=stand_down(px,pz,r.y);if not live() then return "cancelled" end
+            local k=stand_down(cx+STAND.ring_m*vx,cz+STAND.ring_m*vz,r.y);if not live() then return "cancelled" end
             if k=="unknown" then return "unknown" end
             if k~="level" then return "refused","the ground round it is not level" end
         end
+        for _,spoke in STAND.spokes do
+            for i=0,STAND.rays-1 do
+                local vx,vz=stand_dir(r.heading,i*360/STAND.rays+spoke[2])
+                local line=stand_line(cx,r.y+spoke[1],cz,cx+STAND.ring_m*vx,r.y+spoke[1],cz+STAND.ring_m*vz)
+                if not live() then return "cancelled" end
+                if line=="unknown" then return "unknown" end
+                if line=="hit" then return "refused",string.format("something stands beside it, %.2f m up",spoke[1]) end
+            end
+        end
         return "place",y,cx,cz
     end
+    -- One look from l.origin: the rider's ring on its first tick, then one place a tick. True once it has its answer
+    -- in l.verdict: "level", "unknown" (the rays cannot say), "place" (l.place), "none" (a step beside the rider and no
+    -- place to put them) or "moved" (the rider moved, turned or stopped standing during the search); l.line says it.
+    local function look_step(l,version)
+        local function live() return generation==version and not cancelled and not unloaded and return_pending end
+        local o=l.origin
+        local at=string.format("%.3f,%.3f,%.3f heading %.3f",o.x,o.y,o.z,o.heading)
+        if not l.next then
+            local verdict,said=stand_ring(o,live);if not live() then return false end
+            if verdict=="level" then
+                l.verdict,l.line="level",string.format("level ground within %.2f m of %s",STAND.ring_m,at);return true
+            end
+            if verdict~="search" then l.verdict,l.line="unknown","the rays cannot say round "..at.." ("..said..")";return true end
+            l.next=1
+            trace(string.format("Return look: the ground within %.2f m of %s is not level (%s); looking %.2f m away.",
+                STAND.ring_m,at,said,STAND.reach_m))
+            return false
+        end
+        local r=stand_rider();if not live() then return false end
+        if stand_moved(r,o) then l.verdict,l.line="moved","the rider moved or stopped standing during the search";return true end
+        local deg=STAND.directions[l.next];l.next+=1
+        -- The search is from where the look began (o), not from the read just made, which may be up to move_m off it.
+        local found,y,cx,cz=stand_place(o,deg,live);if not live() then return false end
+        if found=="unknown" then l.verdict,l.line="unknown",string.format("the rays cannot say at %+d deg",deg);return true end
+        if found=="place" then
+            l.verdict,l.place="place",{x=cx,y=y+STAND.lift_m,z=cz,deg=deg,heading=o.heading}
+            l.line=string.format("a level, clear place at %.3f,%.3f,%.3f (%.2f m at %+d deg)",cx,y+STAND.lift_m,cz,STAND.reach_m,deg)
+            return true
+        end
+        trace(string.format("Return look: the place at %+d deg is refused: %s.",deg,y))
+        if l.next>#STAND.directions then
+            l.verdict,l.line="none",string.format("no level, clear place %.2f m away",STAND.reach_m);return true
+        end
+        return false
+    end
+    -- The placement: one teleport a Return, burned before it is sent, with on_board=true. Every teleport this mod sends
+    -- says on_board=true (handback_step's too), never false: the engine keeps the option for later teleports that leave
+    -- it out, the game's own among them, and in t92 one sent after an on_board=false teleport took a rider who was on the
+    -- board off it (act 4). The placement goes where the look found its place, facing the rider's own heading, and only
+    -- while the rider still stands where the look was made. Refused, it moved no one: the Return asks with Y now and
+    -- keeps the measured placement. Any other answer that is not a plain yes may have moved the rider: Y now, without it.
+    -- Queued, the measured placement is not sent, as it would put the board back where the bike stopped, against the
+    -- step, where t92's act 2 hopped and rolled. True when the Return asks with Y now, false while it waits.
+    local function place_send(version,now)
+        local s,l=stand,stand.place_look
+        local q=l.place
+        local function live() return generation==version and not cancelled and not unloaded and return_pending end
+        local where=string.format("%.3f,%.3f,%.3f (%.2f m at %+d deg) heading %.3f",q.x,q.y,q.z,STAND.reach_m,q.deg,q.heading)
+        local r=stand_rider();if not live() then return false end
+        if stand_moved(r,l.origin) then
+            s.phase="closed";trace("Return look: the rider moved or stopped standing since the look; no placement to "..where..".")
+            return true
+        end
+        s.phase,s.sent,s.pending_seen,s.sent_ms="waiting",true,false,now -- burned before the callback; never sent again
+        local sent=call(R.skater and R.skater.teleport,vector.create(q.x,q.y,q.z),q.heading,{on_board=true})
+        if not live() then return false end
+        if sent[1] and sent.n==3 and sent[2]==false and type(sent[3])=="string" then
+            s.phase="closed"
+            trace("Return look: the placement on the board at "..where.." was refused: "..text(sent[3],"refused").."; it is not sent again.")
+            return true
+        end
+        if not sent[1] or sent.n~=2 or sent[2]~=true then
+            s.phase="closed"
+            trace("Return look: the placement on the board at "..where.." gave no plain answer; it is not sent again.")
+        else trace("Return look: placing the rider on the board at "..where.."; queued.") end
+        if return_plan then
+            trace("Return placement not sent: the rider was placed on the board clear of the ground where the bike stopped.")
+            return_plan,return_position=nil,nil
+        end
+        return s.phase=="closed"
+    end
     -- Run before each stock request of a Return, once the controls are let go and no request is under way: true when
-    -- the request may go now, false to wait a tick (or when the Return ended). One teleport at most a Return, burned
-    -- before it is sent, and only for a rider read standing on foot. The rider's ring is cast on the request's own tick,
-    -- so on level ground the request goes on that tick as before. A search takes one place a tick, at most eight more
-    -- ticks; a teleport then waits at most wait_ms. Anything the rays cannot say, a refused or unknown teleport, a rider
-    -- who moves or stops standing, and the end of the wait all let the request go as before. Only a stand run again
-    -- after the game kept the rider on foot (again) ends the Return instead, since pressing again in place did nothing in
-    -- t87 (one press) or t88 (eight presses at three spots).
+    -- the request may go now, false to wait a tick (or when the Return ended). Its first look is made on the request's
+    -- own tick, so on level ground, or where the rays cannot say, the request goes on that tick as at ca345253. A
+    -- search takes one place a tick, at most eight more ticks. A placement chosen after a request the game kept on foot
+    -- (stand.phase "place") is sent on the tick that request's retry would have gone. stand.final: that request was the
+    -- fifth, so a placement that leaves the rider on foot ends in the fifth request's stop, as before.
     local function stand_step(version)
         local s=stand
-        if s.phase=="closed" then return true end
         local function live() return generation==version and not cancelled and not unloaded and return_pending end
-        local function close(line)
-            s.phase="closed";trace("Return stand: "..line)
-            if s.again then
-                end_on_foot("Stock transition ended on foot: the game kept the rider off the board here, and the stand found nowhere else.")
-                return false
-            end
+        local function go()
+            if s.final then s.final=false;stock_stop();return false end
             return true
         end
         local now=clock();if not now or not live() then return false end
+        if s.phase=="place" then
+            local asked=place_send(version,now);if not live() then return false end
+            return asked and go()
+        end
+        if s.phase=="closed" then return go() end
         if s.phase=="open" then
             local r=stand_rider();if not live() then return false end
-            -- Not standing on foot now: this request goes as before, and the stand waits for one that finds them standing.
+            -- Not standing on foot now: this request goes as before, and the look waits for one that finds them standing.
             if not r then return true end
-            s.origin=r
-            local verdict,said=stand_ring(r,live);if not live() then return false end
-            local at=string.format("%.3f,%.3f,%.3f heading %.3f",r.x,r.y,r.z,r.heading)
-            if verdict=="level" then
-                return close(string.format("level ground within %.2f m of %s; the Return goes on as before.",STAND.ring_m,at))
-            end
-            if verdict~="search" then return close("the rays cannot say round "..at.." ("..said.."); the Return goes on as before.") end
-            s.phase,s.next="search",1
-            trace("Return stand: the ground within "..string.format("%.2f",STAND.ring_m).." m of "..at.." is not level ("..said.."); looking "
-                ..string.format("%.2f",STAND.reach_m).." m away.")
-            return false
+            s.look={origin=r};s.looks+=1;s.phase="look"
         end
-        if s.phase=="search" then
-            local r=stand_rider();if not live() then return false end
-            local o=s.origin
-            local turn=r and (r.heading-o.heading+math.pi)%(2*math.pi)-math.pi
-            if not r or (r.x-o.x)^2+(r.z-o.z)^2>STAND.move_m^2 or math.abs(r.y-o.y)>STAND.move_m or math.abs(turn)>STAND.turn_rad then
-                return close("the rider moved or stopped standing during the search; the Return goes on as before.")
-            end
-            local deg=STAND.directions[s.next];s.next+=1
-            local found,y,cx,cz=stand_place(o,deg,live);if not live() then return false end
-            if found=="unknown" then return close("the rays cannot say at "..deg.." deg; the Return goes on as before.") end
-            if found~="place" then
-                if s.next>#STAND.directions then
-                    return close("no level place "..string.format("%.2f",STAND.reach_m).." m away; the Return goes on as before.")
-                end
-                return false
-            end
-            s.phase,s.sent,s.pending_seen="waiting",true,false -- burned before the callback; never sent again
-            s.target={cx,y+STAND.lift_m,cz};s.sent_ms=now
-            local q=s.target
-            local sent=call(R.skater and R.skater.teleport,vector.create(q[1],q[2],q[3]),o.heading,{on_board=false})
-            if not live() then return false end
-            local refused=sent[1] and sent.n==3 and sent[2]==false and type(sent[3])=="string"
-            local where=string.format("%.3f,%.3f,%.3f (%.2f m at %+d deg) heading %.3f",q[1],q[2],q[3],STAND.reach_m,deg,o.heading)
-            if refused then
-                -- Refused, it moved no one. Run again after the game kept the rider on foot, nothing has changed since.
-                s.phase="closed"
-                trace("Return stand: the teleport to "..where.." was refused: "..text(sent[3],"refused").."; it is not sent again"
-                    ..(s.again and "." or " and the Return goes on as before."))
-                if s.again then end_on_foot("Stock transition ended on foot: the game kept the rider off the board here, and the stand was refused.");return false end
-                return true
-            end
-            -- An answer that is not a plain yes may still have moved the rider, so the request goes now, as before.
-            if not sent[1] or sent.n~=2 or sent[2]~=true then
-                s.phase="closed"
-                trace("Return stand: the teleport to "..where.." gave no plain answer; it is not sent again and the Return goes on as before.")
-            else trace("Return stand: standing the rider at "..where.."; queued.") end
-            -- The measured placement would put the rider, on the board, back where the bike stopped: within 0.35 m of the
-            -- step again in t87. The stand chose where they stand, so the placement is not sent.
-            if return_plan then
-                trace("Return placement not sent: the rider was stood clear of the ground where the bike stopped.")
-                return_plan,return_position=nil,nil
-            end
-            return s.phase=="closed"
+        local done=look_step(s.look,version);if not live() then return false end
+        if not done then return false end
+        s.last,s.phase=s.look,"closed"
+        if s.look.verdict=="place" then
+            trace("Return look: "..s.look.line..".")
+            s.place_look,s.phase=s.look,"place"
+            local asked=place_send(version,now);if not live() then return false end
+            return asked and go()
         end
-        do -- waiting
-            if now-s.sent_ms>=STAND.wait_ms then
-                s.phase="closed";trace("Return stand: the rider was not read standing after the teleport in "..STAND.wait_ms.." ms; asking for the board where they are.")
-                return true
+        trace("Return look: "..s.look.line.."; asking for the board with Y.")
+        return true
+    end
+    -- While a request's switch settles, the look made again from where the game leaves the rider (in t87 the Y glided
+    -- them onto the kerb's top), ready for the request's answer: once the rider has stood still for settle_ms over
+    -- settle_samples reads, one look from there, made again if they move. It casts rays and reads the rider, and nothing
+    -- else, so the request's own calls are unchanged. None once a placement has been sent, and at most looks a Return.
+    local function stand_watch(version,now)
+        local s=stand
+        if not now or s.sent or s.phase~="closed" then return end
+        local r=stand_rider();if generation~=version or cancelled or unloaded or not return_pending then return end
+        local l=s.watch
+        if l and stand_moved(r,l.origin) then s.watch,l=nil,nil end
+        if not r then s.still=nil;return end
+        if l then
+            if l.verdict then return end
+            if look_step(l,version) and generation==version and not cancelled and not unloaded then
+                if l.verdict=="moved" then s.watch=nil;return end
+                s.last=l
+                trace("Return look, a request under way: "..l.line..".")
             end
-            local r,w=stand_rider();if not live() then return false end
-            if w and w.teleport_pending==true then s.pending_seen=true end
-            -- Done with it: its pending flag read true and then false, or false past the SDK's queue lifetime, as the
-            -- Return's placement counts it (handback_step). An earlier false may be a request the SDK has not taken yet.
-            local done=r~=nil and (s.pending_seen or now-s.sent_ms>=STAND.queue_ms)
-            if not done then s.settle_first,s.settle_last,s.settle_n=nil,nil,0;return false end
-            if not s.settle_last or now-s.settle_last>STAND.gap_ms then s.settle_first,s.settle_n=now,0 end
-            s.settle_last=now;s.settle_n+=1
-            if now-s.settle_first<STAND.settle_ms or s.settle_n<STAND.settle_samples then return false end
+            return
+        end
+        if s.looks>=STAND.looks then return end
+        local still=s.still
+        if not still or stand_moved(r,still.origin) or now-still.last>STAND.gap_ms then
+            s.still={origin=r,first=now,last=now,n=1};return
+        end
+        still.last=now;still.n+=1
+        if now-still.first<STAND.settle_ms or still.n<STAND.settle_samples then return end
+        s.still=nil;s.watch={origin=still.origin};s.looks+=1
+        if look_step(s.watch,version) and generation==version and not cancelled and not unloaded then
+            s.last=s.watch;trace("Return look, a request under way: "..s.watch.line..".")
+        end
+    end
+    -- The rider after the placement: "board" (state 100) or "foot" (504), each not ragdolled and on the ground, with a
+    -- position; nil otherwise. The telemetry read is the second answer.
+    local function stand_read()
+        local t=call(R.skater and R.skater.telemetry)
+        local w=t[1] and t.n==2 and plain(t[2]) and t[2] or nil
+        local watch=w and plain(w.watch) and w.watch or nil
+        local g=call(R.skater and R.skater.get)
+        local a=g[1] and g.n==2 and plain(g[2]) and g[2] or nil
+        if not w or w.skater~=true or w.airborne~=false or not watch or watch.valid~=true or watch.ragdoll_known~=true
+            or watch.ragdoll~=false or not a or typeof(a.position)~="vector" or not finite(a.position.x)
+            or not finite(a.position.y) or not finite(a.position.z) or a.airborne~=false then return nil,w end
+        local class=watch.state==100 and "board" or watch.state==504 and "foot" or nil
+        return class,w,a.position
+    end
+    -- The wait for the placement: done once the game is done with the teleport (its pending flag read true and then
+    -- false, or false queue_ms after the send, as the Return's placement counts it in handback_step: an earlier false may
+    -- be a request the SDK has not taken yet) and the rider has then read the same way, on the board or standing on
+    -- foot, for settle_ms over settle_samples reads with no gap over gap_ms; at most wait_ms after the send. The Return
+    -- then goes on from where the rider is: on the board it ends on the skateboard (return_step's observed board), on
+    -- foot it asks with Y. A Cancel or an unload meanwhile leaves the teleport queued (Entry's cancel and unload). True
+    -- when done.
+    local function stand_wait(version,now)
+        local s=stand
+        if not now then return false end
+        if now-s.sent_ms>=STAND.wait_ms then
             s.phase="closed"
-            local q=s.target
-            trace(string.format("Return stand: the game is done with the teleport; the rider stands at %.3f,%.3f,%.3f, %.3f m from it; asking for the board.",
-                r.x,r.y,r.z,math.sqrt((r.x-q[1])^2+(r.z-q[3])^2)))
+            trace("Return look: the rider was not read settled "..STAND.wait_ms.." ms after the placement; the Return goes on from where they are.")
             return true
         end
+        local class,w,p=stand_read();if generation~=version or cancelled or unloaded or not return_pending then return false end
+        if w and w.teleport_pending==true then s.pending_seen=true end
+        local done=w~=nil and w.teleport_pending==false and (s.pending_seen or now-s.sent_ms>=STAND.queue_ms)
+        if not done or not class then s.settle_first,s.settle_last,s.settle_n,s.settle_class=nil,nil,0,nil;return false end
+        if class~=s.settle_class or not s.settle_last or now-s.settle_last>STAND.gap_ms then
+            s.settle_first,s.settle_n,s.settle_class=now,0,class
+        end
+        s.settle_last=now;s.settle_n+=1
+        if now-s.settle_first<STAND.settle_ms or s.settle_n<STAND.settle_samples then return false end
+        s.phase="closed"
+        local q=s.place_look.place
+        trace(string.format("Return look: the game is done with the placement; the rider is %s at %.3f,%.3f,%.3f, %.3f m from it%s.",
+            class=="board" and "on the board" or "on foot",p.x,p.y,p.z,math.sqrt((p.x-q.x)^2+(p.z-q.z)^2),
+            class=="board" and "" or "; asking for the board with Y"))
+        return true
     end
     local function return_step()
         local version=generation
@@ -1235,6 +1350,12 @@ function Entry.new(R,Runtime,Survey,options)
         if return_used>=RETURN_LIMIT_MS or return_total>=RETURN_HARD_MS then
             return_used,return_total,return_seen,return_open,return_down=0,0,nil,false,false
             fail("Return did not finish: "..text(known and latest.detail,"lifecycle unknown"));return
+        end
+        -- Only while the request's switch settles, after its Y was pressed and let go (equipment_transition.lua), so the
+        -- look is made from where the game left the rider after that Y.
+        if stock_attempted and known and plain(latest) and plain(latest.equipment) and latest.equipment.phase=="settling" then
+            stand_watch(version,started)
+            if generation~=version or cancelled or unloaded then return end
         end
         if not known or not clean(latest) then detail="Returning: waiting for confirmed cleanup; no stock input sent.";return end
         if return_plan and stock_attempted and not return_position.attempted then
@@ -1300,6 +1421,11 @@ function Entry.new(R,Runtime,Survey,options)
         -- the board for a second ("settled"), or at the deadline once a fresh
         -- read says the game no longer has it pending ("unconfirmed"). The last
         -- two drop the plan.
+        -- The placement's wait (stand_wait): nothing else of the Return runs until the game is done with it.
+        if stand.phase=="waiting" then
+            local done=stand_wait(version,started)
+            if generation~=version or cancelled or unloaded or not done then return end
+        end
         local still_down
         observed,still_down=state();if generation~=version or cancelled or unloaded then return end
         if observed==nil then return end
@@ -1319,24 +1445,29 @@ function Entry.new(R,Runtime,Survey,options)
             return
         end
         if stock_attempted then
+            -- Pressing something during the switch ends it on foot. A few more goes before giving up.
+            stock_retries+=1
             -- The game took this request's Y (the switch settles only after a confirmed press and release) and kept the
-            -- rider standing on foot for the whole settle: t87's first two requests, whose Y the game answered by
-            -- gliding the rider onto the kerb and then by a 5 cm shuffle. Pressing again in place did nothing there or
-            -- at any of t88's three such spots, so this asks again only after the stand has moved the rider, once.
+            -- rider standing on foot for the whole settle, as it did t87's first two requests beside the kerb. If the
+            -- look made while it was under way (stand_watch) found a place from where the rider still stands, and no
+            -- placement has been sent in this Return, the board is given by placement on the tick the next request
+            -- would have gone, in its place; it costs no try. Anything else, and the Return goes on exactly as before.
             local e=latest.equipment
             if plain(e) and e.reason=="settle_deadline" and not still_down then
                 local r=stand_rider();if generation~=version or cancelled or unloaded then return end
+                local l=stand.watch
+                local fresh=l and l.verdict and not stand_moved(r,l.origin) and l or nil
                 trace("The game kept the rider on foot after the Return's Y"
-                    ..(r and string.format(", now at %.3f,%.3f,%.3f",r.x,r.y,r.z) or "")..".")
-                if stand.sent or stand.again then
-                    end_on_foot("Stock transition ended on foot: the game kept the rider off the board here.");return
+                    ..(r and string.format(", now at %.3f,%.3f,%.3f",r.x,r.y,r.z) or "")
+                    ..(fresh and fresh.verdict=="place" and "; giving the board by placement instead of asking again" or "")..".")
+                -- No look is made while a request settles once a placement has been sent (stand_watch), and each request
+                -- clears the last one's, so a fresh look here is always from before any placement.
+                if fresh and fresh.verdict=="place" then
+                    stand.place_look,stand.phase,stand.final=fresh,"place",stock_retries>STOCK_RETRIES
+                    stock_attempted=false;return
                 end
-                -- Where the game left them is where the stand looks next: in t87 that was up on the kerb's top.
-                stand.again=true;stand.phase="open"
             end
-            -- Pressing something during the switch ends it on foot. A few more goes before giving up.
-            stock_retries+=1
-            if stock_retries>STOCK_RETRIES then fail("Stock transition ended without an observed skateboard.");return end
+            if stock_retries>STOCK_RETRIES then stock_stop();return end
             stock_attempted=false;return
         end
         if not environment(false) then return end
@@ -1355,6 +1486,7 @@ function Entry.new(R,Runtime,Survey,options)
             end
         end
         stock_attempted=true -- One existing equipment transaction, never a per-tick pulse.
+        stand.watch,stand.still=nil,nil -- each request's answer is read against a look made while it was under way
         local out=call(owner.request_stock_toggle,owner,slot)
         if generation~=version or cancelled or unloaded then return end
         if not out[1] or out[2]~=true then
@@ -1773,7 +1905,7 @@ function Entry.new(R,Runtime,Survey,options)
         end
         return_pending=true;return_plan=nil;return_position=nil;stock_retries=0;stock_retry_at=nil;return_used,return_seen,return_open=0,nil,false
         return_total,return_down,return_get_up=0,false,false
-        stand={phase="open",sent=false,again=false}
+        stand={phase="open",sent=false,looks=0}
         generation+=1;phase,detail="returning","Stopping the bike before returning to the skateboard."
         if type(owner.request_return)=="function" then
             stopped=true -- one capture/stop callback, even if it refuses or raises
@@ -1878,8 +2010,21 @@ function Entry.new(R,Runtime,Survey,options)
         end
         return true
     end
+    -- A Cancel or an unload while the look's placement is queued cannot take it back: the SDK has no call that withdraws
+    -- a queued teleport (none of the reskate.skater calls in Extension/Plugins/plugin_api*.cpp does, and the queue is
+    -- cleared only where the game carries a request out or after 5 s, local_placements_runtime.cpp
+    -- update_position_teleport). So the game may still put the rider on the board there. Nothing here acts on that
+    -- arrival: the Return is over (generation moves on, and every look and wait checks it), and a later Mount's
+    -- admission waits for teleport_pending false (bike_admission.lua).
+    local function stand_left(why)
+        if stand and stand.phase=="waiting" then
+            stand.phase="interrupted"
+            trace("Return look: "..why.." with the placement still queued; the SDK cannot withdraw it, and nothing here acts on its arrival.")
+        end
+    end
     function object:cancel()
         if unloaded then return false,"Entry is unloaded." end
+        stand_left("cancelled")
         if return_position and return_position.queued and not return_position.observed then
             return_position.unknown=true;return_position.phase="interrupted"
         end
@@ -2100,6 +2245,7 @@ function Entry.new(R,Runtime,Survey,options)
     end
     function object:unload()
         if unloaded then return end
+        stand_left("unloaded")
         if return_position and return_position.queued and not return_position.observed then
             return_position.unknown=true;return_position.phase="interrupted"
         end

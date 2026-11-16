@@ -603,6 +603,100 @@ function MP.manual_rider(shift, standing, nose, over)
         lean = lean, standing = standing}
 end
 
+-- The rider's give: the body answers the bike's own vertical motion, as a mass on a spring above it would. The
+-- upper body's sink toward the bike, x (metres, positive down along the seat's up), follows
+--     x'' = a - omega^2 x - 2 omega x'
+-- where a is the bike body's measured vertical acceleration (world up, from the velocity world.physics.read gives,
+-- differenced over the real tick): steady riding (a = 0) holds it at 0, a landing (a up to +29 m/s^2 for 8 to 11
+-- ticks) sinks it and the spring brings it back up, and in the air (a = -g) it rises, the weight off the bike.
+-- Critically damped, so it comes back without a bounce, and stepped exactly over each tick's own dt (the closed form
+-- for a constant input), so a tick split in two or six moves it the same. Nothing here plays a move on a timer: with
+-- the bike's vertical speed unchanged the sink only relaxes. MP.give_step keeps the state; MP.compose takes the
+-- result as input.give and moves the hips and the lean by it (see compose).
+--
+-- What the numbers rest on: TRIAL_FOLLOW rows (the bike body's velocity each tick, 0.01 m/s rounding) in trials t52
+-- (collect-151550, a ride with hops), t57 (collect-170323) and t60 (collect-191310) (hops in place). Ticks were 14 to
+-- 21 ms apart, 16.7 on average. A hop's pop takes the bike from standing to 3.39 m/s up in one tick (the first row of
+-- each in-place hop in t57 and t60; the row before is one standing still); it then falls freely for 20 to 38 ticks
+-- (velocity -0.16 to -0.17 m/s a tick); the landing takes it from -2.6 to -2.8 m/s to under 0.1 in 8 to 11 ticks, at
+-- 11 to 29 m/s^2 a tick (one tick of 41 in t52 n=1919), the same at speed (t52 n=1017, 3.7 m/s along) as in place
+-- (t52 n=1378, 0.15 m/s), the body 15 to 19 cm lower at the end. Run offline over every logged tick of the three
+-- rides that was rolling at under 0.2 m/s up or down with no tick over 3 m/s^2 within 45 ticks (riding, pedalling,
+-- turning, standing), this spring's x stayed within 0.8 mm; rolling off a 10 cm kerb at 0.43 m/s (t57 n=563 to 584)
+-- it reached 7.4 mm.
+MP.GIVE = freeze({
+    -- 2.9 Hz: one g holds the spring g/omega^2 = 3.0 cm from rest. Replayed (mounted_pose_give_tests), t52's landings
+    -- in place and at speed sink the hips 2.9 cm, 8 to 9 ticks after the touch, and back to nothing 16 ticks later;
+    -- the air lifts them 1.4.
+    omega = 18,
+    -- No tick's change of the bike's vertical speed is taken as more than the larger of these: 30 m/s^2 is over every
+    -- measured landing tick but one (41 for one tick), and 0.6 m/s caps the pop's 3.39 in one tick the same at any
+    -- frame rate. Taken whole, the pop would start the spring at 3.39 m/s, up to 6.9 cm (v / (omega e)) on its own;
+    -- capped, t60's replayed pop dips the hips 0.55 cm before the air lifts them.
+    impulse = .6, accel = 30,
+    -- x within this shows nothing, and the shown sink grows smoothly past it: 2.5 times the 0.8 mm steady riding
+    -- reached, so riding, turning and a held manual or grind show exactly no give.
+    dead = .002,
+    -- The most the hips go down and up, approached smoothly (tanh), never passed.
+    sink = .05, rise = .015,
+    -- The shown give moves no faster than this (0.75 cm a tick at 60 Hz, 0.31 at 144), and over a long frame as if
+    -- it lasted at most slew_dt (1.5 cm at most, however long the frame).
+    slew = .45, slew_dt = 1 / 30,
+    -- Radians of extra forward lean a metre of sink: the hips tip forward with the sink (2.6 degrees at 3 cm), so the
+    -- chest folds toward the bars, and back by as much as they rise.
+    fold = 1.5,
+    -- A bike that moved further than this from where its velocity took it was put there: start from rest.
+    teleport = 1,
+    -- A tick further than the pose's hold from the last (the pose had lapsed): start from rest.
+    gap = MP.HOLD_SECONDS,
+})
+-- The shown sink for a spring at x: 0 within the dead band, then a smooth (C1) start, then x less 1.5 dead bands,
+-- held under its limit by a tanh.
+local function give_shape(x)
+    local G = MP.GIVE
+    local d, m = G.dead, math.abs(x)
+    if m <= d then return 0 end
+    local y = m <= 2 * d and (m - d) * (m - d) / (2 * d) or m - 1.5 * d
+    local cap = x > 0 and G.sink or G.rise
+    local s = cap * math.tanh(y / cap)
+    return x > 0 and s or -s
+end
+MP.give_shape = give_shape
+-- One tick of the give: state (nil at the start of a ride), the bike body's world velocity and position now (either
+-- may be nil) and the seconds since the last tick. Returns the new state and the sink to show (metres, positive
+-- down). A first tick, a gap over the hold and a teleport start from rest (x and x' 0, nothing shown); a tick with
+-- no velocity takes the bike's vertical speed as unchanged; a tick of no time changes nothing.
+function MP.give_step(state, velocity, position, dt)
+    local G = MP.GIVE
+    velocity = vec3(velocity, 1000)
+    position = vec3(position, 99000)
+    if velocity == nil then
+        if state == nil then return nil, 0 end
+        velocity = state.velocity
+    end
+    local vy = velocity[2]
+    local rest = {x = 0, u = 0, velocity = velocity, position = position, shown = 0}
+    if state == nil then return rest, 0 end
+    if not finite(dt) or dt <= 0 then return state, state.shown end
+    if dt > G.gap then return rest, 0 end
+    if position and state.position then
+        local expected = mul(add(state.velocity, velocity), .5 * dt)
+        if length(sub(sub(position, state.position), expected)) > G.teleport then return rest, 0 end
+    end
+    local most = math.max(G.impulse, G.accel * dt)
+    local a = clamp(vy - state.velocity[2], -most, most) / dt
+    local w = G.omega
+    local settled = a / (w * w)
+    local y0, u0 = state.x - settled, state.u
+    local b = u0 + w * y0
+    local e = math.exp(-w * dt)
+    local x = settled + (y0 + b * dt) * e
+    local u = (u0 - w * b * dt) * e
+    local step = G.slew * math.min(dt, G.slew_dt)
+    local shown = clamp(give_shape(x), state.shown - step, state.shown + step)
+    return {x = x, u = u, velocity = velocity, position = position or state.position, shown = shown}, shown
+end
+
 local function bike_of(bike, g)
     if type(bike) ~= "table" then return nil, "no bike transform" end
     for k in bike do
@@ -774,7 +868,8 @@ end
 
 -- input = {bike = {root | center_of_mass, rotation}, articulation = {crank_phase, steer, barspin,
 -- tailwhip, movement_bike_pitch, movement_bike_roll, movement_bike_lift, movement_bike_shift, and the
--- releases}, rider = {crouch, lean, hip_offset}, skater_root = point?}. Returns the plan {pose,
+-- releases}, rider = {crouch, lean, hip_offset}, skater_root = point?, give = metres?} (give: MP.GIVE, a Poser's
+-- MP.give_step; nil or 0 composes exactly as without it). Returns the plan {pose,
 -- count, planned, targets, diagnostics} or nil and why. Pure.
 function MP.compose(input, options)
     if JOINT_ISSUE then return nil, JOINT_ISSUE end
@@ -782,7 +877,13 @@ function MP.compose(input, options)
     if not o then return nil, why end
     if type(input) ~= "table" then return nil, "no input" end
     for k in input do
-        if k ~= "bike" and k ~= "articulation" and k ~= "rider" and k ~= "skater_root" then return nil, "unknown input field " .. tostring(k) end
+        if k ~= "bike" and k ~= "articulation" and k ~= "rider" and k ~= "skater_root" and k ~= "give" then
+            return nil, "unknown input field " .. tostring(k)
+        end
+    end
+    local give = input.give
+    if give ~= nil and (not finite(give) or give < -MP.GIVE.rise or give > MP.GIVE.sink) then
+        return nil, "the give is a sink of " .. -MP.GIVE.rise .. " to " .. MP.GIVE.sink .. " m"
     end
     local g, rig = o.geometry, o.rig
     local frame
@@ -825,13 +926,15 @@ function MP.compose(input, options)
     -- manual's) is up on the pedals with straight arms, held to the bike at both ends, so the bike
     -- drawn pitched, lifted and shifted carries the whole rider: the hips turn with the seat frame,
     -- and the elbow and knee poles with them.
-    local hips_local = normalized(multiply(multiply(axis_angle({0, 1, 0}, o.follow_bars * a.steer),
-        axis_angle({1, 0, 0}, rider.lean)), HIPS_REST))
     local standing_turn = nil
-    if drawn and rider.standing > 0 then
-        standing_turn = slerp({0, 0, 0, 1}, seat_q, rider.standing)
-        hips_local = normalized(multiply(standing_turn, hips_local))
+    if drawn and rider.standing > 0 then standing_turn = slerp({0, 0, 0, 1}, seat_q, rider.standing) end
+    local function hips_for(lean)
+        local h = normalized(multiply(multiply(axis_angle({0, 1, 0}, o.follow_bars * a.steer),
+            axis_angle({1, 0, 0}, lean)), HIPS_REST))
+        if standing_turn then h = normalized(multiply(standing_turn, h)) end
+        return h
     end
+    local hips_local = hips_for(rider.lean)
     local hips_rotation = normalized(multiply(q, hips_local))
 
     -- The pelvis: over the saddle's midline, the authored standing height less the crouch, then the
@@ -925,6 +1028,60 @@ function MP.compose(input, options)
     hip, knee_raise = knee_floor(hip)
     local targets = {c.wrists[1], c.wrists[2], c.ankles[1], c.ankles[2]}
 
+    -- The give (MP.GIVE, MP.give_step): the hips go `give` down the seat's up from where everything above put them,
+    -- and lean forward fold times that, so the body sinks and the chest folds toward the bars as the bike lands and
+    -- rises and straightens a little in the air. A standing rider's hips are the manual's (Ride's shift), so it gives
+    -- only as far as seated. The elbows and knees bend by the limb solve, the hands and feet stay on their targets.
+    -- Reach, by construction: every limb's socket is kept within its reach of its target (the fit's reach below, under
+    -- the limb solve's limit), or no further than without the give, at both the given place and the place without
+    -- the give with the given lean. Along that line, with the lean fixed, each socket moves on a straight line, so its
+    -- distance to a fixed target is convex: every point between is within reach as well. The saddle and knee floors,
+    -- run again here, only take the hips back up that line (the knee floor at most a fraction of a millimetre past it,
+    -- where the lean turns the sockets). The give is shortened, the largest share that holds by halving, if all of it
+    -- does not.
+    local give_diagnostics = nil
+    local sink = give and give * (1 - rider.standing) or 0
+    if sink ~= 0 then
+        local base_hip, base_lean = hip, rider.lean
+        local aims, allowed = {}, {}
+        local function socket_gap(i, p, h)
+            local limb = LIMBS[i]
+            return length(sub(add(p, turn(h, rig.roots[limb.upper])), aims[i]))
+        end
+        for i, limb in LIMBS do
+            aims[i] = bike_local(targets[i])
+            allowed[i] = math.max(rig.lengths[limb.upper] + rig.lengths[limb.middle] - .001, socket_gap(i, base_hip, hips_local))
+        end
+        local function lean_of(s) return clamp(base_lean + MP.GIVE.fold * s, 0, 1.2) end
+        local function holds(share)
+            local s = sink * share
+            local h = hips_for(lean_of(s))
+            local p = sub(base_hip, mul(seat_up, s))
+            for i = 1, 4 do
+                if socket_gap(i, p, h) > allowed[i] or socket_gap(i, base_hip, h) > allowed[i] then return false end
+            end
+            return true
+        end
+        local share = 1
+        if not holds(1) then
+            local low, high = 0, 1
+            for _ = 1, 16 do
+                local mid = (low + high) * .5
+                if holds(mid) then low = mid else high = mid end
+            end
+            share = low
+        end
+        local s = sink * share
+        hips_local = hips_for(lean_of(s))
+        hips_rotation = normalized(multiply(q, hips_local))
+        local seat3, saddle3, raise3
+        hip, seat3, saddle3 = seated(sub(base_hip, mul(seat_up, s)))
+        hip, raise3 = knee_floor(hip)
+        seat_limited, saddle_limited, knee_raise = seat_limited or seat3, saddle_limited or saddle3, math.max(knee_raise, raise3)
+        give_diagnostics = {given = give, sink = s, share = share, lean = lean_of(s), fold = lean_of(s) - base_lean,
+            hips_moved = length(sub(hip, base_hip))}
+    end
+
     -- Out of reach, the pelvis moves into every limb's reach (at most max_fit), then back over the
     -- saddle and above the knee floor; what is still out of reach is bent straight toward its
     -- target, never stretched.
@@ -961,7 +1118,7 @@ function MP.compose(input, options)
     local diagnostics = {limbs = {}, seat_limited = seat_limited, saddle_limited = saddle_limited, fit = fit,
         fit_limited = fit_limited, hip_local = hip, hip_wanted = wanted_hip, hip_seat = hip_seat, seat_floor = floor,
         seat_rotation = seat_q, hip_above_seat = hip_seat[2] - saddle.top, knee_limited = knee_raise > 0,
-        knee_raise = knee_raise, hands_held = hands_held}
+        knee_raise = knee_raise, hands_held = hands_held, give = give_diagnostics}
     local planned = {hips = {position = hip_world, rotation = hips_rotation}}
     -- The spine, clavicles, neck and head, each turned in its parent's frame (relative_to nil). The SDK
     -- rules this leans on, in Extension/Skater/pose_place.cpp (unchanged since PR #365, 8fe5d019):
@@ -1252,7 +1409,7 @@ function Poser:_end_pose()
 end
 function Poser:_refuse(reason, end_held)
     local ended = end_held and self:_end_pose() or false
-    self.state, self.reason, self.blend, self.last_plan = "refused", reason, 0, nil
+    self.state, self.reason, self.blend, self.last_plan, self.give = "refused", reason, 0, nil, nil
     return self:_result({ok = false, sent = false, ended = ended, reason = reason, weight = 0})
 end
 function Poser:_time(now)
@@ -1288,6 +1445,8 @@ function Poser:mount(now)
     end
     if not self.capability then return self:_refuse(self.capability_issue, false) end
     if self.state == "refused" or self.state == "off" then self.blend = 0 end
+    -- Every mount starts the give from rest: nothing of the last ride's bike motion carries into this one.
+    self.give = nil
     self.state = self.blend >= 1 and "mounted" or "mounting"
     self.reason, self.last_now = nil, now
     return self:_result({ok = true, sent = false})
@@ -1327,9 +1486,21 @@ function Poser:tick(now, input)
         self.blend = math.max(0, self.blend - dt / o.blend_out)
         if self.blend <= 0 then
             local ended = self:_end_pose()
-            self.state, self.last_plan = "off", nil
+            self.state, self.last_plan, self.give = "off", nil, nil
             return self:_result({ok = true, sent = false, ended = ended, weight = 0})
         end
+    end
+    -- The give from the bike body's velocity (input.velocity, which compose does not take) over this tick's dt. With
+    -- nothing shown the input composes as it is, velocity aside, so the memo maps it as before.
+    if type(input) == "table" and input.velocity ~= nil then
+        local bike = type(input.bike) == "table" and input.bike or {}
+        local shown
+        self.give, shown = MP.give_step(self.give, input.velocity,
+            bike.center_of_mass ~= nil and bike.center_of_mass or bike.root, dt)
+        local out = {}
+        for k, v in input do if k ~= "velocity" then out[k] = v end end
+        if shown ~= 0 then out.give = shown end
+        input = out
     end
     -- S2 declared change: composed once a (steer, crank phase) in the bike's frame (compose_memo).
     local composed, plan, issue = pcall(compose_memo, self, input, o)
@@ -1381,7 +1552,7 @@ end
 function Poser:stop()
     if not MOUNTED_POSE_QUALIFIED then return {ok = true, sent = false, ended = false, reason = MP.NOT_QUALIFIED, state = self.state, weight = 0} end
     local ended = self:_end_pose()
-    self.state, self.blend, self.last_plan = "off", 0, nil
+    self.state, self.blend, self.last_plan, self.give = "off", 0, nil, nil
     return self:_result({ok = true, sent = false, ended = ended, weight = 0})
 end
 

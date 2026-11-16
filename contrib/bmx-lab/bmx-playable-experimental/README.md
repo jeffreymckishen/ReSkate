@@ -373,8 +373,16 @@ offline the game does not keep it, so set it again each launch.
   t52 and t57 and the five that showed on the HUD in t51, the link read 0.995 to 1.004 in t51's and t52's per-tick
   summaries after the blend-in, and 0.997 to 1.002 in t57's logged rows (its summaries over the tricks were not kept),
   and the chest kept one angle to the hips in each ride (7.28, 9.41 and 8.2 degrees from its first reads).
-- What that does not do, or has not been tried: the torso is rigid, so it does not give at a landing or move with
-  pedalling. In a manual the head tips up with the hips, about 27 degrees, and in a nose manual down, about 34. To
+- The rider's body now gives with the bike's own vertical motion: the bike body's measured vertical speed drives a
+  damped spring (MP.GIVE in plugin/mounted_pose.lua), and the hips sink toward the bike and the chest folds toward the
+  bars as it lands, then come back up, and rise a little in the air. Arms and legs bend through the limb solve, so
+  the hands stay on the grips and the feet on the pedals; the torso keeps its one shape. Steady riding, a turn, a held
+  manual and a grind show no give at all, and a standing manual none. Replayed through the pose with bike motion from
+  t52's logged landings, the hips sink 2.9 cm and are back 16 ticks after the deepest, rise 1.4 cm in the air, and move
+  at most 0.75 cm in a 60 Hz tick. This rests on constructed tests and replayed log motion only; it has not been
+  trialled in the game.
+- What that does not do, or has not been tried: the torso itself is one rigid shape on the hips, so the spine does not
+  bend at a landing (the hips sink and lean instead), and nothing moves with pedalling. In a manual the head tips up with the hips, about 27 degrees, and in a nose manual down, about 34. To
   keep the head level while seated the neck bends back about 50 degrees against the chest, more than the 37 the game's
   own animation was seen to use; in t50's screenshots it did not look strained, but those are single frames, about two
   seconds apart. The rider's joint lengths were measured on one body in one outfit; other bodies have not been tried.

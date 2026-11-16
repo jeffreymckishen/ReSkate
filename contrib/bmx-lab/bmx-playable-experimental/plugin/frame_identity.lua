@@ -34,11 +34,12 @@ local function array(value, count)
     end
     return frozen(out)
 end
+local axes = table.freeze({ "x", "y", "z" })
 local function vector(value)
     local native_vector = type(value) == "vector"
     if not native_vector and not plain(value) then return nil end
     local out = {}
-    for _, axis in ipairs({ "x", "y", "z" }) do
+    for _, axis in ipairs(axes) do
         local n
         if native_vector then n = value[axis] else n = rawget(value, axis) end
         if not finite(n) then return nil end
@@ -101,8 +102,36 @@ local function source_copy(raw)
     return frozen(out)
 end
 
+-- Whether every table copy reads from raw is frozen with no metatable. Such a
+-- raw frame can never change, so its projection is the same every time.
+local function sealed_table(value)
+    return type(value) == "table" and table.isfrozen(value) and getmetatable(value) == nil
+end
+local function sealed_part(value)
+    return type(value) ~= "table" or sealed_table(value)
+end
+local function sealed(raw)
+    local sample, body = rawget(raw, "sample"), rawget(raw, "body")
+    if not sealed_table(raw) or not sealed_table(sample) or not sealed_table(body)
+        or not sealed_table(rawget(raw, "source")) or not sealed_table(rawget(raw, "owner"))
+        or not sealed_table(rawget(raw, "gates")) or not sealed_table(rawget(sample, "rotation")) then return false end
+    for _, name in ipairs(sample_vectors) do
+        if not sealed_part(rawget(sample, name)) then return false end
+    end
+    for _, name in ipairs(body_arrays) do
+        if not sealed_table(rawget(body, name)) then return false end
+    end
+    return true
+end
+-- The projection of each sealed raw frame, kept while that frame lives. In the
+-- harness ride every raw frame was sealed, and a tick copied its two raw frames
+-- about 5.6 times between Contact, the trick adapter, landing, grind and score.
+local projections = setmetatable({}, { __mode = "k" })
+
 function Frame.copy(raw)
     if produced[raw] then return raw end
+    local kept = projections[raw]
+    if kept then return kept end
     if not plain(raw) or rawget(raw, "valid") ~= true or type(rawget(raw, "fresh")) ~= "boolean"
         or type(rawget(raw, "body_handle")) ~= "userdata"
         or type(rawget(raw, "physics_epoch")) ~= "userdata" then return nil, "invalid_frame" end
@@ -131,6 +160,7 @@ function Frame.copy(raw)
         owner = frozen({ body_handle = raw.body_handle, lease_handle = source.lease_handle }),
         gates = frozen({ focused = gates.focused, menu_open = gates.menu_open }) })
     produced[out] = true
+    if sealed(raw) then projections[raw] = out end
     return out
 end
 Frame.validate = Frame.copy

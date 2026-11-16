@@ -174,6 +174,8 @@ function M.new(options)
         return w.handle
     end
     function api.lease_read(h)
+        -- As the SDK's Broker::read answers a lease it has ended (input_lease_policy.h read): with the receipt's reason.
+        if owns(h) and w.passive and terminal(w.passive) then return nil,w.passive.reason end
         if not owns(h) or not w.sample or terminal(w.passive) then return nil,"unavailable" end
         local row,epoch=copy(w.sample),newproxy()
         row.epoch=epoch;w.issued[epoch]=row.observation_serial;w.last_issued=epoch

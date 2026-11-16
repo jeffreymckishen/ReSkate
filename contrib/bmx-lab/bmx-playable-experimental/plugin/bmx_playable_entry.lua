@@ -259,12 +259,100 @@ function Entry.new(R,Runtime,Survey,options)
     -- What this Mount's stop has told the rider, so a stop is told once and not every tick it stays latched. Each
     -- accepted Mount clears it: the same refusal twice in a row is two refusals, and each is told.
     local stop_told=nil
+    -- The frame clock: how long the game's frames are, and how much of each the mod's own tick took, so a ride's end
+    -- line can say whether the frame it ended on was long and whether the mod made it long. The SDK's input lease trusts
+    -- its "no menu is open" reading for lease::maximum_age_ms, 100 ms, after its last client tick (Engine/Game/Input/
+    -- input_lease.h, Extension/Input/native_input_source.cpp native_menu_closed): in game trial t23 (2026-11-14) a 100 ms
+    -- stall in the plugin's tick ended all three rides 12 ms later with the lease revoked/menu_open, and 40 and 70 ms
+    -- stalls did not. The clock is reskate.time.now, the SDK's steady_clock in milliseconds as a double (Extension/
+    -- Plugins/plugin_runtime.cpp now_ms), the clock Core and the plugin limits use. at[i] is when the Entry's step of
+    -- tick i began, which main.lua calls first in its tick, and spent[i] how long from there to main.lua's tick_done at
+    -- the end of the same tick: the mod's own time in that tick. A ring of 256 ticks, made once, so a riding tick grows no
+    -- table, builds no string and logs nothing: it reads the clock twice and stores two numbers. 256 ticks is a whole
+    -- second at up to 255 frames a second; past that the window is the last 255 ticks, and the line says how many.
+    local frame={n=256,i=0,open=false,gap=nil,at=table.create(256,-1),spent=table.create(256,-1)}
+    function frame.now()
+        local now=R.time and R.time.now
+        if type(now)~="function" then return nil end
+        local ok,v=pcall(now)
+        return ok and finite(v) and v>=0 and v or nil
+    end
+    function frame.mark()
+        local now=frame.now()
+        frame.open=false
+        if not now then frame.gap=nil;return end
+        local last=frame.i>0 and frame.at[frame.i] or -1
+        frame.i=frame.i%frame.n+1
+        frame.at[frame.i],frame.spent[frame.i]=now,-1
+        frame.gap=last>=0 and now>=last and now-last or nil
+        frame.open=true
+    end
+    function frame.done()
+        if not frame.open then return end
+        frame.open=false
+        local now=frame.now()
+        local at=frame.at[frame.i]
+        if now and now>=at then frame.spent[frame.i]=now-at end
+    end
+    -- For the end line only: this tick's gap (from the start of the last tick's step to the start of this one), and over
+    -- the ticks that began in the second up to this one the longest gap and the longest of the mod's own ticks. This
+    -- tick's own time is not known yet, so the mod's longest is of the ticks before it.
+    function frame.line()
+        if frame.i==0 then return "frame unmeasured" end
+        local newest=frame.at[frame.i]
+        local longest_gap,longest_tick,ticks=-1,-1,0
+        local i=frame.i
+        for _=1,frame.n-1 do
+            local before=i==1 and frame.n or i-1
+            local t,p=frame.at[i],frame.at[before]
+            if t<0 or newest-t>1000 then break end
+            ticks+=1
+            if p>=0 and t>=p and t-p>longest_gap then longest_gap=t-p end
+            if frame.spent[i]>longest_tick then longest_tick=frame.spent[i] end
+            i=before
+        end
+        local function ms(v) return v>=0 and string.format("%.1f ms",v) or "unmeasured" end
+        return string.format("frame gap=%s; last 1 s: longest gap %s, longest mod tick %s, %d ticks",
+            ms(frame.gap or -1),ms(longest_gap),ms(longest_tick),ticks)
+    end
+    -- Whether a ride's end is the game's long frame, for what the rider is told. All of these hold:
+    -- - the tick the end was seen on came 90 ms or more after the one before. The lease's permit runs 100 ms on the
+    --   SDK's tick clock, which this reads a little later each tick, so 90 leaves room for the difference.
+    -- - the facts Core read last (status().readiness) had the game focused, in play, and no game menu or ReSkate
+    --   interface open: a real menu is not a hitch even when opening it took a long frame. For a lease loss those facts
+    --   are this tick's, read before the Source's step; for the stalled tick below they are the tick's before.
+    -- - and either the Source stopped itself on a lease the SDK ended for a reason a stalled frame gives (Core's
+    --   SOURCE_STOP prefix): menu_open (the permit lapsed), client_not_ready (no client tick for lease::lifetime_ms,
+    --   250 ms), deadline (no renewal for 250 ms) or source_stale (no fresh pad report for 100 ms); or Core stopped on
+    --   a tick longer than its own 250 ms (bike_runtime_core.lua MAX_TICK_MS).
+    -- A lost pad (source_unavailable, source_changed), lost focus, a context change and the rest are never a hitch.
+    frame.hitch_ms=90
+    frame.hitch_reasons=table.freeze({menu_open=true,client_not_ready=true,deadline=true,source_stale=true})
+    function frame.hitch(s)
+        if not frame.gap or frame.gap<frame.hitch_ms or not plain(s) then return false end
+        local ready=plain(s.readiness) and s.readiness or {}
+        if ready.focused~=true or ready.gameplay~=true or ready.interface_closed~=true or ready.game_menu_closed~=true then
+            return false
+        end
+        if s.stop_reason=="invalid, stalled or reversed wall tick" then return true end
+        local source=plain(s.source) and s.source or {}
+        local lease=plain(source.lease_state) and source.lease_state or {}
+        return (lease.status=="revoked" or lease.status=="expired") and frame.hitch_reasons[lease.reason]==true
+            and type(s.stop_reason)=="string" and string.sub(s.stop_reason,1,27)=="input source began cleanup "
+    end
     local function trace(line) call(R.log,"[BMX] "..line) end
     -- Shown without reading the clock. A reason given with it is what the log keeps: the lifecycle's own words,
     -- which say why to someone reading the log but nothing a rider can act on, so the rider is told the message.
+    -- The time it is shown from is the later of the Entry's last clock read and the frame clock's read at the start of
+    -- this tick (frame.mark), which has no side effect. The Entry reads its own clock only in some phases and, through
+    -- help_line, only while a notice is up, so through a ride last_clock stays at the Mount's last read: with it alone a
+    -- ride's end notice on a ride over 4 s long was already out of date when it was set, and the HUD showed the phase's
+    -- own line in its place (found in the chain tests of this change, Test/remount_routes_tests.lua; not seen in game).
     local function announce(message,reason)
         if reason then trace(reason);trace("told: "..message) else trace(message) end
-        notice,notice_until=text(message,""),(last_clock or 0)+NOTICE_MS
+        local from=last_clock or 0
+        if frame.open and frame.at[frame.i]>from then from=frame.at[frame.i] end
+        notice,notice_until=text(message,""),from+NOTICE_MS
     end
     -- What the rider is told to press, for the controls main.lua's bike mode picks (set_controls). In bike mode Y gets
     -- on the bike from the board or on foot (y_button.lua), so these lines name only Y, though LB + A still works.
@@ -350,8 +438,13 @@ function Entry.new(R,Runtime,Survey,options)
         WORDS.lb_a.help.blocked="That didn't finish. Hold LB and press A to ride again."
         WORDS.lb_a.help.spent=WORDS.lb_a.help.blocked
     end
+    -- A ride the game's own long frame ended (frame_hitch below): the rider did nothing wrong, and the truth is that the
+    -- game hitched. 73 and 60 characters, and 67 for the automatic Return's line.
+    WORDS.lb_a.hitched="The game hitched and the ride stopped. Hold LB and press A to ride again."
+    WORDS.y.hitched="The game hitched and the ride stopped. Press Y to ride again."
     local words=WORDS.lb_a
     local RIDE_RETURNING="The ride stopped. Going back to the skateboard."
+    local HITCH_RETURNING="The game hitched and the ride stopped. Going back to the skateboard."
     local stock_retries,stock_retry_at=0,nil
     -- This Return's look (STAND), made new by each Return: nothing of one Return's carries into the next.
     local stand=nil
@@ -2106,6 +2199,7 @@ function Entry.new(R,Runtime,Survey,options)
     function object:step(dt_ms)
         if unloaded then return end
         if ticking then self:cancel();return end
+        frame.mark()
         ticking=true
         local function advance()
             local out=call(owner.step,owner,dt_ms)
@@ -2177,12 +2271,16 @@ function Entry.new(R,Runtime,Survey,options)
                             and latest.source.reason=="capture watchdog expired" and not pad_released()
                         -- A fall or knock-down says the rider came off and what comes next; a refusal already says
                         -- what to do. Core's reason goes to the log, the menu page and the dedupe above.
+                        local hitched=not fallen and not refused and not unrested and frame.hitch(latest)
                         local told=refused or fallen and "The rider came off. "..(not auto_return and words.ride_again
                             or auto_recover and mount_left() and "Getting back on the bike."
                             or "Going back to the skateboard.")
                             or unrested and words.unrested
+                            or hitched and (auto_return and HITCH_RETURNING or words.hitched)
                             or auto_return and RIDE_RETURNING or words.ride_stopped
-                        announce(told,not refused and "Ride ended: "..why or nil)
+                        -- The frame part goes to the log only: the dedupe, the menu page's "Last ride ended" and the
+                        -- stopped detail keep Core's reason alone.
+                        announce(told,not refused and "Ride ended: "..why.." | "..frame.line() or nil)
                     end
                     if fallen then phase,detail="fallen","Bike stopped after a fall: "..fallen
                         ..(mount_left() and ". Recover can return and mount again."
@@ -2289,6 +2387,8 @@ function Entry.new(R,Runtime,Survey,options)
         end
         return words.help[phase] or HELP[phase]
     end
+    -- main.lua calls this last in its tick: the mod's own time in the tick, for the ride's end line (frame above).
+    function object:tick_done() frame.done() end
     function object:score_view()
         local ride=known and plain(latest) and latest.ride or nil
         if not plain(ride) then return nil,"ride_unavailable","unavailable" end

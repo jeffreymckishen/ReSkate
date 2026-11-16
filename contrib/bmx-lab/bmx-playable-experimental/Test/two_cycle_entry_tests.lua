@@ -1163,8 +1163,10 @@ function Tests.run()
     end)
     case("a ride's end is told in plain words, and the log and status keep Core's reason",function()
         -- The beta told riders 'Ride ended: fresh sampled upright/focus/context/fall readiness lost' and the like.
+        -- A ride's end line is Core's reason and then the frame clock's part (bmx_playable_entry.lua frame.line), whose
+        -- numbers depend on this fixture's clock: the reason is matched whole, up to that part.
         local function logged(lines,line)
-            for _,l in lines do if l==line then return true end end
+            for _,l in lines do if l==line or string.sub(l,1,#line+13)==line.." | frame gap=" then return true end end
             return false
         end
         local lines={}
@@ -1197,6 +1199,101 @@ function Tests.run()
             "a fall with no mount left says where the rider is going")
         local m=fixture({two=true});m.riding();fall(m,"hit something at 4.5 m/s")
         check(m.entry:help_line()=="The rider came off. Hold LB and press A to ride again.","without the automatic Return the rider is told what to press")
+    end)
+    case("only a long frame that ended the lease, or Core's stalled tick, with menus closed, is told as the game's hitch",function()
+        local SOURCE="input source began cleanup"
+        -- A ride whose end Core reports as given, seen on a tick gap ms after the one before.
+        local function ended(o)
+            local lines={}
+            local f=fixture({two=true,auto_return=o.auto_return~=false});f.R.log=function(line) lines[#lines+1]=line end
+            if o.controls then check(f.entry:set_controls(o.controls),"controls") end
+            f.riding();f.tick(70)
+            f.latest=cleaned();f.latest.phase="stopping";f.latest.bike_cleanup_complete=false
+            f.latest.bike_authority=true;f.latest.cleanup_pending=true;f.latest.stock_toggle_blocked=true
+            f.latest.stop_reason=o.stop or SOURCE.." (lease "..o.status.."/"..o.reason.."): fresh input unavailable: "..o.reason
+            f.latest.source={phase="stopping",reason="fresh input unavailable: "..tostring(o.reason),
+                lease_state={status=o.status or "active",reason=o.reason or "none"}}
+            f.latest.readiness={focused=o.focused~=false,gameplay=o.gameplay~=false,interface_closed=o.interface_closed~=false,
+                game_menu_closed=o.game_menu_closed~=false}
+            f.latest.ride={stop_requested=true,issue=o.issue or f.latest.stop_reason}
+            f.now+=o.gap-16;f.tick()
+            return f,lines
+        end
+        local HITCHED="The game hitched and the ride stopped. Going back to the skateboard."
+        local STOPPED="The ride stopped. Going back to the skateboard."
+        local function said(lines,line) for _,l in lines do if l=="[BMX] told: "..line then return true end end;return false end
+        local rows={
+            {name="menu_open at 120 ms",status="revoked",reason="menu_open",gap=120,hitch=true},
+            {name="client_not_ready",status="revoked",reason="client_not_ready",gap=120,hitch=true},
+            {name="deadline",status="expired",reason="deadline",gap=120,hitch=true},
+            {name="source_stale",status="expired",reason="source_stale",gap=120,hitch=true},
+            {name="menu_open at 90 ms, the bound",status="revoked",reason="menu_open",gap=90,hitch=true},
+            {name="menu_open at 89 ms",status="revoked",reason="menu_open",gap=89,hitch=false},
+            {name="a lost pad",status="revoked",reason="source_unavailable",gap=120,hitch=false},
+            {name="lost focus",status="revoked",reason="focus_lost",gap=120,hitch=false},
+            {name="interference",status="revoked",reason="interference",gap=120,hitch=false},
+            {name="a lease still live",status="active",reason="menu_open",gap=120,hitch=false},
+            {name="a released lease",status="released",reason="menu_open",gap=120,hitch=false},
+            {name="the game menu open",status="revoked",reason="menu_open",gap=120,game_menu_closed=false,hitch=false},
+            {name="ReSkate's interface open",status="revoked",reason="menu_open",gap=120,interface_closed=false,hitch=false},
+            {name="the game in the background",status="revoked",reason="menu_open",gap=120,focused=false,hitch=false},
+            {name="not in play",status="revoked",reason="menu_open",gap=120,gameplay=false,hitch=false},
+            {name="Core's own menu stop",status="revoked",reason="menu_open",gap=120,stop="ride menu/input gate lost",hitch=false},
+            {name="Core's stalled tick",gap=300,stop="invalid, stalled or reversed wall tick",hitch=true},
+            {name="Core's stalled tick on a short frame",gap=16,stop="invalid, stalled or reversed wall tick",hitch=false},
+        }
+        for _,o in rows do
+            local f,lines=ended(o)
+            local help=f.entry:help_line()
+            check(help==(o.hitch and HITCHED or STOPPED),o.name..": "..tostring(help))
+            check(said(lines,o.hitch and HITCHED or STOPPED),o.name..": the log says what was told")
+        end
+        -- A fall on a long frame is still a fall.
+        local f=ended({status="revoked",reason="menu_open",gap=120,issue="hit something at 4.5 m/s"})
+        check(f.entry:help_line()=="The rider came off. Getting back on the bike.","a fall is told as a fall: "..tostring(f.entry:help_line()))
+        -- Without the automatic Return, the words name the controls.
+        f=ended({status="revoked",reason="menu_open",gap=120,auto_return=false})
+        check(f.entry:help_line()=="The game hitched and the ride stopped. Hold LB and press A to ride again.","LB + A: "..tostring(f.entry:help_line()))
+        f=ended({status="revoked",reason="menu_open",gap=120,auto_return=false,controls="y"})
+        check(f.entry:help_line()=="The game hitched and the ride stopped. Press Y to ride again.","Y: "..tostring(f.entry:help_line()))
+        for _,line in {HITCHED,"The game hitched and the ride stopped. Hold LB and press A to ride again.",
+            "The game hitched and the ride stopped. Press Y to ride again."} do
+            check(#line<=96 and not string.find(line,"[^ -~]"),"fits the HUD's 96 printable characters: "..#line)
+        end
+    end)
+    case("a ride's end line says this tick's frame gap and, over the second up to it, the longest gap and mod tick",function()
+        local lines={}
+        local f=fixture({two=true,auto_return=true});f.R.log=function(line) lines[#lines+1]=line end
+        f.riding()
+        -- One tick as main.lua runs it: the Entry's step at `at`, and tick_done `spent` ms later.
+        local at=f.now
+        local function tick(gap,spent)
+            at+=gap;f.now=at;f.entry:step(16)
+            if spent then f.now=at+spent;f.entry:tick_done();f.now=at end
+        end
+        for _=1,10 do tick(16,2) end
+        tick(80,50) -- over a second before the end: in neither longest
+        for _=1,70 do tick(16,2) end
+        tick(60,9) -- half a second before the end
+        tick(16,30)
+        for _=1,30 do tick(16,2) end
+        tick(16) -- a tick main.lua's tick_done did not follow: its time is not known
+        f.latest=cleaned();f.latest.phase="stopping";f.latest.bike_cleanup_complete=false
+        f.latest.bike_authority=true;f.latest.cleanup_pending=true;f.latest.stock_toggle_blocked=true
+        f.latest.stop_reason="fresh sampled upright/focus/context/fall readiness lost"
+        f.latest.ride={stop_requested=true,issue=f.latest.stop_reason}
+        tick(16)
+        -- The window: the end's tick at E and every tick from E-1000 on: the 32 16 ms apart from E-512 to E-16, the
+        -- 60 ms one at E-528, and 26 of the 70 before it (E-588 to E-988). The 80 ms one is at E-1708.
+        local want="[BMX] Ride ended: fresh sampled upright/focus/context/fall readiness lost | frame gap=16.0 ms; "
+            .."last 1 s: longest gap 60.0 ms, longest mod tick 30.0 ms, 60 ticks"
+        local found=false
+        for _,l in lines do if l==want then found=true end end
+        check(found,"the end line: "..tostring(lines[#lines-1]))
+        -- Before any tick there is no frame to say.
+        local g=fixture({two=true});g.R.time=nil
+        local ok=pcall(function() g.entry:step(16) end)
+        check(ok,"a missing clock leaves the step alone")
     end)
     case("grind help names only current accepted double-peg support",function()
         local f=fixture({two=true});f.riding()

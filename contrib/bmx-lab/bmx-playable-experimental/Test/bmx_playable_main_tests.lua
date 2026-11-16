@@ -30,6 +30,8 @@ function Tests.run()
         end
         function controller:cancel() f.cancels+=1;return true end
         function controller:step(dt) f.steps+=1;f.last_dt=dt end
+        -- The Entry's frame clock (bmx_playable_entry.lua frame): how many ticks ended, and the help reads by then.
+        function controller:tick_done() f.tick_dones=(f.tick_dones or 0)+1;f.done_help_reads=f.help_reads end
         function controller:unload() f.unloads+=1;f.events[#f.events+1]="unload" end
         function controller:next_start_state() return f.start end
         function controller:set_controls(kind) f.controls[#f.controls+1]=kind;return true end
@@ -132,6 +134,8 @@ function Tests.run()
     case("tick and unload delegate without constructing sessions",function()
         local f=setup();for _=1,20 do f.callbacks.tick(16) end;f.callbacks.unload()
         check(f.steps==20 and f.last_dt==16 and f.unloads==1 and f.new_calls==1,"same controller receives ordinary ticks/unload")
+        check(f.tick_dones==20 and f.help_reads==20 and f.done_help_reads==20,
+            "each tick ends with the Entry's tick_done, after the help is read: "..tostring(f.tick_dones))
     end)
     case("F8 action uses the guarded Return path without opening the menu",function()
         local f=setup()

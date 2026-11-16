@@ -95,6 +95,8 @@ reskate.on("tick",function(dt_ms)
     -- The help is read in its own pcall, so it cannot interrupt the riding owner, and the draw reads only what it left.
     local ok,help=pcall(read_help)
     help_text=ok and help or nil
+    -- Last, so the Entry's frame clock counts the whole tick as the mod's own time (bmx_playable_entry.lua frame).
+    pcall(bike.tick_done,bike)
 end)
 reskate.on("draw",function(d) pcall(draw_help,d) end)
 reskate.menu.page("BMX",function(ui)

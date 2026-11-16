@@ -58,6 +58,13 @@ local function told(lines,message)
     for _,line in ipairs(lines) do if line=="[BMX] "..message then return true end end
     return false
 end
+-- Whether the Entry logged a ride's end with Core's reason why, whole, followed by the frame clock's part
+-- (bmx_playable_entry.lua frame.line).
+local function ride_ended(lines,why)
+    local head="[BMX] Ride ended: "..why.." | frame gap="
+    for _,line in ipairs(lines) do if string.sub(line,1,#head)==head then return true end end
+    return false
+end
 -- How many times the Entry told the rider that.
 local function times_told(lines,message)
     local n=0
@@ -709,7 +716,7 @@ function T.run()
         until_settled(w)
         local core,s=w.manager:status(),w.entry:status()
         check(core.stop_reason==REFUSED.."authority_lost)","the stop keeps the text trials grep: "..tostring(core.stop_reason))
-        check(told(lines,"Ride ended: "..REFUSED.."authority_lost)"),"and the log says so")
+        check(ride_ended(lines,REFUSED.."authority_lost)"),"and the log says so")
         check(s.phase=="skateboard" and w.stock==100,"back on the board, not spent: "..tostring(s.phase).." "..tostring(s.detail))
         check(w.manager:can_prepare_next_mount()==true,"a clean successor is available")
         check(core.capture_attempted==false,"a refused capture reserved nothing")
@@ -847,8 +854,11 @@ function T.run()
             w.unplug()
             until_board_or_blocked(w)
             local s,core=w.entry:status(),w.manager:status()
-            check(core.stop_reason=="input source began cleanup" and told(lines,"Ride ended: input source began cleanup"),
-                "the lost input ends the ride: "..tostring(core.stop_reason))
+            -- The stop says why the Source stopped and the lease receipt it read: the pad is gone.
+            local lost="input source began cleanup (lease revoked/source_unavailable): fresh input unavailable: source_unavailable"
+            check(core.stop_reason==lost and ride_ended(lines,lost),"the lost input ends the ride: "..tostring(core.stop_reason))
+            check(not told(lines,"told: The game hitched and the ride stopped. Going back to the skateboard."),
+                "a lost pad is not told as a hitch")
             check(core.source.phase=="complete" and core.source.lease_handle_present==false and core.phase=="done"
                 and core.bike_cleanup_complete==true and core.cleanup_unknown==false and core.cleanup_pending==false
                 and core.stock_toggle_blocked==false,"with the controller still out the whole cleanup finishes: "..tostring(core.phase))
@@ -873,6 +883,137 @@ function T.run()
             check(w.capture.source_epoch~="15" and w.manager:status().source.capture_state.phase=="capturing",
                 "of the returned controller's stream")
         end
+    end)
+    -- The SDK ending a live lease under a ride, as Extension/Input/native_input_source.cpp invalidate does it: the
+    -- broker's receipt ends with the reason (input_lease_policy.h finish), and a waiting or capturing capture is revoked
+    -- with the same reason where the capture has one and authority_lost otherwise. extra advances the clock first, so
+    -- the tick that sees it comes that much later than 16 ms after the last (a long frame).
+    local CAPTURE_REASON={context_changed="context_changed",stale_epoch="clock_regressed",interference="interference",
+        menu_open="menu_open"}
+    local function sdk_ends_lease(w,status,reason,extra)
+        w.on_tick=function()
+            w.on_tick=nil
+            w.now+=extra or 0
+            w.passive.status,w.passive.reason=status,reason
+            local c=w.capture
+            if c and (c.phase=="waiting_neutral" or c.phase=="capturing") then
+                c.generation=tostring(tonumber(c.generation)+1);c.revision=tostring(tonumber(c.revision)+1)
+                c.phase,c.reason=c.debt and "releasing" or "complete",CAPTURE_REASON[reason] or "authority_lost"
+                w.capture_release_at=w.now
+            end
+        end
+        w.tick()
+    end
+    -- What main.lua does after the Entry's step: it reads the HUD's help line, which reads the Entry's clock, and the
+    -- tick ends spent ms after it began (bmx_playable_entry.lua frame). spent(n) gives it for the n-th tick of the
+    -- chain; the chain's clock reads w.now+clock_offset.
+    local function mod_ticks(w,spent)
+        w.after_entry=function()
+            w.entry:help_line()
+            w.clock_offset=spent(w.tick_n);w.entry:tick_done();w.clock_offset=0
+        end
+    end
+    local RETURNING="told: The ride stopped. Going back to the skateboard."
+    local HITCHED="told: The game hitched and the ride stopped. Going back to the skateboard."
+    case(function() -- Every reason the SDK can end a lease under a ride is in the stop, the log and the status, and only a long frame is a hitch.
+        -- Each row: the receipt's status and reason. The SDK's lease_read then answers nil with that reason (Broker::read),
+        -- the Source stops on it, and its release latches Core's stop.
+        local rows={{"revoked","menu_open"},{"revoked","client_not_ready"},{"revoked","focus_lost"},
+            {"revoked","gameplay_inactive"},{"revoked","interference"},{"revoked","context_changed"},{"revoked","stale_epoch"},
+            {"revoked","source_unavailable"},{"revoked","source_changed"},{"revoked","capacity"},
+            {"expired","deadline"},{"expired","source_stale"}}
+        for _,row in ipairs(rows) do
+            local status,reason=row[1],row[2]
+            local name=status.."/"..reason
+            local lines={}
+            local w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end})
+            mod_ticks(w,function() return 2 end)
+            w.tick(70)
+            sdk_ends_lease(w,status,reason)
+            local core,s=w.manager:status(),w.entry:status()
+            local why="input source began cleanup (lease "..name.."): fresh input unavailable: "..reason
+            check(core.stop_reason==why,name..": Core's stop names the lease's reason: "..tostring(core.stop_reason))
+            check(s.phase=="returning" and s.last_stop==why,name..": the Entry keeps it for the menu page: "..tostring(s.last_stop))
+            -- 16 ms ticks: the end's own and the 62 before it in the second up to it; each tick of the mod's took 2 ms.
+            check(told(lines,"Ride ended: "..why.." | frame gap=16.0 ms; last 1 s: longest gap 16.0 ms, longest mod tick 2.0 ms, 63 ticks"),
+                name..": the end line has the reason and the frame clock")
+            check(logged(lines,'stop="'..why..'"') and logged(lines,"lease="..name),name..": and so does the status line")
+            check(told(lines,RETURNING) and not told(lines,HITCHED),name..": a 16 ms frame is not a hitch")
+            if reason=="menu_open" then
+                until_board_or_blocked(w)
+                check(w.entry:status().phase=="skateboard" and player_remounts(w,1),name..": back on the board, and the next Mount rides")
+            end
+        end
+    end)
+    case(function() -- t23: a frame of 100 ms or more lapses the lease's menu permit, and the ride's end says the game hitched.
+        for _,row in ipairs({{"revoked","menu_open"},{"revoked","client_not_ready"},{"expired","deadline"},{"expired","source_stale"}}) do
+            local status,reason=row[1],row[2]
+            local name=status.."/"..reason
+            local lines={}
+            local w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end})
+            -- 3 ms a tick, and one tick of 41 ms twenty ticks before the end; one of 47 ms over a second before it is
+            -- outside the window.
+            local from=w.tick_n
+            mod_ticks(w,function(n) return n==from+5 and 47 or n==from+120 and 41 or 3 end)
+            w.tick(139)
+            sdk_ends_lease(w,status,reason,104)
+            local core,s=w.manager:status(),w.entry:status()
+            local why="input source began cleanup (lease "..name.."): fresh input unavailable: "..reason
+            check(core.stop_reason==why,name..": the stop names the lease's reason: "..tostring(core.stop_reason))
+            -- The end's tick came 120 ms after the last; the window from it back 1 s holds it and the 55 before it,
+            -- 16 ms apart (120+55*16 = 1000).
+            check(told(lines,"Ride ended: "..why.." | frame gap=120.0 ms; last 1 s: longest gap 120.0 ms, longest mod tick 41.0 ms, 57 ticks"),
+                name..": the end line says the frame was long and the mod's own ticks were not")
+            check(told(lines,HITCHED) and not told(lines,RETURNING),name..": the rider is told the game hitched")
+            check(w.entry:help_line()=="The game hitched and the ride stopped. Going back to the skateboard.",
+                name..": and the HUD says so: "..tostring(w.entry:help_line()))
+            check(s.phase=="returning" and s.last_stop==why,name..": the Return starts, as for any other end")
+            if reason=="menu_open" then
+                -- The ledger outlives the launch: the next launch's first line says why this ride ended.
+                local kept=w.records["bmx_bike_lifecycle_v1"]
+                local later={}
+                Chain.new({storage={bmx_bike_lifecycle_v1=kept},log=function(line) later[#later+1]=line end})
+                check(logged(later,'previous launch: core=') and logged(later,'stop="'..why..'"') and logged(later,"lease=revoked/menu_open"),
+                    name..": the previous launch line carries the reason")
+                until_board_or_blocked(w)
+                check(w.entry:status().phase=="skateboard" and player_remounts(w,1),name..": back on the board, and the next Mount rides")
+            end
+        end
+        -- The same long frame where the lease is not ended (the SDK's later builds, or a frame of 99 ms) ends nothing.
+        local w=start({create=reusing_sdk})
+        w.on_tick=function() w.on_tick=nil;w.now+=80 end
+        w.tick(30)
+        check(w.entry:status().phase=="riding" and not w.manager:status().stop_latched,"a 96 ms frame alone ends no ride")
+    end)
+    case(function() -- What the other ends of a ride log: a lost focus, a fall, and an explicit Return.
+        local lines={}
+        -- Focus lost: Core's own facts see it before the Source's read, so the stop is Core's. The Source reads the
+        -- lease's receipt again only once the capture is handed back, which waits for the game in front again; the
+        -- status line then has it.
+        local w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end})
+        w.focused=false;w.tick(20)
+        local core=w.manager:status()
+        local why="fresh sampled upright/focus/context/fall readiness lost"
+        check(core.stop_reason==why and ride_ended(lines,why),"lost focus ends the ride with Core's reason: "..tostring(core.stop_reason))
+        check(told(lines,RETURNING) and not told(lines,HITCHED),"and it is not a hitch")
+        w.focused=true;until_board_or_blocked(w)
+        check(logged(lines,"lease=revoked/focus_lost"),"the status line has the lease's focus_lost once it is read")
+        -- A fall: Ride's own reason and the fall's words, with the frame clock's part.
+        lines={}
+        w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end})
+        w.tilt_stop(59.7);w.tick(3)
+        local fall="measured tilt 59.7 deg over the 55 deg Ride stop"
+        check(w.entry:status().fall_reason==fall and ride_ended(lines,fall),"a fall's end line is Ride's reason: "..tostring(w.entry:status().fall_reason))
+        check(told(lines,"told: The rider came off. Getting back on the bike.") and not told(lines,HITCHED),"a fall is told as a fall")
+        -- An explicit Return: the player's own end. It logs no end line; the status line has Core's reason.
+        lines={}
+        w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end});measured(w,0)
+        table.clear(lines)
+        check(w.entry:return_to_skateboard(),"the Return is accepted")
+        w.tick(3)
+        check(w.manager:status().stop_reason=="explicit return to skateboard" and logged(lines,'stop="explicit return to skateboard"'),
+            "the status line says it was the Return: "..tostring(w.manager:status().stop_reason))
+        check(not logged(lines,"Ride ended:") and not logged(lines,"told: "),"and no end line or notice")
     end)
     case(function() -- Plugged back in while the Return is still trying: the switch goes out and the board comes back.
         local lines={}
@@ -1175,9 +1316,11 @@ function T.run()
         return mounting
     end
     -- What a Mount whose capture timed out leaves: the capture admitted and ended by its watchdog, cleanly, no bike.
+    -- The stop names the Source's own reason, with the lease receipt it read last, still live: only the capture waited.
+    local WATCHDOG_END="input source began cleanup (lease active/none): capture watchdog expired"
     local function timed_out(w,name,creates,admitted)
         local core,s=w.manager:status(),w.entry:status()
-        check(core.stop_reason=="input source began cleanup" and core.source.reason=="capture watchdog expired",
+        check(core.stop_reason==WATCHDOG_END and core.source.reason=="capture watchdog expired",
             name..": the capture watchdog ended it: "..tostring(core.stop_reason).." / "..tostring(core.source.reason))
         check(core.capture_attempted==true and w.captures_admitted==admitted and #w.creates==creates,
             name..": the capture admitted and no bike asked for: "..w.captures_admitted.." "..#w.creates)
@@ -1225,7 +1368,7 @@ function T.run()
             timed_out(w,name,from,from+1)
             -- t24's own receipts after the stop (23:58:24.152): the SDK's capture release ends the live lease.
             check(ended(w)=="complete/cancelled revoked/cancelled",name..": t24's receipts: "..ended(w))
-            check(told(lines,"Ride ended: input source began cleanup") and told(lines,"told: "..UNRESTED[kind])
+            check(ride_ended(lines,WATCHDOG_END) and told(lines,"told: "..UNRESTED[kind])
                 and not told(lines,"told: The ride stopped. Going back to the skateboard."),
                 name..": the rider is told to let go and mount again")
             check(not told(lines,"told: "..STUCK) and times_told(lines,CANNOT.."Prior lifecycle is not fully clean")==0,

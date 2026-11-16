@@ -1109,6 +1109,21 @@ end
 -- Source's own capture watchdog bounds their time.
 local CAPTURE_RETRY_REASONS={authority_lost=true,busy=true,source_stale=true}
 local CAPTURE_REFUSAL_LIMIT=8
+-- Why the Source stopped by itself, when its own release is what latches the stop. The Source releases only after
+-- stop() has set its reason (lease_source.lua stop), and on a nil lease_read it reads the lease receipt before it stops
+-- (advance), so both are in its cached status by the time a release reaches this proxy. Until 2026-11-16 this stop said
+-- only "input source began cleanup": in t23 (2026-11-14) all three rides a 100 ms stall ended logged that, while the
+-- status line printed with it read lease=revoked/menu_open, and the owner's play logs of 2026-11-02 to 06 have 11 such
+-- ends whose cause cannot be read. The lease part is the receipt the Source read last; for a stop that is not a nil
+-- read (a refused renewal, a lost capture) that receipt is from an earlier read and can still say active/none, and
+-- the Source's own reason then says what failed. Called only on that one stop, never on a riding tick.
+local function source_stop_reason()
+    local f=status_of(source)
+    local l=f and f.lease_state
+    local lease=type(l)=="table" and tostring(l.status).."/"..tostring(l.reason) or "unread"
+    local why=f and type(f.reason)=="string" and f.reason or "no reason given"
+    return "input source began cleanup (lease "..lease.."): "..why
+end
 local input_proxy={}
 local input_methods={"lease","lease_read","lease_renew","lease_state","lease_release","lease_acknowledge",
     "lease_capture","lease_capture_state","lease_release_capture","lease_acknowledge_capture"}
@@ -1124,7 +1139,7 @@ for _,method in ipairs(input_methods) do
         if T.stop_latched and name=="lease" then return nil,"bike lifecycle cancelled before lease acquisition" end
         if T.stop_latched and name=="lease_renew" then return false,"bike lifecycle cancelled before lease renewal" end
         if name=="lease_release" or name=="lease_release_capture" then
-            latch_stop("input source began cleanup")
+            if not T.stop_latched then latch_stop(source_stop_reason()) end
             follow_stop_once()
         end
         if name=="lease_capture" then

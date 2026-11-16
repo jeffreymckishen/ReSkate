@@ -50,6 +50,8 @@ function Tests.run()
         function R.world.probe(from,to)
             f.probes+=1;f.probe_tick+=1;f.probe_peak=math.max(f.probe_peak,f.probe_tick)
             if f.on_probe then f.on_probe(from,to) end
+            -- A constructed world for the Return's stand (the kerb of t87): its answer, when it gives one.
+            if f.world then local answer=f.world(from,to);if answer~=nil then return answer end end
             if from.y-to.y>1 then
                 local y=math.tan(math.rad(f.slope))*from.x
                 if f.rough and from.x>f.position.x then y+=.02 end
@@ -1564,6 +1566,570 @@ function Tests.run()
         check(f.entry:next_start_state()==504 and f.entry:mount(),"standing ready over a clean old ride, Mount is accepted")
         f.await_mount();f.tick()
         check(f.mounts==2 and f.direct_preps==1 and f.entry:status().phase=="riding","and rides")
+    end)
+    -- The Return's stand (STAND in bmx_playable_entry.lua), on t87's kerb as constructed here: the road at y 0, a kerb
+    -- KERB m high whose face is `face` m along z from a rider at the origin facing +z (heading 0), and any boxes given as
+    -- {x1,x2,y1,y2,z1,z2}. A ray that starts inside a box does not see it. The game is t88's as far as it was seen: Y on
+    -- foot gives the board on the road 0.70 m or more from the face, and anywhere nearer glides the rider onto the
+    -- kerb's top, 0.10 m past its face, with no board.
+    local KERB=.196
+    local function kerb(f,face,boxes,height)
+        f.position=vector.create(0,0,0);f.heading=0;f.face=face;f.casts=0;f.cast_ticks={};f.rays={}
+        local solids={{-50,50,-1,height or KERB,-50,face}}
+        for _,b in boxes or {} do solids[#solids+1]=b end
+        f.world=function(from,to)
+            f.casts+=1;f.cast_ticks[f.steps]=(f.cast_ticks[f.steps] or 0)+1;f.rays[#f.rays+1]={from=from,to=to,step=f.steps}
+            if f.rays_unavailable then return {status="unavailable"} end
+            if f.world_answer then local a=f.world_answer(from,to);if a~=nil then return a end end
+            local o,d={from.x,from.y,from.z},{to.x-from.x,to.y-from.y,to.z-from.z}
+            local best
+            if from.y>=0 and to.y<0 then best=from.y/(from.y-to.y) end
+            for _,b in solids do
+                local inside=from.x>b[1] and from.x<b[2] and from.y>b[3] and from.y<b[4] and from.z>b[5] and from.z<b[6]
+                local lo,hi,miss=0,1,inside
+                for axis=1,3 do
+                    local a,bb=b[axis*2-1],b[axis*2]
+                    if math.abs(d[axis])<1e-9 then
+                        if o[axis]<a or o[axis]>bb then miss=true end
+                    else
+                        local t1,t2=(a-o[axis])/d[axis],(bb-o[axis])/d[axis]
+                        lo,hi=math.max(lo,math.min(t1,t2)),math.min(hi,math.max(t1,t2))
+                    end
+                end
+                if not miss and lo<=hi and (not best or lo<best) then best=lo end
+            end
+            if not best then return {status="clear"} end
+            return {status="hit",position=vector.create(o[1]+d[1]*best,o[2]+d[2]*best,o[3]+d[3]*best),fraction=best}
+        end
+    end
+    local function equipment(f,outcome,reason)
+        local e={phase="done",outcome=outcome,reason=reason,attempt=f.toggles,initial_state=504,expected_state=100,
+            retained=false,acknowledged=true,qualified_transition=outcome=="target_observed",current_transition=outcome=="target_observed",
+            unloaded=false,storage_fault=false,receipt={status="released",press_publications="51",neutral_publications="1"},
+            terminal_receipt={terminal=true,claim_released=true,report_debt=false,quarantined=false}}
+        f.latest=cleaned();f.latest.equipment=e
+    end
+    -- The constructed game round a Return: its rider reads, its teleport queue (queue ticks pending, then the rider is
+    -- where it was sent), and its answer to each stock request one tick later (gives, or t87's glide).
+    local function game(f)
+        f.sent={};f.queue=3;f.placements=0
+        function f.R.input.allowed() return true end
+        f.R.level={current=function() return {name="constructed"} end}
+        function f.R.skater.telemetry()
+            if f.on_telemetry then f.on_telemetry() end
+            return {skater=true,airborne=f.airborne==true,teleport_pending=f.pending==true,
+                watch={valid=true,state=f.stock,ragdoll_known=true,ragdoll=f.ragdoll==true,wipeouts=0}}
+        end
+        function f.R.skater.teleport(at,heading,options)
+            f.sent[#f.sent+1]={at=at,heading=heading,on_board=options and options.on_board,step=f.steps}
+            f.events[#f.events+1]="teleport:"..tostring(options and options.on_board)
+            if f.teleport_answer then return f.teleport_answer() end
+            if options and options.on_board==true then f.placements+=1;f.position=at;return true end
+            f.pending=true;f.pending_ticks=f.queue;f.target,f.target_heading=at,heading
+            return true
+        end
+        f.on_stock=function()
+            f.latest=cleaned();f.latest.stock_toggle_blocked=true;f.latest.cleanup_pending=true;f.resolve=true
+            return true
+        end
+        f.on_step=function()
+            if f.pending_ticks then
+                f.pending_ticks-=1
+                if f.pending_ticks<=0 and f.pending_ticks>-1000 then
+                    f.pending_ticks=nil;f.pending=false;f.position=f.target;f.heading=f.target_heading
+                end
+            end
+            if f.resolve then
+                f.resolve=nil
+                local p=f.position
+                if f.gives or not f.refuses and p.y<.05 and p.z-f.face>=.70 then
+                    f.stock=100;equipment(f,"target_observed","none")
+                else
+                    f.position=vector.create(p.x+.05,KERB,f.face-.10);equipment(f,"failed","settle_deadline")
+                end
+            end
+        end
+    end
+    -- A ride, then the Return, its position measured where the bike stopped (the origin), beside the kerb.
+    local function stand_return(f,face,boxes,window_ms,height,no_plan)
+        f.riding();kerb(f,face,boxes,height);game(f)
+        local stop=f.now
+        function f.owner:request_return()
+            self:request_stop("explicit return to skateboard")
+            if no_plan then return true end
+            return true,table.freeze({schema="measured_return_position_v1",ground=table.freeze({0,0,0}),
+                actor_floor_clearance_m=.08,heading=0,level="constructed",wipeouts=0,stop_ms=stop,expires_ms=stop+20000})
+        end
+        check(f.entry:return_to_skateboard() and (no_plan or f.entry:status().return_position~=nil),"the Return carries its placement")
+        if window_ms then f.now=stop+20000-window_ms end
+        f.latest=cleaned()
+    end
+    local function settle(f,limit)
+        for _=1,limit or 900 do f.tick();if f.entry:status().phase~="returning" then break end end
+        return f.entry:status()
+    end
+    local function stand_lines(f)
+        f.lines={}
+        f.R.log=function(line) f.lines[#f.lines+1]=line end
+    end
+    local function said(f,text)
+        local n=0
+        for _,line in f.lines or {} do if line:find(text,1,true) then n+=1 end end
+        return n
+    end
+    -- What the stand logged, for an assertion's message.
+    local function stand_log(f)
+        local out={}
+        for _,line in f.lines or {} do if line:find("Return stand",1,true) or line:find("Return placement",1,true)
+            or line:find("on foot after",1,true) or line:find("Stopped:",1,true) then out[#out+1]=line end end
+        return table.concat(out," | ")
+    end
+    case("t87: a Return beside a kerb stands the rider clear once, then gets the board",function()
+        -- t87's Return as the game played it: the rider set down on foot 0.35 m in front of the kerb's face, facing away,
+        -- and every Y answered with a glide onto the kerb's top. Before the stand that was five requests and a stop.
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-.35)
+        local s=settle(f)
+        check(s.phase=="skateboard","the Return ends on the board: "..tostring(s.phase).." "..tostring(s.detail))
+        check(#f.sent==1 and f.sent[1].on_board==false and f.toggles==1,
+            "one on-foot teleport, then one stock request: "..#f.sent.." teleports, "..f.toggles.." requests")
+        local q=f.sent[1].at
+        check(math.abs(q.x)<1e-6 and math.abs(q.y-.01)<1e-6 and math.abs(q.z-1.05)<1e-6 and f.sent[1].heading==0,
+            "the place is 1.05 m straight ahead, 1 cm over the road, facing the bike's way: "..q.x..","..q.y..","..q.z)
+        check(f.placements==0 and s.return_position==nil and said(f,"Return placement not sent")==1,
+            "the measured placement, back beside the kerb, is not sent")
+        check(said(f,"Return stand: the ground within 0.60 m of 0.000,0.000,0.000 heading 0.000 is not level (9 level, 3 raised, 0 lower, 0 not ground, 0 unanswered)")==1
+            and said(f,"Return stand: standing the rider at 0.000,0.010,1.050 (1.05 m at +0 deg) heading 0.000; queued.")==1
+            and said(f,"Return stand: the game is done with the teleport; the rider stands at 0.000,0.010,1.050")==1,
+            "the log says what the rays saw, where the rider was stood and that the game was done with it: "..stand_log(f))
+        check(f.mounts==1 and f.entry:mount(),"and the next Mount is offered")
+    end)
+    case("level ground: a Return's calls are exactly the ones it made before the stand",function()
+        -- The owner calls and teleports, in order and tick by tick ('step' is a tick), of a Return on open ground that
+        -- gets the board and is placed, as Entry at ca345253 made them for this same fixture.
+        local TODAY="step,stock,step,teleport:true,step,step,step,step,step,step,step,step,step,step,step,step"
+        local function run(unavailable)
+            local f=fixture({two=true});stand_lines(f);stand_return(f,-50);f.rays_unavailable=unavailable
+            local from=#f.events
+            local probes=f.probes
+            local s=settle(f,400)
+            local out={}
+            for i=from+1,#f.events do out[#out+1]=f.events[i] end
+            return f,s,table.concat(out,","),f.probes-probes
+        end
+        local f,s,events,probes=run(false)
+        check(s.phase=="skateboard" and f.placements==1 and f.toggles==1 and #f.sent==1 and f.sent[1].on_board==true,
+            "on level ground the Return is placed and ends on the board as before")
+        check(events==TODAY,"the same calls on the same ticks as before: "..events)
+        local first=nil
+        for step,n in f.cast_ticks do if first==nil or step<first then first=step end end
+        check(probes==12 and f.cast_ticks[first]==12 and said(f,"Return stand: level ground within 0.60 m of 0.000,0.000,0.000")==1,
+            "and twelve rays, all on the request's own tick: "..probes)
+        local g,t,events2=run(true)
+        check(t.phase=="skateboard" and events2==TODAY and said(g,"Return stand: the rays cannot say")==1,
+            "with no answer from the rays it is the same again")
+    end)
+    local function until_sent(f,limit)
+        for _=1,limit or 40 do f.tick();if #f.sent>0 or f.toggles>0 or f.entry:status().phase~="returning" then break end end
+    end
+    local function near(a,b) return math.abs(a-b)<1e-6 end
+    case("the stand's rays are where it says: twelve round the rider at 0.60 m, from 2 m over to 0.5 m under, and a place 1.05 m off",function()
+        local f=fixture({two=true});stand_return(f,-.35)
+        f.tick()
+        check(#f.rays==12 and f.sent[1]==nil and f.toggles==0,"the request's tick casts the rider's ring and asks for nothing: "..#f.rays)
+        for i,ray in f.rays do
+            local a=math.rad((i-1)*30)
+            check(near(ray.from.x,.6*math.sin(a)) and near(ray.from.z,.6*math.cos(a)) and near(ray.to.x,ray.from.x)
+                and near(ray.to.z,ray.from.z) and near(ray.from.y,2) and near(ray.to.y,-.5),
+                "ring ray "..i.." is straight down at 0.60 m and "..((i-1)*30).." deg, from 2 m over to 0.5 m under")
+        end
+        f.tick()
+        local place={}
+        for i=13,#f.rays do place[#place+1]=f.rays[i] end
+        check(#place==29,"the place ahead takes 29 rays on the next tick: "..#place)
+        for i,h in {.3,1.0,1.7} do
+            local r=place[i]
+            check(near(r.from.x,0) and near(r.from.z,.45) and near(r.to.x,0) and near(r.to.z,1.05) and near(r.from.y,h) and near(r.to.y,h),
+                "line "..i.." runs level at "..h.." m from 0.45 m out to the place's centre")
+        end
+        check(near(place[4].from.z,1.05) and near(place[4].from.y,.3) and near(place[4].to.y,2) and near(place[4].to.z,1.05),
+            "a line goes up from the place, from 0.30 m to 2 m")
+        check(near(place[5].from.z,1.05) and near(place[5].from.y,2) and near(place[5].to.y,-.5),"one ray down at its centre")
+        for i=0,11 do
+            local spoke,down=place[6+i*2],place[7+i*2]
+            local a=math.rad(i*30)
+            local px,pz=.6*math.sin(a),1.05+.6*math.cos(a)
+            check(near(spoke.from.x,0) and near(spoke.from.z,1.05) and near(spoke.from.y,1) and near(spoke.to.x,px)
+                and near(spoke.to.z,pz) and near(spoke.to.y,1),"spoke "..i.." runs out at 1 m to the ring point")
+            check(near(down.from.x,px) and near(down.from.z,pz) and near(down.from.y,2) and near(down.to.y,-.5),
+                "and a ray down there, "..(i*30).." deg round the place")
+        end
+        check(#f.sent==1,"the place is taken on that tick")
+    end)
+    case("the ring's 0.60 m: a kerb face 0.57 m behind is seen, one 0.63 m behind is not",function()
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-.57);until_sent(f)
+        check(#f.sent==1 and f.sent[1].on_board==false,"0.57 m behind, the rider is stood clear")
+        local g=fixture({two=true});stand_lines(g);stand_return(g,-.63);g.tick()
+        check(#g.sent==0 and g.toggles==1 and said(g,"Return stand: level ground")==1,"0.63 m behind is level ground: asked at once")
+    end)
+    -- Half a centimetre either side of level_m and step_m: the box world's hits are not exact at the boundary itself.
+    case("how high a step is: 7.5 cm is level, 8.5 cm a step, 44.5 cm a step, and 45.5 cm not ground",function()
+        for _,row in {{.075,"level"},{.085,"step"},{.445,"step"},{.455,"high"}} do
+            local f=fixture({two=true});stand_lines(f);stand_return(f,-.35,nil,nil,row[1]);until_sent(f)
+            if row[2]=="step" then
+                check(#f.sent==1 and f.toggles==0,row[1].." m behind the rider is a step to stand clear of")
+            elseif row[2]=="level" then
+                check(#f.sent==0 and f.toggles==1 and said(f,"Return stand: level ground")==1,row[1].." m is level ground")
+            else
+                check(#f.sent==0 and f.toggles==1 and said(f,"Return stand: the rays cannot say")==1
+                    and said(f,"0 raised, 0 lower, 3 not ground")==1,row[1].." m is not ground, so the stand cannot say")
+            end
+        end
+    end)
+    case("the places are looked at ahead first, then 45 deg right and left, 90, 135 and straight back",function()
+        -- No kerb: a slab 0.196 m high just behind the rider, under the ring's back ray only, and a pillar on each place
+        -- already looked at.
+        local DIRS={0,45,-45,90,-90,135,-135,180}
+        for k,want in DIRS do
+            local boxes={{-.2,.2,-1,KERB,-.65,-.5}}
+            for j=1,k-1 do
+                local a=math.rad(DIRS[j])
+                local x,z=1.05*math.sin(a),1.05*math.cos(a)
+                boxes[#boxes+1]={x-.1,x+.1,-1,3,z-.1,z+.1}
+            end
+            local f=fixture({two=true});stand_return(f,-50,boxes)
+            for _=1,12 do f.tick();if #f.sent>0 or f.toggles>0 then break end end
+            local a=math.rad(want)
+            check(#f.sent==1 and near(f.sent[1].at.x,1.05*math.sin(a)) and near(f.sent[1].at.z,1.05*math.cos(a)),
+                "with the first "..(k-1).." places blocked the rider is stood at "..want.." deg")
+        end
+    end)
+    case("no level place in reach: asked as before, then looked at again where the game put them, and ended on foot",function()
+        -- A wall across the road ahead and one across the plaza behind the kerb's top.
+        local f=fixture({two=true});stand_lines(f)
+        stand_return(f,-.35,{{-5,5,-1,3,.8,1.0},{-5,5,-1,3,-1.0,-.9}})
+        local stops=f.stops
+        local s=settle(f)
+        check(f.stops==stops+1,"the Return's end stops the ride as the fifth failed request does: "..f.stops-stops)
+        check(s.phase=="blocked" and f.toggles==1 and #f.sent==0,
+            "one request, no teleport, then the Return ends: "..tostring(s.phase).." "..f.toggles.." "..#f.sent)
+        check(said(f,"Return stand: no level place 1.05 m away; the Return goes on as before.")==2
+            and said(f,"The game kept the rider on foot after the Return's Y, now at 0.050,0.196,-0.450.")==1
+            and said(f,"Stopped: Stock transition ended on foot: the game kept the rider off the board here, and the stand found nowhere else.")==1,
+            "the log says both looks found nowhere, and where the game put the rider: "..stand_log(f))
+        check(f.entry:help_line()=="The game wouldn't give the board here. Walk to open ground, then press Y for your board.",
+            "the HUD says what to do: "..tostring(f.entry:help_line()))
+        f.now+=4001;f.tick()
+        check(f.entry:help_line()=="The game wouldn't give the board here. Walk to open ground, then press Y for your board.",
+            "and keeps saying it once the notice has gone")
+    end)
+    case("no answer from the rays: the Return asks as before, and once the game keeps the rider on foot it ends",function()
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-.35);f.rays_unavailable=true
+        f.tick()
+        check(f.toggles==1 and #f.sent==0 and said(f,"0 level, 0 raised, 0 lower, 0 not ground, 12 unanswered")==1,
+            "asked on the request's own tick, as before")
+        local s=settle(f)
+        check(s.phase=="blocked" and f.toggles==1 and #f.sent==0 and said(f,"Return stand: the rays cannot say")==2,
+            "after the game's glide there is nowhere the rays can say is better, so no second press in place")
+        -- A missing world.probe is the same as one that gives no answer.
+        local g=fixture({two=true});stand_return(g,-.35);g.R.world.probe=nil;g.tick()
+        check(g.toggles==1 and #g.sent==0,"no world.probe: asked at once")
+        -- One ray down that answers off its own line is no answer.
+        local h=fixture({two=true});stand_return(h,-.35)
+        h.world_answer=function(from,to) if from.y-to.y>2 then return {status="hit",position=vector.create(from.x+.03,0,from.z),fraction=.8} end end
+        h.tick()
+        check(h.toggles==1 and #h.sent==0,"a hit 3 cm off the ray is no answer")
+    end)
+    case("a ray that hits something that is not ground: the Return asks as before",function()
+        -- A car beside the rider: 1.4 m high, from 0.4 m to the right.
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-.35,{{.4,2.4,-1,1.4,-.5,.5}})
+        f.tick()
+        check(f.toggles==1 and #f.sent==0 and said(f,"Return stand: the rays cannot say")==1,"asked at once, nothing moved")
+    end)
+    case("a refused teleport is not sent again: the request goes on that tick and keeps its placement",function()
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-.35)
+        f.teleport_answer=function() return false,"asked more than twice in a second" end
+        until_sent(f)
+        check(#f.sent==1 and f.toggles==1 and f.entry:status().return_position~=nil
+            and said(f,"was refused: asked more than twice in a second; it is not sent again and the Return goes on as before.")==1,
+            "refused, the request goes at once, placement kept")
+        local s=settle(f)
+        check(s.phase=="blocked" and #f.sent==1 and f.toggles==1,"the game's glide then ends the Return: the one teleport was spent")
+        -- Run again after a first refusal, a refused teleport changes nothing, so the Return ends on foot.
+        local g=fixture({two=true});stand_lines(g);stand_return(g,-.35);g.rays_unavailable=true
+        g.tick();g.tick();g.rays_unavailable=false;g.position=vector.create(0,0,0)
+        g.teleport_answer=function() return false,"teleporting is unavailable now (no skater, or a load)" end
+        s=settle(g)
+        check(s.phase=="blocked" and g.toggles==1 and #g.sent==1
+            and said(g,"Stopped: Stock transition ended on foot: the game kept the rider off the board here, and the stand was refused.")==1,
+            "after the game's glide, a refused stand ends the Return without a second press: "..stand_log(g))
+        -- A refused teleport is not waited for, also when the lifecycle refuses the request that follows it.
+        local k=fixture({two=true});stand_lines(k);stand_return(k,-.35)
+        k.teleport_answer=function() return false,"asked more than twice in a second" end
+        local stock,refuse=k.on_stock,true
+        k.on_stock=function() if refuse then refuse=false;return false,"constructed refusal" end;return stock() end
+        settle(k)
+        check(#k.sent==1 and said(k,"the game is done with the teleport")==0 and said(k,"not read standing")==0,
+            "nothing waits for a refused teleport: "..stand_log(k))
+    end)
+    case("a teleport with no plain answer is not sent again: the request goes at once without the placement",function()
+        for _,answer in {function() error("constructed teleport fault") end,function() return nil end,function() return true,"extra" end,
+            function() return false,"refused","extra" end} do
+            local f=fixture({two=true});stand_lines(f);stand_return(f,-.35);f.teleport_answer=answer
+            until_sent(f)
+            check(#f.sent==1 and f.toggles==1 and f.entry:status().return_position==nil and said(f,"gave no plain answer")==1,
+                "no plain answer: asked at once, the placement dropped")
+            local s=settle(f)
+            check(s.phase=="blocked" and #f.sent==1 and f.toggles==1,"and never sent again")
+        end
+    end)
+    case("a rider not standing on foot when the Return asks is not stood, and is when a later request finds them standing",function()
+        for name,set in {ragdolled=function(f) f.ragdoll=true end,in_the_air=function(f) f.airborne=true end,
+            pending=function(f) f.pending=true end,not_the_skater=function(f)
+                local read=f.R.skater.telemetry;f.R.skater.telemetry=function() local t=read();t.skater=false;return t end end,
+            unknown_ragdoll=function(f)
+                local read=f.R.skater.telemetry;f.R.skater.telemetry=function() local t=read();t.watch.ragdoll_known=false;return t end end,
+            invalid=function(f)
+                local read=f.R.skater.telemetry;f.R.skater.telemetry=function() local t=read();t.watch.valid=false;return t end end,
+            no_position=function(f) f.R.skater.get=function() error("constructed read fault") end end,
+            actor_in_the_air=function(f) f.R.skater.get=function() return {position=f.position,heading=0,airborne=true} end end,
+            telemetry_in_the_air=function(f)
+                local read=f.R.skater.telemetry;f.R.skater.telemetry=function() local t=read();t.airborne=true;return t end end,
+            no_heading=function(f) f.R.skater.get=function() return {position=f.position,heading=0/0,airborne=false} end end,
+            -- Off foot at the stand's own read, the first after the controls were read let go, though not at the
+            -- Return's read before it.
+            not_on_foot_at_the_stand=function(f)
+                local after_pad=false
+                f.on_pad=function(pad) after_pad=true;return pad end
+                local read=f.R.skater.telemetry
+                f.R.skater.telemetry=function() local t=read();if after_pad then after_pad=false;t.watch.state=300 end;return t end
+            end} do
+            -- No placement: this is about the stand, and a placement needs a rider standing on the board.
+            local f=fixture({two=true});stand_return(f,-.35,nil,nil,nil,true);set(f);f.gives=true
+            f.tick()
+            check(f.toggles==1 and f.casts==0 and #f.sent==0,name..": asked at once, no ray cast")
+            local s=settle(f)
+            check(s.phase=="skateboard" and #f.sent==0,name..": and the Return goes on as before")
+        end
+        -- Down at first, and the lifecycle refuses the request; standing at the retry, the stand runs then.
+        local f=fixture({two=true});stand_return(f,-.35);f.ragdoll=true
+        local refuse=true
+        local stock=f.on_stock
+        f.on_stock=function() if refuse then return false,"constructed rider down" end;return stock() end
+        f.tick();check(f.casts==0 and #f.sent==0,"down: no ray")
+        refuse=false;f.ragdoll=false
+        local s=settle(f)
+        check(s.phase=="skateboard" and #f.sent==1 and f.toggles==2,"standing at the retry, the rider is stood once, then gets the board")
+    end)
+    case("a held controller: nothing is looked at or sent until it is let go, and the board waits for a still rider after the teleport",function()
+        local f=fixture({two=true});stand_return(f,-.35)
+        local held=true
+        f.on_pad=function(pad) pad.buttons.rb=held;return pad end
+        f.tick(20)
+        check(f.casts==0 and #f.sent==0 and f.toggles==0,"held: no ray, no teleport, no request")
+        held=false;until_sent(f)
+        check(#f.sent==1 and f.toggles==0,"let go: stood clear")
+        f.tick(2);held=true;f.tick(60)
+        check(f.toggles==0 and f.entry:status().phase=="returning","held again after the teleport: no request")
+        held=false
+        local released=f.now
+        f.tick(16);check(f.toggles==0,"let go: not yet, the rider must read standing for 250 ms first")
+        f.tick();check(f.toggles==1 and f.now-released==272,"then asked: "..(f.now-released))
+    end)
+    case("a 20 s window nearly spent: level ground drops the placement as before; beside the kerb the stand goes and nothing is placed",function()
+        local f=fixture({two=true});stand_return(f,-50,nil,5000)
+        local s=settle(f)
+        check(s.phase=="skateboard" and f.placements==0 and #f.sent==0 and f.toggles==1,"level: no placement, as before")
+        local g=fixture({two=true});stand_return(g,-.35,nil,7000)
+        local began=g.now
+        s=settle(g)
+        check(s.phase=="skateboard" and g.placements==0 and #g.sent==1 and g.sent[1].on_board==false and g.toggles==1,
+            "beside the kerb: stood clear, nothing placed")
+        check(g.now-began<=6000+16*12,"the stand took no more than its 6 s and the search's ticks: "..(g.now-began))
+    end)
+    case("a second Return in the same launch gets a stand of its own",function()
+        local f=fixture({two=true});stand_return(f,-.35)
+        local s=settle(f)
+        check(s.phase=="skateboard" and #f.sent==1,"the first Return is stood once")
+        f.world=nil;f.on_step=nil;f.on_stock=nil
+        check(f.entry:mount(),"a second Mount");f.await_stepoff()
+        f.latest=cleaned();f.stock=504;f.on_ready504=function() return true,2 end
+        f.tick();f.await_mount();f.tick()
+        check(f.entry:status().phase=="riding" and f.mounts==2,"rides again")
+        kerb(f,-.35);local sent=f.sent;game(f);f.sent=sent
+        function f.owner:request_return() self:request_stop("explicit return to skateboard");return true end
+        check(f.entry:return_to_skateboard(),"the second Return");f.latest=cleaned()
+        s=settle(f)
+        check(s.phase=="skateboard" and #f.sent==2 and f.sent[2].on_board==false and f.toggles==2,
+            "is stood again, its own once: "..#f.sent.." teleports")
+    end)
+    case("kept on foot after the stand: the Return ends there, stops as the fifth failed request does, and a later Mount goes as after it",function()
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-.35);f.refuses=true
+        local stops=f.stops
+        local s=settle(f)
+        check(s.phase=="blocked" and #f.sent==1 and f.toggles==1 and f.stops==stops+1
+            and said(f,"Stopped: Stock transition ended on foot: the game kept the rider off the board here.")==1,
+            "one teleport, one request, then the stop: "..stand_log(f))
+        -- The stop after five requests that sent no Y, as before.
+        local g=fixture({two=true});stand_return(g,-50);g.no_y=true
+        local stock=g.on_stock
+        g.on_stock=function() local ok=stock();g.resolve=nil;equipment(g,"failed","no_confirmed_report_pair");return ok end
+        local gstops=g.stops
+        s=settle(g)
+        check(s.phase=="blocked" and g.toggles==5 and g.stops==gstops+1,"five requests with no Y stop as before")
+        for _,h in {f,g} do
+            h.latest=cleaned();h.tick()
+            local mounted,why=h.entry:mount()
+            check(not mounted and why=="Get on your skateboard, then hold LB and press A.","on foot, Mount says to get on the board")
+            h.stock=100
+            check(h.entry:mount() and h.entry:status().phase=="stepping_off","on the board the next Mount goes")
+        end
+    end)
+    case("the words for a Return that ends on foot fit the HUD's 96 characters with either controls",function()
+        local f=fixture({two=true});stand_return(f,-.35);f.refuses=true
+        settle(f);f.now+=4001;f.tick()
+        local lb=f.entry:help_line()
+        check(f.entry:set_controls("y"),"bike mode's controls")
+        local y=f.entry:help_line()
+        check(lb=="The game wouldn't give the board here. Walk to open ground, then press Y for your board." and #lb<=96,"LB + A: "..#lb)
+        check(y=="The game wouldn't give the board here. Walk to open ground, then press Y to ride." and #y<=96,"Y: "..#y)
+    end)
+    case("the teleport is waited for: the game done with it and the rider still for 250 ms in three reads, or 6 s at most",function()
+        local function at(f) local t;local stock=f.on_stock;f.on_stock=function() t=f.now;return stock() end;return function() return t end end
+        -- Its pending flag read true, then false: asked 256 ms (16 ticks) after the queue was done.
+        local f=fixture({two=true});stand_return(f,-.35)
+        local asked=at(f)
+        local step=f.on_step;local done
+        f.on_step=function() local was=f.pending;step();if was and not f.pending then done=f.now end end
+        settle(f)
+        check(done and asked() and asked()-done==256,"asked 256 ms after the queue was done: "..tostring(asked() and done and asked()-done))
+        -- Never read pending: the game counts as done 5.1 s after the send, as the Return's placement does.
+        local g=fixture({two=true});stand_return(g,-.35);asked=at(g)
+        g.teleport_answer=function() g.sent_at=g.now;return true end
+        settle(g)
+        check(asked() and asked()-g.sent_at==5104+256,"never pending, asked 5.36 s after the send: "..tostring(asked() and asked()-g.sent_at))
+        -- Never done: asked 6 s after the send.
+        local h=fixture({two=true});stand_return(h,-.35);asked=at(h);h.queue=100000
+        until_sent(h);local sent=h.now
+        settle(h)
+        check(asked() and asked()-sent==6000,"never done, asked 6 s after the send: "..tostring(asked() and asked()-sent))
+        -- A gap over 250 ms between reads starts the 250 ms again: here a control held for 304 ms.
+        local k=fixture({two=true});stand_return(k,-.35);asked=at(k)
+        local held=false
+        k.on_pad=function(pad) pad.buttons.rb=held;return pad end
+        step=k.on_step;done=nil
+        k.on_step=function() local was=k.pending;step();if was and not k.pending then done=k.now end end
+        for _=1,40 do k.tick();if done then break end end
+        k.tick(6);held=true;k.tick(19);held=false
+        local released=k.now
+        settle(k)
+        check(asked() and asked()-released==16+256,"the reads start again after the gap: "..tostring(asked() and asked()-released))
+        -- Three reads: at 250 ms a tick, the third read is 500 ms in.
+        local m=fixture({two=true});stand_return(m,-.35);asked=at(m)
+        step=m.on_step;done=nil
+        m.on_step=function() local was=m.pending;step();if was and not m.pending then done=m.now end end
+        for _=1,40 do m.tick();if done then break end end
+        for _=1,6 do m.now+=234;m.tick();if asked() then break end end
+        check(asked() and asked()-done==500,"three reads 250 ms apart: "..tostring(asked() and asked()-done))
+        -- A read that is not done (here the game has a teleport pending again) starts the 250 ms again.
+        local n=fixture({two=true});stand_return(n,-.35);asked=at(n)
+        step=n.on_step;done=nil
+        n.on_step=function() local was=n.pending;step();if was and not n.pending then done=n.now end end
+        for _=1,40 do n.tick();if done then break end end
+        n.tick(10);n.pending=true;n.tick();n.pending=false
+        local back=n.now
+        settle(n)
+        check(asked() and asked()-back==16+256,"the reads start again after one not done: "..tostring(asked() and asked()-back))
+    end)
+    case("a request the game answers with the rider down is not taken for the kerb: the Return presses again as before",function()
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-.35);f.rays_unavailable=true
+        local step=f.on_step
+        f.on_step=function() local r=f.resolve;step();if r then f.ragdoll=true end end
+        for _=1,40 do f.tick();if f.toggles>=2 then break end end
+        check(f.toggles==2 and f.entry:status().phase=="returning" and said(f,"kept the rider on foot")==0,
+            "down after the switch, the Return asks again, and is not told the game kept them on foot")
+    end)
+    case("a rider who moves or turns during the search is not stood",function()
+        -- Half a step either side of move_m and turn_rad, as the reads are float32 vectors.
+        for _,row in {{.055,0,0,false},{.045,0,0,true},{0,.055,0,false},{0,.045,0,true},{0,0,5.5,false},{0,0,4.5,true}} do
+            local f=fixture({two=true});stand_return(f,-.35)
+            f.tick()
+            f.position=vector.create(row[1],row[2],0);f.heading=math.rad(row[3])
+            f.tick()
+            local what=row[1].." m across, "..row[2].." m up, "..row[3].." deg"
+            if row[4] then check(#f.sent==1,what..": still stood")
+            else check(#f.sent==0 and f.toggles==1,what..": not stood, asked at once") end
+        end
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-.35)
+        f.tick();f.ragdoll=true;f.tick()
+        check(#f.sent==0 and f.toggles==1 and said(f,"the rider moved or stopped standing")==1,"ragdolled during the search: not stood, asked at once")
+    end)
+    -- One ring ray's answer replaced, on open ground. The rays' own limits, level_m and step_m, cannot be hit exactly: the
+    -- answers are float32 vectors and those numbers are not float32, so '<' for '<=' there changes nothing.
+    case("what one ray's answer counts as: lower, raised, not ground, or no answer",function()
+        local G=vector.create
+        for _,row in {
+            {"a hit with a metatable",function(from) return setmetatable({status="hit",position=G(from.x,0,from.z),fraction=.8},{}) end,"11 level, 0 raised, 0 lower, 0 not ground, 1 unanswered","the rays cannot say"},
+            {"clear all the way down",function() return {status="clear"} end,"11 level, 0 raised, 1 lower, 0 not ground, 0 unanswered","is not level"},
+            {"a hit 3 cm off in x",function(from) return {status="hit",position=G(from.x+.03,0,from.z),fraction=.8} end,"11 level, 0 raised, 0 lower, 0 not ground, 1 unanswered","the rays cannot say"},
+            {"a hit 3 cm off in z",function(from) return {status="hit",position=G(from.x,0,from.z+.03),fraction=.8} end,"11 level, 0 raised, 0 lower, 0 not ground, 1 unanswered","the rays cannot say"},
+            {"a hit above the ray's start",function(from) return {status="hit",position=G(from.x,from.y+.01,from.z),fraction=0} end,"11 level, 0 raised, 0 lower, 0 not ground, 1 unanswered","the rays cannot say"},
+            {"a hit below the ray's end",function(from,to) return {status="hit",position=G(from.x,to.y-.01,from.z),fraction=1} end,"11 level, 0 raised, 0 lower, 0 not ground, 1 unanswered","the rays cannot say"},
+            {"a status that is not hit",function(from) return {status="maybe",position=G(from.x,0,from.z),fraction=.8} end,"11 level, 0 raised, 0 lower, 0 not ground, 1 unanswered","the rays cannot say"},
+            {"ground 0.20 m lower",function(from) return {status="hit",position=G(from.x,-.2,from.z),fraction=.88} end,"11 level, 0 raised, 1 lower, 0 not ground, 0 unanswered","is not level"},
+            {"ground 0.20 m higher",function(from) return {status="hit",position=G(from.x,.2,from.z),fraction=.72} end,"11 level, 1 raised, 0 lower, 0 not ground, 0 unanswered","is not level"},
+        } do
+            local f=fixture({two=true});stand_lines(f);stand_return(f,-50)
+            local first=true
+            f.world_answer=function(from,to) if first and from.y-to.y>2 then first=false;return row[2](from,to) end end
+            f.tick()
+            check(said(f,row[3])==1 and said(f,row[4])==1,row[1].." counts as "..row[3]..", so "..row[4]..": "..stand_log(f))
+        end
+    end)
+    case("a place's own rays: one with no answer ends the search, and a roof, raised ground or a gap round it refuses that place",function()
+        -- The place ahead of t87's rider, centre 0,1.05: one of its rays answered as given; a refused place moves the
+        -- stand on to 45 deg.
+        local G=vector.create
+        local function path(h) return function(from,to) return near(from.x,0) and near(from.z,.45) and near(from.y,h) and near(to.y,h) end end
+        local function up(from,to) return near(from.x,0) and near(from.z,1.05) and near(from.y,.3) and near(to.y,2) end
+        local function centre(from,to) return near(from.x,0) and near(from.z,1.05) and near(from.y,2) and near(to.y,-.5) end
+        local function spoke(from,to) return near(from.x,0) and near(from.z,1.05) and near(from.y,1) and near(to.z,1.65) end
+        local function ring(from,to) return near(from.x,0) and near(from.z,1.65) and near(from.y,2) and near(to.y,-.5) end
+        local NONE={status="unavailable"}
+        for _,row in {
+            {"the low line",path(.3),NONE,"unknown"},{"the knee line",path(1.0),NONE,"unknown"},{"the head line",path(1.7),NONE,"unknown"},
+            {"the line up",up,NONE,"unknown"},{"the centre's ray",centre,NONE,"unknown"},{"a spoke",spoke,NONE,"unknown"},
+            {"a ring ray",ring,NONE,"unknown"},
+            {"the line up hitting a roof at 1.5 m",up,{status="hit",position=G(0,1.5,1.05),fraction=.7},"refused"},
+            {"the centre on ground 0.20 m higher",centre,{status="hit",position=G(0,.2,1.05),fraction=.72},"refused"},
+            {"a ring point on ground 0.20 m higher",ring,{status="hit",position=G(0,.2,1.65),fraction=.72},"refused"},
+        } do
+            local f=fixture({two=true});stand_lines(f);stand_return(f,-.35)
+            f.world_answer=function(from,to) if row[2](from,to) then return row[3] end end
+            until_sent(f)
+            if row[4]=="unknown" then
+                check(#f.sent==0 and f.toggles==1 and said(f,"Return stand: the rays cannot say at 0 deg")==1,
+                    row[1].." with no answer: the search ends and the request goes: "..stand_log(f))
+            else
+                check(#f.sent==1 and near(f.sent[1].at.x,1.05*math.sin(math.rad(45))) and near(f.sent[1].at.z,1.05*math.cos(math.rad(45))),
+                    row[1]..": the place ahead is refused and the rider is stood at 45 deg: "..stand_log(f))
+            end
+        end
+    end)
+    case("the rays and the place turn with the rider: facing +x, a step behind them stands them 1.05 m along +x, facing the same way",function()
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-50,{{-.65,-.5,-1,KERB,-.2,.2}});f.heading=math.pi/2
+        until_sent(f)
+        check(said(f,"(11 level, 1 raised, 0 lower, 0 not ground, 0 unanswered)")==1,"the ring sees the step behind: "..stand_log(f))
+        check(#f.sent==1 and near(f.sent[1].at.x,1.05) and near(f.sent[1].at.z,0) and near(f.sent[1].heading,math.pi/2),
+            "stood at 1.05,0 facing +x: "..(f.sent[1] and (f.sent[1].at.x..","..f.sent[1].at.z.." "..f.sent[1].heading) or "nothing sent"))
+    end)
+    case("after the game keeps the rider on foot, a request that went without a stand is the last",function()
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-.35);f.rays_unavailable=true
+        for _=1,40 do f.tick();if f.toggles==1 and f.entry:status().stock_attempted==false then break end end
+        f.pending=true -- a teleport not the mod's: the stand cannot read the rider standing
+        local s=settle(f)
+        check(s.phase=="blocked" and f.toggles==2 and #f.sent==0
+            and said(f,"Stopped: Stock transition ended on foot: the game kept the rider off the board here.")==1,
+            "two requests the game kept on foot, then the stop: "..f.toggles)
     end)
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false,gameplay=false}
 end

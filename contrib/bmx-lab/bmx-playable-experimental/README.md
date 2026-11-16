@@ -675,6 +675,24 @@ offline the game does not keep it, so set it again each launch.
   no Y reaching the game, in the tests: there the unplugged pad still reads neutral, so the repeat asks ReSkate for
   one pulse, which ReSkate refuses, where before the Mount had already ended and asked for none. What ReSkate does
   with a controller really unplugged in that wait is not verified.
+- A Return that leaves the rider on foot right beside a kerb or another step first stands them, on foot, on level
+  ground about 1 m away, then asks the game for the board. The fault is from game trials t82 and t87 (2026-11-15 and
+  16): the bike stopped on the road just past a 0.196 m kerb, the game answered the Return's Y by gliding the rider
+  backward onto the kerb's top with no board, the next Y did nothing, and after 16 s the mod stopped with the rider on
+  foot. In t88 the rider, teleported on foot, got no board at that spot or on the kerb's edge, and got it at 0.70 m
+  from the kerb (2 of 2) or facing the kerb (8 of 8). Before its first Y a Return now casts 12 rays down round the
+  rider at 0.60 m. Level all round, and the Return goes on exactly as before, with the same calls on the same ticks.
+  Raised or lower ground beside level ground starts a search, one place a tick, ahead first, 1.05 m away: a place is
+  taken only when nothing stands between, over it lower than 2 m or within 0.60 m of it, and its own ring is level at
+  the rider's height. The rider is moved there once, on foot, and the board is asked for once the game is done with
+  the move, at most 6 s later. The Return's measured placement is then not sent. Anything the rays cannot say (no
+  answer, something that is not ground, no level ground at all), a refused move, or a rider who moves during the
+  search lets the Return go on as before. If the game still keeps the rider on foot after a Y and nobody has been
+  moved yet, the stand looks once more from where the game put them; otherwise, or after that second look, the Return
+  stops at once rather than pressing again in place for 16 s, and the HUD says "The game wouldn't give the board
+  here. Walk to open ground, then press Y for your board." (in bike mode, "... then press Y to ride."). A Mount works
+  from there as after the old stop. The fix has constructed tests only: none of its numbers has been tried in the
+  game, and water at the rider's height is not told from ground.
 - A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
   stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
 - Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll

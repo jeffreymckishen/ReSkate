@@ -687,19 +687,35 @@ offline the game does not keep it, so set it again each launch.
   one pulse, which ReSkate refuses, where before the Mount had already ended and asked for none. What ReSkate does
   with a controller really unplugged in that wait is not verified.
 - On the skateboard, LB + A no longer pushes the board before the Mount. In game trials t76, t83 and t85 (2026-11-15
-  and 16, LB, then A 240 ms later) the game took the chord's A as its push: the rider rolled off at up to about 5 m/s,
-  dropped off the raised pavement, and was 11 m away in the road when the step-off's Y came about 2.5 s after the
-  chord (in t85 the ride that followed ended there: "rider was knocked down"). Now, while a Mount from the board could start (the mod idle,
-  the next ride starting on the board, the rider standing on it, the game in front with no menu), holding LB keeps
-  A from the game, so the chord's A starts the Mount and nothing else. A stays kept while the step-off waits with the
-  rider standing still on the board, so a second A there does not push either, and goes back for the step-off's own
-  Y, or once the rider moves, touches another control, or the attempt moves on. Holding LB on the board there, A does
-  nothing in the game until LB is let go, also with Mount moved to another combo in Binds, which the mod cannot
-  read; with LB not held nothing changes, in or out of bike mode. Still pushed:
-  LB and A pressed within the same frame, and a controller ReSkate does not read through XInput (a PlayStation pad
-  without Steam Input); the repeat above stays for those. The log says "A kept from the game for the Mount.", "The
-  chord's A was pressed and kept from the game." and "A given back to the game." Constructed tests only
-  (`Test/y_button_tests.lua`) until it is tried in the game.
+  and 16, LB, then A 240 ms later) the game took the chord's A as its push, and the rider rolled off at up to about
+  5 m/s and dropped off the raised pavement. In t83 and t85 the rider was 11 m away in the road when the step-off's Y
+  came about 2.5 s after the chord (in t85 the ride that followed ended there: "rider was knocked down"). In t76 the
+  first chord's step-off sent no Y ("Stopped: Fresh target and equipment ACK required") while the board rolled on,
+  34.5 m in the 8 s to the second chord, whose step-off's Y came 1.73 s after it. Now, while a Mount from the board
+  could start (the mod idle, the next ride starting on the board, the rider standing on it, the game in front with no
+  menu), holding LB keeps A from the game, so the chord's A starts the Mount and nothing else. A stays kept while the
+  step-off waits with the rider standing still on the board, so a second A there does not push either, and goes back
+  for the step-off's own Y, or once the rider moves, touches another control, or the attempt moves on. Holding LB on
+  the board there, A does nothing in the game until LB is let go, also with Mount moved to another combo in Binds,
+  which the mod cannot read; with LB not held nothing changes, in or out of bike mode. With LB still held after the
+  Mount bind has fired (a chord that was refused, or LB held through the ReSkate overlay or a switch of windows), a
+  second A is neither a push nor a Mount: ReSkate fires a bind again only once all its buttons have been let go, so
+  let go of LB and press the chord again. A menu or the ReSkate overlay opening with A held keeps A from the game
+  until A is let go, so the menu is not handed a press. Switching windows is different: ReSkate reads no controller
+  while the game is not in front, so A goes back to the game at once, also while held, and a chord held through a
+  switch of windows can still push the board once; the repeat above is there for that. Still pushed: LB and A
+  pressed within the same frame, and a controller ReSkate does not read through XInput (a PlayStation pad without
+  Steam Input); the repeat above stays for those. The log says "A kept from the game for the Mount.", "The chord's A
+  was pressed and kept from the game." and "A given back to the game." Seen in game trial t91 (2026-11-16, the pad
+  trial at the same spot, bike mode off): three Mounts from the board after a ride and a Return, with LB 240, 40 and
+  20 ms ahead of A. Each time "A kept" came 250, 50 and 34 ms before the chord, "A given back" 0.83 s after it, the
+  step-off's Y 1.72 to 1.73 s after it with no second ask, and the ride 5.4 to 5.5 s after it, and the rider stood
+  within 0.13 m of where the chord found them until the ride began, the step down off the board included. LB held
+  alone on the board for 2.5 s kept A and gave it back, and the rider did not move: in skate. LB on the board turns
+  the D-pad wheel from its four usual entries to four emotes while it is held, and shows nothing for A. A alone on the
+  board afterwards was not kept and still pushed: the rider rolled away at about 4 m/s. LB and A in the same
+  controller sample, a controller not read through XInput, switching windows and menus have constructed tests only
+  (`Test/y_button_tests.lua`).
 - A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
   stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
 - Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll

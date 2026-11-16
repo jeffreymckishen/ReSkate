@@ -48,7 +48,9 @@ local function world(options)
     function R.time.now() return w.now end
     function R.input.focus() return {focused=w.focused,gameplay=w.gameplay,interface_open=w.interface_open} end
     function R.menu.game() return {open=w.game_menu} end
-    function R.input.gamepad() return w.pad and copy(w.pad) or nil end
+    -- As the SDK's gamepad (plugin_game_runtime.cpp): nothing while the game is not the foreground window, the same
+    -- test input_focus's focused makes. A menu, a ReSkate surface or the game out of play still read the pad.
+    function R.input.gamepad() return w.focused and w.pad and copy(w.pad) or nil end
     -- The module calls game_buttons in a pcall, so a broken rule is kept in w.bad as well, and each tick fails on it.
     local function must(ok,why) if not ok then w.bad=w.bad or why;error(why,0) end end
     function R.input.game_buttons(hidden,held,pause)
@@ -147,6 +149,10 @@ local function chain(check,options)
     w.stock=options.stock or 504
     w.mask,w.mask_calls,w.mounts,w.phases,w.masks,w.pushes=0,0,0,{},{},0
     local R=w.R
+    -- The fixture's pad stays readable while the game is out of front; the SDK's gamepad returns nothing then
+    -- (plugin_game_runtime.cpp), for the Entry and the button alike.
+    local gamepad=R.input.gamepad
+    R.input.gamepad=function(...) if not w.focused then return nil end;return gamepad(...) end
     -- These fakes are called inside the mod's pcalls, so a broken rule is kept in w.bad too, and each tick fails on it.
     local function must(ok,why) if not ok then w.bad=w.bad or why end;check(ok,why) end
     function R.input.game_buttons(hidden,held,pause)
@@ -671,7 +677,9 @@ function T.run()
         w.refuse=true;w.on_mount=function() w.phase="stepping_off" end
         w.tick(10)
         check(w.calls==1 and w.y:status().broken and w.mask==0 and not w.holding(),"tried once")
-        check(string.find(w.lines[#w.lines],"could not be kept",1,true)~=nil,"and logged")
+        check(string.find(w.lines[#w.lines],"Y could not be kept from the game: constructed game_buttons refusal",1,true)~=nil,
+            "and logged, naming Y")
+        check(lines_with(w,"A could not be kept")==0,"and not A")
         check(w.press(100)==false and w.mounts==0,"on the board with Y not hidden, the game had it")
         w.state=504;w.tick(5)
         w.pad.buttons.y=true
@@ -814,8 +822,9 @@ function T.run()
     end)
     ---------------- The Mount chord's A (LB + A on the skateboard) ----------------
     -- On the board the game takes A as its push. In t76, t83 and t85 (2026-11-15 and 16, chop-twice) the chord's A
-    -- pushed the board before the mod was told of the chord, and the rider rolled 11 m into the road. These cases are
-    -- constructed: no game ran them.
+    -- pushed the board before the mod was told of the chord; in t83 and t85 the rider was 11 m away in the road by the
+    -- step-off's Y. These cases are constructed: no game ran them. Game trial t91 (2026-11-16, chop-chord) ran the
+    -- module itself: three chords from the board with LB ahead, and the rider stayed put.
     local KEPT_A="A kept from the game for the Mount."
     local PRESSED_A="The chord's A was pressed and kept from the game."
     local BACK_A="A given back to the game."
@@ -916,9 +925,10 @@ function T.run()
         x.tick(30)
         check(x.mask==0 and x.calls==2,"and not hidden again")
     end)
-    case(function() -- A menu, a ReSkate surface or the game out of front with A held: kept until A is up, unlike Y.
-        -- Given back at once, a held A would reach the menu as a press, and A confirms there.
-        local away={game_menu=true,interface_open=true,focused=false,gameplay=false}
+    case(function() -- A menu, a ReSkate surface or the game out of play with A held: kept until A is up, unlike Y.
+        -- Given back at once, a held A would reach the menu as a press, and A confirms there. The game out of front is
+        -- the next case: the pad cannot be read then.
+        local away={game_menu=true,interface_open=true,gameplay=false}
         for field,value in pairs(away) do
             local w=on()
             local before=w[field]
@@ -940,6 +950,77 @@ function T.run()
             w[field]=before;w.pad.buttons.lb=false;w.tick()
             check(w.mask==Y_BIT,"back, LB up: Y only: "..field)
             check(w.game_a==0 and w.a_held_changes==0,"no A reached the game, and A's bit never moved with A down: "..field)
+        end
+    end)
+    case(function() -- The game out of front: the SDK reads no pad then, so A goes back at once, also with A held.
+        -- A held as the window goes is then handed to the game as a press, so a chord held while switching windows can
+        -- still push the board; the step-off's retry (STEP_STOP in bmx_playable_entry.lua) stays for that. In front
+        -- again with A still held, A is not taken while it is held, and the step-off's wait never takes it again.
+        local w=on()
+        w.pad.buttons.lb=true;w.tick(5)
+        check(w.mask==Y_BIT+A_BIT,"bike mode on, LB held: Y and A kept")
+        w.a_down();w.pad.buttons.y=true;w.focused=false;w.tick()
+        check(w.mask==0 and not w.holding(),"out of front: Y and A given back at once, A and Y held")
+        check(w.a_held_changes==1,"so A's bit moved with A down: the game is handed the held A")
+        w.tick(30)
+        check(w.mask==0,"nothing kept while it lasts")
+        w.focused=true;w.tick(10)
+        check(w.mask==0 and w.a_held_changes==1 and w.held_changes==1,"in front again, A and Y still held: neither taken")
+        w.pad.buttons.a=false;w.pad.buttons.y=false;w.tick()
+        check(w.mask==Y_BIT+A_BIT,"let go, LB still held, idle on the board: both kept again")
+        -- In the step-off's wait.
+        local x=world()
+        x.on_mount=function() x.phase,x.hold="stepping_off",100 end
+        x.pad.buttons.lb=true;x.tick(15);x.a_down();x.y:drop_press();x.bike:mount();x.tick(5)
+        check(x.mask==A_BIT and x.mounts==1 and x.game_a==0,"the chord: A kept while the step-off waits")
+        x.focused=false;x.tick()
+        check(x.mask==0 and not x.holding() and x.a_held_changes==1,"out of front with A held: given back at once")
+        x.focused=true;x.tick(10)
+        check(x.mask==0,"in front again with A still held: not taken")
+        x.pad.buttons.a=false;x.tick(5)
+        check(x.mask==0,"A let go with LB held: not taken again in the wait")
+        x.pad.buttons.lb=false;x.tick(30)
+        check(x.mask==0 and x.calls==2 and x.phase=="stepping_off","nor after, while the step-off waits")
+    end)
+    case(function() -- A goes back by its own rule while Y is held: bike mode on, idle on the board, LB let go under Y.
+        local w=on()
+        w.pad.buttons.lb=true;w.tick()
+        check(w.mask==Y_BIT+A_BIT,"LB: Y and A kept")
+        w.pad.buttons.y=true
+        check(w.y:press()==true and w.y:status().pending=="guard","Y pressed and held: bike mode's press")
+        w.tick(3);w.pad.buttons.lb=false;w.tick()
+        check(w.pad.buttons.y and w.mask==Y_BIT,"LB let go with A up and Y held: A's bit goes back, Y's stays: "..w.mask)
+        w.tick(5)
+        check(w.mask==Y_BIT and w.held_changes==0 and w.a_held_changes==0,"and stays so while Y is held")
+        w.pad.buttons.y=false;w.tick(25)
+        check(w.mounts==1 and w.mask==Y_BIT,"Y let go: the bike is asked for, under Y alone")
+    end)
+    case(function() -- LB still held after the bind has fired: A stays kept on the board, so a second A does nothing.
+        -- The SDK's bind fires again only once every button of the chord has been let go (ControllerComboLatch in
+        -- controller_bindings.h): after a chord that was refused, after the ReSkate overlay closed, or after the game
+        -- came back to the front, with LB held all through. So the second A below asks for no Mount (no bind call), and
+        -- it is not the game's either until LB is let go. Kept so on purpose: a second A under a held LB is meant as a
+        -- Mount, and a dead press is nearer to that than a push.
+        local function second_a(w,why)
+            local mounts=w.mounts
+            check(w.mask==A_BIT,"LB held, idle on the board: A kept: "..why)
+            w.a_down();w.tick(6);w.pad.buttons.a=false;w.tick(6)
+            check(w.game_a==0 and w.mounts==mounts and w.mask==A_BIT,"a second A under the same LB: not the game's: "..why)
+            w.pad.buttons.lb=false;w.tick()
+            check(w.mask==0 and w.a_held_changes==0,"LB let go: A given back: "..why)
+        end
+        local w=world()
+        w.pad.buttons.lb=true;w.tick(15);w.a_down();w.y:drop_press();w.bike:mount();w.tick(5)
+        w.pad.buttons.a=false;w.tick()
+        check(w.mounts==1 and w.phase=="skateboard" and w.game_a==0,"a chord the Entry refused: the Entry stays idle")
+        second_a(w,"after a refused chord")
+        for field,value in pairs({interface_open=true,focused=false}) do
+            local x=world()
+            x.pad.buttons.lb=true;x.tick(5)
+            x[field]=value;x.tick(10)
+            check(x.mask==0,"away: A given back: "..field)
+            x[field]=not value;x.tick()
+            second_a(x,"back, LB held all through: "..field)
         end
     end)
     case(function() -- Where no Mount from the board can start, LB with A never hides A.
@@ -1088,7 +1169,8 @@ function T.run()
         w.refuse=true
         w.pad.buttons.lb=true;w.tick(10)
         check(w.calls==1 and w.y:status().broken and w.mask==0 and not w.holding(),"tried once")
-        check(lines_with(w,"could not be kept")==1,"and logged")
+        check(lines_with(w,"could not be kept")==1 and lines_with(w,"A could not be kept from the game: constructed")==1,
+            "and logged once, naming A")
         local reads=w.status_reads
         w.tick(10)
         check(w.status_reads==reads,"broken, LB held reads nothing of the Entry")

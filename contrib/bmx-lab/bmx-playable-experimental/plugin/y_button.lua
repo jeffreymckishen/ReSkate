@@ -23,18 +23,33 @@
 -- and the Entry one hold. On the skateboard A is the game's push, and a bind only reports a press: it reads the raw
 -- controller sample, and the game has polled the pad before the plugin is told. In t76, t83 and t85 (2026-11-15 and 16,
 -- chop-twice at the plaza spot: LB, then A 240 ms later) the chord's A pushed the board. The rider's root, still
--- through LB alone, moved off 0.15 to 0.5 s after the A, reached about 5 m/s, dropped 0.3 to 0.4 m off the raised
--- pavement as the step-off's switch armed, and the step-off's Y landed about 2.5 s after the chord with the rider
--- 11 m away in the road (t83, t85). So while a Mount from the board could start now, LB held hides A, and the
--- chord's A, which the bind still sees in the raw sample, never reaches the game. It stays hidden through that
--- step-off's wait on the board, so a second A there does not push a rider told to stand still, and goes back for the
--- step-off's Y (the hold), once the rider moves or touches another control, or once the attempt moves on. Like Y it
--- changes only while the real A is up. Unlike Y it is not given back at once when a menu opens or the game loses
--- focus: a held A given back then is a press the menu sees, and A confirms in a menu. It goes back there once A is up.
+-- through LB alone, moved off 0.15 to 0.5 s after the A, reached about 5 m/s and dropped 0.3 to 0.4 m off the raised
+-- pavement as the step-off's switch armed. In t83 and t85 the step-off's Y landed about 2.5 s after the chord with the
+-- rider 11 m away in the road. In t76 the first chord's step-off sent no Y at all ("Stopped: Fresh target and
+-- equipment ACK required") while the board rolled on, 34.5 m in the 8 s to the second chord, whose Y came 1.73 s after
+-- it. So while a Mount from the board could start now, LB held hides A, and the chord's A, which the bind still sees
+-- in the raw sample, never reaches the game. It stays hidden through that step-off's wait on the board, so a second A
+-- there does not push a rider told to stand still, and goes back for the step-off's Y (the hold), once the rider moves
+-- or touches another control, or once the attempt moves on. Like Y it changes only while the real A is up. Unlike Y
+-- it is not given back at once when a game menu or a ReSkate surface opens or the game leaves play: a held A given
+-- back then is a press the menu sees, and A confirms in a menu. It goes back there once A is up. The game out of front
+-- is not like that: the SDK reads no pad while the game is not the foreground window (gamepad in
+-- plugin_game_runtime.cpp), so A goes back at once, held or not. A chord held while switching windows can then still
+-- push the board once, which leaves it to the step-off's retry (below). In front again, A is not taken while it is
+-- held, and the step-off's wait never takes it again.
+-- With LB still held after the bind has fired (a chord that was refused, or LB held through the ReSkate overlay or a
+-- switch of windows), the SDK's bind does not fire again until every button of the chord has been let go
+-- (ControllerComboLatch in controller_bindings.h), while A stays kept on the board, so A does nothing until LB is let
+-- go. That is meant: a second A under a held LB is meant as a Mount, and a dead press is nearer to that than a push.
+-- Game trial t91 (2026-11-16, chop-chord at the same spot, bike mode off, on a trial copy with these plugin files) saw
+-- it: three Mounts from the board after a ride and a Return, with LB 240, 40 and 20 ms ahead of A, each logged "A kept"
+-- 250, 50 and 34 ms before the press and "A given back" 0.83 s after it, the step-off's Y 1.72 to 1.73 s after it with
+-- no second ask, and the rider's root within 0.13 m from the chord to the ride. LB held alone on the board there is
+-- the game's emote layer for the D-pad (t91's screenshots), and A alone still pushed the board.
 -- It cannot cover LB and A reaching the same sample (the margin is the one plugin tick after LB, by the SDK's order
 -- as read in its source, not measured), nor a pad the SDK does not read through XInput; the step-off's own retry
--- (bmx_playable_entry.lua, STEP_STOP) stays for those. Constructed tests only (Test/y_button_tests.lua) until a game
--- trial shows it.
+-- (bmx_playable_entry.lua, STEP_STOP) stays for those. Those, a lost focus and menus have constructed tests only
+-- (Test/y_button_tests.lua).
 local Y={}
 local Y_BIT,A_BIT=0x8000,0x1000
 local function has(mask,bit) return bit32.band(mask,bit)~=0 end

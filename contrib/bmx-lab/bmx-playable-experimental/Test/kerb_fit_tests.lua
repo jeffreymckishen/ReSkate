@@ -1,23 +1,29 @@
--- The drawn bike's fit to the ground at a kerb's edge, on the real Ride (ride_fall_tests' harness) with posed bodies
--- and constructed wheel rays: what the fit draws rolling off a kerb, up one, landing beside and across one and riding
--- along one, and where the rider's hips go with it. No game, no SDK beyond the harness's constructed transport.
+-- The drawn bike's fit to the ground at a kerb's edge, on the real Ride (ride_fall_tests' harness) with constructed
+-- wheel rays: what the fit draws rolling off a kerb, up one, landing on, beside and across one and riding along one,
+-- and where the rider's hips go with it. Some bodies are posed; the closed-loop cases move the body by
+-- World.integrate under the forces Ride sends (ride_step), as the game applies them, the rider holding the speed
+-- along the bike's heading. No game, no SDK beyond the harness's constructed transport.
 --
--- The roll-off is game trial t77's body (2026-11-15, collect-004826, TRIAL_FOLLOW n=563 to 600), its centre of mass
--- logged every tick, rolling at about 0.43 m/s off the kerb beside where it was mounted. The kerb there is 19.8 cm,
--- not 10: the body came down 10.2 cm when its front fell and stood 12 degrees nose down (TRIAL_POSE Y -0.08,0.98,0.19)
--- for three seconds, then came down 9.6 cm more, level, when its rear followed. Posed with its rear hub on the kerb's
--- top, the logged heights give its pitch each tick (12.2 degrees at rest, as logged), and its front hub, 64 cm under
--- its centre of mass, swings back 2.5 cm toward the kerb while the nose goes down at up to 0.8 degrees a tick, and
--- forward again once it lands. Its ray, straight down from the hub, then reads the kerb's top for the ticks its hub is
--- back over it. In trials t79, t81 and t82 the drawn bike was lifted and pitched for three ticks at the end of the
--- fall (t82 TRIAL_KERB n=587 to 589: pitch -0.054, -0.108, -0.054 rad, lift 0.040, 0.078, 0.040 m). The edge is put
--- where that swing has the ray over the top for two ticks, as t82's two rising ticks show.
+-- The posed roll-off is game trial t77's body (2026-11-15, collect-004826, TRIAL_FOLLOW n=563 to 600), its centre of
+-- mass logged every tick, rolling at about 0.43 m/s off the kerb beside where it was mounted. The kerb there is 19.8
+-- cm, not 10: the body came down 10.2 cm when its front fell and stood 12 degrees nose down (TRIAL_POSE Y
+-- -0.08,0.98,0.19) for three seconds, then came down 9.6 cm more, level, when its rear followed. Posed with its rear hub
+-- on the kerb's top, the logged heights give its pitch each tick (12.2 degrees at rest, as logged), and its front hub,
+-- 64 cm under its centre of mass, swings back 2.5 cm toward the kerb while the nose goes down at up to 0.8 degrees a
+-- tick, and forward again once it lands. Its ray, straight down from the hub, then reads the kerb's top for the ticks
+-- its hub is back over it. In trial t82 the drawn bike was lifted and pitched for three ticks at the end of the fall
+-- (TRIAL_KERB n=587 to 589: pitch -0.054, -0.108, -0.054 rad, lift 0.040, 0.078, 0.040 m); t79 and t81 have no
+-- TRIAL_KERB lines and show it as the rider's hips stepping 4.5 to 4.8 cm a tick (TRIAL_BODY hipjump, t79 n=587 to
+-- 590, t81 n=586 to 589). The edge is put where that swing has the ray over the top for two ticks, as t82's two rising
+-- ticks show. With e7a102e4's fit, game trial t84 rode off that kerb at t82's 0.4 m/s and published no pitch, lift or
+-- shift (TRIAL_KERB has nothing after n=1); the fit here has not been trialled.
 local Fall=require("./ride_fall_tests")
 local Geometry=require("./bike_geometry")
 local Visual=require("./bike_visual")
 local MP=require("./mounted_pose")
 local M=require("./force_math")
 local Forces=require("./forces")
+local World=require("./sim_world")
 local T={}
 local h=Forces.native_seconds
 local R=Geometry.wheel_radius
@@ -103,11 +109,12 @@ local function hips(pose,shown)
 end
 -- Rides the poses over ground; for each step the shown pose, the drawn front and rear tyre bottoms and the body's,
 -- and the hips. stop: whether a step may stop the ride (none here should).
-local function run(ground,poses,check,what,with_hips)
+local function run(ground,poses,check,what,with_hips,before)
     local w=Fall.harness(ground)
     w.prompt=true
     local steps={}
     for k,pose in ipairs(poses) do
+        if before then before(k) end
         local out=w.step(pose)
         check(not out.stop_requested,what..": step "..k.." rides on: "..tostring(out.issue))
         local shown=out.presentation_pose
@@ -125,6 +132,74 @@ local function largest_hip_step(steps,from)
         if d>most then most,at=d,k end
     end
     return most,at
+end
+-- Every ray, wheel or not, finds ground at height(x, z): the closed-loop rides' ground.
+local function everywhere(height) return function(from,to) return hit(from,to,height(from.x,from.z)) end end
+local function g17(x) return string.format("%.17g",x) end
+-- A short checksum of a text, to pin a whole ride's drawn poses to what another build drew.
+local function checksum(text)
+    local a,b=0,0
+    for i=1,#text do a=(a+string.byte(text,i))%65521;b=(b+a)%65521 end
+    return string.format("%08x:%d",b*65536+a,#text)
+end
+-- A closed-loop ride. The body is placed by World.place on the ground place.on (by default the ground under x), and
+-- each step Ride observes it and it moves on by World.integrate under the packet Ride sent the step before
+-- (ride_step); the rider then holds place.speed, signed, along the bike's heading, its fall the physics' own.
+-- opts.steer is the left stick held from the first step whose body opts.steer_when(body) accepts (every step
+-- without one). Each row: the body Ride saw (b), the shown pose, the drawn tyres' height over the body's (u, front and
+-- rear), and with opts.hips the rider's hips. Also returns a checksum of every step's drawn pitch, lift and shift.
+local function closed(opts)
+    local height,place=opts.height,opts.place
+    local w=Fall.harness(everywhere(height))
+    w.prompt=true
+    local on=place.on or function(z) return height(place.x or 0,z) end
+    local b=World.place({height=on},{speed=place.speed,yaw=place.yaw or 0,x=place.x or 0,z=place.z or 0})
+    if place.y_add then b.center_of_mass=M.add(b.center_of_mass,{0,place.y_add,0}) end
+    if place.vy then b.linear_velocity=M.add(b.linear_velocity,{0,place.vy,0}) end
+    local speed=place.speed or 0
+    local rows,text,steering={},{},false
+    for k=1,opts.steps do
+        if opts.steer and not steering and (not opts.steer_when or opts.steer_when(b)) then w.set_pad(0,opts.steer);steering=true end
+        local seen=b
+        local out,moved=w.ride_step(b)
+        local shown=out.presentation_pose
+        local sample=w.samples[w.serial]
+        local body,shownm=Visual.from_sample(sample),Visual.from_sample(sample,shown)
+        local row={k=k,b=seen,shown=shown,stop=out.stop_requested,front=touch(shownm[4]),rear=touch(shownm[3]),
+            body_front=touch(body[4]),body_rear=touch(body[3])}
+        row.u={row.front[2]-row.body_front[2],row.rear[2]-row.body_rear[2]}
+        if opts.hips then row.hips=hips({position=seen.center_of_mass,rotation=seen.orientation},shown) end
+        text[k]=g17(shown.movement_bike_pitch)..","..(shown.movement_bike_lift and g17(shown.movement_bike_lift) or "n")..","..
+            (shown.movement_bike_shift and g17(shown.movement_bike_shift) or "n")
+        rows[k]=row
+        b=moved
+        if speed~=0 then
+            local f=M.turn(M.normalized(b.orientation),{0,0,1})
+            local s=math.sqrt(f[1]*f[1]+f[3]*f[3])
+            if s>1e-6 then b.linear_velocity={f[1]*speed/s,b.linear_velocity[2],f[3]*speed/s} end
+        end
+    end
+    return rows,checksum(table.concat(text,";"))
+end
+-- Of a ride's rows, the largest drawn lift at a wheel that appears and reverses within six ticks: over every window
+-- of up to seven rows, how far an inner row's drawn tyre stands past both ends'. With where it was.
+local function reversing(rows)
+    local most,at=0,"-"
+    for a=1,#rows do
+        for c=a+2,math.min(#rows,a+6) do
+            for i=1,2 do
+                local hi,lo=math.max(rows[a].u[i],rows[c].u[i]),math.min(rows[a].u[i],rows[c].u[i])
+                for m=a+1,c-1 do
+                    local e=math.max(rows[m].u[i]-hi,lo-rows[m].u[i])
+                    if e>most then most,at=e,(i==1 and "front" or "rear").." step "..rows[m].k end
+                end
+            end
+        end
+    end
+    return most,at
+end
+local function hub_of(b,axle)
+    return M.add(b.center_of_mass,M.turn(M.normalized(b.orientation),M.sub(axle,COM)))
 end
 -- t77's roll-off: lead-in ticks rolling level on the kerb's top at the logged 0.43 m/s, then n=563 to 600 as logged.
 local LEAD=30
@@ -414,7 +489,11 @@ function T.run()
         end
         return track,edge
     end
-    case(function() -- A hop landed beside a kerb, the front ray crossing its edge as it comes down: nothing is drawn until it has landed.
+    case(function() -- A hop landed beside a kerb, the front ray crossing its edge as it comes down: nothing is drawn until it has landed, but on its edge.
+        -- The body comes straight down, its hub going neither toward the kerb nor away, so a ray that finds the top with
+        -- the tyre already under it is beside the face. A step whose tyre was still over the top's level the step before
+        -- has come down onto the top at its edge, a landing, and is drawn up as any landing is, one LIFT_RATE step.
+        local edge_landings=0
         for _,row in ipairs({{.198,2},{.198,.4},{.05,2},{.17,6}}) do
             local top,fall=row[1],row[2]
             local what=string.format("a %.3f kerb beside a hop landing at %.1f m/s",top,fall)
@@ -424,12 +503,22 @@ function T.run()
             for k,st in ipairs(steps) do
                 if track[k].landed and not landed_at then landed_at=k end
                 if not track[k].landed then
-                    check(not drawn(st.shown),string.format("%s: step %d, still coming down, the drawn bike is the body's: pitch %.4f lift %s",
-                        what,k,st.shown.movement_bike_pitch,tostring(st.shown.movement_bike_lift)))
+                    local was=k>1 and track[k-1].com[2]-(COM[2]-FRONT[2])-R-top or math.huge
+                    local over=track[k].com[3]>0
+                    if drawn(st.shown) and over and was>=-SLACK then
+                        edge_landings+=1
+                        check(st.front[2]-st.body_front[2]<=STEP_RISE+1e-6,string.format("%s: step %d, landed on the edge, drawn up one step at most: %.4f",
+                            what,k,st.front[2]-st.body_front[2]))
+                    else
+                        check(not drawn(st.shown),string.format("%s: step %d, still coming down beside it, the drawn bike is the body's: pitch %.4f lift %s",
+                            what,k,st.shown.movement_bike_pitch,tostring(st.shown.movement_bike_lift)))
+                    end
                 end
             end
             check(landed_at and landed_at>5,what..": it lands at step "..tostring(landed_at))
         end
+        print("MEASURE hop beside a kerb: "..edge_landings.." steps landed on its edge from above")
+        check(edge_landings>=1,"a step comes down onto the edge from above: "..edge_landings)
     end)
     case(function() -- Riding along a kerb, a wheel on the road whose ray finds the top every other step is drawn as before: up 5 cm and down.
         -- Not seen in the game. The ray reads the top under a tyre on the road, the wheel not coming down, so the fit is
@@ -493,9 +582,41 @@ function T.run()
             check(math.abs(up-want)<1e-4,string.format("%s: the landing sink is drawn, the front up %.4f against %.4f",what,up,want))
         end
     end)
-    case(function() -- A hop landed at a kerb's edge, its front ray crossing onto the top as the tyre comes down into it: drawn once it stops falling.
-        -- The front hub's ray finds the top on the step it is already 10 cm under it, still coming down at 2.4 m/s;
-        -- the body is then held in the kerb, as the kernel's held row holds it, and climbs out.
+    -- The shown pitch, lift and shift of every step of a run, as one checksum.
+    local function drawn_checksum(steps)
+        local text={}
+        for k,st in ipairs(steps) do
+            local s=st.shown
+            text[k]=g17(s.movement_bike_pitch)..","..(s.movement_bike_lift and g17(s.movement_bike_lift) or "n")..","..
+                (s.movement_bike_shift and g17(s.movement_bike_shift) or "n")
+        end
+        return checksum(table.concat(text,";"))
+    end
+    -- What c9f5610d drew in the rides below, run on that commit's ride_runtime.lua with this file (this file's
+    -- LAND_DIGESTS line).
+    local BEFORE={
+        ["posed: a hop come down at a kerb's face"]="4babc98c:958",
+        ["hop just past the edge, 25 cm up at 1 m/s"]="ef3a9ec9:3174",
+        ["hop at the edge, 25 cm up at 1 m/s"]="4f575402:2798",
+        ["hop with the rear at the edge, 25 cm up at 1 m/s"]="350d03e5:2376",
+        ["hop just past the edge, 10 cm up at 1 m/s"]="305a5922:4138",
+        ["landed front 0.30 past the edge of 0.20 m from 0.10 m up at 3.0 m/s"]="b2e7986e:3067",
+        ["landed rear 0.30 past the edge of 0.20 m from 0.10 m up at 3.0 m/s"]="a753884e:2996",
+        ["landed front 0.01 past the edge of 0.15 m from 0.20 m up at 8.0 m/s"]="2eef76ce:2889",
+        ["landed front 0.01 past the edge of 0.10 m from 0.05 m up at 0.2 m/s"]="d86cf2ef:899",
+        ["landed rear 0.05 past the edge of 0.15 m from 0.40 m up at 1.0 m/s"]="e946311b:2543",
+        ["landed rear 0.30 past the edge of 0.20 m from 0.40 m up at 8.0 m/s"]="c8e86763:2825",
+    }
+    local digests={}
+    local function as_before(what,got)
+        digests[#digests+1]=string.format("[%q]=%q,",what,got)
+        check(BEFORE[what]~=nil and BEFORE[what]==got,string.format("%s: drawn tick for tick as c9f5610d drew it, %s against %s",what,got,tostring(BEFORE[what])))
+    end
+    case(function() -- A hop come down at a kerb's face, its front ray crossing onto the top with the tyre 10 cm under it as it goes on toward the kerb: drawn as before.
+        -- The front hub's ray finds the top when the tyre is already 10 cm under it, the hub still coming down at 2.4
+        -- m/s but moving on toward the kerb with the bike: a wheel meeting the face, which the kernel's held row lifts
+        -- out as it does a climbing wheel. It is drawn up from step 11, as c9f5610d drew it; e7a102e4 held it until its
+        -- hub stopped coming down, step 12.
         local top=.17
         local level=R-REAR[2]+COM[2]
         local edge=FRONT[3]-COM[3]
@@ -512,15 +633,327 @@ function T.run()
             track[k]={com={0,y,(k-10)*.4*h},phi=0,velocity=v}
         end
         local steps=run(kerb(top,edge,true),posed(track,0),check,"edge landing")
-        local first,stopped
+        local first
         for k,st in ipairs(steps) do
             if drawn(st.shown) and not first then first=k end
-            if track[k].velocity[2]>-.25 and not stopped and track[k].com[3]>=0 then stopped=k end
+            check(st.front[2]-st.body_front[2]-(k>1 and steps[k-1].front[2]-steps[k-1].body_front[2] or 0)<=STEP_RISE+1e-6,
+                "edge landing: step "..k.." draws the front up one LIFT_RATE step at most")
         end
-        print(string.format("MEASURE edge landing: the front ray finds the top at step 10, the fit is drawn from step %s",tostring(first)))
-        check(stopped~=nil and first==stopped,string.format("the front is drawn up out of the top from the step its hub stops coming down: %s against %s",
-            tostring(first),tostring(stopped)))
+        print(string.format("MEASURE edge landing: the fit is drawn from step %s",tostring(first)))
+        check(first==11,"the front is drawn up out of the top from step 11, as c9f5610d drew it: "..tostring(first))
+        as_before("posed: a hop come down at a kerb's face",drawn_checksum(steps))
     end)
+
+    -- Closed loop. Rolled off a kerb's edge along x at z=0, front first (dir 1, travel +z) or rear first (dir -1, travel
+    -- -z), the leading hub starting 30 cm before the edge.
+    local function roll_off(top,speed,dir,yaw_d,more)
+        local yaw=math.rad(yaw_d)
+        local function height(_,z) return dir*z>0 and 0 or top end
+        local lead=dir>0 and FRONT or REAR
+        local opts={height=height,place={speed=dir*speed,yaw=yaw,z=-dir*.3-(lead[3]-COM[3])*math.cos(yaw)},
+            steps=math.floor(math.min(1500,(.9+WB)/speed/h+60))}
+        for key,value in pairs(more or {}) do opts[key]=value end
+        return closed(opts)
+    end
+    -- The steps a leading hub's ray is back over the top it rolled off, its tyre more than 3 cm under it, after it has
+    -- been over the road, and the hub's own vertical speed on each.
+    local function glances(rows,top,dir)
+        local axle=dir>0 and FRONT or REAR
+        local off,found=false,{}
+        for _,r in ipairs(rows) do
+            local at=hub_of(r.b,axle)
+            local over=dir*at[3]<0
+            if not over then off=true end
+            if off and over and at[2]-R<top-.03 then
+                found[#found+1]={k=r.k,vy=M.point_velocity(r.b,at)[2],under=top-(at[2]-R)}
+            end
+        end
+        return found
+    end
+    local function published(rows)
+        local out={}
+        for _,r in ipairs(rows) do
+            if drawn(r.shown) then
+                out[#out+1]=string.format("step %d pitch %.4f lift %.4f shift %.4f",r.k,r.shown.movement_bike_pitch,
+                    r.shown.movement_bike_lift or 0,r.shown.movement_bike_shift or 0)
+            end
+        end
+        return out
+    end
+    case(function() -- Closed loop: rolled at 0.2 m/s off a 20 cm kerb, the front hub's ray comes back over the top as it falls and is bounced up there; nothing is drawn.
+        -- The review of e7a102e4 found this ride: the front hub falls at 0.57 m/s as its ray comes back over the top, and
+        -- the kernel's held row bounces it up at 0.14 m/s while the ray is still there. Asking whether the hub was
+        -- falling let go on the bounce and drew pitch -0.054, lift 0.040 for that one step, the hips 2.9 cm up and back.
+        local rows=roll_off(.20,.2,1,0,{hips=true})
+        local found=glances(rows,.20,1)
+        local rising,list=0,{}
+        for _,f in ipairs(found) do
+            if f.vy>0 then rising+=1 end
+            list[#list+1]=string.format("step %d up %.2f m/s %.3f under",f.k,f.vy,f.under)
+        end
+        print("MEASURE closed-loop roll-off 0.2 m/s off 20 cm: the front ray back over the top at "..table.concat(list,", "))
+        check(#found>=4 and rising>=2,"the front hub's ray comes back over the top as it falls, and is bounced up there: "..table.concat(list,", "))
+        local shown=published(rows)
+        check(#shown==0,"rolled off the kerb, the drawn bike is the body's on every step: "..table.concat(shown,"; "))
+        local most,at=0,0
+        for k=2,#rows do
+            local d=M.length(M.sub(rows[k].hips,rows[k-1].hips))
+            if d>most then most,at=d,k end
+        end
+        print(string.format("MEASURE closed-loop roll-off 0.2 m/s off 20 cm: the hips move %.2f mm at most in a step (step %d)",most*1000,at))
+        check(most<.002,string.format("and the rider's hips move %.2f mm at most in a step",most*1000))
+        for _,r in ipairs(rows) do check(not r.stop,"the ride goes on at step "..r.k) end
+    end)
+    case(function() -- Closed loop: rolled off kerbs of 5 to 20 cm at 0.1 to 0.4 m/s, front or rear first, square or at 30 degrees: no drawn lift appears and goes.
+        -- At these speeds the leading hub's ray comes back over the top in most rides; faster it does not (the sweep
+        -- behind this file rode 1 to 8 m/s and steered too, and drew nothing in any of 224 roll-offs).
+        local worst,where,glanced,rides,t82=0,"",0,0,nil
+        for _,top in ipairs({.05,.10,.15,.20}) do
+            for _,speed in ipairs({.1,.2,.4}) do
+                for _,dir in ipairs({1,-1}) do
+                    for _,yaw in ipairs({0,30}) do
+                        local what=string.format("%.2f m at %.1f m/s %s, %d degrees",top,speed,dir>0 and "front first" or "rear first",yaw)
+                        local rows=roll_off(top,speed,dir,yaw)
+                        rides+=1
+                        if #glances(rows,top,dir)>0 then glanced+=1 end
+                        local most,at=reversing(rows)
+                        if most>worst then worst,where=most,what.." at "..at end
+                        if top==.20 and speed==.4 and dir==1 and yaw==0 then t82=published(rows) end
+                    end
+                end
+            end
+        end
+        print(string.format("MEASURE closed-loop roll-offs: %d rides, %d with the leading ray back over the top; the largest lift that appears and goes within six steps %.4f m (%s)",
+            rides,glanced,worst,where))
+        check(glanced>=20,"the sweep holds rides whose leading ray comes back over the top: "..glanced)
+        check(worst<=.01,string.format("no drawn lift at a wheel over 1 cm appears and goes within six steps: %.4f m (%s)",worst,where))
+        -- Game trial t82's ride, 0.4 m/s off its 20 cm kerb (t84 drew nothing there with e7a102e4).
+        check(t82 and #t82==0,"t82's roll-off draws nothing: "..table.concat(t82 or {"not ridden"},"; "))
+    end)
+    case(function() -- Closed loop: the bars turned at the edge as the bike rolls off it: nothing is drawn.
+        -- Steered, the front hub the rays are cast from moves with the bars (wheel_plan), and the fit takes the hub
+        -- from the ray's own row. The left stick is pushed as the front hub comes within 5 cm of the edge.
+        for _,row in ipairs({{.20,.2},{.20,.4},{.10,.2},{.15,.1}}) do
+            local top,speed=row[1],row[2]
+            local what=string.format("steered at the edge of %.2f m at %.1f m/s",top,speed)
+            local rows=roll_off(top,speed,1,0,{steer=.5,steer_when=function(b) return hub_of(b,FRONT)[3]>-.05 end})
+            local turned=0
+            for _,r in ipairs(rows) do if math.abs(hub_of(r.b,FRONT)[3])<.05 then turned=math.max(turned,math.abs(r.shown.steer)) end end
+            check(turned>.05,string.format("%s: the bars are turned at the edge, %.3f rad",what,turned))
+            local most,at=reversing(rows)
+            check(most<=.01,string.format("%s: no drawn lift over 1 cm appears and goes, %.4f (%s)",what,most,at))
+        end
+    end)
+    case(function() -- Closed loop: hops landed on a kerb's top, at its edge and past it, front and rear, and a rear meeting the face just landed: drawn as before.
+        -- The review's hop: a 15 cm top for z>0, the bike 25 cm up over the road at z=-0.66, rolling at 1 m/s. The step
+        -- before the front ray finds the top the tyre is just over its level; it comes down 2.2, 5.0 and 5.6 cm into it
+        -- while its hub falls at 1.47, 1.63 and 0.38 m/s. e7a102e4 drew nothing for those three steps and then lifted
+        -- the bike 4 cm in one; c9f5610d drew lift 0.0125, 0.0397 and 0.0461 from the first, and so does this.
+        local function kerb_at(top,sign) return function(_,z) return sign*z>0 and top or 0 end end
+        local rows,sum=closed({height=kerb_at(.15,1),place={speed=1,z=-.66,y_add=.25},steps=120})
+        local lifts={}
+        for k=10,12 do lifts[#lifts+1]=rows[k].shown.movement_bike_lift or 0 end
+        check(math.abs(lifts[1]-.0125)<5e-5 and math.abs(lifts[2]-.0397)<5e-5 and math.abs(lifts[3]-.0461)<5e-5,
+            string.format("the review's hop is drawn up from the step its front ray finds the top: lift %.4f, %.4f, %.4f",lifts[1],lifts[2],lifts[3]))
+        as_before("hop just past the edge, 25 cm up at 1 m/s",sum)
+        for _,row in ipairs({{"hop at the edge, 25 cm up at 1 m/s",-.64,.25},{"hop with the rear at the edge, 25 cm up at 1 m/s",0,.25},
+            {"hop just past the edge, 10 cm up at 1 m/s",-.66,.10}}) do
+            as_before(row[1],select(2,closed({height=kerb_at(.15,1),place={speed=1,z=row[2],y_add=row[3]},steps=120})))
+        end
+        -- Landed from above onto a top, the leading hub d past its edge: front travels +z, rear travels -z. Landed
+        -- 30 cm past it at 3 m/s, the other wheel lands on the road and meets the kerb's face still coming down.
+        for _,row in ipairs({{.20,.10,3,.30,1},{.20,.10,3,.30,-1},{.15,.20,8,.01,1},{.10,.05,.2,.01,1},{.15,.40,1,.05,-1},{.20,.40,8,.30,-1}}) do
+            local top,drop,speed,d,dir=row[1],row[2],row[3],row[4],row[5]
+            local axle=dir>0 and FRONT or REAR
+            local z=dir*d-(axle[3]-COM[3])-dir*speed*math.sqrt(2*drop/9.81)
+            local what=string.format("landed %s %.2f past the edge of %.2f m from %.2f m up at %.1f m/s",dir>0 and "front" or "rear",d,top,drop,speed)
+            as_before(what,select(2,closed({height=kerb_at(top,dir),place={speed=dir*speed,z=z,y_add=drop,on=function() return top end},steps=150})))
+        end
+    end)
+
+    -- Posed from t77's roll-off: its track up to n=579, the first step its front ray is back over the top, the tyre 17
+    -- to 19 cm under it and the hub coming down at 0.6 m/s, then the track entries after(last) gives, posed as the log
+    -- is (posed: each step's velocity what brought it there), after(last,edge) given the edge. Returns the poses and the edge.
+    local at579=LEAD+579-562
+    local function from_t77(after)
+        local track=t77_track(0)
+        local edge=t77_edge(track)
+        local kept={}
+        for k=1,at579 do kept[k]=track[k] end
+        for _,entry in ipairs(after(kept[at579],edge)) do kept[#kept+1]=entry end
+        return posed(kept,0,{0,0,.43}),edge
+    end
+    -- A track entry with the rear hub on t77's kerb top, the centre of mass `along` the travel and `up` from level on
+    -- the top: the pitch that puts it there, as t77_track poses the log.
+    local function on_top(along,up)
+        local up_c,fwd_c=COM[2]-REAR[2],COM[3]-REAR[3]
+        local A,a0=math.sqrt(up_c*up_c+fwd_c*fwd_c),math.atan2(fwd_c,up_c)
+        local level=T77_TOP+R-REAR[2]+COM[2]
+        local d=level+up-(T77_TOP+R)
+        return {com={0,level+up,along},phi=math.max(0,math.acos(math.clamp(d/A,-1,1))-a0)}
+    end
+    local LEVEL=T77_TOP+R-REAR[2]+COM[2]
+    local function front_of(pose) return hub_of({center_of_mass=pose.position,orientation=pose.rotation},FRONT) end
+    case(function() -- A bike come to rest with its front ray over a kerb it fell beside is drawn in it a quarter second, then drawn up onto it at LIFT_RATE.
+        local poses,edge=from_t77(function(last)
+            local out={}
+            for i=1,40 do out[i]={com=last.com,phi=last.phi} end
+            return out
+        end)
+        local steps=run(kerb(T77_TOP,edge),poses,check,"come to rest beside a kerb")
+        check(front_of(poses[#poses])[3]<edge,"at rest, the front ray is over the top")
+        -- FIT_HOLD, a quarter second: the step it is first held and the 14 after it are the body's, the 16th is drawn.
+        local held=math.floor(.25/h+.5)
+        for k=at579,at579+held-1 do
+            check(not drawn(steps[k].shown),string.format("step %d of the rest, held beside the kerb, is the body's",k-at579+1))
+        end
+        check(drawn(steps[at579+held].shown),"the step after the quarter second is drawn")
+        local last,full=0,nil
+        for k=at579+held,#steps do
+            local up=steps[k].front[2]-steps[k].body_front[2]
+            check(up-last<=STEP_RISE+1e-6,string.format("step %d of the rest: drawn up %.4f, no more than one LIFT_RATE step on %.4f",k-at579+1,up,last))
+            if not full and k>at579+held and math.abs(up-last)<1e-6 then full=k-at579-held end
+            last=up
+        end
+        print(string.format("MEASURE come to rest beside a kerb: held %d steps, then drawn up to %.4f, %s steps after",held,last,tostring(full)))
+        check(last>.15 and full and full<=6,string.format("and is drawn up out of it within six steps, to %.4f",last))
+    end)
+    case(function() -- A front held beside a kerb stays held when its ray crosses a 1 cm seam on the top: the ground under it moved less than FIT_JUMP.
+        local poses,edge=from_t77(function(last)
+            local out={}
+            for i=1,20 do out[i]={com=last.com,phi=last.phi} end
+            return out
+        end)
+        -- The top 1 cm higher within 20 cm of the edge, under the front ray only, from the fifth step of the rest on.
+        local seam=0
+        local ground=terrain(function(_,z)
+            if z>=edge then return 0 end
+            return T77_TOP+(z>edge-.2 and seam or 0)
+        end)
+        local steps=run(ground,poses,check,"a seam under a held front",false,function(k) if k>=at579+4 then seam=.01 end end)
+        check(front_of(poses[#poses])[3]>edge-.2,"the front ray is within the seam")
+        for k=at579,at579+math.floor(.25/h+.5)-1 do
+            check(not drawn(steps[k].shown),string.format("step %d of the rest, the seam under it from step 5, is the body's",k-at579+1))
+        end
+    end)
+    case(function() -- A front held beside a kerb whose top slopes 30 degrees across it stays held as it slides along that slope: its hub moves along the ground's normal, not up, by what its gap does.
+        local slope=math.rad(30)
+        local poses,edge=from_t77(function(last)
+            local out={}
+            for i=1,3 do out[i]={com=last.com,phi=last.phi} end
+            -- Then 7 cm a step across the travel and up the slope, so the front hub keeps its distance from the top.
+            for i=1,5 do out[#out+1]={com=M.add(last.com,{.07*i,.07*i*math.tan(slope),0}),phi=last.phi} end
+            return out
+        end)
+        -- Within 20 cm of the edge the top is a plane through the flat top's line x=0, rising with x; behind that, flat.
+        local n=vector.create(-math.sin(slope),math.cos(slope),0)
+        local ground=function(from,to,count)
+            if count~=2 or from.z>=edge then return hit(from,to,0) end
+            if from.z<=edge-.2 then return hit(from,to,T77_TOP) end
+            local row=hit(from,to,T77_TOP+from.x*math.tan(slope))
+            if row.status=="hit" then row.normal=n end
+            return row
+        end
+        local steps=run(ground,poses,check,"a held front sliding along a sloped top")
+        check(front_of(poses[#poses])[3]>edge-.2,"the front ray is on the sloped top")
+        for k=at579,#steps do
+            check(not drawn(steps[k].shown),string.format("step %d held, %d of them sliding along the slope, is the body's",k-at579+1,math.max(0,k-at579-3)))
+        end
+    end)
+    case(function() -- A held front still coming down past the face 3 cm or more a step is still held: its true depth is read, not the held row's.
+        -- A held row pushes from HELD_DEPTH; its ray_separation is the tyre's true depth. Read from the held row, a hub
+        -- coming down more than FIT_JUMP in a step would have seen its ground come up by that much and let go.
+        local poses,edge=from_t77(function(last)
+            return {on_top(last.com[3]+.43*h,last.com[2]-LEVEL-.02)}
+        end)
+        local steps=run(kerb(T77_TOP,edge),poses,check,"coming down fast beside a kerb")
+        local k=#poses
+        local front,before=front_of(poses[k]),front_of(poses[k-1])
+        local depth=T77_TOP-(front[2]-R)
+        check(front[3]<edge and depth>.10 and depth<.24,string.format("the front ray is on the top, the tyre %.3f under it, a held row",depth))
+        check(before[2]-front[2]>.03,string.format("the front hub came down %.3f in the step",before[2]-front[2]))
+        check(not drawn(steps[k].shown),string.format("the drawn bike is the body's: pitch %.4f lift %s",steps[k].shown.movement_bike_pitch,
+            tostring(steps[k].shown.movement_bike_lift)))
+    end)
+    case(function() -- A held front whose tyre comes back up over the top, then down onto it, is drawn as a landing on it.
+        -- Once its tyre is no longer under the top the wheel is not beside it: coming down onto it again is a landing.
+        local poses,edge=from_t77(function(last)
+            local out={}
+            -- Level, both tyres 2 cm over the top, then 3 cm into it, the front hub where it was across the edge.
+            local z=hub(last.com,FRONT,last.phi,0)[3]-(FRONT[3]-COM[3])
+            for i,y in ipairs({.02,.02,-.03}) do out[i]={com={0,LEVEL+y,z},phi=0} end
+            return out
+        end)
+        local steps=run(kerb(T77_TOP,edge),poses,check,"back up over the top and down onto it")
+        check(front_of(poses[#poses])[3]<edge,"the front ray is still over the top")
+        local up=steps[#steps].front[2]-steps[#steps].body_front[2]
+        check(math.abs(up-.02)<1e-3,string.format("the front, landed 3 cm into the top, is drawn up out of it as a landing: %.4f",up))
+    end)
+    case(function() -- A front whose tyre was 5 mm over the top's level, its ray on the road, then 3 cm into the top as the nose drops is a landing, drawn as before.
+        -- The bike comes straight down, so its hub moves no way along its travel, and pitches nose down, which swings the
+        -- front hub back across the edge: everything but where the tyre was the step before reads as beside the kerb.
+        local edge=1
+        local rel=M.sub(FRONT,COM)
+        local za=edge+.004-rel[3]
+        local track={}
+        for k=1,3 do track[k]={com={0,LEVEL+.005,za},phi=0} end
+        local phi=0
+        for _=1,60 do
+            local z=za+rel[2]*math.sin(phi)+rel[3]*math.cos(phi)
+            phi+=(z-(edge-.004))/-rel[2]
+        end
+        local y=T77_TOP-.03+R-(rel[2]*math.cos(phi)-rel[3]*math.sin(phi))
+        track[4]={com={0,y,za},phi=phi}
+        local poses=posed(track,0)
+        local steps=run(kerb(T77_TOP,edge),poses,check,"come down nose first across the edge")
+        local a,b=front_of(poses[3]),front_of(poses[4])
+        check(a[3]>edge and math.abs(a[2]-R-T77_TOP-.005)<1e-6,string.format("the step before, the front ray is on the road, the tyre %.4f over the top's level",a[2]-R-T77_TOP))
+        check(b[3]<edge and math.abs(b[2]-R-(T77_TOP-.03))<1e-6,string.format("then on the top, the tyre %.4f into it",T77_TOP-(b[2]-R)))
+        check(poses[4].velocity[3]==0 and poses[4].velocity[2]<-1,"the bike comes straight down")
+        for k=1,3 do check(not drawn(steps[k].shown),"over the road, step "..k.." is the body's") end
+        local up=steps[4].front[2]-steps[4].body_front[2]
+        check(math.abs(up-.02)<1e-3,string.format("the front, landed from 5 mm over the top, is drawn up out of it as a landing: %.4f",up))
+    end)
+    case(function() -- A level bike come straight down onto a kerb's top far from its edge, still sinking the step after it lands, is drawn up out of it as before.
+        -- Its ground did not come up under it, so nothing reads it as beside a kerb, though its hubs are falling, move no
+        -- way along its travel and its tyres were already under the top the step before.
+        local track={}
+        for k,y in ipairs({.02,.02,-.02,-.04}) do track[k]={com={0,LEVEL+y,-1},phi=0} end
+        local poses=posed(track,0)
+        local steps=run(kerb(T77_TOP,1),poses,check,"come straight down onto a kerb's top")
+        for k,want in ipairs({0,0,.01,.03}) do
+            local front,rear=steps[k].front[2]-steps[k].body_front[2],steps[k].rear[2]-steps[k].body_rear[2]
+            check(math.abs(front-want)<1e-4 and math.abs(rear-want)<1e-4,
+                string.format("step %d, %.2f into the top: both tyres drawn up %.4f and %.4f, as before %.2f",k,-track[k].com[2]+LEVEL,front,rear,want))
+        end
+    end)
+    case(function() -- A held front whose ray leaves the top for the road with the tyre sunk into it is drawn up out of the road as before.
+        local poses,edge=from_t77(function(last,edge)
+            -- The rear still on the top, on along the travel until the front ray is on the road, the front tyre 3 cm into it.
+            local along=last.com[3]
+            for _=1,200 do
+                along+=.005
+                local up=last.com[2]-LEVEL
+                for _=1,400 do
+                    local e=on_top(along,up)
+                    local f=hub(e.com,FRONT,e.phi,0)
+                    if f[2]-R<=-.03 then
+                        if f[3]>edge then return {e} end
+                        break
+                    end
+                    up-=.0005
+                end
+            end
+            error("no pose puts the front ray on the road 3 cm into it")
+        end)
+        local steps=run(kerb(T77_TOP,edge),poses,check,"off the top onto the road")
+        local front=front_of(poses[#poses])
+        check(front[3]>edge and front[2]-R<=-.03 and front[2]-R>-.031,string.format("the front ray is on the road, the tyre %.4f into it",R-front[2]))
+        local up=steps[#steps].front[2]-steps[#steps].body_front[2]
+        check(up>.015,string.format("the front is drawn up out of the road: %.4f",up))
+    end)
+    print("LAND_DIGESTS "..table.concat(digests," "))
+    check(#digests==11,"11 rides are pinned: "..#digests)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end
 return T

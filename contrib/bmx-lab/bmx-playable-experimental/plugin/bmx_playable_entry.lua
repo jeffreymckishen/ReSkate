@@ -169,8 +169,12 @@ function Entry.new(R,Runtime,Survey,options)
     -- menu_wait, prep_online and prep_late answer a first ride's preparation that ran out of time (prep_timed_out):
     -- menu_wait when its last tick found the game not in plain play (a game menu, the hub, another window, or a loading
     -- screen, which the SDK also reads as not in play: throwdown_menu.cpp, !loading && !in_menu), prep_online when the
-    -- SDK's last answer was that bodies need the local client outside multiplayer (owned_bodies.cpp eligible: not in a
-    -- multiplayer session or joining a lobby), prep_late when the SDK's prepare had not answered ready. stale
+    -- SDK's last answer was PREP_PHASE, prep_late when the SDK's prepare had not answered ready. PREP_PHASE names
+    -- multiplayer, but the SDK gives it whenever owned_bodies.cpp eligible() is false (read in the source, not seen in
+    -- the game): in a multiplayer session or while joining a lobby, and also when its tick's ready flag is false
+    -- (client_tick.cpp: a level request loading, debug_busy being the same read, or the named context not ready), when
+    -- that tick is 250 ms or more old, on another thread, or when the multiplayer model cannot be read. So prep_online
+    -- says the game was not ready and asks the rider to leave a session only if they are in one, then try again. stale
     -- answers a first ride's passing survey that grew too old while the Mount waited to ask for the bike.
     local WORDS={
         lb_a={ride_stopped="The ride stopped. Hold LB and press A to ride again.",
@@ -188,7 +192,7 @@ function Entry.new(R,Runtime,Survey,options)
             not_standing="Stand still on the ground with menus closed, then hold LB and press A.",
             menu_wait="The bike can't get ready while a menu or loading screen is up or the game is in the background. Close menus, then hold LB and press A.",
             prep_late="The bike wasn't ready in time. Hold LB and press A to try again.",
-            prep_online="The bike can't be made in an online session. Leave the session, then hold LB and press A.",
+            prep_online="The game wasn't ready for the bike. Leave any online session, wait, then hold LB and press A.",
             stale="The bike waited too long. Close menus and let go of the controls, then hold LB and press A.",
             help={fallen="The ride ended. Hold LB and press A to ride again.",
                 preflight_refused="No room here or too steep: move, then hold LB and press A.",
@@ -209,7 +213,7 @@ function Entry.new(R,Runtime,Survey,options)
             not_standing="Stand still on the ground with menus closed, then press Y.",
             menu_wait="The bike can't get ready while a menu or loading screen is up or the game is in the background. Close menus, then press Y.",
             prep_late="The bike wasn't ready in time. Press Y to try again.",
-            prep_online="The bike can't be made in an online session. Leave the session, then press Y.",
+            prep_online="The game wasn't ready for the bike. Leave any online session, wait, then press Y.",
             stale="The bike waited too long. Close menus and let go of the controls, then press Y.",
             -- In bike mode a second Y is the likely mistake. y_button.lua keeps Y from the game while a Mount waits with
             -- nothing asked of the game's input, but it cannot while the step-off's own Y or the mount is under way,
@@ -700,9 +704,9 @@ function Entry.new(R,Runtime,Survey,options)
     -- out of play or out of front, or the SDK not ready yet: in t61 (2026-11-15 15:56:27.832 to 15:56:57.832) the first
     -- Mount was pressed under the opening hub and the timeout made every later Mount of the launch say the bike was
     -- stuck. Its log has no line for prepare (the SDK's prepare logs nothing), so how often it was asked is not known;
-    -- a 30 s end means the game read out of plain play on all but at most 19 of the preparation's ticks. A Mount that
-    -- the SDK answered only that bodies need the local client outside multiplayer (PREP_PHASE, last of its answers)
-    -- is told that, not that the bike was late. A later cycle keeps its end.
+    -- a 30 s end means the game read out of plain play on all but at most 19 of the preparation's ticks. A Mount whose
+    -- last not-ready answer from the SDK was PREP_PHASE is told prep_online, not that the bike was late; PREP_PHASE
+    -- can mean an online session or a game not yet ready, as the words above WORDS list. A later cycle keeps its end.
     local function prep_timed_out()
         local menu=env_waiting
         local online=prep_why==PREP_PHASE
@@ -1199,15 +1203,21 @@ function Entry.new(R,Runtime,Survey,options)
         if stranded then blocked_help="off_board";announce(words.off_board) end
     end
     -- t60, t75 and t76 (2026-11-15): after a ride and a Return, the player's LB + A on the board passed the step-off's
-    -- quiet and armed its stock switch, and then, with nothing pressed, the game had the rider in the air for about
-    -- 115 ms (TRIAL_DOWN: state 200, 201 in the air, 100 in the air, 100 on the ground). The switch saw its baseline
-    -- change, or its arm's state change, and sent no Y; Core then answered STEP_STOP and the Mount ended blocked. The
-    -- same chord about 8 s later rode. So the step-off asks again by itself, once a Mount, when that is all that
-    -- happened: Core's answer is STEP_STOP, the switch ended before its Y (its attempt unchanged, so its arm ended, or
-    -- one attempt on that ended baseline_changed, which the switch answers before it asks for any Y), the game is in
-    -- plain play, and the rider is on the board, on the ground or in the air, not down. The repeat waits for a new
-    -- quiet on the board, as the first did; if the rider is off the board or down, or has not had that quiet within
-    -- STEP_RETRY_MS, it ends as before.
+    -- quiet and armed its stock switch. The chord's own A had pushed the skateboard: the TRIAL_JOINTS root (joint 1)
+    -- stood still until the press, then moved off, and the rider rolled off the raised pavement beside the trial spot,
+    -- a drop of 0.31 to 0.38 m in the root's height, reading in the air for about 115 ms (TRIAL_DOWN: state 200, 201 in
+    -- the air, 100 in the air, 100 on the ground) just as the switch armed or began its baseline. Where the rider stood
+    -- decided when the drop came: t60, t75 and t76 started at z 1066.455 and dropped after the quiet, while t70 and t74
+    -- started at z 1066.849, 0.4 m nearer the edge, dropped inside the quiet, and their first press rode. The switch
+    -- saw its baseline change, or its arm's state change, and sent no Y; Core then answered STEP_STOP and the Mount
+    -- ended blocked. The same chord about 8 s later rode. So the step-off asks again by itself, once a Mount, when
+    -- that is all that happened: Core's answer is STEP_STOP, the switch ended before its Y (its attempt unchanged, so
+    -- its arm ended, or one attempt on that ended baseline_changed, which the switch answers before it asks for any
+    -- Y), the game is in plain play, and the rider is on the board, on the ground or in the air, not down. The repeat
+    -- waits for a new quiet on the board, as the first did; if the rider is off the board or down, or has not had that
+    -- quiet within STEP_RETRY_MS, it ends as before. t83 (22:56:17.578, the same spot at z 1066.456) shows the repeat
+    -- after an arm that ended: the root rolled 0.9 m and dropped 0.35 m between 22:56:18.312 and 18.812, the arm
+    -- ended at 18.465 with state 200, and the one press rode at 22:56:23.799 with one pulse.
     local STEP_STOP="Fresh target and equipment ACK required"
     local STEP_RETRY_MS=3000
     local BOARD_SIDE={[100]=true,[103]=true,[200]=true,[201]=true}

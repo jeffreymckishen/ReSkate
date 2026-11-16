@@ -2174,9 +2174,10 @@ function T.run()
         y="The bike can't get ready while a menu or loading screen is up or the game is in the background. Close menus, then press Y."}
     local PREP_LATE={lb_a="The bike wasn't ready in time. Hold LB and press A to try again.",
         y="The bike wasn't ready in time. Press Y to try again."}
-    -- The SDK's multiplayer phase refusal (owned_bodies.cpp eligible): waiting does not help there, leaving does.
-    local PREP_ONLINE={lb_a="The bike can't be made in an online session. Leave the session, then hold LB and press A.",
-        y="The bike can't be made in an online session. Leave the session, then press Y."}
+    -- The SDK's PREP_PHASE refusal (owned_bodies.cpp eligible() false): a multiplayer session or a lobby being
+    -- joined, but also a level loading, a context not ready or a late tick, so the line does not say the rider is online.
+    local PREP_ONLINE={lb_a="The game wasn't ready for the bike. Leave any online session, wait, then hold LB and press A.",
+        y="The game wasn't ready for the bike. Leave any online session, wait, then press Y."}
     local STALE={lb_a="The bike waited too long. Close menus and let go of the controls, then hold LB and press A.",
         y="The bike waited too long. Close menus and let go of the controls, then press Y."}
     local MENU_HELP="Getting the bike ready once menus are closed."
@@ -2291,7 +2292,7 @@ function T.run()
                 check(w.entry:mount(),"late: an earlier Mount starts: "..name)
                 until_leaves(w,"preparing")
                 check(w.entry:status().phase=="preflight_refused" and w.entry:help_line()==PREP_ONLINE.lb_a,
-                    "late: the earlier Mount is told about the online session: "..name.." "..tostring(w.entry:help_line()))
+                    "late: the earlier Mount is told the PREP_PHASE line: "..name.." "..tostring(w.entry:help_line()))
                 w.prepares=0
             end
             local ready=w.R.world.physics.prepare
@@ -2697,6 +2698,69 @@ function T.run()
             next_press_rides(name,w)
         end
     end)
+    -- The review of 17764517 found three of the retry's tests open to a one-line change of the Entry: the overlay
+    -- allowed at the decision, 103 left out of BOARD_SIDE, and the 3 s bound moved by 100 ms. These pin each. at_stop
+    -- runs fn(w) once, on the tick Core first answers STEP_STOP, after that answer and before the Entry reads the
+    -- game for its decision, so what fn sets is what the decision sees and the switch before it did not.
+    local function at_stop(w,fn)
+        local at=nil
+        w.answer=function(k,m,...)
+            if k~="next_mount_ready" then return nil end
+            local out=table.pack(m.next_mount_ready(m,...))
+            if not at and out[1]==false and out[2]==STEP_STOP then at=w.now;fn(w) end
+            return out
+        end
+        return function() return at end
+    end
+    case(function() -- The overlay up at the decision: no retry, and the Mount ends as before with no Y.
+        for _,phase in ipairs({"baseline","armed"}) do
+            local name="overlay at the decision at "..phase
+            local w,lines,pulses,played=board_press(name,{phase=phase,wrap_owner=answering})
+            local stopped=at_stop(w,function(w) w.interface_open=true end)
+            as_before(name,w,lines,pulses,nil,false)
+            check(stopped()~=nil and played()==1,name..": Core answered STEP_STOP after the hop")
+            w.answer=nil
+            next_press_rides(name,w)
+        end
+    end)
+    case(function() -- The rider reading 103 at the decision is on the board: the retry happens and one press rides.
+        for _,phase in ipairs({"baseline","armed"}) do
+            local name="103 at the decision at "..phase
+            local w,lines,pulses=board_press(name,{phase=phase,wrap_owner=answering})
+            local stopped=at_stop(w,function(w) w.stock=103 end)
+            -- Back to 100 on the next tick, unless the hop's frames have already set the state there.
+            local before=w.on_tick
+            w.on_tick=function() if before then before() end;if stopped() and w.stock==103 then w.stock=100 end end
+            one_press(name,w,lines,pulses,true)
+            check(stopped()~=nil and times_logged(lines,"), state 103; no Y was sent.")==1,
+                name..": the decision read 103: "..times_logged(lines,"state 103"))
+        end
+    end)
+    case(function() -- The 3 s bound, to within one tick: still in the air at 2992 ms the retry waits; at 3008 ms it ends.
+        local air={}
+        for i=1,2 do air[i]=HOP[i] end
+        for i=3,400 do air[i]={stock=201,airborne=true} end
+        for _,phase in ipairs({"baseline","armed"}) do
+            local name="the bound at "..phase
+            local w,lines,pulses=board_press(name,{phase=phase,frames=air,wrap_owner=answering})
+            local stopped=at_stop(w,function() end)
+            for _=1,400 do if stopped() then break end;w.tick() end
+            local at=stopped()
+            check(at~=nil and times_logged(lines,STEP_AGAIN)==1,name..": asked again with the rider in the air")
+            while w.now-at<2992 do w.tick() end
+            local s=w.entry:status()
+            check(w.now-at==2992 and s.phase=="stepping_off" and w.stock==201 and w.airborne,
+                name..": at "..(w.now-at).." ms, still in the air, it still waits: "..s.phase.." "..tostring(s.detail))
+            w.tick()
+            s=w.entry:status()
+            check(w.now-at==3008 and s.phase=="blocked" and s.detail==STEP_STOP and told(lines,"Stopped: "..STEP_STOP),
+                name..": at "..(w.now-at).." ms it ends as before: "..s.phase.." "..tostring(s.detail))
+            check(s.attempts_used==1 and w.pulse_n==pulses and times_logged(lines,STEP_AGAIN)==1,
+                name..": with no Y and no mount spent: "..s.attempts_used.." "..(w.pulse_n-pulses))
+            w.answer=nil
+            next_press_rides(name,w)
+        end
+    end)
     case(function() -- The launch's cap of eight, with an SDK that cannot reuse a parked body: a hop spends no mount.
         local lines={}
         local w=start({create=older_sdk,log=function(line) lines[#lines+1]=line end})
@@ -2750,6 +2814,28 @@ function T.run()
         check(w.prepares==2 and w.now-pressed>=30000 and w.entry:status().phase=="preflight_refused"
             and w.entry:help_line()==MENU_WAIT.lb_a and not told(lines,"told: "..PREP_ONLINE.lb_a),
             "online then menu: the menu read last is what is told: "..w.prepares.." "..tostring(w.entry:help_line()))
+    end)
+    -- The review of 17764517: no case had PREP_PHASE followed by another not-ready answer, so keeping the first
+    -- answer instead of the last went unseen. The last answer is the one told, both ways round.
+    case(function() -- PREP_PHASE then another not-ready answer to the 20 calls, and the other way round.
+        for _,row in ipairs({{"PREP_PHASE first",PREP_REASONS[3],PREP_REASONS[2],PREP_LATE},
+                {"PREP_PHASE last",PREP_REASONS[2],PREP_REASONS[3],PREP_ONLINE}}) do for _,kind in ipairs({"lb_a","y"}) do
+            local name=row[1]..", "..kind
+            local w,lines=survey_chain(SURVEYS[1][2],kind)
+            counting_prepare(w)
+            w.R.world.physics.prepare=function()
+                w.prepares+=1
+                return false,w.prepares<=10 and row[2] or row[3]
+            end
+            check(w.entry:mount(),"last answer: the first Mount starts: "..name)
+            until_leaves(w,"preparing")
+            local s=w.entry:status()
+            check(s.phase=="preflight_refused" and s.prepare_calls==20 and w.prepares==20,
+                "last answer: twenty answers not ready end it as a refusal: "..name.." "..s.phase.." "..s.prepare_calls)
+            check(told(lines,"told: "..row[4][kind]) and w.entry:help_line()==row[4][kind]
+                and not told(lines,"told: "..(row[4]==PREP_LATE and PREP_ONLINE or PREP_LATE)[kind]),
+                "last answer: the last answer's line is told: "..name.." "..tostring(w.entry:help_line()))
+        end end
     end)
     case(function() -- A later ride's preparation that waited under a menu until its 30 s ran out, then the next Mount.
         local w,lines=board_press("menu at a later preparation",{phase=false})

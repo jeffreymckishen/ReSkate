@@ -4,8 +4,8 @@
   "flat_file_count": 108,
   "quota_file_count": 109,
   "expected_processes": 55,
-  "expected_cases": 1106,
-  "expected_assertions": 240634,
+  "expected_cases": 1110,
+  "expected_assertions": 240702,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -137,8 +137,8 @@
     {
       "source": "plugin/bmx_playable_entry.lua",
       "destination": "bmx_playable_entry.lua",
-      "bytes": 133197,
-      "sha256": "9CF28D53539197F73F8149D542229AA0369C92D15EBC56BA87686EC24946E37E"
+      "bytes": 134499,
+      "sha256": "C613F803820984C261EEB5028659CDD6C0F8B34C8168F49E0F8E613225ED1C54"
     },
     {
       "source": "plugin/ride_r1_record.lua",
@@ -570,8 +570,8 @@
     {
       "source": "Test/remount_routes_tests.lua",
       "destination": "remount_routes_tests.lua",
-      "bytes": 189058,
-      "sha256": "AE1658437E9FB04C5006539C3BEF9AF0DD7D175FCEEA639FC6B49CF2E30F371B"
+      "bytes": 194592,
+      "sha256": "263C62653F90AF67A2681F33D94F898979C0344FA881F6782A5E4AD68F082050"
     },
     {
       "source": "Test/bike_physics_tests.lua",
@@ -704,8 +704,8 @@
     },
     {
       "source": "plugin/bmx_playable_entry.lua",
-      "bytes": 133197,
-      "sha256": "9CF28D53539197F73F8149D542229AA0369C92D15EBC56BA87686EC24946E37E"
+      "bytes": 134499,
+      "sha256": "C613F803820984C261EEB5028659CDD6C0F8B34C8168F49E0F8E613225ED1C54"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -824,8 +824,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 90137,
-      "sha256": "A64C5C602684AFEFDAEFCB0660F46724BF493AC348DD0F8442A8A55AE736A8CF"
+      "bytes": 91432,
+      "sha256": "2C91822A0AE82E381C3685927A8AEB08BAAFFC5ECBAC7262210363E01CC33464"
     },
     {
       "source": "reskate-plugin.json",
@@ -1267,8 +1267,8 @@
       "suite": "remount_routes_tests",
       "invoked": "remount_routes_tests",
       "context": "flat",
-      "expected_cases": 97,
-      "expected_assertions": 2323
+      "expected_cases": 101,
+      "expected_assertions": 2391
     },
     {
       "suite": "bike_physics_tests",

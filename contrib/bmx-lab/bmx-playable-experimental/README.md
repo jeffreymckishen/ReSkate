@@ -704,7 +704,7 @@ offline the game does not keep it, so set it again each launch.
   height for the ground, so in trials t99 and t100 its rays stopped 0.45 m over the ground and every look, on the
   plaza and beside the kerb, said "the rays cannot say ... (0 level, 0 raised, 12 lower ...)", and the Return did
   what it did before: the board on the plaza, five Ys and the stop beside the kerb. Now, with no ground found under
-  the rider, or the rider reading outside 0.90 to 1.00 m over it, the look cannot say. Level all round, or anything
+  the rider, the look cannot say (a rider reading more than 1.00 m over it: see below). Level all round, or anything
   the rays cannot say, and the Return makes exactly the calls it made before, on the same ticks, on success and on
   failure (tested call by call against the previous version). Raised or lower ground beside level ground starts a
   search, one place a tick, 1.05 m away: ahead first (at t87's spot the place with the most room from the kerb, and
@@ -721,6 +721,21 @@ offline the game does not keep it, so set it again each launch.
   stop are as before, and the stop's HUD says "The game wouldn't give the board here. Walk to open ground, then press
   Y for your board." (in bike mode, "... then press Y to ride."). A Recover's Return makes no look, and asks with Y
   as before.
+  A rider reading more than 1.00 m over the ground under them (the ground under them lower than their feet) is not
+  standing on level ground, and is no longer asked with Y there; one reading under 0.90 m still cannot say, as before. In trial t119 (on a kerb's very edge, 1.150 m) that Y was refused and the rider was placed 7.9 s
+  after the get-off; in t126 (a pavement beside concrete road barriers, a parked truck a metre away, 1.014 m) the Y
+  ended in a fall, a second Y went 18 s later with no look before it, and 66 s after the get-off the rider was on foot
+  with no board. Now the search starts at once, and each place is judged by its own ground: the ground at its centre
+  must be within 0.25 m both of the ground the ray under the rider found and of where the rider stands by their height
+  (their reported height less 0.950 m), so a barrier's top, a car's roof or a drop is refused; its 12 ring points must
+  be level with that ground, and the lines to it, the ray up and the spokes are measured from it. The eight places
+  1.05 m away come first, then the same eight 1.65 m away, one a tick (at most 17 ticks, 45 rays a tick), and the
+  rider is placed once on the board at the place's ground and 0.950 m. After any Y that ends without the board (kept
+  on foot, a fall, the deadline with the rider down), once the rider stands on foot again a look is made from where
+  they stand and may place them in place of the next Y, unless the last look from that spot said level or found
+  nowhere, or the look made while that Y settled was made from there; on level ground the calls are still the previous version's, tested call by call. With nowhere found the
+  Ys and the stop are as before, with the HUD line above. This round is untried in the game until a trial of this
+  version, and t126's place has never been measured with rays: the tests build a pavement, barriers and a truck there.
   What the game has shown: in t101, with the mod idle and rays cast by hand at t87's spot, the ring read the road at
   7 of its 12 points and the kerb's top, 0.200 m higher, at the 5 behind the rider; the places ahead and 45 degrees
   either side had all of their ring on the road; and one teleport with on_board=true sent by hand to the place ahead,

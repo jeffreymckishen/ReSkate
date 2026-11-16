@@ -3090,6 +3090,101 @@ function T.run()
                 ..": "..tostring(status[true][i]).." / "..tostring(status[false][i]))
         end
     end)
+    -- Round 4, through the real Core: a rider whose height over the ground under them is outside 0.90 to 1.00 m. A world
+    -- of boxes over ground 0, as two_cycle_entry_tests' kerb world, and the game's answer to each Return Y in turn:
+    -- "give" (the board, as the chain flips it), "fall" (t126's first: state 300 and a wipeout counted at the press,
+    -- standing on foot again 1.5 s later), "keep" (on foot to the settle's deadline) or "glide" (t87's: onto the kerb's
+    -- top, 0.10 m past its face, then on foot to the deadline). A placement is carried out 27 ticks after it is sent,
+    -- with the rider on the board over the target's ground.
+    local function box_world(w,at,solids,answers)
+        local position,heading=at,0
+        w.sent,w.placed,w.answers_given={},0,0
+        local function hit(from,to)
+            local o,d={from.x,from.y,from.z},{to.x-from.x,to.y-from.y,to.z-from.z}
+            local best
+            if from.y>=0 and to.y<0 then best=from.y/(from.y-to.y) end
+            for _,b in solids do
+                local inside=from.x>b[1] and from.x<b[2] and from.y>b[3] and from.y<b[4] and from.z>b[5] and from.z<b[6]
+                local lo,hi,miss=0,1,inside
+                for axis=1,3 do
+                    local a,bb=b[axis*2-1],b[axis*2]
+                    if math.abs(d[axis])<1e-9 then
+                        if o[axis]<a or o[axis]>bb then miss=true end
+                    else
+                        local t1,t2=(a-o[axis])/d[axis],(bb-o[axis])/d[axis]
+                        lo,hi=math.max(lo,math.min(t1,t2)),math.min(hi,math.max(t1,t2))
+                    end
+                end
+                if not miss and lo<=hi and (not best or lo<best) then best=lo end
+            end
+            if not best then return {status="clear"} end
+            return {status="hit",position=vector.create(o[1]+d[1]*best,o[2]+d[2]*best,o[3]+d[3]*best),fraction=best}
+        end
+        local function ground_at(x,z) local a=hit(vector.create(x,20,z),vector.create(x,-1,z));return a.position and a.position.y or 0 end
+        w.R.world.probe=function(from,to) return hit(from,to) end
+        local P=w.R.world.physics
+        local base=P.probe_batch
+        P.probe_batch=function(body,epoch,rays,settings)
+            if #rays~=4 then return base(body,epoch,rays,settings) end
+            local from=rays[1].from
+            local batch={status="available",epoch=epoch,native_casts=4,budget_exhausted=false,local_actor_excluded=false,
+                owned_bodies_excluded=true,requested_query_preset="camera",named_actor_categories_absent=true,rays={}}
+            batch.rays[1]={status="hit",fraction=from.y/(from.y-rays[1].to.y),position=vector.create(from.x,0,from.z),normal_available=true,
+                normal=vector.create(0,1,0),motion="measured",surface_velocity_available=true,surface_velocity=vector.create(0,0,0)}
+            for i=2,4 do batch.rays[i]={status="clear"} end
+            return batch
+        end
+        local queued,up_at
+        w.R.skater.teleport=function(p,h,options)
+            w.sent[#w.sent+1]={at=p,heading=h,on_board=options and options.on_board,stock=w.stock}
+            if w.stock==100 then position,heading=p,h;w.placed+=1;return true end
+            queued={at=p,heading=h,ticks=27};return true
+        end
+        w.R.skater.get=function() return {airborne=w.airborne,position=position,heading=heading} end
+        local telemetry=w.R.skater.telemetry
+        w.R.skater.telemetry=function() local t=telemetry();t.teleport_pending=queued~=nil;return t end
+        w.on_tick=function()
+            if queued then
+                queued.ticks-=1
+                if queued.ticks<=0 then
+                    local q=queued.at
+                    position,heading=vector.create(q.x,ground_at(q.x,q.z)+1.029,q.z),queued.heading;w.stock=100;queued=nil
+                end
+            end
+            if up_at and w.now>=up_at then up_at=nil;w.stock=504 end
+            local p=w.pulse
+            if p and p.flip_at and not p.answered then
+                p.answered=true;w.answers_given+=1
+                local a=answers[w.answers_given] or "give"
+                if a=="fall" then p.flip_at=nil;w.stock=300;w.wipeouts+=1;up_at=w.now+1500
+                elseif a=="keep" then p.flip_at=nil
+                elseif a=="glide" then p.flip_at=nil;position=vector.create(position.x+.05,.196+.950,-.45) end
+            end
+        end
+    end
+    case(function() -- t126 and t119 through the real Core: placed on the board by the look, with no Y first.
+        local T126={{.75,1.35,-1,.80,-3.3,-.30},{.75,1.35,-1,.80,.30,3.3},{-3.5,-1.0,-1,3.0,-4,4}}
+        for _,row in ipairs({
+            {"t126, every Y a fall",vector.create(0,1.014,0),T126,{"fall","fall","fall","fall","fall"},1.05},
+            {"t126, every Y kept on foot to its deadline",vector.create(0,1.014,0),T126,{"keep","keep","keep","keep","keep"},1.05},
+            {"t119, a kerb's very edge",vector.create(0,.196+.950,-.34),{{-50,50,-1,.196,-50,-.35}},{"glide","keep","keep","keep","keep"},.71},
+        }) do
+            local lines={}
+            local w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end});box_world(w,row[2],row[3],row[4])
+            local pulses=w.pulse_n
+            check(w.entry:return_to_skateboard(),row[1]..": the Return is accepted")
+            for _=1,8000 do w.tick();local p=w.entry:status().phase;if p=="skateboard" or p=="blocked" then break end end
+            local s=w.entry:status()
+            local said={}
+            for _,line in ipairs(lines) do if line:find("Return look",1,true) or line:find("Return's Y",1,true) or line:find("on foot after",1,true) then said[#said+1]=line end end
+            check(s.phase=="skateboard" and w.stock==100,row[1]..": the Return ends with the rider on the board: "..tostring(s.phase).." "
+                ..tostring(s.detail)..", stock "..w.stock..", "..(w.pulse_n-pulses).." Y, "..#w.sent.." teleports: "..table.concat(said," | "))
+            check(w.pulse_n==pulses and #w.sent==1 and w.sent[1].on_board==true and w.sent[1].stock==504 and w.placed==0,
+                row[1]..": by one placement from on foot and no Y: "..(w.pulse_n-pulses).." Y, "..#w.sent.." teleports")
+            check(math.abs(w.sent[1].at.z-(row[2].z+1.05))<1e-6 and math.abs(w.sent[1].at.y-.950)<1e-6,
+                row[1]..": 1.05 m ahead, at its ground and 0.950 m: "..w.sent[1].at.z..","..w.sent[1].at.y)
+        end
+    end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end
 return T

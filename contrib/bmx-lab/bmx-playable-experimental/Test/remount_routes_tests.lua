@@ -2861,13 +2861,17 @@ function T.run()
     -- A Return beside a kerb (t87's: the rider set down on foot 0.35 m in front of a 0.196 m kerb's face, facing away)
     -- through the real Core, and one on open ground, side by side. The kerb Return gives the board by one placement
     -- with on_board=true, which the constructed game carries out as t92's act 2 was seen to: pending for 27 ticks, then
-    -- the rider on the board where it was sent.
+    -- the rider on the board where it was sent. The rider's reported height is t101's: 0.950 m over the ground under
+    -- them on foot and 1.029 m on the board, not the ground itself, and a ray down sees the ground only between its ends.
     local function stand_world(w,kerb)
-        local position,heading=vector.create(0,0,0),0
+        local function ground(z) return kerb and z<-.35 and .196 or 0 end
+        local position,heading=vector.create(0,.950,0),0
         w.sent,w.placed={},0
         w.R.world.probe=function(from,to)
             if from.y-to.y>1 then
-                return {status="hit",position=vector.create(from.x,kerb and from.z<-.35 and .196 or 0,from.z),fraction=.8}
+                local y=ground(from.z)
+                if y>from.y or y<to.y then return {status="clear"} end
+                return {status="hit",position=vector.create(from.x,y,from.z),fraction=(from.y-y)/(from.y-to.y)}
             end
             -- A level line: it hits the kerb when it is lower than its top and reaches past its face.
             if kerb and from.y<.196 and math.min(from.z,to.z)<-.35 then return {status="hit",position=vector.create(from.x,from.y,-.35),fraction=.5} end
@@ -2897,7 +2901,10 @@ function T.run()
         w.on_tick=function()
             if queued then
                 queued.ticks-=1
-                if queued.ticks<=0 then position,heading=queued.at,queued.heading;w.stock=100;queued=nil end
+                if queued.ticks<=0 then
+                    local at=queued.at
+                    position,heading=vector.create(at.x,ground(at.z)+1.029,at.z),queued.heading;w.stock=100;queued=nil
+                end
             end
         end
     end
@@ -2915,8 +2922,9 @@ function T.run()
             if kerb then
                 check(w.pulse_n==pulses and #w.sent==1 and w.sent[1].on_board==true and w.sent[1].stock==504 and w.placed==0,
                     where..": by one placement from on foot and no Y: "..(w.pulse_n-pulses).." Y, "..#w.sent.." teleports")
-                check(math.abs(w.sent[1].at.z-1.05)<1e-6 and math.abs(w.sent[1].at.y-.01)<1e-6,where..": 1.05 m ahead of the kerb")
-                check(told(lines,"Return look: the game is done with the placement; the rider is on the board at 0.000,0.010,1.050, 0.000 m from it."),
+                check(math.abs(w.sent[1].at.z-1.05)<1e-6 and math.abs(w.sent[1].at.y-.950)<1e-6,
+                    where..": 1.05 m ahead of the kerb, at the rider's own height over the road")
+                check(told(lines,"Return look: the game is done with the placement; the rider is on the board at 0.000,1.029,1.050, 0.000 m from it."),
                     where..": the log says the game was done with it")
             else
                 check(w.pulse_n==pulses+1 and #w.sent==1 and w.sent[1].stock==100 and w.placed==1,

@@ -2170,10 +2170,13 @@ function T.run()
     -- Nothing but prepare, the clock, focus, menu and storage reads had been asked of the SDK, and the SDK's prepare
     -- keeps no owner, definition, slot or body (owned_bodies.cpp prepare). Reproduced here as constructed cases only.
     local PREP_STOP="Preparation timed out; no mount was requested."
-    local MENU_WAIT={lb_a="The bike can't get ready while a menu is open or the game is in the background. Close menus, then hold LB and press A.",
-        y="The bike can't get ready while a menu is open or the game is in the background. Close menus, then press Y."}
+    local MENU_WAIT={lb_a="The bike can't get ready while a menu or loading screen is up or the game is in the background. Close menus, then hold LB and press A.",
+        y="The bike can't get ready while a menu or loading screen is up or the game is in the background. Close menus, then press Y."}
     local PREP_LATE={lb_a="The bike wasn't ready in time. Hold LB and press A to try again.",
         y="The bike wasn't ready in time. Press Y to try again."}
+    -- The SDK's multiplayer phase refusal (owned_bodies.cpp eligible): waiting does not help there, leaving does.
+    local PREP_ONLINE={lb_a="The bike can't be made in an online session. Leave the session, then hold LB and press A.",
+        y="The bike can't be made in an online session. Leave the session, then press Y."}
     local STALE={lb_a="The bike waited too long. Close menus and let go of the controls, then hold LB and press A.",
         y="The bike waited too long. Close menus and let go of the controls, then press Y."}
     local MENU_HELP="Getting the bike ready once menus are closed."
@@ -2246,9 +2249,9 @@ function T.run()
         end end end
     end)
     case(function() -- The first Mount's preparation that the SDK does not answer ready: by its 20 calls, or past 30 s after one.
-        for _,row in ipairs(SURVEYS) do for i,reason in ipairs(PREP_REASONS) do
-            local name=row[1]..", "..reason
-            local kind=i==2 and "y" or "lb_a"
+        for _,row in ipairs(SURVEYS) do for i,reason in ipairs(PREP_REASONS) do for _,kind in ipairs(i==3 and {"lb_a","y"} or {i==2 and "y" or "lb_a"}) do
+            local name=row[1]..", "..reason..", "..kind
+            local words=i==3 and PREP_ONLINE or PREP_LATE
             local w,lines=survey_chain(row[2],kind)
             counting_prepare(w,reason)
             w.not_ready=25
@@ -2264,8 +2267,8 @@ function T.run()
             local s=w.entry:status()
             check(s.phase=="preflight_refused" and s.attempts_used==1 and s.prepare_calls==20 and w.prepares==20 and w.now-pressed<30000,
                 "calls: twenty answers not ready end it as a refusal: "..name.." "..s.phase.." calls="..s.prepare_calls.." "..tostring(s.detail))
-            check(told(lines,"told: "..PREP_LATE[kind]) and w.entry:help_line()==PREP_LATE[kind] and not told(lines,"Stopped: "..PREP_STOP),
-                "calls: the rider is told to try again: "..name.." "..tostring(w.entry:help_line()))
+            check(told(lines,"told: "..words[kind]) and w.entry:help_line()==words[kind] and not told(lines,"Stopped: "..PREP_STOP),
+                "calls: the rider is told what held the bike: "..name.." "..tostring(w.entry:help_line()))
             check(untouched(w),"calls: nothing else was asked: "..name.." "..asked(w))
             w.tick(100)
             check(w.prepares==20,"calls: and no prepare goes on once it ended: "..name)
@@ -2276,19 +2279,28 @@ function T.run()
             s=w.entry:status()
             check(s.attempts_used==1 and s.prepare_calls==6 and w.prepares==26 and w.lease_n==1,
                 "calls: as the launch's first mount, with its own count of calls: "..name.." calls="..s.prepare_calls)
-        end end
-        -- A prepare answered ready, but the clock read after it is past the 30 s: the second test of the limit.
-        for _,row in ipairs(SURVEYS) do
+        end end end
+        -- A prepare answered ready, but the clock read after it is past the 30 s: the second test of the limit. In the
+        -- first, a Mount before it was refused for the multiplayer phase, which says nothing about this one.
+        for j,row in ipairs(SURVEYS) do
             local name=row[1]
             local w,lines=survey_chain(row[2],"lb_a")
-            counting_prepare(w)
+            counting_prepare(w,PREP_REASONS[3])
+            if j==1 then
+                w.not_ready=20
+                check(w.entry:mount(),"late: an earlier Mount starts: "..name)
+                until_leaves(w,"preparing")
+                check(w.entry:status().phase=="preflight_refused" and w.entry:help_line()==PREP_ONLINE.lb_a,
+                    "late: the earlier Mount is told about the online session: "..name.." "..tostring(w.entry:help_line()))
+                w.prepares=0
+            end
             local ready=w.R.world.physics.prepare
             w.R.world.physics.prepare=function() w.clock_offset=31000;return ready() end
             check(w.entry:mount(),"late: the first Mount starts: "..name)
             until_leaves(w,"preparing")
             local s=w.entry:status()
             check(s.phase=="preflight_refused" and s.attempts_used==1 and w.prepares==1 and told(lines,"told: "..PREP_LATE.lb_a)
-                and untouched(w),"late: a clock past the limit after the call ends it as a refusal: "..name.." "..s.phase.." "..tostring(s.detail))
+                and w.entry:help_line()==PREP_LATE.lb_a and untouched(w),"late: a clock past the limit after the call ends it as a refusal: "..name.." "..s.phase.." "..tostring(s.detail))
             w.R.world.physics.prepare=ready
             check(w.entry:mount() and until_rides(w,0) and w.entry:status().attempts_used==1,"late: the next Mount rides: "..name)
         end
@@ -2705,6 +2717,60 @@ function T.run()
         until_board_or_blocked(w);w.on_tick=nil;w.tick(70)
         local mounted,why=w.entry:mount()
         check(not mounted and why=="All 8 mounts are used: restart the game to ride again.","cap: a ninth Mount says why: "..tostring(why))
+    end)
+    -- The first review of 28d7a429: the get-up line while a first Mount waits to ask for the bike had no test
+    -- (awaiting_mount in DOWN_WAITS), and a later ride's preparation began with the menu line of one before it.
+    case(function() -- Knocked down while the Mount waits, for a button the mod keeps, to ask for the bike.
+        for _,row in ipairs(SURVEYS) do
+            local name=row[1]
+            local w=survey_chain(row[2],"lb_a")
+            w.held=false
+            check(w.entry:set_input_hold(function() return w.held end),"waiting down: the hold is set: "..name)
+            local held
+            w.on_tick=function() if not held and w.entry:status().phase=="awaiting_mount" then held=true;w.held=true end end
+            check(w.entry:mount(),"waiting down: the first Mount starts: "..name)
+            for _=1,400 do w.tick();if held then break end end
+            w.on_tick=nil
+            DOWN[1][3](w,true);w.tick(math.ceil(600/16))
+            check(held and w.entry:status().phase=="awaiting_mount" and w.entry:help_line()=="Press A to get up.",
+                "waiting down: the HUD asks the rider to get up: "..name.." "..w.entry:status().phase.." "..tostring(w.entry:help_line()))
+            DOWN[1][3](w,false);w.tick(math.ceil(600/16))
+            check(w.entry:help_line()~="Press A to get up.","waiting down: and stops once they stand: "..name.." "..tostring(w.entry:help_line()))
+        end
+    end)
+    case(function() -- The multiplayer phase answered, then a menu kept the game out of play to the 30 s: the menu is told.
+        local w,lines=survey_chain(SURVEYS[1][2],"lb_a")
+        counting_prepare(w,PREP_REASONS[3])
+        w.not_ready=1000
+        local pressed=w.now
+        check(w.entry:mount(),"online then menu: the first Mount starts")
+        for _=1,400 do w.tick();if w.prepares>=2 then break end end
+        w.game_menu=true
+        until_leaves(w,"preparing")
+        check(w.prepares==2 and w.now-pressed>=30000 and w.entry:status().phase=="preflight_refused"
+            and w.entry:help_line()==MENU_WAIT.lb_a and not told(lines,"told: "..PREP_ONLINE.lb_a),
+            "online then menu: the menu read last is what is told: "..w.prepares.." "..tostring(w.entry:help_line()))
+    end)
+    case(function() -- A later ride's preparation that waited under a menu until its 30 s ran out, then the next Mount.
+        local w,lines=board_press("menu at a later preparation",{phase=false})
+        for _=1,400 do w.tick();if w.entry:status().phase=="preparing" then break end end
+        check(w.entry:status().phase=="preparing" and w.stock==504,"menu later: the step-off is done and the bike prepares")
+        w.game_menu=true
+        w.tick(math.ceil(1000/16))
+        check(w.entry:help_line()==MENU_HELP,"menu later: the HUD names the menu: "..tostring(w.entry:help_line()))
+        until_leaves(w,"preparing",5000)
+        check(w.entry:status().phase=="blocked" and told(lines,"Stopped: "..PREP_STOP),
+            "menu later: its 30 s ends it as before: "..w.entry:status().phase.." "..tostring(w.entry:status().detail))
+        w.game_menu=false;w.tick(70)
+        check(w.entry:mount(),"menu later: the next Mount on foot starts")
+        local seen=false
+        for _=1,400 do
+            w.tick()
+            if w.entry:status().phase=="preparing" then seen=true;break end
+        end
+        check(seen and w.entry:help_line()~=MENU_HELP,
+            "menu later: its preparation does not begin with the menu line: "..tostring(seen).." "..tostring(w.entry:help_line()))
+        w.on_tick=nil
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

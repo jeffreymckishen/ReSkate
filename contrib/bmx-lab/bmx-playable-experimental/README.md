@@ -637,12 +637,14 @@ offline the game does not keep it, so set it again each launch.
   leave the bike stuck, as before.
 - The first Mount of a launch pressed while the game is not in plain play no longer leaves the bike stuck: with the
   opening hub up, a menu open or another window in front, the bike waits to get ready, and the HUD says "Getting the
-  bike ready once menus are closed." If that lasts 30 s, the HUD says "The bike can't get ready while a menu is open
-  or the game is in the background. Close menus, then hold LB and press A." (in bike mode, "... then press Y."). If
-  ReSkate's body service does not answer ready in time (its 20 tries, or 30 s), it says "The bike wasn't ready in
-  time. Hold LB and press A to try again." (in bike mode, "Press Y to try again."). A Mount whose check of the ground
-  passed but then grew older than 45 s while it waited for a menu, the overlay or a held button says "The bike waited
-  too long. Close menus and let go of the controls, then hold LB and press A." (in bike mode, "... then press Y.").
+  bike ready once menus are closed." If that lasts 30 s, the HUD says "The bike can't get ready while a menu or
+  loading screen is up or the game is in the background. Close menus, then hold LB and press A." (in bike mode, "...
+  then press Y."). If ReSkate's body service does not answer ready in time (its 20 tries, or 30 s), it says "The bike
+  wasn't ready in time. Hold LB and press A to try again." (in bike mode, "Press Y to try again."), or, when its last
+  answer was that bodies cannot be made in a multiplayer session, "The bike can't be made in an online session. Leave
+  the session, then hold LB and press A." (in bike mode, "... then press Y."; constructed tests only). A Mount whose
+  check of the ground passed but then grew older than 45 s while it waited for a menu, the overlay or a held button
+  says "The bike waited too long. Close menus and let go of the controls, then hold LB and press A." (in bike mode, "... then press Y.").
   Each time nothing is used up, the next Mount gets a fresh 30 s and a fresh check of the ground, and it rides as the
   launch's first. While the bike gets ready or waits to be asked for with the rider down, the HUD says "Press A to get
   up." Seen failing in game trial t61 (2026-11-15): the first Mount was pressed at 15:56:27.8 under the opening hub

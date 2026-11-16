@@ -645,12 +645,17 @@ offline the game does not keep it, so set it again each launch.
   leave the bike stuck, as before.
 - The first Mount of a launch pressed while the game is not in plain play no longer leaves the bike stuck: with the
   opening hub up, a menu open or another window in front, the bike waits to get ready, and the HUD says "Getting the
-  bike ready once menus are closed." If that lasts 30 s, the HUD says "The bike can't get ready while a menu is open
-  or the game is in the background. Close menus, then hold LB and press A." (in bike mode, "... then press Y."). If
-  ReSkate's body service does not answer ready in time (its 20 tries, or 30 s), it says "The bike wasn't ready in
-  time. Hold LB and press A to try again." (in bike mode, "Press Y to try again."). A Mount whose check of the ground
-  passed but then grew older than 45 s while it waited for a menu, the overlay or a held button says "The bike waited
-  too long. Close menus and let go of the controls, then hold LB and press A." (in bike mode, "... then press Y.").
+  bike ready once menus are closed." If that lasts 30 s, the HUD says "The bike can't get ready while a menu or
+  loading screen is up or the game is in the background. Close menus, then hold LB and press A." (in bike mode, "...
+  then press Y."). If ReSkate's body service does not answer ready in time (its 20 tries, or 30 s), it says "The bike
+  wasn't ready in time. Hold LB and press A to try again." (in bike mode, "Press Y to try again."), or, when its last
+  answer was the one that names multiplayer, "The game wasn't ready for the bike. Leave any online session, wait, then
+  hold LB and press A." (in bike mode, "... wait, then press Y."; constructed tests only). ReSkate gives that answer in
+  a multiplayer session or while joining a lobby, and also while a level request loads, while its game context is not
+  ready, or when its own tick is late (read in its source, not seen in the game), so the line does not say the rider
+  is online. A Mount whose
+  check of the ground passed but then grew older than 45 s while it waited for a menu, the overlay or a held button
+  says "The bike waited too long. Close menus and let go of the controls, then hold LB and press A." (in bike mode, "... then press Y.").
   Each time nothing is used up, the next Mount gets a fresh 30 s and a fresh check of the ground, and it rides as the
   launch's first. While the bike gets ready or waits to be asked for with the rider down, the HUD says "Press A to get
   up." Seen failing in game trial t61 (2026-11-15): the first Mount was pressed at 15:56:27.8 under the opening hub
@@ -660,6 +665,24 @@ offline the game does not keep it, so set it again each launch.
   until it is tried in the game. A later ride of the launch ends at the same points as before, and faults (ReSkate's
   prepare raising or refusing outright, focus or menu unreadable, the clock read backwards, a record the mod did not
   write) still end the first Mount and leave the bike stuck.
+- A Mount pressed on the skateboard after a ride and a Return rides on one press when the rider is briefly in the
+  air on the board as the step-off begins, before any Y: the step-off is asked for again once, by itself, and the log
+  says "Step-off asked for again, once:". Before, that Mount ended "Stopped: Fresh target and equipment ACK required"
+  and the next press rode (seen in game trials t60, t75 and t76, 2026-11-15). The rider was not hopped by the game:
+  the Mount chord's own A pushed the skateboard, and the rider rolled off the raised pavement beside the trial spot, a
+  drop of 0.31 to 0.38 m in the logged root position, in the air for 0.10 to 0.12 s about when the step-off's stock
+  switch armed or began its baseline (the in-air reads are logged only after the Mount had stopped). In t70 and t74
+  the rider started 0.4 m nearer the edge, the drop came inside the step-off's quiet and the first press rode; those
+  two also differ in what came before (a Mount that stopped by itself 0.6 s after it began, with no ride and no
+  Return) and in a longer quiet (1.55 to 1.57 s against 0.87 s), so the starting spot fits the result but is not shown
+  to be what decided it. In game trial t83 (2026-11-15) one chord at the same spot rode
+  6.2 s after the press with one Y pulse, after the log said "Step-off asked for again, once: the stock switch ended
+  before its Y (its arm ended)". So the repeat after an arm that ended has been seen working in the game once; the
+  repeat after a switch whose baseline changed has constructed tests only. A second drop, a rider off the board, a
+  menu or another window still end that Mount as before. A controller lost while the repeat waits also ends it, with
+  no Y reaching the game, in the tests: there the unplugged pad still reads neutral, so the repeat asks ReSkate for
+  one pulse, which ReSkate refuses, where before the Mount had already ended and asked for none. What ReSkate does
+  with a controller really unplugged in that wait is not verified.
 - A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
   stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
 - Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll

@@ -227,6 +227,9 @@ function Entry.new(R,Runtime,Survey,options)
     local stock_retries,stock_retry_at=0,nil
     local second_prepare_pending,second_terrain_pending=false,false
     local second_admitted_at,second_quiet_at,second_quiet_last,second_quiet_samples=nil,nil,nil,0
+    -- The step-off from the board asked for again by itself, once a Mount (step_off): step_retried says it was,
+    -- step_retry holds when and why while it waits, and step_attempt is the switch's attempt before it was asked.
+    local step_retried,step_retry,step_attempt=false,nil,nil
     -- The SDK has eight native body slots a game launch, shared by every plugin; input leases are cleared at their
     -- acknowledgement and cost nothing. An SDK that cannot reuse a parked body spends a slot on every mount, so the
     -- cap stays at eight. Spawn asks to re-activate this VM's parked bike instead, and the first create that says where
@@ -1180,9 +1183,28 @@ function Entry.new(R,Runtime,Survey,options)
         fail(why)
         if stranded then blocked_help="off_board";announce(words.off_board) end
     end
+    -- t60, t75 and t76 (2026-11-15): after a ride and a Return, the player's LB + A on the board passed the step-off's
+    -- quiet and armed its stock switch, and then, with nothing pressed, the game had the rider in the air for about
+    -- 115 ms (TRIAL_DOWN: state 200, 201 in the air, 100 in the air, 100 on the ground). The switch saw its baseline
+    -- change, or its arm's state change, and sent no Y; Core then answered STEP_STOP and the Mount ended blocked. The
+    -- same chord about 8 s later rode. So the step-off asks again by itself, once a Mount, when that is all that
+    -- happened: Core's answer is STEP_STOP, the switch ended before its Y (its attempt unchanged, so its arm ended, or
+    -- one attempt on that ended baseline_changed, which the switch answers before it asks for any Y), the game is in
+    -- plain play, and the rider is on the board, on the ground or in the air, not down. The repeat waits for a new
+    -- quiet on the board, as the first did; if the rider is off the board or down, or has not had that quiet within
+    -- STEP_RETRY_MS, it ends as before.
+    local STEP_STOP="Fresh target and equipment ACK required"
+    local STEP_RETRY_MS=3000
+    local BOARD_SIDE={[100]=true,[103]=true,[200]=true,[201]=true}
+    local function board_side()
+        local out=call(R.skater and R.skater.telemetry)
+        local watch=out[1] and out.n==2 and plain(out[2]) and plain(out[2].watch) and out[2].watch or nil
+        return watch~=nil and BOARD_SIDE[watch.state]==true and watch.ragdoll==false,watch and watch.state
+    end
     local function step_off(now)
         local version=generation
         if second_prepare_pending then
+            if step_retry and (now-step_retry.at>STEP_RETRY_MS or not board_side()) then fail(step_retry.why);return end
             if not second_admitted_at or now<second_admitted_at or now-second_admitted_at>=60000 then
                 second_expired("Second Mount admission deadline expired; no step-off request.");return
             end
@@ -1208,6 +1230,8 @@ function Entry.new(R,Runtime,Survey,options)
             -- Intent was spent at the Mount action. Release of that same chord
             -- must precede admission; preserve its original60s equipment arm.
             second_prepare_pending=false
+            local gear=known and plain(latest) and plain(latest.equipment) and latest.equipment or nil
+            step_attempt=gear and finite(gear.attempt) and gear.attempt or nil
             local prepared=call(second_onfoot and owner.prepare_next_onfoot or owner.prepare_next_mount,owner,slot,second_admitted_at)
             if generation~=version or cancelled or unloaded then return end
             if not prepared[1] or prepared[2]~=true then fail(text(prepared[3],"Second preparation refused."));return end
@@ -1219,7 +1243,25 @@ function Entry.new(R,Runtime,Survey,options)
         if generation~=version or cancelled or unloaded then return end
         if not out[1] or out.n~=3 or type(out[2])~="boolean" then fail("On-foot preparation status unavailable.");return end
         if not out[2] then
-            if out[3]~="pending" then fail(text(out[3],"On-foot preparation failed.")) end
+            if out[3]=="pending" then return end
+            local e=known and plain(latest) and plain(latest.equipment) and latest.equipment or nil
+            local unsent=e and step_attempt and (e.attempt==step_attempt
+                or e.attempt==step_attempt+1 and e.reason=="baseline_changed")
+            if not step_retried and out[3]==STEP_STOP and unsent then
+                local plain_play=environment(false)
+                if generation~=version or cancelled or unloaded then return end
+                local on_board,read=board_side()
+                if plain_play and on_board then
+                    step_retried=true;step_retry={at=now,why=out[3]}
+                    second_prepare_pending=true;reset_second_quiet()
+                    trace("Step-off asked for again, once: the stock switch ended before its Y ("
+                        ..(e.attempt==step_attempt and "its arm ended" or "baseline_changed").."), state "
+                        ..tostring(read).."; no Y was sent.")
+                    detail="Release controls and settle on stock100 before the single guarded step-off."
+                    return
+                end
+            end
+            fail(text(out[3],"On-foot preparation failed."))
             return
         end
         if state()~=504 or generation~=version or cancelled or unloaded then
@@ -1397,6 +1439,7 @@ function Entry.new(R,Runtime,Survey,options)
             local now=clock()
             if not now or generation~=version or cancelled or unloaded then return false,detail end
             second_admitted_at=math.floor(now);reset_second_quiet()
+            step_retried,step_retry,step_attempt=false,nil,nil
             second_recovering,second_off_board,second_off_standing,second_off_since=auto_mount,false,false,nil
             second_prepare_pending=true
             return true

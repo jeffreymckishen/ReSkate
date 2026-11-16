@@ -652,6 +652,12 @@ offline the game does not keep it, so set it again each launch.
   until it is tried in the game. A later ride of the launch ends at the same points as before, and faults (ReSkate's
   prepare raising or refusing outright, focus or menu unreadable, the clock read backwards, a record the mod did not
   write) still end the first Mount and leave the bike stuck.
+- A Mount pressed on the skateboard after a ride and a Return rides on one press when the game briefly has the
+  rider in the air on the board as the step-off begins, before any Y: the step-off is asked for again once, by
+  itself, and the log says "Step-off asked for again, once:". Before, that Mount ended "Stopped: Fresh target and
+  equipment ACK required" and the next press rode (seen in game trials t60, t75 and t76, 2026-11-15, each a hop of
+  about 115 ms with nothing pressed). The change has constructed tests only until it is tried in the game; a
+  second hop, a rider off the board, a menu, another window or a lost controller still end that Mount as before.
 - A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
   stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
 - Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll

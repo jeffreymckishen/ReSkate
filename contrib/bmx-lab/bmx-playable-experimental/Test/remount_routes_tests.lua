@@ -2470,6 +2470,242 @@ function T.run()
                 "later: Mount 2 ends as before: "..point.." "..s.phase.." "..tostring(s.detail))
         end
     end)
+    -- t60, t75 and t76 (2026-11-15, pad trials with trial copies of the mod, one controller): a ride, a Return to the
+    -- board, and LB + A on the board 18, 18 and 11 s later. Each time the step-off's quiet passed and its stock switch
+    -- armed, and then, with nothing pressed, the game had the rider in the air for about 115 ms: TRIAL_DOWN read state
+    -- 200 on the ground, 200 and 201 in the air, 100 in the air and 100 on the ground (t76, 19:37:44.512 to .641). In
+    -- t60 and t76 that came on the tick after the switch's baseline began (gear=done/failed/baseline_changed attempt=2),
+    -- in t75 on the tick after it armed, before its baseline (gear stayed done/target_observed attempt=1). Each ended
+    -- "Stopped: Fresh target and equipment ACK required" with no Y sent, and the same chord 8 s later stepped off and
+    -- rode. The hop below is t76's, a tick for each read: 1, 1, 5 and 1 ticks of 16 ms.
+    local STEP_STOP="Fresh target and equipment ACK required"
+    local STEP_AGAIN="Step-off asked for again, once:"
+    local HOP={{stock=200,airborne=false},{stock=200,airborne=true},{stock=201,airborne=true},{stock=201,airborne=true},
+        {stock=201,airborne=true},{stock=201,airborne=true},{stock=201,airborne=true},{stock=100,airborne=true}}
+    local LANDED={stock=100,airborne=false}
+    local function times_logged(lines,part)
+        local count=0
+        for _,line in ipairs(lines) do if string.find(line,part,1,true) then count+=1 end end
+        return count
+    end
+    local function gear_phase(w)
+        local c=w.manager and w.manager:status()
+        return c and c.equipment and c.equipment.phase
+    end
+    -- Plays frames on the rider (fields of w), one a tick, from the tick after the switch is first seen in `phase`,
+    -- then holds `final`; up to `limit` times (once by default). Returns a counter of the times it played.
+    local function at_gear(w,phase,frames,final,limit)
+        local n,count=0,0
+        local before=w.on_tick
+        w.on_tick=function()
+            if before then before() end
+            if n==0 and count<(limit or 1) and gear_phase(w)==phase then n=1;count+=1 end
+            if n>0 then
+                local f=frames[n] or final or LANDED
+                for k,v in pairs(f) do w[k]=v end
+                n=frames[n] and n+1 or 0
+            end
+        end
+        return function() return count end
+    end
+    -- The pad script's chord (chop-twice): LB, A added 240 ms later, which is the Mount, and both let go 240 ms after
+    -- that. after(w) runs before the let-go, for a press that pushes or steers on.
+    local function chord(w,after)
+        w.pad.buttons.lb=true;w.tick(15)
+        w.pad.buttons.a=true
+        local ok=w.entry:mount()
+        w.tick(15)
+        if after then after(w) end
+        w.pad.buttons.lb,w.pad.buttons.a,w.pad.left_x=false,false,0
+        return ok
+    end
+    -- A ride, the Return to the board, `gap` ms there, and the chord. With roll set the rider rolls at 5 m/s while on
+    -- the board, and stops once stepped off.
+    local function board_press(name,o)
+        o=o or {}
+        local w,lines=back_on_board(o.kind or "lb_a",{wrap_owner=o.wrap_owner})
+        if o.roll then w.on_tick=function() if w.stock~=504 then w.at=w.at+vector.create(0,0,.08) end end end
+        w.tick(math.max(1,math.ceil((o.gap or 11000)/16)))
+        local played=o.phase~=false and at_gear(w,o.phase or "baseline",o.frames or HOP,o.final,o.limit) or nil
+        local pulses=w.pulse_n
+        check(chord(w,o.after) and w.entry:status().phase=="stepping_off",name..": the Mount from the board steps off")
+        return w,lines,pulses,played
+    end
+    local function until_ends(w,limit)
+        for _=1,limit or 6000 do
+            w.tick()
+            local p=w.entry:status().phase
+            if p=="riding" or p=="blocked" or p=="skateboard" or p=="spent" then return p end
+        end
+        return w.entry:status().phase
+    end
+    -- One press rides: one Y for the step-off, one mount, the launch's mount count as for any ride.
+    local function one_press(name,w,lines,pulses,retried)
+        local p=until_ends(w)
+        local s=w.entry:status()
+        check(p=="riding",name..": one press rides: "..tostring(p).." "..tostring(s.detail))
+        check(s.attempts_used==2 and w.pulse_n==pulses+1 and w.captures_admitted==2 and #w.creates==2,
+            name..": with one Y and one mount: "..s.attempts_used.." "..(w.pulse_n-pulses).." "..w.captures_admitted)
+        check(times_logged(lines,STEP_AGAIN)==(retried and 1 or 0) and times_logged(lines,"Stopped:")==0,
+            name..": the step-off was asked again "..(retried and "once" or "never")..": "..times_logged(lines,STEP_AGAIN))
+    end
+    -- Ends as before the fix: blocked with Core's reason (or `detail`), the mount given back and no Y sent. retried:
+    -- the step-off was asked again once first (a second fault in it), else never.
+    local function as_before(name,w,lines,pulses,detail,retried)
+        local p=until_ends(w)
+        local s=w.entry:status()
+        check(p=="blocked" and s.detail==(detail or STEP_STOP) and told(lines,"Stopped: "..(detail or STEP_STOP)),
+            name..": ends as before: "..tostring(p).." "..tostring(s.detail))
+        check(s.attempts_used==1 and w.pulse_n==pulses,name..": no Y and no mount spent: "..s.attempts_used.." "..(w.pulse_n-pulses))
+        check(times_logged(lines,STEP_AGAIN)==(retried and 1 or 0),
+            name..": the step-off was asked again "..(retried and "once" or "never")..": "..times_logged(lines,STEP_AGAIN))
+        return s
+    end
+    -- After a stop the player's next Mount from the board rides, as t76's second press did.
+    local function next_press_rides(name,w)
+        w.stock,w.airborne,w.ragdoll,w.focused,w.interface_open=100,false,false,true,false
+        w.on_tick=nil;w.tick(70)
+        check(chord(w) and until_ends(w)=="riding" and w.entry:status().attempts_used==2,name..": the next press rides")
+    end
+    case(function() -- The logged sequence, at the gaps seen and some longer, and with the hop where t75 had it.
+        for _,gap in ipairs({50,3000,11000,18000,300000}) do for _,phase in ipairs({"baseline","armed"}) do
+            local name="hop at "..phase.." after "..gap.." ms on the board"
+            local w,lines,pulses,played=board_press(name,{gap=gap,phase=phase})
+            one_press(name,w,lines,pulses,true)
+            check(played()==1,name..": the game hopped once")
+            local said=STEP_AGAIN.." the stock switch ended before its Y ("..(phase=="armed" and "its arm ended" or "baseline_changed").."), state "
+            check(times_logged(lines,said)==1 and times_logged(lines,"; no Y was sent.")==1,name..": the log says which end it was")
+        end end
+    end)
+    case(function() -- Rolling, pushing or steering on at the press, the hop coming as t76's did; and in bike mode.
+        local styles={
+            {"rolling",{roll=true}},
+            {"pushing",{after=function(w) w.pad.buttons.lb=false;w.tick(62) end}},
+            {"steering",{after=function(w) w.pad.buttons.lb,w.pad.buttons.a=false,false;w.pad.left_x=.8;w.tick(38) end}},
+            {"rolling and steering",{roll=true,after=function(w) w.pad.left_x=-.8;w.tick(38) end}},
+            {"bike mode's words",{kind="y"}}}
+        for _,row in ipairs(styles) do for _,phase in ipairs({"baseline","armed"}) do
+            local name=row[1].." at "..phase
+            local o=table.clone(row[2]);o.phase=phase
+            local w,lines,pulses=board_press(name,o)
+            one_press(name,w,lines,pulses,true)
+        end end
+    end)
+    case(function() -- t70 and t74's shape: the hop before the quiet has passed delays the step-off, as before.
+        local w,lines,pulses=board_press("hop in the quiet",{phase=false})
+        w.tick(25)
+        for _,f in ipairs(HOP) do for k,v in pairs(f) do w[k]=v end;w.tick() end
+        w.stock,w.airborne=100,false
+        one_press("hop in the quiet",w,lines,pulses,false)
+        -- And no hop at all.
+        local v,vlines,vpulses=board_press("no hop",{phase=false})
+        one_press("no hop",v,vlines,vpulses,false)
+    end)
+    case(function() -- A second hop in the step-off asked again ends as before: it is asked again once only.
+        for _,phase in ipairs({"baseline","armed"}) do
+            local name="two hops at "..phase
+            local w,lines,pulses,played=board_press(name,{phase=phase,limit=2})
+            as_before(name,w,lines,pulses,nil,true)
+            check(played()==2,name..": both hops played")
+            next_press_rides(name,w)
+        end
+    end)
+    -- What the switch's baseline protects: a Y sent on a rider in a state the mod did not see would toggle from there.
+    -- The game's own Y stepping the rider off, a fall, a menu or another window, a lost or refusing controller, and an
+    -- answer from Core other than the missing target each end the step-off as they did before, with no Y.
+    case(function() -- In the other stock state, down, or ragdolled on the board, at the switch's baseline or its arm.
+        local rows={
+            {"the game's own Y",{{stock=504}},{stock=504}},
+            {"a fall",{{stock=300,ragdoll=true}},{stock=300,ragdoll=true}},
+            {"ragdolled on the board",{{stock=100,ragdoll=true}},{stock=100,ragdoll=true}}}
+        for _,row in ipairs(rows) do for _,phase in ipairs({"baseline","armed"}) do
+            local name=row[1].." at "..phase
+            local w,lines,pulses,played=board_press(name,{phase=phase,frames=row[2],final=row[3]})
+            as_before(name,w,lines,pulses)
+            check(played()==1,name..": played")
+            next_press_rides(name,w)
+        end end
+    end)
+    case(function() -- A menu at the baseline; the game losing focus with the hop at the arm, back 2 s later.
+        local w,lines,pulses=board_press("menu at baseline",{frames={{interface_open=true}},final={interface_open=true}})
+        as_before("menu at baseline",w,lines,pulses)
+        next_press_rides("menu at baseline",w)
+        local frames={}
+        for i,f in ipairs(HOP) do frames[i]=table.clone(f);frames[i].focused=false end
+        local v,vlines,vpulses,played=board_press("focus lost at the arm",{phase="armed",frames=frames,final={stock=100,airborne=false}})
+        local base,lost=v.on_tick,nil
+        v.on_tick=function()
+            base()
+            if played()==1 then lost=lost or v.now;if v.now-lost>=2000 then v.focused=true end end
+        end
+        as_before("focus lost at the arm",v,vlines,vpulses)
+        next_press_rides("focus lost at the arm",v)
+    end)
+    case(function() -- The controller unplugged at the baseline, and a pulse the SDK refuses with the controller there.
+        for _,row in ipairs({{"unplugged",function(w) w.unplug() end,function(w) w.replug() end},
+                {"refused",function(w) w.pulse_mode="refuse" end,function(w) w.pulse_mode="neutral" end}}) do
+            local name=row[1].." at baseline"
+            local w,lines,pulses=board_press(name,{phase=false})
+            local done=false
+            w.on_tick=function() if not done and gear_phase(w)=="baseline" then done=true;row[2](w) end end
+            as_before(name,w,lines,pulses)
+            check(done and w.pulses_refused==1,name..": the one pulse asked for was refused: "..tostring(w.pulses_refused))
+            row[3](w)
+            next_press_rides(name,w)
+        end
+    end)
+    case(function() -- Asked again, the step-off still ends as before if the rider does not come back to the board in 3 s.
+        local long={}
+        for i=1,2 do long[i]=HOP[i] end
+        for i=3,252 do long[i]={stock=201,airborne=true} end
+        local rows={{"in the air 4 s",long,nil},{"landing on foot",HOP,{stock=504,airborne=false}}}
+        for _,row in ipairs(rows) do for _,phase in ipairs({"baseline","armed"}) do
+            local name=row[1].." at "..phase
+            local w,lines,pulses=board_press(name,{phase=phase,frames=row[2],final=row[3]})
+            as_before(name,w,lines,pulses,nil,true)
+            next_press_rides(name,w)
+        end end
+    end)
+    case(function() -- Any other answer from Core ends the step-off with that answer, the hop or not.
+        local OTHER="Prior lifecycle is not fully clean"
+        for _,phase in ipairs({"baseline","armed"}) do
+            local name="Core answers otherwise at "..phase
+            local w,lines,pulses
+            w,lines,pulses=board_press(name,{phase=phase,wrap_owner=answering})
+            local swapped=false
+            w.answer=function(k,m,...)
+                if k~="next_mount_ready" then return nil end
+                local out=table.pack(m.next_mount_ready(m,...))
+                if not swapped and out[1]==false and out[2]==STEP_STOP then swapped=true;return table.pack(false,OTHER) end
+                return out
+            end
+            as_before(name,w,lines,pulses,OTHER)
+            check(swapped,name..": answered")
+            w.answer=nil
+            next_press_rides(name,w)
+        end
+    end)
+    case(function() -- The launch's cap of eight, with an SDK that cannot reuse a parked body: a hop spends no mount.
+        local lines={}
+        local w=start({create=older_sdk,log=function(line) lines[#lines+1]=line end})
+        for used=1,7 do
+            check(w.entry:return_to_skateboard(),"cap: Return "..used)
+            until_board_or_blocked(w)
+            check(w.entry:status().phase=="skateboard","cap: Return "..used.." reaches the board")
+            w.on_tick=nil;w.tick(70)
+            local played=at_gear(w,used%2==0 and "armed" or "baseline",HOP)
+            check(chord(w) and until_ends(w)=="riding" and played()==1,"cap: mount "..(used+1).." rides after a hop")
+            w.ride_ms(500)
+        end
+        local s=w.entry:status()
+        check(s.attempts_used==8 and s.attempt_limit==8 and #w.creates==8 and times_logged(lines,STEP_AGAIN)==7
+            and times_logged(lines,"Stopped:")==0,"cap: eight mounts, the step-off asked again seven times: "
+            ..s.attempts_used.." "..tostring(s.attempt_limit).." "..#w.creates.." "..times_logged(lines,STEP_AGAIN))
+        check(w.entry:return_to_skateboard(),"cap: the last Return")
+        until_board_or_blocked(w);w.on_tick=nil;w.tick(70)
+        local mounted,why=w.entry:mount()
+        check(not mounted and why=="All 8 mounts are used: restart the game to ride again.","cap: a ninth Mount says why: "..tostring(why))
+    end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end
 return T

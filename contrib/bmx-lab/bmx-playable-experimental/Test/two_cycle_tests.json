@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "matrix": "closed-experimental-two-cycle-v1",
-  "flat_file_count": 108,
-  "quota_file_count": 109,
-  "expected_processes": 55,
-  "expected_cases": 1110,
-  "expected_assertions": 240702,
+  "flat_file_count": 109,
+  "quota_file_count": 110,
+  "expected_processes": 56,
+  "expected_cases": 1129,
+  "expected_assertions": 264280,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -227,14 +227,14 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime.lua",
-      "bytes": 180105,
-      "sha256": "A27D690A40E929856A0F894D58696FC4001E2E1A60527490EF2A2D32FD9F19AE",
+      "bytes": 184938,
+      "sha256": "7CD7EFD811AA444CD561FD593081B8313C7B08F6C815CC231F2EAD7A3EB58DCF",
       "test_transform": {
         "kind": "inert_raw_ride_fixture",
         "before": "local ACTIVATION_QUALIFIED = true",
         "after": "local ACTIVATION_QUALIFIED = false",
-        "bytes": 180106,
-        "sha256": "5C5E374E735B86E4D681086312542042A866AE7D0545F9534677CF4BB90F4645"
+        "bytes": 184939,
+        "sha256": "D82ECE4B85CBB68489C552A61BB9AB9EBBD8F23D1C02352B0FF12ABC4FDF3270"
       }
     },
     {
@@ -390,8 +390,8 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime_qualified_fixture.lua",
-      "bytes": 180105,
-      "sha256": "A27D690A40E929856A0F894D58696FC4001E2E1A60527490EF2A2D32FD9F19AE"
+      "bytes": 184938,
+      "sha256": "7CD7EFD811AA444CD561FD593081B8313C7B08F6C815CC231F2EAD7A3EB58DCF"
     },
     {
       "source": "Test/barspin_rider_pose_integration_tests.lua",
@@ -597,6 +597,12 @@
         "bytes": 296335,
         "sha256": "4C20CE8AD70D980E75A72378A89D2726C523A53C9C49C4FB195AE5D63C02F1D9"
       }
+    },
+    {
+      "source": "Test/kerb_fit_tests.lua",
+      "destination": "kerb_fit_tests.lua",
+      "bytes": 60501,
+      "sha256": "A2EF706646F46F993F17A7C9B4EEBF8A21679EE9AA293D19BE83FE6B70362C28"
     },
     {
       "source": "Test/y_button_tests.lua",
@@ -814,8 +820,8 @@
     },
     {
       "source": "plugin/ride_runtime.lua",
-      "bytes": 180105,
-      "sha256": "A27D690A40E929856A0F894D58696FC4001E2E1A60527490EF2A2D32FD9F19AE"
+      "bytes": 184938,
+      "sha256": "7CD7EFD811AA444CD561FD593081B8313C7B08F6C815CC231F2EAD7A3EB58DCF"
     },
     {
       "source": "plugin/tire.lua",
@@ -824,8 +830,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 91745,
-      "sha256": "81FD6AA0FF91D6A0BB5C6C879028E664AEDE50FE80EFD3E25413BB08F2CEAFB6"
+      "bytes": 92913,
+      "sha256": "40E7C9190C8DA4AE03DDD64A4ABBD113F67D476F84B860C2C360969895A6EF73"
     },
     {
       "source": "reskate-plugin.json",
@@ -1290,6 +1296,13 @@
       "context": "flat",
       "expected_cases": 4,
       "expected_assertions": 110809
+    },
+    {
+      "suite": "kerb_fit_tests",
+      "invoked": "kerb_fit_tests",
+      "context": "flat",
+      "expected_cases": 19,
+      "expected_assertions": 23578
     },
     {
       "suite": "y_button_tests",

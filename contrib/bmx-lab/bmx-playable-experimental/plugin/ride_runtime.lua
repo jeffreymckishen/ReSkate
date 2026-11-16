@@ -62,6 +62,19 @@ local HELD_DEPTH, HELD_FLOOR, HELD_FLAT_FLOOR = .095, .19, .24
 -- up; LIFT_TILT bounds that direction, past any manual. The direction turns no faster than LIFT_TURN, in rad/s:
 -- 2.5 degrees a step, which moves a hub drawn 23 cm up, the most Ride draws, under 1 cm along the ground.
 local LIFT_SLACK, LIFT_RATE, LIFT_LEAST, LIFT_TILT, LIFT_TURN = .01, 3, .005, math.rad(45), math.rad(150)
+-- A wheel whose hub comes down faster than FIT_FALL, in m/s against gravity, is falling, and ground that
+-- came up under it by more than FIT_JUMP, in metres, beyond what its hub came down since the last step is not ground it
+-- stands on: it is a ray that has crossed an edge. Rolled at 0.43 m/s off a 19.8 cm kerb (game trial t77, TRIAL_FOLLOW
+-- n=563 to 600), the body's front hub, 64 cm under its centre of mass, swung 2.5 cm back toward the kerb as the nose
+-- went down at up to 0.8 degrees a tick, and its ray, straight down, found the kerb's top again for the last ticks of
+-- the fall, the tyre 17 to 19 cm into it, the hub still coming down at 0.6 to 0.75 m/s. Drawn up out of that, the
+-- bike was lifted 8 cm and pitched 6 degrees and set down again within three ticks (t79, t81, t82 TRIAL_KERB n=587 to
+-- 589), the rider's hips 4.6 cm a tick with it. A wheel rolling up a kerb finds it with its hub going along, not down,
+-- and a tyre landing on a top its ray already found closes its gap by what its hub came down, so both are drawn as
+-- before. Those hub speeds and depths are t77's logged body posed over a kerb in kerb_fit_tests, not read in the game;
+-- a 2 mm bob on the kernel's 100000 N/m spring under half the bike's mass moves a hub about 0.09 m/s. FIT_JUMP lets a
+-- seam of a couple of centimetres on a kerb's top through, and is under every kerb worth drawing.
+local FIT_FALL, FIT_JUMP = .25, .03
 -- A tyre that strikes a kerb loses speed to it, where the held row alone lifted the wheel and let it roll on as if
 -- the kerb were not there. A wheel whose gap closes by CURB_STEP or more onto a flat top (normal up at least
 -- CURB_FLAT), rolled or hopped into it, has struck a step that high: the least of how far its gap closed, how far
@@ -440,6 +453,12 @@ local function crank_off_level(phase,level,motion)
     return math.min(off,math.pi-off)
 end
 local NO_MOTION=table.freeze({})
+-- How far a wheel's tyre is from the ground its ray found, the true depth of a held row; huge with nothing found.
+local function wheel_gap(row)
+    if type(row)~="table" or type(row.contact)~="table" or row.contact.status~="hit" then return math.huge end
+    local gap=row.ray_separation or row.separation
+    return M.finite(gap) and gap or math.huge
+end
 -- The presentation pose after an accepted step: the front steer angle the
 -- kernel commanded, each wheel turned by its accepted angular speed over the
 -- step, and the cranks turned by the rear wheel through CRANK_RATIO only while
@@ -457,8 +476,10 @@ local NO_MOTION=table.freeze({})
 -- the second result is this step's, for the next. motion is how the drawn
 -- cranks and rider were moving after the last accepted step, nil at first, and
 -- the third result is this step's: Ride keeps it beside the pose, so the pose
--- keeps ordinary riding's eight fields.
-local function presentation(previous,model,wheels,h,samples,geometry,orientation,up,ground,motion)
+-- keeps ordinary riding's eight fields. It also keeps where each hub was and
+-- its gap to its ground (fit, below). body is the measured body, nil in a
+-- caller without one, which then draws every wheel from its ray as before.
+local function presentation(previous,model,wheels,h,samples,geometry,orientation,up,ground,motion,body)
     motion=motion or NO_MOTION
     local steer,pedaling=model.front_steer_angle,model.pedaling
     if steer==nil then steer=previous.steer
@@ -490,7 +511,28 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
     -- moves at the 2 cm line. Turned about the wheel on the ground instead, a level bike with its rear in a kerb was
     -- drawn 1.1 cm along itself back and forth every step its front hovered about that line.
     local front_down,back_down=on_ground(samples[1]),on_ground(samples[2])
-    local want_front,want_back=ground_rise(samples[1]),ground_rise(samples[2])
+    local want={ground_rise(samples[1]),ground_rise(samples[2])}
+    -- A falling wheel is not drawn up out of ground that came up under it by more than its hub came down onto it
+    -- (FIT_FALL, FIT_JUMP): its ray has crossed an edge, and it is drawn where the body has it. Falling is coming down
+    -- against gravity, not along the ground's normal: a manual's rear hub rolling at 4 m/s into a kerb's 45 degree
+    -- bevel comes 2.8 m/s along that normal, and is a wheel meeting a kerb (ride_fall_tests). Its gap is kept from
+    -- the ground it was coming down to, so the next step's reading must come to it as a landing's does. Once its hub
+    -- is no longer falling, ground its ray still finds holds it as before.
+    local fit=motion.fit or NO_MOTION
+    local hubs={}
+    for i=1,2 do
+        local row,gap=samples[i],wheel_gap(samples[i])
+        local axle=i==1 and Geometry.front_axle_at(geometry,previous.steer) or geometry.rear_axle
+        local at=body and axle and M.add(body.center_of_mass,M.turn(body.orientation,M.sub(axle,geometry.com))) or nil
+        local last=fit[i]
+        if want[i]>0 and at and last and last.at then
+            local normal=row.contact.normal
+            local came=last.gap+M.dot(M.sub(at,last.at),normal)
+            if M.dot(M.point_velocity(body,at),up)< -FIT_FALL and gap<came-FIT_JUMP then want[i],gap=0,came end
+        end
+        hubs[i]={gap=gap,at=at}
+    end
+    local want_front,want_back=want[1],want[2]
     if front_down and not back_down then want_back=math.min(want_front,clearance(samples[2])-ON_GROUND)
     elseif back_down and not front_down then want_front=math.min(want_back,clearance(samples[1])-ON_GROUND) end
     local was=previous.movement_bike_pitch~=0 or previous.movement_bike_lift~=nil
@@ -577,7 +619,7 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
     pose.rider_nose=shift~=nil and nose>0 and nose or nil
     pose.rider_over=shift~=nil and nose>0 and over>0 and over or nil
     local rider=shift~=nil and {shift_rate=shift_rate,stand_rate=stand_rate,nose_rate=nose_rate,over_rate=over_rate,held=held} or nil
-    return pose,followed,(crank_motion or rider) and {cranks=crank_motion,rider=rider} or nil
+    return pose,followed,{cranks=crank_motion,rider=rider,fit=hubs}
 end
 -- The measured tilt of the body's up axis from world up, in degrees, and its
 -- roll rate about its own forward axis, in rad/s; nil when either is unknown.
@@ -2479,7 +2521,7 @@ local function observe(s,source_frame,raw,context)
     local wheels=wheel_copy(model.wheels,s.wheels)
     if not wheels then stop(s,"bounded wheel model unavailable");return end
     local pose,ground,motion=presentation(s.pose,model,wheels,sample.seconds,contact.samples,s.geometry,body.orientation,
-        M.unit(M.mul(s.force.tuning.gravity,-1)),s.drawn_ground,s.drawn_motion)
+        M.unit(M.mul(s.force.tuning.gravity,-1)),s.drawn_ground,s.drawn_motion,body)
     if not pose then stop(s,"bounded presentation model unavailable");return end
     if peg_response then
         -- Preserve the exact fork/frame articulation that the fresh rays

@@ -411,6 +411,11 @@ offline the game does not keep it, so set it again each launch.
 - The visual ground-clearance correction eases in between 15 and 20 mm of measured tyre compression, so a tiny
   contact-depth change cannot switch on a 5 mm lift. Ordinary spring compression and deeper kerb clearance keep
   their previous targets. This changes the requested bike and rider pose without changing the physical forces.
+- Rolled slowly off a kerb, the front hub swings back over the edge as the nose goes down, and its ray found the
+  kerb's top again for the last ticks of the fall: in trials t79, t81 and t82 the drawn bike was lifted, pitched and
+  set down within three ticks. A wheel whose hub is coming down is no longer drawn up out of ground that came up
+  under it faster than it fell; rolling up a kerb and landing on one are drawn as before. This rests on constructed
+  tests and on t77's logged motion replayed in `Test/kerb_fit_tests.lua`, and has not been trialled in the game.
 - Getting back on reuses the bike from the last ride, so mounts are not limited. Reloading the mod needs a new one,
   and a game launch can make eight, shared with other mods: past that, restart the game. After changing level,
   restart the game to ride again.

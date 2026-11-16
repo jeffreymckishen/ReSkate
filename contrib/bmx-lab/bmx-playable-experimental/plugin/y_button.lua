@@ -1,7 +1,7 @@
 -- Bike mode: Y alone gets on the bike and off it (main.lua). Every reskate call comes in through R, so the suites run
 -- it with constructed services (Test/y_button_tests.lua). When a Mount can start, and from which state, is Entry's
 -- rule (next_start_state in bmx_playable_entry.lua); this module decides only what one Y press means and when the game
--- must not see it.
+-- must not see it, and when the game must not see the Mount chord's A (below).
 --
 -- In the game Y on foot brings out the skateboard and Y on the board steps off it. Entry can accept a later ride
 -- directly on foot, or keep the guarded board step-off when the rider starts on the board. A Y the game took too
@@ -18,8 +18,26 @@
 -- The mask covers XInput reads only. A PlayStation pad the SDK reads natively, without Steam Input, still passes Y to
 -- the game: the press then sees the rider reach the other stock state, and is dropped with a word to press Y again,
 -- which then waits for the game's Y as it does from that state.
+--
+-- This module also keeps the Mount chord's A from the game, with bike mode on or off, since game_buttons has one owner
+-- and the Entry one hold. On the skateboard A is the game's push, and a bind only reports a press: it reads the raw
+-- controller sample, and the game has polled the pad before the plugin is told. In t76, t83 and t85 (2026-11-15 and 16,
+-- chop-twice at the plaza spot: LB, then A 240 ms later) the chord's A pushed the board. The rider's root, still
+-- through LB alone, moved off 0.15 to 0.5 s after the A, reached about 5 m/s, dropped 0.3 to 0.4 m off the raised
+-- pavement as the step-off's switch armed, and the step-off's Y landed about 2.5 s after the chord with the rider
+-- 11 m away in the road (t83, t85). So while a Mount from the board could start now, LB held hides A, and the
+-- chord's A, which the bind still sees in the raw sample, never reaches the game. It stays hidden through that
+-- step-off's wait on the board, so a second A there does not push a rider told to stand still, and goes back for the
+-- step-off's Y (the hold), once the rider moves or touches another control, or once the attempt moves on. Like Y it
+-- changes only while the real A is up. Unlike Y it is not given back at once when a menu opens or the game loses
+-- focus: a held A given back then is a press the menu sees, and A confirms in a menu. It goes back there once A is up.
+-- It cannot cover LB and A reaching the same sample (the margin is the one plugin tick after LB, by the SDK's order
+-- as read in its source, not measured), nor a pad the SDK does not read through XInput; the step-off's own retry
+-- (bmx_playable_entry.lua, STEP_STOP) stays for those. Constructed tests only (Test/y_button_tests.lua) until a game
+-- trial shows it.
 local Y={}
-local Y_BIT=0x8000
+local Y_BIT,A_BIT=0x8000,0x1000
+local function has(mask,bit) return bit32.band(mask,bit)~=0 end
 -- Where the game's own Y takes the rider from each stock state: off the board (504) from it (100), and back.
 local OTHER={[100]=504,[504]=100}
 -- After the press is let go the start state must hold this long before the bike is asked for: a Y the game took
@@ -73,14 +91,23 @@ local function at_rest(p)
     return p.left_x^2+p.left_y^2<=(7849/32767)^2 and p.right_x^2+p.right_y^2<=(8689/32767)^2
         and p.left_trigger<=30/255 and p.right_trigger<=30/255
 end
+-- at_rest, but LB may be down: the chord's own button, which a player standing still after it may still hold. A held
+-- needs no leave here: A's bit never changes while the real A is down.
+local function only_chord(p)
+    if not plain(p) or not plain(p.buttons) then return false end
+    local rest=table.clone(p)
+    rest.buttons=table.clone(p.buttons)
+    rest.buttons.lb=false
+    return at_rest(rest)
+end
 function Y.new(R,bike,key)
     assert(type(R)=="table" and type(bike)=="table","services and the Entry required")
     local function trace(line) call(R.log,"[BMX] "..line) end
-    -- The mask this module last set: 0 or Y_BIT. game_buttons has one owner, the last plugin to call it, so it is
-    -- called only when this changes. broken: a call raised, or the Entry cannot wait for Y, and no mask is asked for
-    -- again.
+    -- The mask this module last set: Y_BIT, A_BIT, both or 0. game_buttons has one owner, the last plugin to call it,
+    -- so it is called only when this changes. broken: a call raised, or the Entry cannot wait for Y, and no mask is
+    -- asked for again.
     local applied,broken,unloaded=0,false,false
-    -- Entry asks this before it hands the game's input on, and waits while Y is kept.
+    -- Entry asks this before it hands the game's input on, and waits while any button is kept.
     local hooked=call(bike.set_input_hold,bike,function() return applied~=0 end)
     if not hooked[1] or hooked[2]~=true then broken=true;trace("Y will not be kept from the game: the Entry cannot wait for it.") end
     -- Bike mode is kept in storage under key, the one key Entry keeps at load. Entry clears anything else under it
@@ -101,12 +128,15 @@ function Y.new(R,bike,key)
     -- The log gets the first hide and the first give-back while Entry stays in one phase, and how many more there were
     -- at the first change after it leaves it (or at unload), so a rider bailing again and again between rides does not
     -- fill it.
-    local last_phase,log_phase,logged,unlogged=nil,nil,{},0
+    -- A is logged the same way, except that a chord's own lines always go: the A pressed under the mask, and the
+    -- give-back after it, so a game trial can read each chord. chord_seen: the A was pressed while kept.
+    local last_phase,log_phase,logged,unlogged,unlogged_a,chord_seen=nil,nil,{},0,0,false
     local function log_unlogged()
-        if unlogged>0 then
-            trace("Y kept and given back "..unlogged..(unlogged==1 and " more time" or " more times").." in "..tostring(log_phase)..".")
+        for _,row in {{"Y",unlogged},{"A",unlogged_a}} do
+            local n=row[2]
+            if n>0 then trace(row[1].." kept and given back "..n..(n==1 and " more time" or " more times").." in "..tostring(log_phase)..".") end
         end
-        unlogged=0
+        unlogged,unlogged_a=0,0
     end
     local object={}
     local function clock()
@@ -116,15 +146,29 @@ function Y.new(R,bike,key)
     local function set_mask(mask)
         if applied==mask then return true end
         if broken then return false end
+        local was=applied
         local out=call(R.input and R.input.game_buttons,mask,0,false)
         if not out[1] then
-            broken=true;trace("Y could not be kept from the game: "..tostring(out[2]))
+            broken=true
+            trace((has(was,Y_BIT)~=has(mask,Y_BIT) and "Y" or "A").." could not be kept from the game: "..tostring(out[2]))
             return false
         end
         applied=mask
         if last_phase~=log_phase then log_unlogged();log_phase,logged=last_phase,{} end
-        if logged[mask] then unlogged+=1
-        else logged[mask]=true;trace(mask~=0 and "Y kept from the game for the bike." or "Y given back to the game.") end
+        if has(was,Y_BIT)~=has(mask,Y_BIT) then
+            local kept=has(mask,Y_BIT)
+            local which=kept and "y1" or "y0"
+            if logged[which] then unlogged+=1
+            else logged[which]=true;trace(kept and "Y kept from the game for the bike." or "Y given back to the game.") end
+        end
+        if has(was,A_BIT)~=has(mask,A_BIT) then
+            local kept=has(mask,A_BIT)
+            local which=kept and "a1" or "a0"
+            if not kept and chord_seen or not logged[which] then
+                logged[which]=true;trace(kept and "A kept from the game for the Mount." or "A given back to the game.")
+            else unlogged_a+=1 end
+            chord_seen=false
+        end
         return true
     end
     -- The game in front and in play, with no game menu and no ReSkate surface open. An unreadable answer is no.
@@ -209,7 +253,7 @@ function Y.new(R,bike,key)
             if r and not r.down and r.state==OTHER[p.start] then
                 pending=nil;retry_start=p.start;tell(LEAK,now);return
             end
-            if not r or not r.standing or r.state~=p.start or applied~=Y_BIT then pending=nil;return end
+            if not r or not r.standing or r.state~=p.start or not has(applied,Y_BIT) then pending=nil;return end
             if not held(p,now,read~=nil and read.buttons.y==false,GUARD_MS,GUARD_SAMPLES) then return end
             pending=nil
             -- Y stays kept: the Mount's first steps ask nothing of the game's input, and Entry asks before it hands
@@ -238,7 +282,7 @@ function Y.new(R,bike,key)
     -- it ends; one waiting for the rider to arrive needs the game to have Y.
     local function wanted(s)
         if broken or s==nil then return 0 end
-        if pending then return pending.kind=="guard" and applied or 0 end
+        if pending then return pending.kind=="guard" and bit32.band(applied,Y_BIT) or 0 end
         local where
         if idle(s) then
             where=next_start()
@@ -247,8 +291,32 @@ function Y.new(R,bike,key)
         if where==nil then return 0 end
         local r=rider()
         if not r then return 0 end
-        if applied==0 then return r.standing and r.state==where and Y_BIT or 0 end
+        if not has(applied,Y_BIT) then return r.standing and r.state==where and Y_BIT or 0 end
         return not r.down and r.state~=OTHER[where] and Y_BIT or 0
+    end
+    -- Whether the chord's A should be kept from the game now. Taken only where the chord would start a Mount from the
+    -- skateboard, by the Entry's own answers: idle with no Recover or Return owed (idle), its next ride starting on
+    -- the board (next_start_state 100, mount()'s own gate, nil where mount() would refuse), the rider standing on the
+    -- board (state 100, not down, on the ground), the game in front with no menu (in_front), and LB held on a readable
+    -- pad. A player who never holds LB costs nothing here: with A not kept and LB up, nothing else is read. There is no
+    -- speed check: the chord starts the Mount whether the board rolls or not, so its push is never what was asked for.
+    -- Kept after that only through the step-off that chord began, while the Entry waits on the board with nothing asked
+    -- of the game's input (hold_state 100, which the Entry names only for that wait), the rider stays on the board and not down, and nothing but LB and A is
+    -- touched. The wait never takes A itself, so once given back it stays back for that attempt.
+    local function wanted_a(read)
+        local kept=has(applied,A_BIT)
+        if broken or read==nil or not kept and read.buttons.lb~=true then return 0 end
+        if not in_front() then return 0 end
+        local s=status()
+        if s==nil then return 0 end
+        if idle(s) then
+            if read.buttons.lb~=true or next_start()~=100 then return 0 end
+            local r=rider()
+            return r~=nil and r.standing and r.state==100 and A_BIT or 0
+        end
+        if not kept or s.hold_state~=100 or not only_chord(read) then return 0 end
+        local r=rider()
+        return r~=nil and not r.down and r.state==100 and A_BIT or 0
     end
     function object:enabled() return enabled end
     -- The switch on the BMX page. The key is written only when it changes, and switching off clears it.
@@ -261,7 +329,7 @@ function Y.new(R,bike,key)
         end
         enabled=on
         call(bike.set_controls,bike,on and "y" or "lb_a")
-        if not on then pending=nil;retry_start=nil;notice=nil;set_mask(0) end
+        if not on then pending=nil;retry_start=nil;notice=nil;set_mask(bit32.band(applied,A_BIT)) end
         return true
     end
     -- The bmx_y bind's press. It reaches here with or without the mask: a bind does not take the press from the game.
@@ -296,11 +364,11 @@ function Y.new(R,bike,key)
         -- it would ask for Y while this press waits.
         if r.state==start then
             -- With the mask off here the game had this Y and is acting on it.
-            if applied~=Y_BIT then return false end
+            if not has(applied,Y_BIT) then return false end
             pending={kind="guard",start=start,at=now,samples=0};notice=nil
             return true
         end
-        if applied==0 and r.state==OTHER[start] then
+        if not has(applied,Y_BIT) and r.state==OTHER[start] then
             -- The game takes this Y and brings the rider to the start state: off the board for the first ride of a
             -- launch, onto it for a later one. Then the bike is asked for.
             pending={kind="arrive",start=start,at=now,samples=0,native_retry=native_retry};notice=nil
@@ -312,21 +380,12 @@ function Y.new(R,bike,key)
     -- mask stays as it is, since Entry waits for Y to come back before it hands the game's input on. A word told for an
     -- earlier press goes too: it asked for Y, and Entry's own line answers this control.
     function object:drop_press() pending=nil;retry_start=nil;notice=nil end
-    -- Each tick, after Entry's step.
-    function object:step()
-        if unloaded then return end
-        if not enabled then
-            pending=nil
-            if applied~=0 then set_mask(0) end
-            return
-        end
+    -- Bike mode's part of the step: the Y bit to keep now, where y is the one kept. Bike mode off, a menu or the game
+    -- out of front give Y back at once, as before.
+    local function step_y(y,read)
+        if not enabled then pending=nil;return 0 end
         local now=clock()
-        if not now or not in_front() then
-            pending=nil
-            if applied~=0 then set_mask(0) end
-            return
-        end
-        local read=pad()
+        if not now or not in_front() then pending=nil;return 0 end
         local s=status()
         if pending then
             advance(now,s,read)
@@ -345,9 +404,23 @@ function Y.new(R,bike,key)
             if r and r.down then notice=nil;retry_start=nil end
         end
         local mask=wanted(s)
-        if mask==applied then return end
         -- An unreadable pad is taken as Y up for giving Y back, since it is most likely gone, but not for hiding it.
-        if read and read.buttons.y==false or mask==0 and read==nil then set_mask(mask) end
+        if mask~=y and (read and read.buttons.y==false or mask==0 and read==nil) then return mask end
+        return y
+    end
+    -- Each tick, after Entry's step. Each bit follows its own rule, and the combined mask goes out once, if it changed.
+    function object:step()
+        if unloaded then return end
+        local read=pad()
+        local y=step_y(bit32.band(applied,Y_BIT),read)
+        local a=bit32.band(applied,A_BIT)
+        local want=wanted_a(read)
+        -- The same rule for A as for Y: it changes only with the real A up, and an unreadable pad gives it back.
+        if want~=a and (read and read.buttons.a==false or want==0 and read==nil) then a=want end
+        set_mask(bit32.bor(y,a))
+        if has(applied,A_BIT) and not chord_seen and read and read.buttons.a==true then
+            chord_seen=true;trace("The chord's A was pressed and kept from the game.")
+        end
     end
     -- A short line for the HUD in place of Entry's (main.lua): what a press being carried out waits for, or, for a
     -- few seconds, why a press did not bring the bike.

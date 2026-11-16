@@ -686,6 +686,20 @@ offline the game does not keep it, so set it again each launch.
   no Y reaching the game, in the tests: there the unplugged pad still reads neutral, so the repeat asks ReSkate for
   one pulse, which ReSkate refuses, where before the Mount had already ended and asked for none. What ReSkate does
   with a controller really unplugged in that wait is not verified.
+- On the skateboard, LB + A no longer pushes the board before the Mount. In game trials t76, t83 and t85 (2026-11-15
+  and 16, LB, then A 240 ms later) the game took the chord's A as its push: the rider rolled off at up to about 5 m/s,
+  dropped off the raised pavement, and was 11 m away in the road when the step-off's Y came about 2.5 s after the
+  chord (in t85 the ride that followed ended there: "rider was knocked down"). Now, while a Mount from the board could start (the mod idle,
+  the next ride starting on the board, the rider standing on it, the game in front with no menu), holding LB keeps
+  A from the game, so the chord's A starts the Mount and nothing else. A stays kept while the step-off waits with the
+  rider standing still on the board, so a second A there does not push either, and goes back for the step-off's own
+  Y, or once the rider moves, touches another control, or the attempt moves on. Holding LB on the board there, A does
+  nothing in the game until LB is let go, also with Mount moved to another combo in Binds, which the mod cannot
+  read; with LB not held nothing changes, in or out of bike mode. Still pushed:
+  LB and A pressed within the same frame, and a controller ReSkate does not read through XInput (a PlayStation pad
+  without Steam Input); the repeat above stays for those. The log says "A kept from the game for the Mount.", "The
+  chord's A was pressed and kept from the game." and "A given back to the game." Constructed tests only
+  (`Test/y_button_tests.lua`) until it is tried in the game.
 - A slower bump into something just stops the bike, and it has no reverse. Stopped against a wall, hop with the left
   stick across, pushed as you pop or held across first: one hop turns the bike round, and it rides away.
 - Rolling backward, after a 180 or rolling back off a ramp, the bars steer the wheel that trails, A slows the roll

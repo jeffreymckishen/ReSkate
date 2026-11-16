@@ -4,8 +4,8 @@
   "flat_file_count": 109,
   "quota_file_count": 110,
   "expected_processes": 56,
-  "expected_cases": 1129,
-  "expected_assertions": 264280,
+  "expected_cases": 1148,
+  "expected_assertions": 298626,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -113,8 +113,8 @@
     {
       "source": "Test/bmx_playable_main_tests.lua",
       "destination": "bmx_playable_main_tests.lua",
-      "bytes": 40386,
-      "sha256": "D0F84977DC6B46B1EACF984E094B91F6FAE6E2AE2F9FAEC26AE21A721DB37A6A"
+      "bytes": 42815,
+      "sha256": "8E6E835F99417FB569AC5A61C14DB32E43F21214E05E7EE974C26226C4E84462"
     },
     {
       "source": "Test/source_cleanup_reconcile_tests.lua",
@@ -444,8 +444,8 @@
     {
       "source": "plugin/y_button.lua",
       "destination": "y_button.lua",
-      "bytes": 22586,
-      "sha256": "DC0E4E585D833F23DD82DA1B5085B055115EF3CBDF41C368B7CCA3493DCBB35D"
+      "bytes": 28410,
+      "sha256": "9FC6DF4700F57EBEC3ABD600FE93545C1688F0152D8E6690638FA99E1DF8A642"
     },
     {
       "source": "Test/pedal_brake_priority_tests.lua",
@@ -607,8 +607,8 @@
     {
       "source": "Test/y_button_tests.lua",
       "destination": "y_button_tests.lua",
-      "bytes": 87029,
-      "sha256": "7D53E6ECBAC20A63C869C4DCC14640E49D425F284FD00122A7779DE8BEFDEE93"
+      "bytes": 116063,
+      "sha256": "7C49D3C9203BF0F68F8D30CBA188DFA023E0587D8888954112C61CCCE8C9E4CA"
     },
     {
       "source": "plugin/mount_surface.lua",
@@ -830,8 +830,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 92913,
-      "sha256": "40E7C9190C8DA4AE03DDD64A4ABBD113F67D476F84B860C2C360969895A6EF73"
+      "bytes": 94457,
+      "sha256": "2214F0D726C3C0198F6C1AAB97EB5EDEFA66A54DF87669CF0D24749105B85F3E"
     },
     {
       "source": "reskate-plugin.json",
@@ -865,8 +865,8 @@
     },
     {
       "source": "plugin/y_button.lua",
-      "bytes": 22586,
-      "sha256": "DC0E4E585D833F23DD82DA1B5085B055115EF3CBDF41C368B7CCA3493DCBB35D"
+      "bytes": 28410,
+      "sha256": "9FC6DF4700F57EBEC3ABD600FE93545C1688F0152D8E6690638FA99E1DF8A642"
     },
     {
       "source": "plugin/mount_surface.lua",
@@ -1077,8 +1077,8 @@
       "suite": "bmx_playable_main_tests",
       "invoked": "bmx_playable_main_tests",
       "context": "flat",
-      "expected_cases": 20,
-      "expected_assertions": 450
+      "expected_cases": 21,
+      "expected_assertions": 474
     },
     {
       "suite": "source_cleanup_reconcile_tests",
@@ -1308,8 +1308,8 @@
       "suite": "y_button_tests",
       "invoked": "y_button_tests",
       "context": "flat",
-      "expected_cases": 47,
-      "expected_assertions": 7556
+      "expected_cases": 65,
+      "expected_assertions": 41878
     },
     {
       "suite": "grind_contact_tests",

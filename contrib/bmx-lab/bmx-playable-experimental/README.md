@@ -416,12 +416,18 @@ offline the game does not keep it, so set it again each launch.
   within three ticks (TRIAL_KERB n=587 to 589), and t79 and t81 logged the rider's hips stepping 4.5 to 4.8 cm a tick
   over the same ticks (TRIAL_BODY hipjump). A wheel whose ray comes past a kerb's face from beside it, its hub
   falling and moving against the bike's travel, is now drawn where the body has it for as long as its ray stays on
-  that top, at most a quarter second, then eased up at the usual rate. A wheel that comes down onto a kerb's top
-  from above, a landing, and rolling up, along or at the foot of a kerb are drawn as before. Game trial t84 rode the
-  earlier form of this fix, which asked only whether the hub was falling, off the same kerb at t82's 0.4 m/s: no
-  pitch, lift or shift was published and no hip step was logged. The form here rests on constructed tests in
-  `Test/kerb_fit_tests.lua` (t77's logged motion replayed, and rides in a closed loop with the ride's physics) until
-  it is trialled in the game.
+  that top, at most a quarter second, then eased up at the usual rate. A crawl off a kerb, where the hub swings back
+  too slowly to count as falling, is caught by remembering the ground each tyre last stood on: a ray that comes back
+  onto it while the hub is still beside where it left is held the same way. A teleport, or the ground coming up
+  under both wheels at once, starts no hold. A wheel that comes down onto a kerb's top from above, a landing, and
+  rolling up, along or at the foot of a kerb are drawn as before. Two expectations of the first form (e7a102e4) were
+  overturned on purpose by the second (42054c02): a hop landing beside a kerb's edge is drawn as a landing, not on
+  the body, and a held front is let go a tick later, when its ray leaves the top's level rather than when its hub
+  stops coming down. Game trials: t82 shows the fault before any fix; t84 rode the first form off t82's kerb at
+  0.4 m/s and published no pitch, lift or shift; t87's log, read for the second form, has no TRIAL_KERB line after
+  n=1 and no hip step after the Mount, and does not show a kerb crossing. The form here, with the crawl, rests on
+  constructed tests in `Test/kerb_fit_tests.lua` (t77's logged motion replayed, and rides in a closed loop with the
+  ride's physics) until it is trialled in the game.
 - Getting back on reuses the bike from the last ride, so mounts are not limited. Reloading the mod needs a new one,
   and a game launch can make eight, shared with other mods: past that, restart the game. After changing level,
   restart the game to ride again.

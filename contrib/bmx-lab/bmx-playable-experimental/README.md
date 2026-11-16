@@ -662,9 +662,12 @@ offline the game does not keep it, so set it again each launch.
   says "Step-off asked for again, once:". Before, that Mount ended "Stopped: Fresh target and equipment ACK required"
   and the next press rode (seen in game trials t60, t75 and t76, 2026-11-15). The rider was not hopped by the game:
   the Mount chord's own A pushed the skateboard, and the rider rolled off the raised pavement beside the trial spot, a
-  drop of 0.31 to 0.38 m in the logged root position, in the air for about 115 ms just as the step-off's stock switch
-  armed or began its baseline. Where the rider stood decided it: in t70 and t74, 0.4 m nearer the edge, the drop came
-  inside the step-off's quiet and the first press rode. In game trial t83 (2026-11-15) one chord at the same spot rode
+  drop of 0.31 to 0.38 m in the logged root position, in the air for 0.10 to 0.12 s about when the step-off's stock
+  switch armed or began its baseline (the in-air reads are logged only after the Mount had stopped). In t70 and t74
+  the rider started 0.4 m nearer the edge, the drop came inside the step-off's quiet and the first press rode; those
+  two also differ in what came before (a Mount that stopped by itself 0.6 s after it began, with no ride and no
+  Return) and in a longer quiet (1.55 to 1.57 s against 0.87 s), so the starting spot fits the result but is not shown
+  to be what decided it. In game trial t83 (2026-11-15) one chord at the same spot rode
   6.2 s after the press with one Y pulse, after the log said "Step-off asked for again, once: the stock switch ended
   before its Y (its arm ended)". So the repeat after an arm that ended has been seen working in the game once; the
   repeat after a switch whose baseline changed has constructed tests only. A second drop, a rider off the board, a

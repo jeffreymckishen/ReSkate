@@ -1205,10 +1205,13 @@ function Entry.new(R,Runtime,Survey,options)
     -- t60, t75 and t76 (2026-11-15): after a ride and a Return, the player's LB + A on the board passed the step-off's
     -- quiet and armed its stock switch. The chord's own A had pushed the skateboard: the TRIAL_JOINTS root (joint 1)
     -- stood still until the press, then moved off, and the rider rolled off the raised pavement beside the trial spot,
-    -- a drop of 0.31 to 0.38 m in the root's height, reading in the air for about 115 ms (TRIAL_DOWN: state 200, 201 in
-    -- the air, 100 in the air, 100 on the ground) just as the switch armed or began its baseline. Where the rider stood
-    -- decided when the drop came: t60, t75 and t76 started at z 1066.455 and dropped after the quiet, while t70 and t74
-    -- started at z 1066.849, 0.4 m nearer the edge, dropped inside the quiet, and their first press rode. The switch
+    -- a drop of 0.31 to 0.38 m in the root's height, reading in the air for 0.10 to 0.12 s (TRIAL_DOWN: state 200,
+    -- 201 in the air, 100 in the air, 100 on the ground; it logs only once the Mount has stopped, so that the drop
+    -- began as the switch armed or began its baseline is from the times). Where the rider stood fits when the drop
+    -- came: t60, t75 and t76 started at z 1066.455 and dropped after the quiet, while t70 and t74 started at
+    -- z 1066.849, 0.4 m nearer the edge, dropped inside the quiet, and their first press rode. That is not isolated:
+    -- in t70 and t74 the earlier Mount had stopped by itself 0.6 s after it began (readiness lost; no ride and no
+    -- Return), and the quiet lasted 1.55 to 1.57 s, not 0.87 s. In t60, t75 and t76 the switch
     -- saw its baseline change, or its arm's state change, and sent no Y; Core then answered STEP_STOP and the Mount
     -- ended blocked. The same chord about 8 s later rode. So the step-off asks again by itself, once a Mount, when
     -- that is all that happened: Core's answer is STEP_STOP, the switch ended before its Y (its attempt unchanged, so
@@ -1216,7 +1219,7 @@ function Entry.new(R,Runtime,Survey,options)
     -- Y), the game is in plain play, and the rider is on the board, on the ground or in the air, not down. The repeat
     -- waits for a new quiet on the board, as the first did; if the rider is off the board or down, or has not had that
     -- quiet within STEP_RETRY_MS, it ends as before. t83 (22:56:17.578, the same spot at z 1066.456) shows the repeat
-    -- after an arm that ended: the root rolled 0.9 m and dropped 0.35 m between 22:56:18.312 and 18.812, the arm
+    -- after an arm that ended: the root had rolled 0.9 m by 22:56:18.312 and dropped 0.35 m by 18.812, the arm
     -- ended at 18.465 with state 200, and the one press rode at 22:56:23.799 with one pulse.
     local STEP_STOP="Fresh target and equipment ACK required"
     local STEP_RETRY_MS=3000

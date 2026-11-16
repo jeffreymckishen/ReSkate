@@ -137,8 +137,8 @@
     {
       "source": "plugin/bmx_playable_entry.lua",
       "destination": "bmx_playable_entry.lua",
-      "bytes": 134499,
-      "sha256": "C613F803820984C261EEB5028659CDD6C0F8B34C8168F49E0F8E613225ED1C54"
+      "bytes": 134803,
+      "sha256": "CE1305E0113B51284C492C4382F5B0BE4E20485BD7EFF63C8B97C6CC026FFC78"
     },
     {
       "source": "plugin/ride_r1_record.lua",
@@ -704,8 +704,8 @@
     },
     {
       "source": "plugin/bmx_playable_entry.lua",
-      "bytes": 134499,
-      "sha256": "C613F803820984C261EEB5028659CDD6C0F8B34C8168F49E0F8E613225ED1C54"
+      "bytes": 134803,
+      "sha256": "CE1305E0113B51284C492C4382F5B0BE4E20485BD7EFF63C8B97C6CC026FFC78"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -824,8 +824,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 91432,
-      "sha256": "2C91822A0AE82E381C3685927A8AEB08BAAFFC5ECBAC7262210363E01CC33464"
+      "bytes": 91745,
+      "sha256": "81FD6AA0FF91D6A0BB5C6C879028E664AEDE50FE80EFD3E25413BB08F2CEAFB6"
     },
     {
       "source": "reskate-plugin.json",

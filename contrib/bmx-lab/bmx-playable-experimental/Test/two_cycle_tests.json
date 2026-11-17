@@ -4,8 +4,8 @@
   "flat_file_count": 109,
   "quota_file_count": 110,
   "expected_processes": 56,
-  "expected_cases": 1229,
-  "expected_assertions": 302111,
+  "expected_cases": 1238,
+  "expected_assertions": 302856,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -23,8 +23,8 @@
     {
       "source": "Test/two_cycle_entry_tests.lua",
       "destination": "two_cycle_entry_tests.lua",
-      "bytes": 277343,
-      "sha256": "304A7BB1973AC481F92B890F0D227BB3823EDE75C8980B31756833B68BCEE83A"
+      "bytes": 310958,
+      "sha256": "14255126C1C7F0E9507742CB0D1338DC2EC47514158F3496E54996CD0082F4C2"
     },
     {
       "source": "Test/two_cycle_handoff_tests.lua",
@@ -137,8 +137,8 @@
     {
       "source": "plugin/bmx_playable_entry.lua",
       "destination": "bmx_playable_entry.lua",
-      "bytes": 198142,
-      "sha256": "A05B040B4424F5E465394286EB1F223E314B2DAE4D357F4BB7A876ABFB05B6D0"
+      "bytes": 208701,
+      "sha256": "66A1BBB855BBBB6D73DB9841CD5E531EE90920FDD2575E560BC5E4995FBE2ABF"
     },
     {
       "source": "plugin/ride_r1_record.lua",
@@ -710,8 +710,8 @@
     },
     {
       "source": "plugin/bmx_playable_entry.lua",
-      "bytes": 198142,
-      "sha256": "A05B040B4424F5E465394286EB1F223E314B2DAE4D357F4BB7A876ABFB05B6D0"
+      "bytes": 208701,
+      "sha256": "66A1BBB855BBBB6D73DB9841CD5E531EE90920FDD2575E560BC5E4995FBE2ABF"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -830,8 +830,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 104670,
-      "sha256": "19DDB0A2447C61E07E4D6EA3C64CBE3E997D7A2FBA6EFA0576658840A66FA3C4"
+      "bytes": 107353,
+      "sha256": "94AEF5AD0E7D1AA32096BC6CB7F5F9DF49B62008F2DE305DFFC7872D92A2059F"
     },
     {
       "source": "reskate-plugin.json",
@@ -958,8 +958,8 @@
       "suite": "two_cycle_entry_tests",
       "invoked": "two_cycle_entry_tests",
       "context": "flat",
-      "expected_cases": 132,
-      "expected_assertions": 6351
+      "expected_cases": 141,
+      "expected_assertions": 7096
     },
     {
       "suite": "two_cycle_handoff_tests",

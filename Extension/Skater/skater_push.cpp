@@ -65,7 +65,8 @@ bool follow_duties_idle() noexcept {
     auto& d = delivery();
     std::unique_lock lock(d.mutex, std::try_to_lock);
     return lock && !d.held.load(std::memory_order_acquire) && !d.pending.has_value();
-}bool pending() noexcept {
+}
+bool pending() noexcept {
     auto& d = delivery();
     std::lock_guard lock(d.mutex);
     if (GetTickCount64() >= d.until) d.clear();

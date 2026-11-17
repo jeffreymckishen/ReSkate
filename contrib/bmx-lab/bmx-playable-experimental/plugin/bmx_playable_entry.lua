@@ -72,10 +72,14 @@ local function lifecycle_line(s)
     -- not say what the SDK still held. nil before a capture or lease was read, and after a new arm.
     local capture=plain(source.capture_state) and source.capture_state or {}
     local lease=plain(source.lease_state) and source.lease_state or {}
+    -- Spawn's own last words once it has closed, and its count of creates: in the user's session of 2026-11-16 the
+    -- third Mount's Spawn stopped before any create (22:20:32.507), and the log could not say why. Left out while Spawn
+    -- runs, where its detail changes each tick of the asset check and would print a line for each.
+    local spawn_closed=spawn.phase=="closed" or spawn.phase=="cleanup_unknown"
     return string.format("core=%s detail=%q stop=%q ride_issue=%q bike_clean=%s pending=%s unknown=%s blocked=%s gear_unknown=%s late=%s closed=%s"
         .." source=%s gear=%s/%s/%s attempt=%s retained=%s pulse=%s press=%s neutral=%s debt=%s mask=%s fall_state=%s fall_ragdoll=%s fall_wipeouts=%s/%s"
         .." origin=%s miss=%s refusal=%s ready_state=%s ready_ragdoll=%s ready_wipeouts=%s/%s settle_failure=%s"
-        .." capture=%s/%s capture_debt=%s capture_quarantined=%s lease=%s/%s",
+        .." capture=%s/%s capture_debt=%s capture_quarantined=%s lease=%s/%s spawn_creates=%s spawn_detail=%q",
         tostring(s.phase),text(s.detail,""),text(s.stop_reason,""),text(ride.issue,""),tostring(s.bike_cleanup_complete),tostring(s.cleanup_pending),
         tostring(s.cleanup_unknown),tostring(s.stock_toggle_blocked),tostring(s.gear_unknown),tostring(s.cleanup_expired),tostring(s.startup_closed),
         tostring(source.phase),tostring(e.phase),tostring(e.outcome),tostring(e.reason),tostring(e.attempt),tostring(e.retained),
@@ -84,7 +88,7 @@ local function lifecycle_line(s)
         tostring(spawn.origin),tostring(spawn.reuse_miss),tostring(spawn.creation_refusal),
         tostring(ready.state),tostring(ready.ragdoll),tostring(ready.wipeouts),tostring(initial.wipeouts),tostring(suffix.last_failure),
         tostring(capture.phase),tostring(capture.reason),tostring(capture.debt),tostring(capture.quarantined),
-        tostring(lease.status),tostring(lease.reason))
+        tostring(lease.status),tostring(lease.reason),tostring(spawn.creation_attempts),spawn_closed and text(spawn.detail,"") or "")
 end
 -- The Return's look: what is round the rider when the Return asks the game for the board, and where to put them.
 -- The fault. In game trials t82 (2026-11-15) and t87 (2026-11-16) the bike stopped on the road 0.35 m in front of a
@@ -445,6 +449,8 @@ function Entry.new(R,Runtime,Survey,options)
     local words=WORDS.lb_a
     local RIDE_RETURNING="The ride stopped. Going back to the skateboard."
     local HITCH_RETURNING="The game hitched and the ride stopped. Going back to the skateboard."
+    -- A Mount whose Spawn stopped because the rider moved after the survey (moved_before_bike). 65 characters.
+    local MOVED_RETURNING="You moved while the bike got ready. Going back to the skateboard."
     local stock_retries,stock_retry_at=0,nil
     -- This Return's look (STAND), made new by each Return: nothing of one Return's carries into the next.
     local stand=nil
@@ -461,8 +467,9 @@ function Entry.new(R,Runtime,Survey,options)
     local attempt_limit=two_cycle and 8 or 1
     -- Whether the SDK reports an origin: nil until a create has made a body.
     local body_reuse=nil
-    -- Mounts whose create the SDK refused for a retry: it made no body and reserved nothing, so they spend none of
-    -- the cap. attempts_used still counts them, since it also says which cycle comes next. One a Mount at most.
+    -- Mounts whose create the SDK refused for a retry, or whose Spawn closed before any create (uncreated): they made
+    -- no body and reserved nothing, so they spend none of the cap. attempts_used still counts them, since it also says
+    -- which cycle comes next. One a Mount at most.
     local unspent,mount_refunded=0,false
     local function mount_left() return attempt_limit==nil or attempts_used-unspent<attempt_limit end
     local fallen,recover_pending,recover_wait_context=nil,false,nil
@@ -533,6 +540,21 @@ function Entry.new(R,Runtime,Survey,options)
         return plain(b) and b.creation_refusal or nil
     end
     local function no_body() local class=refusal();return class and NO_BODY[class] or nil end
+    -- Whether this Mount's Spawn was asked for the bike and closed before any create, as the third Mount's did in the
+    -- user's session of 2026-11-16 (22:20:32.507). It made no body and took no body slot, so like a retry refusal it
+    -- spends none of the cap. Whether that Mount owes anything is Core's to prove (cycle_ready's uncreated).
+    local function uncreated()
+        local b=known and plain(latest) and latest.spawn
+        return plain(b) and b.used==true and b.phase=="closed" and b.creation_attempts==0 and b.body==false
+            and b.creation_refusal==nil
+    end
+    -- Whether Spawn stopped because the rider moved or turned from where the survey measured the ground
+    -- (bike_spawn.lua grade_actor), before any create.
+    local function moved_before_bike()
+        local b=known and plain(latest) and latest.spawn
+        return uncreated() and type(b.detail)=="string"
+            and string.find(b.detail,"^Grade actor/heading/freshness changed[%w ]*: rider moved ")~=nil
+    end
     -- Whether the hold is on now. Only a plain true holds, so an Entry no one set a hold on is as before.
     local function held_input()
         if input_hold==nil then return false end
@@ -2255,7 +2277,7 @@ function Entry.new(R,Runtime,Survey,options)
                     -- A refused create is not a fall, even on the remount after one: the board comes back, and a
                     -- retry refusal waits for the rider's Mount rather than asking again by itself.
                     fallen=fall_cause(latest) or not refusal() and fallen or nil
-                    if two_cycle and refusal()=="retry" and not mount_refunded then mount_refunded=true;unspent+=1 end
+                    if two_cycle and (refusal()=="retry" or uncreated()) and not mount_refunded then mount_refunded=true;unspent+=1 end
                     local refused=not fallen and (no_body() or refusal()=="retry" and NOT_READY) or nil
                     local why=fallen or refused or text(latest.stop_reason,"Ride stopped")
                     if why~=stop_told then
@@ -2272,10 +2294,14 @@ function Entry.new(R,Runtime,Survey,options)
                         -- A fall or knock-down says the rider came off and what comes next; a refusal already says
                         -- what to do. Core's reason goes to the log, the menu page and the dedupe above.
                         local hitched=not fallen and not refused and not unrested and frame.hitch(latest)
+                        -- A Spawn that stopped because the rider moved or turned after the survey says so: the bike
+                        -- was not made, and standing still is what makes the next one.
+                        local moved=not fallen and not refused and not unrested and not hitched and moved_before_bike()
                         local told=refused or fallen and "The rider came off. "..(not auto_return and words.ride_again
                             or auto_recover and mount_left() and "Getting back on the bike."
                             or "Going back to the skateboard.")
                             or unrested and words.unrested
+                            or moved and (auto_return and MOVED_RETURNING or words.moved)
                             or hitched and (auto_return and HITCH_RETURNING or words.hitched)
                             or auto_return and RIDE_RETURNING or words.ride_stopped
                         -- The frame part goes to the log only: the dedupe, the menu page's "Last ride ended" and the

@@ -625,6 +625,13 @@ offline the game does not keep it, so set it again each launch.
   the Mount ended 4.0 s after the bike began waiting for the controls, the HUD gave the first of those lines, the
   rider was back on the skateboard 6.4 s later, and the next Mount rode. A menu, an unplugged controller, bike mode
   and a level change at that point have constructed tests only.
+- A Mount whose bike was asked for but stopped before any bike was made no longer leaves the bike stuck: in the
+  user's play session of 2026-11-16 the third Mount ended "spawn stopped; no retry" at 22:20:32 with no bike drawn
+  (the log does not say why), the rider went back to the skateboard, and every later Mount said "The bike is stuck:
+  restart the game to ride again." until the game was restarted, whereas now such a Mount gives the controller back,
+  removes anything it drew, uses none of the launch's mounts and lets the next Mount ride, with the log naming why it
+  stopped and the HUD saying "You moved while the bike got ready. Going back to the skateboard." when the rider had
+  moved or turned since the ground was checked; this has constructed tests only and has not been tried in the game.
 - A Mount whose check of the ground finds the ground reading differently from what it had just measured, before any
   bike is asked for, no longer leaves the bike stuck. The HUD says "The ground here won't do for the bike. Move to
   open ground, then hold LB and press A." (in bike mode, "The ground here won't do for the bike. Move to open ground,

@@ -1959,7 +1959,33 @@ function Tests.run()
             end
         else ring(o.x,o.z,function() return T101.plaza.ground end) end
         f.position=vector.create(o.x,o.y,o.z);f.heading=T101.heading;f.casts=0;f.cast_ticks={};f.rays={}
-        local function find(x,z) for _,p in points do if math.abs(p[1]-x)<.01 and math.abs(p[2]-z)<.01 then return p[3] end end end
+        local function measured(x,z) for _,p in points do if math.abs(p[1]-x)<.01 and math.abs(p[2]-z)<.01 then return p[3] end end end
+        -- Round 5's way to a place samples the ground between the rider and it, where t101 cast nothing. A point on the
+        -- straight line from the rider to one of the eight places answers the one height that the rider's ground, that
+        -- place's centre and the rider's ring points within 30 deg of its direction all read, where they agree; anywhere
+        -- else no answer. That much is this world's interpolation, not t101's.
+        local function between(x,z)
+            if spot~="refused" then return nil end
+            for _,p in T101.places do
+                local ux,uz=t101_dir(p[1])
+                local t=(x-o.x)*ux+(z-o.z)*uz
+                local side=math.abs((x-o.x)*uz-(z-o.z)*ux)
+                if side<.01 and t>0 and t<1.05 then
+                    local y=T101[p[4]]
+                    local agree=y==o.ground
+                    for i=0,11 do
+                        local d=math.abs((i*30-p[1]+540)%360-180)
+                        if d<30 then
+                            local rx,rz=t101_dir(i*30)
+                            if measured(o.x+.6*rx,o.z+.6*rz)~=y then agree=false end
+                        end
+                    end
+                    if agree then return y end
+                end
+            end
+            return nil
+        end
+        local function find(x,z) return measured(x,z) or between(x,z) end
         f.ground_at=function(x,z) return find(x,z) or o.ground end
         f.world=function(from,to)
             f.casts+=1;f.cast_ticks[f.steps]=(f.cast_ticks[f.steps] or 0)+1;f.rays[#f.rays+1]={from=from,to=to,step=f.steps}
@@ -2009,9 +2035,15 @@ function Tests.run()
             and said(f,"Return look: placing the rider on the board at 620.700,199.694,1068.931 (1.05 m at +0 deg) heading -0.378; queued.")==1
             -- The arrival is read back as a float32 vector: the target's x, 620.70047, reads 620.70050.
             and said(f,"Return look: the game is done with the placement; the rider is on the board at 620.701,199.773,1068.931, 0.000 m from it.")==1
-            and said(f,"12 lower")==0 and said(f,"refused")==0,
-            "the log gives the ground under the rider, the ring t101 saw and the place ahead: "..stand_log(f))
-        check(f.probe_peak==45 and events_since(f,from):find("stock",1,true)==nil,"at most 45 rays a tick, and no Y: "..f.probe_peak)
+            and said(f,"12 lower")==0 and said(f,"refused")==3
+            and said(f,"Return look: the place 1.05 m away at +135 deg is refused: its ground 198.944 is +0.200 m from the ground under the rider.")==1
+            and said(f,"Return look: the place 1.05 m away at -135 deg is refused: its ground 198.944 is +0.200 m from the ground under the rider.")==1
+            and said(f,"Return look: the place 1.05 m away at +180 deg is refused: its ground 198.944 is +0.200 m from the ground under the rider.")==1,
+            "the log gives the ground under the rider, the ring t101 saw, the three places on the kerb's top and the place ahead: "..stand_log(f))
+        -- Round 5: the first tick casts 21 (the ray under the rider, the ring, the eight places' centres), the way 41 and
+        -- the place 37; the place goes on the third tick.
+        check(f.probe_peak==41 and events_since(f,from):find("stock",1,true)==nil,"at most 41 rays a tick, and no Y: "..f.probe_peak)
+        check(f.sent[1].step==f.rays[1].step+2,"sent on the third tick of the look: "..(f.sent[1].step-f.rays[1].step))
     end)
     case("t101 on the plaza: level to the millimetre, so the Return makes ca345253's calls, one Y and the board",function()
         local f=t101_return("plaza")
@@ -2030,9 +2062,10 @@ function Tests.run()
     -- How high over the ground under them the rider reads. t101 read 0.950 m on foot at three places and 1.029 m on the
     -- board; the look takes 0.90 to 1.00 m (STAND.over_min_m, over_max_m), and anything else cannot say.
     -- Since round 4 a rider over the band (the ground under their root lower than their feet) is not on level ground:
-    -- no Y on the request's tick, and a search by each place's own ground (stand_own), placed at its ground and 0.950 m,
-    -- or nowhere when the place is more than 0.25 m from where the rider stands (1.45 m over the ground: 0.50 m). Under
-    -- the band the look cannot say and the request goes on its own tick, as at 4b3d061d.
+    -- no Y on the request's tick, and a search, placed at a place's ground and 0.950 m. Round 5: the places' centres
+    -- are cast on that first tick (16), and at 1.45 m over the road the rider stands 0.50 m over it, so the way to every
+    -- place on the road steps more than 0.25 m at its first sample and none is taken. Under the band the look cannot
+    -- say and the request goes on its own tick, as at 4b3d061d.
     case("the rider's height over the ground under them: 0.905 and 0.995 m are looked round; 1.005 and 1.029 m are searched by each place's own ground; 0.895 m cannot say",function()
         for _,row in {{.905,"ring"},{.995,"ring"},{.895,"under"},{.5,"under"},{1.005,"own"},{ON_BOARD,"own"},{1.45,"none"}} do
             local f=fixture({two=true});stand_lines(f);stand_return(f,-.35)
@@ -2048,16 +2081,17 @@ function Tests.run()
                     what..": under the band the look cannot say, and the request goes on its own tick: "..stand_log(f))
             else
                 f.tick()
-                check(#f.sent==0 and f.toggles==0 and f.casts==1
+                check(#f.sent==0 and f.toggles==0 and f.casts==17
                     and said(f,string.format("Return look: round 0.000,%.3f,0.000 heading 0.000, ground 0.000, %.3f m under the rider: a rider standing on level ground reads 0.90 to 1.00 m over it, so they stand at about %.3f",row[1],row[1],row[1]-.950))==1,
-                    what..": not on level ground, after its one ray: no Y on the request's tick: "..stand_log(f))
+                    what..": not on level ground, after its ray and the sixteen places' centres: no Y on the request's tick: "..f.casts.." "..stand_log(f))
                 until_sent(f)
                 if row[2]=="own" then
                     check(#f.sent==1 and f.toggles==0 and math.abs(f.sent[1].at.y-.950)<1e-6 and near(f.sent[1].at.z,1.05),
                         what..": placed 1.05 m ahead at its ground and 0.950 m: "..stand_log(f))
                 else
-                    check(#f.sent==0 and f.toggles==1 and said(f,"Return look: no place on level ground of its own")==1,
-                        what..": every place is too far from where the rider stands, and the Return asks with Y: "..stand_log(f))
+                    check(#f.sent==0 and f.toggles==1 and said(f,"Return look: no place level with where they stand or with the ground under them")==1
+                        and said(f,"Return look: the place 1.05 m away at +0 deg is refused: the ground on the way steps -0.500 m 0.15 m out, more than 0.25 m.")==1,
+                        what..": the way to every place steps down 0.50 m, and the Return asks with Y: "..stand_log(f))
                 end
             end
         end
@@ -2096,16 +2130,23 @@ function Tests.run()
         for i=2,13 do
             check(near(f.rays[i].from.y,KERB+2) and near(f.rays[i].to.y,KERB-.5),"ring ray "..(i-1).." from 2 m over the kerb's top to 0.5 m under it")
         end
-        local place={}
-        for i=14,#f.rays do place[#place+1]=f.rays[i] end
-        check(#place==45,"45 rays for the place: "..#place)
+        -- Round 5: the eight places' centres on the first tick, then the way (6 samples and 35 lines), then the place (37).
+        check(#f.rays==13+8+41+37,"21 rays on the look's first tick, 41 for the way and 37 for the place: "..#f.rays)
+        for i=14,21 do check(near(f.rays[i].from.y,KERB+2) and near(f.rays[i].to.y,KERB-.5),"centre ray "..(i-13).." from 2 m over the kerb's top") end
+        local way,place={},{}
+        for i=22,62 do way[#way+1]=f.rays[i] end
+        for i=63,#f.rays do place[#place+1]=f.rays[i] end
+        for i=1,6 do check(near(way[i].from.y,KERB+2) and near(way[i].to.y,KERB-.5),"way sample "..i.." from 2 m over the kerb's top") end
         for i,h in {.30,.55,.80,1.05,1.30,1.55,1.80} do
-            check(near(place[i].from.y,KERB+h) and near(place[i].to.y,KERB+h),"line "..i.." at "..h.." m over the kerb's top: "..place[i].from.y)
+            for k=1,5 do
+                local r=way[6+(i-1)*5+k]
+                check(near(r.from.y,KERB+h) and near(r.to.y,KERB+h),"line "..i.."."..k.." at "..h.." m over the kerb's top: "..r.from.y)
+            end
         end
-        check(near(place[8].from.y,KERB+.3) and near(place[8].to.y,KERB+2),"the line up from 0.30 m to 2 m over the kerb's top")
-        for i=9,21 do check(near(place[i].from.y,KERB+2) and near(place[i].to.y,KERB-.5),"ray down "..i.." from 2 m over the kerb's top") end
-        for i=22,45 do
-            local h=i<=33 and 1.0 or .55
+        check(near(place[1].from.y,KERB+.3) and near(place[1].to.y,KERB+2),"the line up from 0.30 m to 2 m over the kerb's top")
+        for i=2,13 do check(near(place[i].from.y,KERB+2) and near(place[i].to.y,KERB-.5),"ring ray "..i.." from 2 m over the kerb's top") end
+        for i=14,37 do
+            local h=i<=25 and 1.0 or .55
             check(near(place[i].from.y,KERB+h) and near(place[i].to.y,KERB+h),"spoke "..i.." at "..h.." m over the kerb's top")
         end
     end)
@@ -2163,8 +2204,8 @@ function Tests.run()
             "placed on the kerb's top 1.05 m at +135 deg from where the game left the rider, at their height over it: "..q.x..","..q.y..","..q.z)
         check(said(f,"The game kept the rider on foot after the Return's Y, now at 0.050,1.146,-0.450; giving the board by placement instead of asking again.")==1
             and said(f,"Return look, a request under way: a level, clear place at")==1
-            and said(f,"Return look: the place at +0 deg is refused: its ground is not level with the rider's.")==1
-            and said(f,"Return look: the place at +90 deg is refused: the ground round it is not level.")==1,
+            and said(f,"Return look: the place 1.05 m away at +0 deg is refused: its ground 0.000 is -0.196 m from the ground under the rider.")==1
+            and said(f,"Return look: the place 1.05 m away at +90 deg is refused: the ground within 0.60 m of it is not level.")==1,
             "the log says where the game left the rider and what the look found there: "..stand_log(f))
         -- Placed on the tick after the request's answer, the tick its retry goes on at ca345253 (the level-ground rows'
         -- "step,stock,step,step,stock").
@@ -2228,7 +2269,15 @@ function Tests.run()
     case("the look's rays are where it says: one under the rider, twelve round them at 0.60 m, then 45 for a place 1.05 m off",function()
         local f=fixture({two=true});stand_return(f,-.35)
         f.tick()
-        check(#f.rays==13 and f.sent[1]==nil and f.toggles==0,"the request's tick casts the ray under the rider and their ring, and asks for nothing: "..#f.rays)
+        check(#f.rays==21 and f.sent[1]==nil and f.toggles==0,"the request's tick casts the ray under the rider, their ring and the eight places' centres, and asks for nothing: "..#f.rays)
+        local centres={}
+        for i=14,21 do centres[#centres+1]=f.rays[i] end
+        for i=21,14,-1 do table.remove(f.rays,i) end
+        for i,deg in {0,45,-45,90,-90,135,-135,180} do
+            local r,a=centres[i],math.rad(deg)
+            check(near(r.from.x,1.05*math.sin(a)) and near(r.from.z,1.05*math.cos(a)) and near(r.to.x,r.from.x) and near(r.to.z,r.from.z)
+                and near(r.from.y,2) and near(r.to.y,-.5),"centre ray "..i.." straight down at the place 1.05 m away at "..deg.." deg, from 2 m over to 0.5 m under")
+        end
         local under=table.remove(f.rays,1)
         check(near(under.from.x,0) and near(under.from.z,0) and near(under.to.x,0) and near(under.to.z,0)
             and near(under.from.y,ON_FOOT+.30) and near(under.to.y,ON_FOOT-1.50),
@@ -2241,27 +2290,39 @@ function Tests.run()
                 and near(ray.to.z,ray.from.z) and near(ray.from.y,2) and near(ray.to.y,-.5),
                 "ring ray "..i.." is straight down at 0.60 m and "..((i-1)*30).." deg, from 2 m over to 0.5 m under")
         end
+        -- The way to the place ahead on the next tick: the ground every 0.15 m from the rider out, then level lines from
+        -- the rider's own centre, on the line and 0.125 and 0.25 m either side of it, at each height.
+        f.tick()
+        local way={}
+        for i=13,#f.rays do way[#way+1]=f.rays[i] end
+        check(#way==41 and #f.sent==0 and f.probe_peak<=64,"the way to the place ahead takes 41 rays on the next tick, under the SDK's 64: "..#way)
+        for k=1,6 do
+            local r=way[k]
+            check(near(r.from.x,0) and near(r.from.z,.15*k) and near(r.to.x,0) and near(r.to.z,.15*k) and near(r.from.y,2) and near(r.to.y,-.5),
+                "way sample "..k.." straight down "..(.15*k).." m out, from 2 m over to 0.5 m under")
+        end
+        for i,h in {.30,.55,.80,1.05,1.30,1.55,1.80} do
+            for k,off in {0,.125,-.125,.25,-.25} do
+                local r=way[6+(i-1)*5+k]
+                check(near(r.from.x,off) and near(r.from.z,0) and near(r.to.x,off) and near(r.to.z,1.05) and near(r.from.y,h) and near(r.to.y,h),
+                    "line "..i.."."..k.." runs level at "..h.." m from the rider's centre, "..off.." m across, to the place's")
+            end
+        end
         f.tick()
         local place={}
-        for i=13,#f.rays do place[#place+1]=f.rays[i] end
-        check(#place==45 and f.probe_peak<=64,"the place ahead takes 45 rays on the next tick, under the SDK's 64: "..#place)
-        for i,h in {.30,.55,.80,1.05,1.30,1.55,1.80} do
-            local r=place[i]
-            check(near(r.from.x,0) and near(r.from.z,.45) and near(r.to.x,0) and near(r.to.z,1.05) and near(r.from.y,h) and near(r.to.y,h),
-                "line "..i.." runs level at "..h.." m from 0.45 m out to the place's centre")
-        end
-        check(near(place[8].from.z,1.05) and near(place[8].from.y,.3) and near(place[8].to.y,2) and near(place[8].to.z,1.05),
+        for i=13+41,#f.rays do place[#place+1]=f.rays[i] end
+        check(#place==37 and f.probe_peak<=64,"the place ahead takes 37 rays on the tick after: "..#place)
+        check(near(place[1].from.z,1.05) and near(place[1].from.y,.3) and near(place[1].to.y,2) and near(place[1].to.z,1.05),
             "a line goes up from the place, from 0.30 m to 2 m")
-        check(near(place[9].from.z,1.05) and near(place[9].from.y,2) and near(place[9].to.y,-.5),"one ray down at its centre")
         for i=0,11 do
-            local down=place[10+i]
+            local down=place[2+i]
             local a=math.rad(i*30)
             check(near(down.from.x,.6*math.sin(a)) and near(down.from.z,1.05+.6*math.cos(a)) and near(down.from.y,2) and near(down.to.y,-.5),
                 "a ray down at the place's ring, "..(i*30).." deg round it")
         end
         for k,spoke in {{1.0,0},{.55,15}} do
             for i=0,11 do
-                local r=place[22+(k-1)*12+i]
+                local r=place[14+(k-1)*12+i]
                 local a=math.rad(i*30+spoke[2])
                 check(near(r.from.x,0) and near(r.from.z,1.05) and near(r.from.y,spoke[1]) and near(r.to.y,spoke[1])
                     and near(r.to.x,.6*math.sin(a)) and near(r.to.z,1.05+.6*math.cos(a)),
@@ -2276,9 +2337,9 @@ function Tests.run()
         -- post 4 cm thick standing 0.15 m from the place's centre at 15 deg, between round 1's spokes.
         local c=math.rad(15);local px,pz=.15*math.sin(c),1.05+.15*math.cos(c)
         for _,row in {
-            {"the rail beside",{{-5,5,.45,.70,1.23,1.27}},"Return look: the place at +0 deg is refused: something stands beside it, 0.55 m up."},
-            {"the rail across",{{-5,5,.45,.70,.78,.82}},"Return look: the place at +0 deg is refused: something between, 0.55 m up."},
-            {"the post",{{px-.02,px+.02,-1,3,pz-.02,pz+.02}},"Return look: the place at +0 deg is refused: something stands beside it, 0.55 m up."},
+            {"the rail beside",{{-5,5,.45,.70,1.23,1.27}},"Return look: the place 1.05 m away at +0 deg is refused: something stands beside it, 0.55 m over its ground."},
+            {"the rail across",{{-5,5,.45,.70,.78,.82}},"Return look: the place 1.05 m away at +0 deg is refused: something in the way, 0.55 m up on the line."},
+            {"the post",{{px-.02,px+.02,-1,3,pz-.02,pz+.02}},"Return look: the place 1.05 m away at +0 deg is refused: something stands beside it, 0.55 m over its ground."},
         } do
             local f=fixture({two=true});stand_lines(f);stand_return(f,-.35,row[2])
             for _=1,12 do f.tick();if #f.sent>0 or f.toggles>0 then break end end
@@ -2340,10 +2401,10 @@ function Tests.run()
         local f=fixture({two=true});stand_lines(f);stand_return(f,-.35,boxes)
         for _=1,12 do f.tick();if #f.sent>0 or f.toggles>0 then break end end
         check(#f.sent==0 and f.toggles==1,"no place: asked with Y")
-        for _,row in {{"+90","the ground round it is not level"},{"-90","the ground round it is not level"},
-            {"+135","its ground is not level with the rider's"},{"-135","its ground is not level with the rider's"},
-            {"+180","its ground is not level with the rider's"}} do
-            check(said(f,"Return look: the place at "..row[1].." deg is refused: "..row[2]..".")==1,row[1].." deg: "..row[2]..": "..stand_log(f))
+        for _,row in {{"+90","the ground within 0.60 m of it is not level"},{"-90","the ground within 0.60 m of it is not level"},
+            {"+135","its ground 0.196 is +0.196 m from the ground under the rider"},{"-135","its ground 0.196 is +0.196 m from the ground under the rider"},
+            {"+180","its ground 0.196 is +0.196 m from the ground under the rider"}} do
+            check(said(f,"Return look: the place 1.05 m away at "..row[1].." deg is refused: "..row[2]..".")==1,row[1].." deg: "..row[2]..": "..stand_log(f))
         end
     end)
     case("no answer from the rays, or something that is not ground: the Return asks on the request's own tick, as before",function()
@@ -2567,7 +2628,8 @@ function Tests.run()
             local f=fixture({two=true});stand_return(f,-.35)
             f.tick()
             f.position=vector.create(row[1],ON_FOOT+row[2],0);f.heading=math.rad(row[3])
-            f.tick()
+            -- The place's way, then the place: two ticks, each reading the rider first.
+            f.tick(2)
             local what=row[1].." m across, "..row[2].." m up, "..row[3].." deg"
             if row[4] then
                 check(#f.sent==1 and near(f.sent[1].at.x,0) and near(f.sent[1].at.y,ON_FOOT) and near(f.sent[1].at.z,1.05) and f.sent[1].heading==0,
@@ -2606,7 +2668,11 @@ function Tests.run()
         -- look on to 45 deg.
         local G=vector.create
         -- The ground under the rider is at 0, so each height here is over that ground (the rider reads ON_FOOT).
-        local function path(h) return function(from,to) return near(from.x,0) and near(from.z,.45) and near(from.y,h) and near(to.y,h) end end
+        -- Round 5: the way's lines start at the rider's centre (0,0), the one on the line first, then 0.125 and 0.25 m
+        -- either side of it; the way's samples are rays down every 0.15 m out.
+        local function path(h) return function(from,to) return near(from.x,0) and near(from.z,0) and near(to.z,1.05) and near(from.y,h) and near(to.y,h) end end
+        local function side(h,off) return function(from,to) return near(from.x,off) and near(from.z,0) and near(to.x,off) and near(to.z,1.05) and near(from.y,h) and near(to.y,h) end end
+        local function sample(z) return function(from,to) return near(from.x,0) and near(from.z,z) and near(to.z,z) and near(from.y,2) and near(to.y,-.5) end end
         local function up(from,to) return near(from.x,0) and near(from.z,1.05) and near(from.y,.3) and near(to.y,2) end
         local function centre(from,to) return near(from.x,0) and near(from.z,1.05) and near(from.y,2) and near(to.y,-.5) end
         local function spoke(h,z) return function(from,to) return near(from.x,0) and near(from.z,1.05) and near(from.y,h) and near(to.y,h) and near(to.z,z) end end
@@ -2624,13 +2690,24 @@ function Tests.run()
             {"the line at 0.80 m hitting",path(.8),HIT,"refused"},
             {"a spoke at 1.0 m hitting",spoke(1,1.65),HIT,"refused"},
             {"a spoke at 0.55 m hitting",spoke(.55,1.05+.6*math.cos(math.rad(15))),HIT,"refused"},
+            {"a way sample 0.30 m out",sample(.3),NONE,"unknown"},
+            {"a way sample 0.30 m out on ground 0.30 m higher",sample(.3),{status="hit",position=G(0,.3,.3),fraction=.68},"refused"},
+            {"a way sample 0.30 m out on ground 0.20 m higher, a kerb",sample(.3),{status="hit",position=G(0,.2,.3),fraction=.72},"taken"},
+            {"a way sample 0.30 m out with no ground",sample(.3),{status="clear"},"refused"},
+            {"the line at 0.30 m, 0.25 m across",side(.3,.25),NONE,"unknown"},
+            {"the line at 0.30 m, 0.25 m across, hitting",side(.3,.25),HIT,"refused"},
+            {"the line at 1.80 m, 0.25 m the other way, hitting",side(1.8,-.25),HIT,"refused"},
+            {"the line at 1.05 m, 0.125 m across, hitting",side(1.05,.125),HIT,"refused"},
+            {"the line at 0.55 m, 0.125 m the other way, hitting",side(.55,-.125),HIT,"refused"},
         } do rows[#rows+1]=row end
         for _,row in rows do
             local f=fixture({two=true});stand_lines(f);stand_return(f,-.35)
             f.world_answer=function(from,to) if row[2](from,to) then return row[3] end end
             until_sent(f)
-            if row[4]=="unknown" then
-                check(#f.sent==0 and f.toggles==1 and said(f,"Return look: the rays cannot say at +0 deg; asking for the board with Y.")==1,
+            if row[4]=="taken" then
+                check(#f.sent==1 and near(f.sent[1].at.x,0) and near(f.sent[1].at.z,1.05),row[1]..": the place ahead is taken: "..stand_log(f))
+            elseif row[4]=="unknown" then
+                check(#f.sent==0 and f.toggles==1 and said(f,"Return look: the rays cannot say at 1.05 m, +0 deg; asking for the board with Y.")==1,
                     row[1].." with no answer: the search ends and the request goes: "..stand_log(f))
             else
                 check(#f.sent==1 and near(f.sent[1].at.x,1.05*math.sin(math.rad(45))) and near(f.sent[1].at.z,1.05*math.cos(math.rad(45))),
@@ -2668,18 +2745,24 @@ function Tests.run()
         local f=fixture({two=true});stand_return(f,-50,{{bx-.07,bx+.07,-1,KERB,bz-.07,bz+.07}});f.heading=h
         until_sent(f)
         check(#f.sent==1,"placed ahead")
+        -- The look's first tick (21 rays), the way (41), then the place (37).
         local place={}
-        for i=14,#f.rays do place[#place+1]=f.rays[i] end
+        for i=13+8+41+1,#f.rays do place[#place+1]=f.rays[i] end
+        check(#place==37,"37 rays for the place: "..#place)
         local cx,cz=1.05*math.sin(h),1.05*math.cos(h)
         for i=0,11 do
             local a=h+math.rad(i*30)
-            local r=place[10+i]
+            local r=place[2+i]
             check(near(r.from.x,cx+.6*math.sin(a)) and near(r.from.z,cz+.6*math.cos(a)),"ring ray "..i.." at "..(i*30).." deg from the rider's heading")
         end
+        -- The way's side lines are across the rider's heading: 0.25 m to the +90 deg side.
+        local s=f.rays[22+6+3]
+        check(near(s.from.x,.25*math.cos(h)) and near(s.from.z,-.25*math.sin(h)) and near(s.to.x,cx+.25*math.cos(h)) and near(s.to.z,cz-.25*math.sin(h)),
+            "the way's line 0.25 m across runs beside the line to the place, turned with the rider")
         for k,off in {0,15} do
             for i=0,11 do
                 local a=h+math.rad(i*30+off)
-                local r=place[22+(k-1)*12+i]
+                local r=place[14+(k-1)*12+i]
                 check(near(r.to.x,cx+.6*math.sin(a)) and near(r.to.z,cz+.6*math.cos(a)),"spoke "..i.." of ring "..k.." at "..(i*30+off).." deg from it")
             end
         end
@@ -2702,13 +2785,13 @@ function Tests.run()
         g.tick();g.now+=234;g.tick()
         check(rays_since(g,m)==0,"two reads 250 ms apart: no look yet")
         g.tick()
-        check(rays_since(g,m)==13,"the third read: the look's ray under the rider and its ring")
+        check(rays_since(g,m)==21,"the third read: the look's ray under the rider, its ring and the eight places' centres")
         -- A gap over 250 ms starts the stillness again.
         local k,_,j=watched()
         k.tick();k.now+=300;k.tick();k.tick(2)
         check(rays_since(k,j)==0,"after a 316 ms gap the reads start again")
         k.tick(14)
-        check(rays_since(k,j)==13,"and the look comes 256 ms after the read that restarted them")
+        check(rays_since(k,j)==21,"and the look comes 256 ms after the read that restarted them")
     end)
     case("no look is made before the request's switch settles: only while the equipment reads settling",function()
         local f,step,n=watched()
@@ -2805,7 +2888,7 @@ function Tests.run()
         local stock=f.on_stock
         f.on_stock=function() f.rays_unavailable=false;return stock() end
     end
-    local FIRST_1014="Return look: round 0.000,1.014,0.000 heading 0.000, ground 0.000, 1.014 m under the rider: a rider standing on level ground reads 0.90 to 1.00 m over it, so they stand at about 0.064 (their height less 0.950 m) and not on level ground; no Y here: looking for a place on level ground of its own within 0.25 m of both, 1.05 m then 1.65 m away."
+    local FIRST_1014="Return look: round 0.000,1.014,0.000 heading 0.000, ground 0.000, 1.014 m under the rider: a rider standing on level ground reads 0.90 to 1.00 m over it, so they stand at about 0.064 (their height less 0.950 m) and not on level ground; no Y here: looking for a place level with where they stand, then one level with the ground under them, 1.05 m then 1.65 m away."
     local function on_board_once(f,s,what)
         check(s.phase=="skateboard" and #f.sent==1 and f.sent[1].on_board==true and f.sent[1].stock==504 and f.stock==100,
             what..": the Return ends with the rider on the board by one placement: "..tostring(s.phase).." "..tostring(s.detail)..", "
@@ -2820,7 +2903,7 @@ function Tests.run()
         check(near(q.x,0) and near(q.z,1.05) and math.abs(q.y-.950)<1e-6 and f.sent[1].heading==0,
             "t126: placed 1.05 m ahead, at its ground and 0.950 m, facing the rider's way: "..q.x..","..q.y..","..q.z)
         check(said(f,FIRST_1014)==1
-            and said(f,"Return look: a place on level ground of its own at 0.000,0.950,1.050 (1.05 m at +0 deg), its ground 0.000: +0.000 m from the ground under the rider and -0.064 m from where they stand; sent at its ground and 0.950 m.")==1
+            and said(f,"Return look: a place level with the ground under them at 0.000,0.950,1.050 (1.05 m at +0 deg), its ground 0.000: -0.064 m from where they stand and +0.000 m from the ground under them; sent at its ground and 0.950 m.")==1
             and said(f,"Return look: placing the rider on the board at 0.000,0.950,1.050 (1.05 m at +0 deg) heading 0.000; queued.")==1
             and said(f,"Return look: the game is done with the placement; the rider is on the board at 0.000,1.029,1.050, 0.000 m from it.")==1
             and said(f,"asking for the board with Y")==0,"t126: the log says why there is no Y, and where the rider was placed: "..stand_log(f))
@@ -2843,7 +2926,7 @@ function Tests.run()
             and said(f,"Return waits for the rider: neither on the board nor on foot.")==1
             and said(f,"The Return's Y ended in a fall (fall_observed); the rider is on foot again, now at 0.000,1.014,0.300; looking again from where they stand before the next Y.")==1
             and said(f,"Return look, after a Y that ended fall_observed: round 0.000,1.014,0.300 heading 0.000, ground 0.000, 1.014 m under the rider: a rider standing on level ground reads")==1
-            and said(f,"Return look, after a Y that ended fall_observed: a place on level ground of its own at 0.000,0.950,1.350 (1.05 m at +0 deg)")==1,
+            and said(f,"Return look, after a Y that ended fall_observed: a place level with the ground under them at 0.000,0.950,1.350 (1.05 m at +0 deg)")==1,
             "after a fall: the log says what failed, which look this is, and what it found: "..stand_log(f))
     end)
     case("a Y the game kept on foot to its deadline where the first look could not say: a look from the same spot places them",function()
@@ -2852,7 +2935,7 @@ function Tests.run()
         on_board_once(f,s,"kept on foot")
         check(f.toggles==1 and near(f.sent[1].at.z,1.05),"kept on foot: one Y, then placed 1.05 m ahead: "..f.toggles.." Y")
         check(said(f,"The game kept the rider on foot after the Return's Y, now at 0.000,1.014,0.000; looking again from where they stand before the next Y.")==1
-            and said(f,"Return look, after a Y that ended settle_deadline: a place on level ground of its own at 0.000,0.950,1.050")==1,
+            and said(f,"Return look, after a Y that ended settle_deadline: a place level with the ground under them at 0.000,0.950,1.050")==1,
             "kept on foot: the log: "..stand_log(f))
     end)
     case("a Y that ran to its deadline with the rider down: once they stand, a look from there places them",function()
@@ -2863,19 +2946,44 @@ function Tests.run()
         check(said(f,"The Return's Y ran to the settle's deadline (settle_deadline) with the rider down; they are on foot again, now at 0.000,1.014,0.000; looking again from where they stand before the next Y.")==1
             and said(f,"kept the rider on foot")==0,"down to the deadline: told as a deadline with the rider down, not as kept on foot: "..stand_log(f))
     end)
-    case("t119: a rider on a kerb's very edge reads 1.146 m over the road under them: no refused Y first, placed on the road ahead",function()
-        -- t119's rider stood on the kerb's very edge with the ray under them on the road; the Y was refused, and the look
-        -- from where the game left them (here the glide onto the kerb's top) placed them 7.9 s after the get-off.
+    case("t119: a rider on a kerb's very edge reads 1.146 m over the road under them: no refused Y first, placed on the pavement they stand on when it is free, facing either way",function()
+        -- t119's rider stood on the kerb's very edge with the ray under them on the road (t101's kerb: 0.196 to 0.200 m);
+        -- the game kept them on foot after the Y, and the look from where it left them placed them 7.9 s after the
+        -- get-off. Here the kerb's top (the pavement, z under -0.35) is behind a rider facing the road, and ahead of one
+        -- facing it. Round 5: the pavement is their own level and comes first, at either heading; at 804b3609 the
+        -- rider facing the road was placed on the road 1.05 m ahead.
         local f=fixture({two=true});stand_lines(f);stand_return(f,-.35);f.position=vector.create(0,KERB+ON_FOOT,-.34)
         f.answers={"glide","keep","keep","keep","keep"};f.settle_ticks=60;f.probe_peak=0
         local s=settle(f,4000)
         on_board_once(f,s,"t119")
         check(f.toggles==0,"t119: no Y before the placement: "..f.toggles.." Y")
         local q=f.sent[1].at
-        check(near(q.x,0) and near(q.z,.71) and math.abs(q.y-.950)<1e-6,"t119: on the road 1.05 m ahead, at its ground and 0.950 m: "..q.x..","..q.y..","..q.z)
+        local a=math.rad(135)
+        check(near(q.x,1.05*math.sin(a)) and near(q.z,-.34+1.05*math.cos(a)) and math.abs(q.y-(KERB+.950))<1e-6,
+            "t119, facing the road: on the pavement 1.05 m at +135 deg, at its ground and 0.950 m: "..q.x..","..q.y..","..q.z)
         check(said(f,"Return look: round 0.000,1.146,-0.340 heading 0.000, ground 0.000, 1.146 m under the rider: a rider standing on level ground reads 0.90 to 1.00 m over it, so they stand at about 0.196")==1
-            and said(f,"its ground 0.000: +0.000 m from the ground under the rider and -0.196 m from where they stand")==1,
-            "t119: the log gives both heights: "..stand_log(f))
+            and said(f,"Return look: 6 places level with where they stand, 10 with the ground under them; looking at them in that order.")==1
+            and said(f,"Return look: a place level with where they stand at 0.742,1.146,-1.082 (1.05 m at +135 deg), its ground 0.196: ")==1
+            and said(f,"m from where they stand and +0.196 m from the ground under them; sent at its ground and 0.950 m.")==1
+            and said(f,"is refused")==0,"t119: the log gives both heights, the order and the place: "..stand_log(f))
+        check(f.probe_peak<=45,"t119: at most 45 rays a tick: "..f.probe_peak)
+        -- Facing the pavement: the place ahead is on it.
+        local h=fixture({two=true});stand_lines(h);stand_return(h,-.35);h.position=vector.create(0,KERB+ON_FOOT,-.34);h.heading=math.pi
+        h.answers={"keep","keep","keep","keep","keep"}
+        s=settle(h,4000)
+        on_board_once(h,s,"t119 facing the pavement")
+        check(near(h.sent[1].at.x,0) and near(h.sent[1].at.z,-1.39) and math.abs(h.sent[1].at.y-(KERB+.950))<1e-6,
+            "t119, facing the pavement: on it 1.05 m ahead: "..h.sent[1].at.x..","..h.sent[1].at.z)
+        -- The pavement not free (a wall 0.30 m behind the kerb's face along it): the road, the ground under the root,
+        -- 0.196 m down, a step the way may take; placed 1.05 m ahead on it.
+        local g=fixture({two=true});stand_lines(g);stand_return(g,-.35,{{-50,50,-1,2,-.75,-.65}});g.position=vector.create(0,KERB+ON_FOOT,-.34)
+        g.answers={"keep","keep","keep","keep","keep"}
+        s=settle(g,4000)
+        on_board_once(g,s,"t119, the pavement walled")
+        check(near(g.sent[1].at.x,0) and near(g.sent[1].at.z,.71) and math.abs(g.sent[1].at.y-.950)<1e-6
+            and said(g,"is refused")==6
+            and said(g,"Return look: a place level with the ground under them at 0.000,0.950,0.710 (1.05 m at +0 deg), its ground 0.000: ")==1,
+            "t119, the pavement walled: each place on it refused first, then the road ahead: "..stand_log(g))
     end)
     -- Bollards 1.2 m high and 0.2 m across, 1.05 m from the rider half way between the eight directions: each stands
     -- within 0.6 m of a place 1.05 m away, off the lines to it, and further than 0.6 m from the places 1.65 m away.
@@ -2884,7 +2992,7 @@ function Tests.run()
         local a=math.rad(22.5+45*k);local x,z=1.05*math.sin(a),1.05*math.cos(a)
         BOLLARDS[#BOLLARDS+1]={x-.1,x+.1,-1,1.2,z-.1,z+.1}
     end
-    case("the second ring: where every place 1.05 m away is refused, the place 1.65 m ahead is taken; 45 rays a tick at most, ten ticks",function()
+    case("the second ring: where every place 1.05 m away is refused, the place 1.65 m ahead is taken; 45 rays a tick at most, nineteen ticks",function()
         local f=t126({"keep"},BOLLARDS)
         until_sent(f,40)
         check(#f.sent==1 and f.toggles==0,"placed, no Y: "..#f.sent.." "..f.toggles..": "..stand_log(f))
@@ -2896,7 +3004,7 @@ function Tests.run()
         end
         check(refused==8,"each place 1.05 m away is refused for the bollard beside it: "..refused..": "..stand_log(f))
         local first=f.rays[1].step
-        check(f.sent[1].step==first+9,"the ray under the rider on the first tick, then one place a tick: sent on the tenth: "..(f.sent[1].step-first))
+        check(f.sent[1].step==first+18,"the ray under the rider and the centres on the first tick, then two ticks a place: sent on the nineteenth: "..(f.sent[1].step-first))
         for step,n in f.cast_ticks do check(n<=45,"tick "..step.." cast "..n.." rays") end
         check(f.probe_peak<=45,"at most 45 rays a tick: "..f.probe_peak)
     end)
@@ -2908,21 +3016,23 @@ function Tests.run()
         check(s.phase=="blocked" and #f.sent==0 and f.toggles==5 and f.stops==stops+1 and s.detail=="Stock transition ended without an observed skateboard.",
             "no place: five Ys and the old stop: "..tostring(s.phase).." "..f.toggles.." "..#f.sent..": "..stand_log(f))
         check(said(f,"is refused")==16
-            and said(f,"Return look: no place on level ground of its own within 0.25 m of the rider's, 1.05 or 1.65 m away; asking for the board with Y.")==1
+            and said(f,"Return look: no place level with where they stand or with the ground under them, 1.05 or 1.65 m away; asking for the board with Y.")==1
             and said(f,"Return look, after")==0,"sixteen refused, one look, and no look again from the same spot: "..stand_log(f))
         local first,last=f.rays[1].step,0
         for _,r in f.rays do last=math.max(last,r.step) end
         check(f.cast_ticks[first+16]~=nil and last==first+16,"the search's last place on the seventeenth tick, and no ray after it: "..(last-first))
         check(f.entry:help_line()==NO_BOARD_LB,"the HUD: "..tostring(f.entry:help_line()))
     end)
-    case("a place's ground within 0.25 m of both the ground under the rider and where they stand: a barrier's top, a car's roof and drops are refused",function()
+    case("a place is taken at the level its ground is nearer, where the rider stands or the ground under them, within 0.08 m: a barrier's top, a car's roof and drops are refused",function()
         for _,row in {
             {"a barrier's top 0.80 m up under the place ahead",{{-.8,.8,-1,.80,.4,1.8}},1.014,
-                "Return look: the place 1.05 m away at +0 deg is refused: its ground 0.800 is +0.800 m from the ground under the rider and +0.736 m from where they stand, more than 0.25 m."},
+                "Return look: the place 1.05 m away at +0 deg is refused: its ground 0.800 is +0.736 m from where they stand and +0.800 m from the ground under them, neither within 0.08 m."},
             {"a car's roof 1.50 m up",{{-.8,.8,-1,1.5,.4,1.8}},1.014,
-                "Return look: the place 1.05 m away at +0 deg is refused: its ground 1.500 is +1.500 m from the ground under the rider and +1.436 m from where they stand, more than 0.25 m."},
+                "Return look: the place 1.05 m away at +0 deg is refused: its ground 1.500 is +1.436 m from where they stand and +1.500 m from the ground under them, neither within 0.08 m."},
             {"a drop of 0.40 m off a platform",{{-50,50,-1,.4,-50,.5}},.4+1.014,
-                "Return look: the place 1.05 m away at +0 deg is refused: its ground 0.000 is -0.400 m from the ground under the rider and -0.464 m from where they stand, more than 0.25 m."},
+                "Return look: the place 1.05 m away at +0 deg is refused: its ground 0.000 is -0.464 m from where they stand and -0.400 m from the ground under them, neither within 0.08 m."},
+            {"a slab 0.20 m up, a kerb's height, under the place ahead",{{-.7,.7,-1,.2,.4,1.7}},1.014,
+                "Return look: the place 1.05 m away at +0 deg is refused: its ground 0.200 is +0.136 m from where they stand and +0.200 m from the ground under them, neither within 0.08 m."},
             {"a drop of 1.00 m off a platform, past the ray's end",{{-50,50,-1,1.0,-50,.5}},1.0+1.014,
                 "Return look: the place 1.05 m away at +0 deg is refused: no ground under it."},
         } do
@@ -2931,55 +3041,74 @@ function Tests.run()
             check(said(f,row[4])==1,row[1]..": refused: "..stand_log(f))
             check(not (f.sent[1] and near(f.sent[1].at.x,0) and near(f.sent[1].at.z,1.05)),row[1]..": nobody is placed there")
         end
-        -- Where the ray under the rider and their own height disagree, a place must be near both. A platform 0.50 m high
-        -- over ground 0.10 m high ahead, the rider standing on it over a gap whose floor is 0.30 m: 1.150 m over it.
+        -- A platform 0.50 m high over ground 0.10 m high ahead, the rider standing on it over a gap whose floor is 0.30 m:
+        -- 1.150 m over it. The ground ahead is neither level, and the platform is where they stand.
         local PLATFORM={{-50,50,-1,.1,-50,50},{-50,50,-1,.5,-50,-.1},{-50,50,-1,.5,.1,.5},{-50,-.1,-1,.5,-.1,.1},{.1,50,-1,.5,-.1,.1},{-.1,.1,-1,.3,-.1,.1}}
         local f=t126({"keep"},PLATFORM,.5+.950)
         until_sent(f,40)
-        check(said(f,"Return look: the place 1.05 m away at +0 deg is refused: its ground 0.100 is -0.200 m from the ground under the rider and -0.400 m from where they stand, more than 0.25 m.")==1,
+        check(said(f,"Return look: the place 1.05 m away at +0 deg is refused: its ground 0.100 is -0.400 m from where they stand and -0.200 m from the ground under them, neither within 0.08 m.")==1,
             "a drop of 0.40 m from where they stand, though 0.20 m from the gap's floor: refused: "..stand_log(f))
         local a=math.rad(135)
         check(#f.sent==1 and near(f.sent[1].at.x,1.05*math.sin(a)) and near(f.sent[1].at.z,1.05*math.cos(a)) and math.abs(f.sent[1].at.y-1.45)<1e-6,
             "placed on the platform at +135 deg, at its ground and 0.950 m: "..stand_log(f))
-        -- The other way round: the rider on ground 0.60 m high over a drain whose floor is 0.10 m. Every place on the
-        -- ground they stand on is 0.50 m from the drain's floor, so none is taken and the Return asks with Y.
+        -- The rider on ground 0.60 m high over a drain 0.2 m across whose floor is 0.10 m: 1.450 m over the drain's floor.
+        -- Round 4 refused every place, each 0.50 m from that floor; round 5 takes the ground they stand on, level with
+        -- them and reached without a step, 1.05 m ahead.
         local DRAIN={{-50,50,-1,.6,-50,-.1},{-50,50,-1,.6,.1,50},{-50,-.1,-1,.6,-.1,.1},{.1,50,-1,.6,-.1,.1},{-.1,.1,-1,.1,-.1,.1}}
         local g=t126({"keep"},DRAIN,.6+.950)
         until_sent(g,40)
-        check(#g.sent==0 and g.toggles==1 and said(g,"is refused: its ground 0.600 is +0.500 m from the ground under the rider and +0.000 m from where they stand, more than 0.25 m.")==16,
-            "over a drain 0.50 m deep: all sixteen places refused, then Y: "..stand_log(g))
+        check(#g.sent==1 and g.toggles==0 and near(g.sent[1].at.z,1.05) and math.abs(g.sent[1].at.y-1.55)<1e-6
+            and said(g,"Return look: a place level with where they stand at 0.000,1.550,1.050 (1.05 m at +0 deg), its ground 0.600: ")==1,
+            "over a drain: placed on the ground they stand on: "..stand_log(g))
     end)
     case("the own place's rays are where it says: its centre's first, then everything over the place's own ground",function()
-        -- A slab 0.20 m high under the place ahead and its ring; the rider 1.014 m over the ground 0 under them.
-        local f=t126({"keep"},{{-.7,.7,-1,.2,.4,1.7}})
+        -- A slab 0.10 m high under the place ahead and its ring; the rider 1.014 m over the ground 0 under them, so they
+        -- stand at 0.064 and the slab is their own level (0.036 m from it, 0.100 m from the ground under them).
+        local f=t126({"keep"},{{-.7,.7,-1,.1,.4,1.7}})
         f.tick()
-        check(#f.rays==1 and f.toggles==0,"the first tick casts the ray under the rider only, and asks for nothing: "..#f.rays)
+        check(#f.rays==17 and f.toggles==0,"the first tick casts the ray under the rider and the sixteen places' centres, and asks for nothing: "..#f.rays)
         check(near(f.rays[1].from.y,1.014+.30) and near(f.rays[1].to.y,1.014-1.50),"the ray under the rider, as before")
+        for i,reach in {1.05,1.65} do
+            for k,deg in {0,45,-45,90,-90,135,-135,180} do
+                local c,a=f.rays[1+(i-1)*8+k],math.rad(deg)
+                check(near(c.from.x,reach*math.sin(a)) and near(c.from.z,reach*math.cos(a)) and near(c.to.x,c.from.x) and near(c.to.z,c.from.z)
+                    and near(c.from.y,1.014-.950+2) and near(c.to.y,-.5),
+                    "centre "..reach.." m at "..deg.." deg, from 2 m over the higher of where the rider stands and the ground under them, to 0.5 m under the lower: "..c.from.y.." to "..c.to.y)
+            end
+        end
+        f.tick()
+        local w={}
+        for i=18,#f.rays do w[#w+1]=f.rays[i] end
+        check(#w==41 and #f.sent==0,"the way to the place ahead takes 41 rays on the second tick: "..#w)
+        for k=1,6 do
+            check(near(w[k].from.z,.15*k) and near(w[k].from.y,.1+2) and near(w[k].to.y,1.014-.950-.5),
+                "way sample "..k.." from 2 m over the higher of where the rider stands and the place's ground, to 0.5 m under the lower")
+        end
+        for i,h in {.30,.55,.80,1.05,1.30,1.55,1.80} do
+            for k=1,5 do
+                local r=w[6+(i-1)*5+k]
+                check(near(r.from.z,0) and near(r.to.z,1.05) and near(r.from.y,1.014-.950+h) and near(r.to.y,1.014-.950+h),
+                    "line "..i.."."..k.." at "..h.." m over the lower of where the rider stands and the place's ground")
+            end
+        end
         f.tick()
         local p={}
-        for i=2,#f.rays do p[#p+1]=f.rays[i] end
-        check(#p==45 and #f.sent==1,"the place ahead takes 45 rays on the second tick, and is taken: "..#p)
-        local c=p[1]
-        check(near(c.from.x,0) and near(c.from.z,1.05) and near(c.to.x,0) and near(c.to.z,1.05) and near(c.from.y,1.014-.950+2) and near(c.to.y,-.5),
-            "the centre's ray first, from 2 m over the higher of where the rider stands and the ground under them, to 0.5 m under the lower: "..c.from.y.." to "..c.to.y)
-        for i,h in {.30,.55,.80,1.05,1.30,1.55,1.80} do
-            local r=p[1+i]
-            check(near(r.from.x,0) and near(r.from.z,.45) and near(r.to.z,1.05) and near(r.from.y,.2+h) and near(r.to.y,.2+h),"line "..i.." at "..h.." m over the place's ground")
-        end
-        check(near(p[9].from.z,1.05) and near(p[9].from.y,.5) and near(p[9].to.y,2.2),"the line up from 0.30 m to 2 m over the place's ground")
+        for i=18+41,#f.rays do p[#p+1]=f.rays[i] end
+        check(#p==37 and #f.sent==1,"the place ahead takes 37 rays on the third tick, and is taken: "..#p)
+        check(near(p[1].from.z,1.05) and near(p[1].from.y,.4) and near(p[1].to.y,2.1),"the line up from 0.30 m to 2 m over the place's ground")
         for i=0,11 do
-            local r=p[10+i];local a=math.rad(i*30)
-            check(near(r.from.x,.6*math.sin(a)) and near(r.from.z,1.05+.6*math.cos(a)) and near(r.from.y,2.2) and near(r.to.y,-.3),
-                "ring ray "..i.." from 2 m over the place's ground to 0.5 m under it")
+            local r=p[2+i];local a=math.rad(i*30)
+            check(near(r.from.x,.6*math.sin(a)) and near(r.from.z,1.05+.6*math.cos(a)) and near(r.from.y,1.014-.950+2) and near(r.to.y,1.014-.950-.5),
+                "ring ray "..i.." from 2 m over where the rider stands, the level the place is taken at, to 0.5 m under it")
         end
         for k,spoke in {{1.0,0},{.55,15}} do
             for i=0,11 do
-                local r=p[22+(k-1)*12+i];local a=math.rad(i*30+spoke[2])
-                check(near(r.from.y,.2+spoke[1]) and near(r.to.y,.2+spoke[1]) and near(r.to.x,.6*math.sin(a)) and near(r.to.z,1.05+.6*math.cos(a)),
+                local r=p[14+(k-1)*12+i];local a=math.rad(i*30+spoke[2])
+                check(near(r.from.y,.1+spoke[1]) and near(r.to.y,.1+spoke[1]) and near(r.to.x,.6*math.sin(a)) and near(r.to.z,1.05+.6*math.cos(a)),
                     "spoke "..i.." at "..spoke[1].." m over the place's ground")
             end
         end
-        check(math.abs(f.sent[1].at.y-(.2+.950))<1e-6 and said(f,"its ground 0.200: +0.200 m from the ground under the rider and +0.136 m from where they stand; sent at its ground and 0.950 m.")==1,
+        check(math.abs(f.sent[1].at.y-(.1+.950))<1e-6 and said(f,"Return look: a place level with where they stand at 0.000,1.050,1.050 (1.05 m at +0 deg), its ground 0.100: +0.036 m from where they stand and +0.100 m from the ground under them; sent at its ground and 0.950 m.")==1,
             "sent at the place's ground and 0.950 m: "..f.sent[1].at.y..": "..stand_log(f))
     end)
     -- Level ground with t126's answers to a Y: the calls 4b3d061d made, recorded by running this case with that
@@ -3055,8 +3184,9 @@ function Tests.run()
             local stops=f.stops
             local s=settle(f,4000)
             check(f.toggles==5 and #f.sent==1,"five Ys, then one placement: "..f.toggles.." "..#f.sent..": "..stand_log(f))
-            -- The look is made on the fifth's answer tick, and its place goes on the next, once the controls are let go.
-            check(f.sent[1].step==f.answered+1,"the place is sent on the tick after the fifth's answer: "..tostring(f.answered).." "..f.sent[1].step)
+            -- The look is made on the fifth's answer tick, the way to its place on the next, once the controls are let go,
+            -- and the place itself on the tick after, when it goes.
+            check(f.sent[1].step==f.answered+2,"the place is sent on the second tick after the fifth's answer: "..tostring(f.answered).." "..f.sent[1].step)
             check(said(f,"The game kept the rider on foot after the Return's Y, now at 0.000,1.014,0.000; looking again from where they stand before the Return stops.")==1,
                 "the fifth's answer: "..stand_log(f))
             if foot then
@@ -3070,7 +3200,7 @@ function Tests.run()
         g.on_stock=function() local ok=stock();g.rays_unavailable=g.toggles<5;return ok end
         local s=settle(g,4000)
         check(s.phase=="blocked" and g.toggles==5 and #g.sent==0
-            and said(g,"no place on level ground of its own within 0.25 m of the rider's, 1.05 or 1.65 m away; no request is left.")==1
+            and said(g,"no place level with where they stand or with the ground under them, 1.05 or 1.65 m away; no request is left.")==1
             and g.entry:help_line()==NO_BOARD_LB,"nothing found after the fifth: the old stop, and the HUD says what helps: "..stand_log(g))
     end)
     case("looks after a failed Y: where the rider moved, while they are down at the fifth, a place the rays cannot say for, and what each Y's answer is told as",function()
@@ -3085,15 +3215,20 @@ function Tests.run()
         local s=settle(f,4000)
         check(s.phase=="blocked" and f.toggles==5 and #f.sent==0
             and said(f,"The game kept the rider on foot after the Return's Y, now at 0.300,1.014,0.000; looking again from where they stand before the next Y.")==1
-            and said(f,"Return look, after a Y that ended settle_deadline: no place on level ground of its own")==1 and said(f,"is refused")==32,
+            and said(f,"Return look, after a Y that ended settle_deadline: no place level with where they stand or with the ground under them")==1 and said(f,"is refused")==32,
             "moved at the answer: one look from where they now stand, and none again from there: "..f.toggles.." "..stand_log(f))
-        -- Down at the fifth's answer, after looks that found nowhere: no sixth Y while they are down, and once they
-        -- stand, the look from there, then the old stop.
+        -- Down at the fifth's answer, after looks that found nowhere: the old stop on that tick, as at 4b3d061d, with no
+        -- sixth Y and no look (at 804b3609 the look waited for them to stand).
         local g=t126({"keep","keep","keep","keep","slump"},WALLS);g.down_ticks=30
-        s=settle(g,4000)
-        check(s.phase=="blocked" and g.toggles==5 and #g.sent==0
-            and said(g,"Return look, after a Y that ended settle_deadline: no place on level ground of its own within 0.25 m of the rider's, 1.05 or 1.65 m away; no request is left.")==1,
-            "down at the fifth's answer: no sixth Y, the look once they stand, and the old stop: "..g.toggles.." "..stand_log(g))
+        local gstep=g.on_step
+        g.on_step=function() local r=g.resolve;gstep();if r and not g.resolve and g.toggles==5 then g.answered=g.steps end end
+        local stopped
+        for _=1,4000 do g.tick();if g.entry:status().phase~="returning" then stopped=g.steps;break end end
+        s=g.entry:status()
+        check(s.phase=="blocked" and g.toggles==5 and #g.sent==0 and stopped==g.answered and said(g,"no request is left")==0
+            and g.entry:help_line()==NO_BOARD_LB,
+            "down at the fifth's answer: the old stop on that tick, no sixth Y, no look, and the HUD says what helps: "..g.toggles.." "
+            ..tostring(stopped).." "..tostring(g.answered).." "..stand_log(g))
         -- A place whose centre ray gets no answer: the look cannot say there, and the Return asks with Y on that tick.
         local h=t126({"keep","keep","keep","keep","keep"})
         h.world_answer=function() if h.casts==2 then return {status="unavailable"} end end
@@ -3124,7 +3259,7 @@ function Tests.run()
         local f=t126({"slump"});first_unanswered(f);f.down_ticks=1
         local s=settle(f,4000)
         on_board_once(f,s,"read down at the answer")
-        check(f.toggles==1 and said(f,"Return look, after a Y that ended settle_deadline: a place on level ground of its own")==1,
+        check(f.toggles==1 and said(f,"Return look, after a Y that ended settle_deadline: a place level with the ground under them")==1,
             "one Y, then the look from where they stood up: "..f.toggles..": "..stand_log(f))
         -- Down at the fifth's answer with every look before it one the rays could not say for: the old stop at once, as
         -- at 4b3d061d (the level rows with no rays make the same calls), though the rays would answer now.
@@ -3151,7 +3286,7 @@ function Tests.run()
         end
         local s=settle(f,6000)
         check(s.phase=="blocked" and f.toggles==5 and #f.sent==0,"five Ys and the old stop: "..tostring(s.phase).." "..f.toggles)
-        check(said(f,"Return look, a request under way: no place on level ground of its own")>=1 and said(f,"Return look, after")==0,
+        check(said(f,"Return look, a request under way: no place level with where they stand or with the ground under them")>=1 and said(f,"Return look, after")==0,
             "the look was made while the second Y settled, and none again from that spot: "..stand_log(f))
         -- The same with a second Y that settles at once, so no look is made while it settles: once its answer finds the
         -- rider standing, the look still owed is made, and none again from that spot.
@@ -3166,14 +3301,361 @@ function Tests.run()
         end
         local gstock,owed=g.on_stock,nil
         g.on_stock=function()
-            if g.toggles==3 then owed=said(g,"Return look, after a Y that ended settle_deadline: no place on level ground of its own") end
+            if g.toggles==3 then owed=said(g,"Return look, after a Y that ended settle_deadline: no place level with where they stand or with the ground under them") end
             return gstock()
         end
         s=settle(g,6000)
         check(s.phase=="blocked" and g.toggles==5 and #g.sent==0 and owed==1
-            and said(g,"Return look, after a Y that ended settle_deadline: no place on level ground of its own")==1
+            and said(g,"Return look, after a Y that ended settle_deadline: no place level with where they stand or with the ground under them")==1
             and said(g,"Return look, a request under way")==0,
             "the look owed is made at the second Y's answer, before the third, and none again from there: "..tostring(owed).." "..stand_log(g))
+    end)
+    -- The review of round 4 (804b3609), its own worlds as it built them: ground(x,z) gives the ground's height (nil for
+    -- none) and boxes {x1,x2,y1,y2,z1,z2} stand on it; a ray down finds the higher of the two under its start, any other
+    -- ray is marched in 600 steps and hits the first point under the ground or inside a box. A ray down that starts
+    -- inside a box hits at its own start, as the reviewer had it. Each W case below was red on 804b3609 for the reason
+    -- its name gives (run with that commit's Entry in place of this one), as was the 180 s wait.
+    local function review_world(f,ground,boxes)
+        boxes=boxes or {}
+        local function inside(b,x,y,z) return x>b[1] and x<b[2] and y>b[3] and y<b[4] and z>b[5] and z<b[6] end
+        local function top(x,z,from_y,to_y)
+            local best=nil
+            local h=ground(x,z)
+            if h and h<=from_y and h>=to_y then best=h end
+            for _,b in boxes do
+                if x>b[1] and x<b[2] and z>b[5] and z<b[6] then
+                    if from_y>b[3] and from_y<b[4] then return from_y end
+                    if b[4]<=from_y and b[4]>=to_y and (not best or b[4]>best) then best=b[4] end
+                end
+            end
+            return best
+        end
+        f.surface=function(x,z) return top(x,z,50,-50) end
+        f.ground_at=function(x,z) return top(x,z,50,-50) or -99 end
+        f.world_answer=function(from,to)
+            local dx,dy,dz=to.x-from.x,to.y-from.y,to.z-from.z
+            if math.abs(dx)<1e-7 and math.abs(dz)<1e-7 and dy<0 then
+                local y=top(from.x,from.z,from.y,to.y)
+                if not y then return {status="clear"} end
+                return {status="hit",position=vector.create(from.x,y,from.z),fraction=(from.y-y)/(from.y-to.y)}
+            end
+            for i=0,600 do
+                local t=i/600
+                local x,y,z=from.x+dx*t,from.y+dy*t,from.z+dz*t
+                local h=ground(x,z)
+                local hit=h~=nil and y<h
+                if not hit then for _,b in boxes do if inside(b,x,y,z) then hit=true;break end end end
+                if hit then return {status="hit",position=vector.create(x,y,z),fraction=t} end
+            end
+            return {status="clear"}
+        end
+    end
+    local function review_return(spec)
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-50)
+        review_world(f,spec.ground,spec.boxes)
+        f.position=vector.create(spec.x or 0,spec.y,spec.z or 0);f.heading=spec.heading or 0
+        f.answers=spec.answers or {"keep","keep","keep","keep","keep"};f.settle_ticks=1
+        f.probe_peak=0
+        return f,settle(f,6000)
+    end
+    -- t119's kerb: the pavement 0.196 m up for x < -0.02, the road at 0 beyond; the rider's root over the road's edge.
+    local function review_kerb(h) return function(x,z) if x< -.02 then return h end return 0 end end
+    case("review W1: at a kerb's very edge the Return places the rider on the pavement they stand on, facing along it either way or facing the road",function()
+        for _,row in {{0,"along the kerb"},{math.pi,"along the kerb, the other way"},{math.pi/2,"facing the road (W1b)"}} do
+            for _,ans in {"keep","give"} do
+                local f,s=review_return({ground=review_kerb(KERB),y=KERB+ON_FOOT,heading=row[1],answers={ans,ans,ans,ans,ans}})
+                local q=#f.sent==1 and f.sent[1].at
+                check(s.phase=="skateboard" and q and q.x< -.02 and near(f.surface(q.x,q.z),KERB) and math.abs(q.y-(KERB+ON_FOOT))<1e-6 and f.toggles==0,
+                    "W1 "..row[2]..", Y "..ans..": placed once on the pavement at its ground and 0.950 m, no Y: "..tostring(s.phase).." "..
+                    (q and string.format("%.3f,%.3f,%.3f",q.x,q.y,q.z) or "no placement").." "..stand_log(f))
+                check(said(f,"6 places level with where they stand, 10 with the ground under them; looking at them in that order.")==1
+                    and said(f,"Return look: a place level with where they stand at")==1,"W1 "..row[2]..": the pavement's places came first: "..stand_log(f))
+                check(f.probe_peak<=45,"W1 "..row[2]..": 45 rays a tick at most: "..f.probe_peak)
+            end
+        end
+    end)
+    -- t126 as t133's screenshot shows it: a kerb 0.064 m up, the road beyond it at +x, a truck ahead and barriers on the
+    -- pavement's side with a gap between them; the rider reads 1.014 m.
+    local REVIEW_T126={{-0.9,1.8,-1,3.0,1.0,6},{-1.6,-1.0,-1,.864,-4,-.5},{-1.6,-1.0,-1,.864,.5,4}}
+    case("review W2: in t126's screenshot world the pavement's places are looked at before the road's, and taken when clear",function()
+        -- Turned as t126's rider was (heading 1.881), a place on the pavement is clear: it is taken, not the road.
+        local f,s=review_return({ground=review_kerb(.064),y=1.014,boxes=REVIEW_T126,heading=1.881})
+        local q=#f.sent==1 and f.sent[1].at
+        check(s.phase=="skateboard" and q and q.x< -.02 and near(f.surface(q.x,q.z),.064) and math.abs(q.y-1.014)<1e-6,
+            "W2b turned to 1.881: placed on the pavement at its ground and 0.950 m, not on the road: "..tostring(s.phase).." "..
+            (q and string.format("%.3f,%.3f,%.3f",q.x,q.y,q.z) or "no placement").." "..stand_log(f))
+        -- Facing the truck (heading 0) every place on the pavement is behind a barrier or the truck: each is refused,
+        -- then the road 0.064 m down, the ground under the root, is taken.
+        f,s=review_return({ground=review_kerb(.064),y=1.014,boxes=REVIEW_T126})
+        q=#f.sent==1 and f.sent[1].at
+        check(s.phase=="skateboard" and q and near(q.x,1.05) and near(q.y,ON_FOOT) and near(q.z,0),
+            "W2 facing the truck: placed on the road 1.05 m away at +90 deg: "..tostring(s.phase).." "..stand_log(f))
+        check(said(f,"4 places level with where they stand, 7 with the ground under them; looking at them in that order.")==1 and said(f,"a place level with the ground under them at 1.050,0.950,0.000")==1,
+            "W2 facing the truck: the place on the road was taken as level with the ground under the rider, after their own: "..stand_log(f))
+        local own=0
+        for _,line in f.lines do if line:find("refused: something in the way",1,true) or line:find("refused: something stands beside it",1,true)
+            or line:find("refused: the ground",1,true) then own+=1 end end
+        check(own>=1,"W2 facing the truck: the pavement's places were refused, each said: "..stand_log(f))
+    end)
+    case("review W3: a gap in a barrier row between the pavement and a road 0.12 m lower does not take the rider into the road",function()
+        local s8=math.tan(math.rad(8))
+        for _,gap in {.6,.8,1.0,1.2,1.6} do for _,y in {1.014,ON_FOOT} do
+            local g2=gap/2
+            local f,s=review_return({ground=function(x,z) if x<.6 then return s8*z end return -.12 end,
+                boxes={{.6,1.2,-1,.68,g2,6},{.6,1.2,-1,.68,-6,-g2}},y=y})
+            local into=0
+            for _,t in f.sent do if t.at.x>=.6 then into+=1 end end
+            check(into==0,string.format("W3 gap %.1f m, rider reading %.3f: no placement past the barriers: %d %s",gap,y,into,stand_log(f)))
+            check(f.probe_peak<=45,"W3: 45 rays a tick at most: "..f.probe_peak)
+        end end
+        -- W3c: the pavement flat, bollards on the pavement side at the places, the gap 1.2 m.
+        local boxes={{.6,1.2,-1,.68,.6,6},{.6,1.2,-1,.68,-6,-.6}}
+        for k=0,15 do
+            local a=math.rad(22.5*k);local r=k%2==0 and 1.05 or 1.65
+            local bx,bz=r*math.sin(a),r*math.cos(a)
+            if bx<.3 then boxes[#boxes+1]={bx-.1,bx+.1,-1,1.2,bz-.1,bz+.1} end
+        end
+        local f,s=review_return({ground=function(x,z) if x<.6 then return 0 end return -.12 end,boxes=boxes,y=1.014})
+        local into=0
+        for _,t in f.sent do if t.at.x>=.6 then into+=1 end end
+        check(into==0 and s.phase=="blocked" and f.toggles==5,"W3c: no placement into the road; Y was asked as before: "..into.." "..tostring(s.phase).." "..stand_log(f))
+        check(said(f,"is refused: its ground -0.120 is -0.184 m from where they stand and -0.120 m from the ground under them, neither within 0.08 m.")>=1,
+            "W3c: the road's places are neither level, and said so: "..stand_log(f))
+    end)
+    case("review W4: a thin fence 0.36 to 0.40 m beside the rider refuses every place behind it, in the band and over it",function()
+        local s8=math.tan(math.rad(8))
+        for _,row in {{ON_FOOT,0,"in the band"},{1.03,0,"over the band"},{1.03,-.2,"over the band, beyond it 0.2 m lower"}} do
+            local f,s=review_return({ground=function(x,z) if x<.38 then return s8*z end return row[2] end,boxes={{.36,.40,-1,1.2,-6,6}},y=row[1]})
+            local behind=0
+            for _,t in f.sent do if t.at.x>=.36 then behind+=1 end end
+            check(behind==0,"W4 "..row[3]..": no placement behind the fence: "..behind.." "..stand_log(f))
+            check(f.probe_peak<=45,"W4: 45 rays a tick at most: "..f.probe_peak)
+        end
+    end)
+    case("review: the way's lines are a body's width, so an opening 0.40 m wide is refused and one 0.60 m wide passes",function()
+        -- Level ground, the rider over the band facing +x, a thin wall 0.30 to 0.40 m ahead across the way with an
+        -- opening of `gap` m centred on the line to the place ahead; the place's own ring and spokes (0.60 m) are clear of it.
+        for _,row in {{.40,false},{.60,true},{.80,true}} do
+            local g2=row[1]/2
+            local f=fixture({two=true});stand_lines(f);stand_return(f,-50,{{.3,.4,-1,1.6,g2,6},{.3,.4,-1,1.6,-6,-g2}})
+            f.position=vector.create(0,1.014,0);f.heading=math.pi/2;f.answers={"keep","keep","keep","keep","keep"}
+            local s=settle(f,6000)
+            local ahead=#f.sent==1 and near(f.sent[1].at.x,1.05) and near(f.sent[1].at.z,0)
+            if row[2] then
+                check(s.phase=="skateboard" and ahead and said(f,"1.05 m away at +0 deg is refused")==0,
+                    string.format("an opening %.2f m wide: the place ahead, through it, is taken: %s",row[1],stand_log(f)))
+            else
+                check(not ahead and said(f,"Return look: the place 1.05 m away at +0 deg is refused: something in the way, 0.30 m up, +0.250 m beside the line.")==1,
+                    string.format("an opening %.2f m wide: the place ahead is refused by the line 0.25 m beside its own: %s",row[1],stand_log(f)))
+            end
+        end
+    end)
+    case("review: a rider read down (ragdolled) for ever after the fifth Y gets the old stop at its answer, not 180 s later",function()
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-.35,{{-5,5,-1,3,.8,1.0},{-5,5,-1,3,-1.0,-.9}})
+        f.answers={"keep","keep","keep","keep","slump"};f.down_ticks=100000
+        local start=f.now
+        for _=1,15000 do f.tick();if f.entry:status().phase~="returning" then break end end
+        local s=f.entry:status()
+        check(s.phase=="blocked" and s.detail=="Stock transition ended without an observed skateboard." and f.toggles==5 and f.now-start<1000,
+            string.format("the old stop within 1 s: %s %s after %.1f s",tostring(s.phase),tostring(s.detail),(f.now-start)/1000))
+        check(f.entry:help_line()==NO_BOARD_LB,"and the HUD says to walk to open ground: "..tostring(f.entry:help_line()))
+    end)
+    case("the look owed after the fifth Y, with the rider read down between its two reads, stops at once with no sixth Y",function()
+        -- Level ground with no answer from the rays, so a look is owed after every failed Y. At the fifth's answer the
+        -- Return reads the rider standing and the look's own read, on the same tick, finds them ragdolled for good.
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-50);f.rays_unavailable=true
+        f.answers={"keep","keep","keep","keep","keep"}
+        local get,armed,fired=f.R.skater.get,false,nil
+        f.R.skater.get=function(...)
+            local out=table.pack(get(...))
+            if armed and not fired then fired=f.steps;f.ragdoll=true end
+            return table.unpack(out,1,out.n)
+        end
+        local stock=f.on_stock
+        f.on_stock=function() if f.toggles==5 then armed=true end;return stock() end
+        local s=settle(f,15000)
+        check(fired~=nil and s.phase=="blocked" and s.detail=="Stock transition ended without an observed skateboard." and f.toggles==5 and f.steps==fired,
+            "the old stop on that tick, five Ys: "..tostring(s.phase).." "..f.toggles.." Y, stopped "..(f.steps-(fired or 0)).." ticks after")
+        check(said(f,"looking again from where they stand before the Return stops.")==1,"the look owed was begun: "..stand_log(f))
+    end)
+    case("the way's last step, to the place's own ground, is judged as the others are",function()
+        -- A ramp 0.60 m wide up the line ahead, 0.045 m a sample to 0.270 m at 0.90 m, then the place's ground level with
+        -- the rider's: every step on the way is 0.045 m but the last, 0.270 m down.
+        local f,s=review_return({ground=function(x,z) if math.abs(x)<.3 and z>0 and z<1.0 then return .045*math.floor(z/.15+.5) end return 0 end,y=ON_FOOT})
+        check(said(f,"Return look: the place 1.05 m away at +0 deg is refused: the ground on the way steps -0.270 m 1.05 m out, more than 0.25 m.")==1,
+            "the place ahead is refused by its last step: "..stand_log(f))
+    end)
+    -- Game trial t139 (BmxBeta_20261116_t139\collect-225148\ReSkate.log, its TRIAL_PLACE SCAN lines): a rider on foot
+    -- teleported to t126's place and rays cast round them from an idle mod. The heights are against the ground under the
+    -- rider (199.324), at the angles from the heading the scan gives (its dir is stand_dir's); "deg" for the rings 1.05 m
+    -- and out is k*22.5, as the scan's 22, 67, 112 ... are.
+    local T139={x=549.461,y=200.338,z=1042.317,heading=1.881,ground=199.324,
+        rings={{.60,30,{.059,.869,.873,.759,.069,.005,.004,.002,-.000,-.003,-.004,-.005}},
+            {1.05,22.5,{.058,.063,.067,.071,.073,.884,.074,.008,.007,.005,.002,-.002,-.005,-.007,-.008,.054}},
+            {1.65,22.5,{.056,.063,.069,2.043,2.094,.080,.079,.013,.011,.007,.002,-.003,-.008,-.011,-.013,.049}},
+            {2.20,22.5,{.054,.062,.071,2.077,2.240,1.527,.194,.018,.015,.010,.003,-.004,-.010,-.015,-.018,.873}}},
+        -- Metres to the hit of a level line from the rider's centre at 0.30, 0.90 and 1.50 m over the ground under them,
+        -- at k*22.5 deg (false: clear).
+        lines={{.30,{.76,.52,.45,.45,.54,.83,false,false,false,false,false,false,false,false,false,1.80}},
+            {.90,{false,false,false,1.31,1.28,1.96,false,false,false,false,false,false,false,false,false,false}},
+            {1.50,{false,false,false,1.39,1.29,1.98,false,false,false,false,false,false,false,false,false,false}}}}
+    -- The world between the scan's rays is this test's construction, not t139's: in each 22.5 deg sector round the rider
+    -- what stood up (the barriers, the truck) is a run of radii at one height, from where the level lines hit it to past
+    -- the ring points that read its top and short of those that read ground; everywhere else the ground is the nearest
+    -- point the scan read ground at (the ring points under 0.3 m, and the ground under the rider at its centre).
+    local T139_STANDING={[0]={{.76,1.0,.87}},[1]={{.52,1.0,.869}},[2]={{.45,1.0,.873}},
+        [3]={{.45,1.0,.873},{1.35,1.9,2.043},{1.9,3,2.077}},[4]={{.54,1.0,.759},{1.28,1.9,2.094},{1.9,3,2.240}},
+        [5]={{.83,1.3,.884},{1.96,3,1.527}},[15]={{1.80,3,.873}}}
+    local function t139_dir(deg) local a=T139.heading+math.rad(deg);return math.sin(a),math.cos(a) end
+    local function t139_at(r,deg)
+        local x,z=t139_dir(deg)
+        return T139.x+r*x,T139.z+r*z
+    end
+    local function t139_world(f)
+        local samples={{T139.x,T139.z,0}}
+        for _,ring in T139.rings do for i,v in ring[3] do
+            if v<.3 then local x,z=t139_at(ring[1],(i-1)*ring[2]);samples[#samples+1]={x,z,v} end
+        end end
+        local function height(x,z)
+            local dx,dz=x-T139.x,z-T139.z
+            local r=math.sqrt(dx*dx+dz*dz)
+            local deg=(math.deg(math.atan2(dx,dz)-T139.heading))%360
+            local k=math.floor(deg/22.5+.5)%16
+            for _,run in T139_STANDING[k] or {} do if r>=run[1] and r<run[2] then return T139.ground+run[3] end end
+            local best,bd=0,math.huge
+            for _,s in samples do local d=(s[1]-x)^2+(s[2]-z)^2;if d<bd then best,bd=s[3],d end end
+            return T139.ground+best
+        end
+        f.t139_height=height
+        f.position=vector.create(T139.x,T139.y,T139.z);f.heading=T139.heading;f.casts=0;f.cast_ticks={};f.rays={}
+        f.ground_at=height
+        f.world=function(from,to)
+            f.casts+=1;f.cast_ticks[f.steps]=(f.cast_ticks[f.steps] or 0)+1;f.rays[#f.rays+1]={from=from,to=to,step=f.steps}
+            local dx,dy,dz=to.x-from.x,to.y-from.y,to.z-from.z
+            if math.abs(dx)<1e-4 and math.abs(dz)<1e-4 then
+                local h=height(from.x,from.z)
+                if from.y<h then return {status="hit",position=from,fraction=0} end
+                if h<to.y then return {status="clear"} end
+                return {status="hit",position=vector.create(from.x,h,from.z),fraction=(from.y-h)/(from.y-to.y)}
+            end
+            local n=math.ceil(math.sqrt(dx*dx+dy*dy+dz*dz)/.005)
+            for i=0,n do
+                local t=i/n
+                local x,y,z=from.x+dx*t,from.y+dy*t,from.z+dz*t
+                if y<height(x,z) then return {status="hit",position=vector.create(x,y,z),fraction=t} end
+            end
+            return {status="clear"}
+        end
+    end
+    case("t139: at t126's place, measured, the pavement's places behind the barriers are refused and the rider is placed on the open ground behind, level with the ground under them",function()
+        -- The world gives back the scan's own numbers: every ring point's ground, and every level line's hit to 0.05 m.
+        local w=fixture({two=true});stand_return(w,-50);t139_world(w)
+        local g=T139.ground
+        for _,ring in T139.rings do for i,v in ring[3] do
+            local x,z=t139_at(ring[1],(i-1)*ring[2])
+            local a=w.world(vector.create(x,g+3,z),vector.create(x,g-1,z))
+            check(a.status=="hit" and math.abs(a.position.y-(g+v))<1e-4,string.format("t139's ring %.2f m at %.1f deg reads %+.3f",ring[1],(i-1)*ring[2],v))
+        end end
+        for _,row in T139.lines do for i,d in row[2] do
+            local x,z=t139_at(2.4,(i-1)*22.5)
+            local a=w.world(vector.create(T139.x,g+row[1],T139.z),vector.create(x,g+row[1],z))
+            local got=a.status=="hit" and a.fraction*2.4 or false
+            check(d==false and got==false or d~=false and got~=false and math.abs(got-d)<=.05,
+                string.format("t139's level line %.2f m up at %.1f deg: %s, scan %s",row[1],(i-1)*22.5,tostring(got),tostring(d)))
+        end end
+        -- The rider as t139 read them, 1.014 m over the ground under them: their own level is 199.388.
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-50);t139_world(f)
+        f.answers={"give"};f.probe_peak=0
+        local s=settle(f,6000)
+        local q=#f.sent==1 and f.sent[1].at
+        check(s.phase=="skateboard" and f.toggles==0 and q and math.abs(q.x-549.782)<1e-3 and math.abs(q.y-200.269)<1e-3 and math.abs(q.z-1043.317)<1e-3,
+            "placed once, with no Y, 1.05 m away at -90 deg, at that place's ground and 0.950 m: "..tostring(s.phase).." "..stand_log(f))
+        check(said(f,"Return look: round 549.461,200.338,1042.317 heading 1.881, ground 199.324, 1.014 m under the rider: a rider standing on level ground reads 0.90 to 1.00 m over it, so they stand at about 199.388 (their height less 0.950 m) and not on level ground; no Y here")==1
+            and said(f,"Return look: 7 places level with where they stand, 8 with the ground under them; looking at them in that order.")==1
+            and said(f,"Return look: the place 1.65 m away at +90 deg is refused: its ground 201.388 is +2.000 m from where they stand and +2.064 m from the ground under them, neither within 0.08 m.")==1
+            and said(f,"Return look: the place 1.05 m away at +0 deg is refused: the ground on the way steps +0.811 m 0.90 m out, more than 0.25 m.")==1
+            and said(f,"Return look: the place 1.05 m away at +45 deg is refused: the ground on the way steps +0.814 m 0.60 m out, more than 0.25 m.")==1
+            and said(f,"Return look: the place 1.05 m away at +90 deg is refused: the ground on the way steps +0.690 m 0.60 m out, more than 0.25 m.")==1
+            and said(f,"Return look: the place 1.05 m away at +135 deg is refused: something in the way, 0.30 m up, -0.250 m beside the line.")==1
+            and said(f,"Return look: the place 1.65 m away at +135 deg is refused: something in the way, 0.30 m up, -0.250 m beside the line.")==1
+            and said(f,"Return look: the place 1.05 m away at -45 deg is refused: something stands beside it, 0.55 m over its ground.")==1
+            and said(f,"Return look: a place level with the ground under them at 549.782,200.269,1043.317 (1.05 m at -90 deg), its ground 199.319: -0.069 m from where they stand and -0.005 m from the ground under them; sent at its ground and 0.950 m.")==1
+            and said(f,"refused")==9,
+            "every place on the pavement was refused, each with its reason, before the open ground behind: "..stand_log(f))
+        check(f.probe_peak<=45,"45 rays a tick at most: "..f.probe_peak)
+        -- The trial's ride in: from on foot at 548.03,200.28,1042.78 (1.50 m behind the place) a tap rolls about 1.4 m.
+        -- Where it starts the ground is level all round, and the look asks with Y as on any level ground; at rest 0.05 and
+        -- 0.10 m behind t126's place the root is over the road at 0.950 m and the ring meets the barriers' tops, so the
+        -- look cannot say and asks with Y as 4b3d061d did; 0.20 m back the ring is level.
+        for _,row in {{548.03,200.28,1042.78,"level ground within 0.60 m of 548.030,200.280,1042.780 heading 1.881, ground 199.335, 0.945 m under the rider; asking for the board with Y."},
+            {-.05,nil,nil,"the rays cannot say round 549.413,200.274,1042.332 heading 1.881, ground 199.324, 0.950 m under the rider (9 level, 0 raised, 0 lower, 3 not ground, 0 unanswered); asking for the board with Y."},
+            {-.10,nil,nil,"the rays cannot say round 549.366,200.274,1042.348 heading 1.881, ground 199.324, 0.950 m under the rider (9 level, 0 raised, 0 lower, 3 not ground, 0 unanswered); asking for the board with Y."},
+            {-.20,nil,nil,"level ground within 0.60 m of 549.271,200.274,1042.378 heading 1.881, ground 199.324, 0.950 m under the rider; asking for the board with Y."}} do
+            local h=fixture({two=true});stand_lines(h);stand_return(h,-50);t139_world(h)
+            if row[2] then h.position=vector.create(row[1],row[2],row[3])
+            else local x,z=t139_at(-row[1],180);h.position=vector.create(x,h.t139_height(x,z)+ON_FOOT,z) end
+            h.answers={"give"}
+            local hs=settle(h,6000)
+            check(hs.phase=="skateboard" and h.toggles==1 and said(h,"Return look: "..row[4])==1,"the look on the way in: "..row[4].." | "..stand_log(h))
+        end
+    end)
+    -- t101's kerb as a plane, for riders t101 did not stand where: the road 198.744 and the kerb's top 198.944, its face
+    -- square to t101's heading and FACE m behind the refused spot. t101's ring there puts the face between 0 (the road
+    -- at 90 and 270 deg) and 0.30 m behind (the top at 120 and 240 deg); FACE is half way, this test's choice. A ray down
+    -- finds the ground; any other ray is marched in 5 mm steps and hits under it.
+    local FACE=.15
+    local function t101_plane(f,x,y,z)
+        local o,h=T101.refused,T101.heading
+        local function height(px,pz)
+            local along=(px-o.x)*math.sin(h)+(pz-o.z)*math.cos(h)
+            return along< -FACE and T101.top or T101.road
+        end
+        f.position=vector.create(x,y,z);f.heading=h;f.casts=0;f.cast_ticks={};f.rays={}
+        f.ground_at=height
+        f.world=function(from,to)
+            f.casts+=1;f.cast_ticks[f.steps]=(f.cast_ticks[f.steps] or 0)+1;f.rays[#f.rays+1]={from=from,to=to,step=f.steps}
+            local dx,dy,dz=to.x-from.x,to.y-from.y,to.z-from.z
+            if math.abs(dx)<1e-4 and math.abs(dz)<1e-4 then
+                local g=height(from.x,from.z)
+                if g>from.y or g<to.y then return {status="clear"} end
+                return {status="hit",position=vector.create(from.x,g,from.z),fraction=(from.y-g)/(from.y-to.y)}
+            end
+            local n=math.ceil(math.sqrt(dx*dx+dy*dy+dz*dz)/.005)
+            for i=0,n do
+                local t=i/n
+                local px,py,pz=from.x+dx*t,from.y+dy*t,from.z+dz*t
+                if py<height(px,pz) then return {status="hit",position=vector.create(px,py,pz),fraction=t} end
+            end
+            return {status="clear"}
+        end
+    end
+    case("t118 and t119 on t101's kerb: beside it the rider is placed on the road ahead; on its very edge, on the kerb's top they stand on",function()
+        -- t118 (round 3, 516c6a58) was placed beside the kerb 0.68 s after the get-off, 0.08 m from the target: the
+        -- rider where t101's refused spot is, 0.950 m over the road.
+        local o=T101.refused
+        local f=fixture({two=true});stand_lines(f);stand_return(f,-50);t101_plane(f,o.x,o.y,o.z)
+        f.answers={"keep","keep","keep","keep","keep"};f.probe_peak=0
+        local s=settle(f,1500)
+        local q=#f.sent==1 and f.sent[1].at
+        check(s.phase=="skateboard" and f.toggles==0 and q and close(q.x,620.700) and close(q.y,199.694) and close(q.z,1068.931),
+            "t118: placed once, no Y, at t101's place ahead: "..tostring(s.phase).." "..stand_log(f))
+        check(said(f,"Return look: the ground within 0.60 m of 621.088,199.694,1067.955 heading -0.378, ground 198.744, 0.950 m under the rider is not level (7 level, 5 raised, 0 lower, 0 not ground, 0 unanswered); looking 1.05 m away.")==1
+            and said(f,"refused")==3 and f.probe_peak<=45,"t118: the ring t101 read, the three places on the top refused: "..f.probe_peak.." "..stand_log(f))
+        -- t119: on the kerb's very edge, the root 0.01 m on the road's side of the face, reading 1.150 m over the road
+        -- as t119 did: they stand on the top, 0.200 m up; facing the road and facing the kerb.
+        for _,row in {{0,"facing the road",135},{math.pi,"facing the kerb",0}} do
+            local ux,uz=t101_dir(180)
+            local x,z=o.x+(FACE-.01)*ux,o.z+(FACE-.01)*uz
+            local g=fixture({two=true});stand_lines(g);stand_return(g,-50);t101_plane(g,x,T101.road+1.150,z)
+            g.heading=T101.heading+row[1];g.answers={"keep","keep","keep","keep","keep"};g.probe_peak=0
+            local gs=settle(g,1500)
+            local p=#g.sent==1 and g.sent[1].at
+            check(gs.phase=="skateboard" and g.toggles==0 and p and close(p.y,T101.top+.950) and math.abs(g.ground_at(p.x,p.z)-T101.top)<1e-6,
+                "t119 "..row[2]..": placed once, no Y, on the kerb's top at its ground and 0.950 m: "..tostring(gs.phase).." "..stand_log(g))
+            check(said(g,"so they stand at about 198.944 (their height less 0.950 m) and not on level ground")==1
+                and said(g,"Return look: a place level with where they stand at")==1 and said(g,string.format("(1.05 m at %+d deg)",row[3]))>=1 and g.probe_peak<=45,
+                "t119 "..row[2]..": the place is on their own level at "..row[3].." deg: "..g.probe_peak.." "..stand_log(g))
+        end
     end)
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false,gameplay=false}
 end

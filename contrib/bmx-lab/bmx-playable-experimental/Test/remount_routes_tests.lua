@@ -3162,12 +3162,15 @@ function T.run()
             end
         end
     end
-    case(function() -- t126 and t119 through the real Core: placed on the board by the look, with no Y first.
+    -- t126 and t119 through the real Core: placed on the board by the look, with no Y first. Round 5: t119's rider,
+    -- facing the road on the kerb's very edge, is placed on the pavement they stand on, 1.05 m at +135 deg.
+    local A135=math.rad(135)
+    case(function()
         local T126={{.75,1.35,-1,.80,-3.3,-.30},{.75,1.35,-1,.80,.30,3.3},{-3.5,-1.0,-1,3.0,-4,4}}
         for _,row in ipairs({
-            {"t126, every Y a fall",vector.create(0,1.014,0),T126,{"fall","fall","fall","fall","fall"},1.05},
-            {"t126, every Y kept on foot to its deadline",vector.create(0,1.014,0),T126,{"keep","keep","keep","keep","keep"},1.05},
-            {"t119, a kerb's very edge",vector.create(0,.196+.950,-.34),{{-50,50,-1,.196,-50,-.35}},{"glide","keep","keep","keep","keep"},.71},
+            {"t126, every Y a fall",vector.create(0,1.014,0),T126,{"fall","fall","fall","fall","fall"},{0,.950,1.05}},
+            {"t126, every Y kept on foot to its deadline",vector.create(0,1.014,0),T126,{"keep","keep","keep","keep","keep"},{0,.950,1.05}},
+            {"t119, a kerb's very edge",vector.create(0,.196+.950,-.34),{{-50,50,-1,.196,-50,-.35}},{"glide","keep","keep","keep","keep"},{1.05*math.sin(A135),.196+.950,-.34+1.05*math.cos(A135)}},
         }) do
             local lines={}
             local w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end});box_world(w,row[2],row[3],row[4])
@@ -3181,8 +3184,9 @@ function T.run()
                 ..tostring(s.detail)..", stock "..w.stock..", "..(w.pulse_n-pulses).." Y, "..#w.sent.." teleports: "..table.concat(said," | "))
             check(w.pulse_n==pulses and #w.sent==1 and w.sent[1].on_board==true and w.sent[1].stock==504 and w.placed==0,
                 row[1]..": by one placement from on foot and no Y: "..(w.pulse_n-pulses).." Y, "..#w.sent.." teleports")
-            check(math.abs(w.sent[1].at.z-(row[2].z+1.05))<1e-6 and math.abs(w.sent[1].at.y-.950)<1e-6,
-                row[1]..": 1.05 m ahead, at its ground and 0.950 m: "..w.sent[1].at.z..","..w.sent[1].at.y)
+            local q,want=w.sent[1].at,row[5]
+            check(math.abs(q.x-want[1])<1e-6 and math.abs(q.y-want[2])<1e-6 and math.abs(q.z-want[3])<1e-6,
+                row[1]..": placed at its ground and 0.950 m, where the look says: "..q.x..","..q.y..","..q.z)
         end
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}

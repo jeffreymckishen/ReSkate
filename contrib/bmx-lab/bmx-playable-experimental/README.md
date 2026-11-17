@@ -707,35 +707,48 @@ offline the game does not keep it, so set it again each launch.
   the rider, the look cannot say (a rider reading more than 1.00 m over it: see below). Level all round, or anything
   the rays cannot say, and the Return makes exactly the calls it made before, on the same ticks, on success and on
   failure (tested call by call against the previous version). Raised or lower ground beside level ground starts a
-  search, one place a tick, 1.05 m away: ahead first (at t87's spot the place with the most room from the kerb, and
-  the rider's own heading), then 45 degrees right and left, 90, 135 and straight back. A place is taken only when
-  seven level lines from the rider to it, 0.30 to 1.80 m over the rider's ground, are clear, nothing over it is lower
-  than 2 m over that ground, its ground and 12 points 0.60 m round it are level with the rider's ground, and 24 level
-  spokes out to those points, 1.0 m and 0.55 m up, the second turned half a step, are clear: 45 rays in a tick, under
-  the SDK's 64. The rider is then placed there once, on the board, with no Y, at the place's x and z and their own
-  height over its ground, and the Return ends as when a Y gives the board, once the game is done with the teleport
-  and the rider has read the same way for 250 ms (6 s at most). The Return's measured placement is not sent after
-  it. If the game leaves the rider on foot there, the Return asks with Y from where they stand, as before. When a Y
-  is answered with the rider still on foot after the whole switch, a look made while it settled may place the rider
-  in place of the next Y, once a Return, at no cost in tries. With nowhere to place the rider, the five Ys and the
-  stop are as before, and the stop's HUD says "The game wouldn't give the board here. Walk to open ground, then press
-  Y for your board." (in bike mode, "... then press Y to ride."). A Recover's Return makes no look, and asks with Y
-  as before.
+  search for a place 1.05 m away the rider could have reached themself in a straight line: ahead first (at t87's
+  spot the place with the most room from the kerb, and the rider's own heading), then 45 degrees right and left, 90,
+  135 and straight back. The centres of the eight are cast at once, and only those whose ground is level with the
+  rider's are looked at. For each, the way: the ground every 0.15 m from the rider to it may step 0.25 m at most
+  between neighbours (t101's kerb is 0.200 m; a barrier's foot, a wall or a hole is more), and seven level lines from
+  the rider's own centre to it, 0.30 to 1.80 m up, are clear on the line and 0.125 m and 0.25 m either side of it (a
+  body 0.50 m wide), so a fence, a post, a barrier or a vehicle however near the rider refuses every place behind
+  it, and an opening narrower than 0.50 m is not gone through. Then the place: nothing over it lower than 2 m over its
+  ground, 12 points 0.60 m round it level, and 24 level spokes out to those points, 1.0 m and 0.55 m up, the second
+  turned half a step, clear. The way and the place take a tick each, 41 and 37 rays (the first tick 21), under the
+  SDK's 64, so a search ends within 17 ticks (0.28 s). The rider is then placed there once, on the board, with no Y,
+  at the place's x and z and their own height over its ground, and the Return ends as when a Y gives the board, once
+  the game is done with the teleport and the rider has read the same way for 250 ms (6 s at most). The Return's
+  measured placement is not sent after it. If the game leaves the rider on foot there, the Return asks with Y from
+  where they stand, as before. When a Y is answered with the rider still on foot after the whole switch, a look made
+  while it settled may place the rider in place of the next Y, once a Return, at no cost in tries. With nowhere to
+  place the rider, the five Ys and the stop are as before, and the stop's HUD says "The game wouldn't give the board
+  here. Walk to open ground, then press Y for your board." (in bike mode, "... then press Y to ride."). A
+  Recover's Return makes no look, and asks with Y as before.
   A rider reading more than 1.00 m over the ground under them (the ground under them lower than their feet) is not
-  standing on level ground, and is no longer asked with Y there; one reading under 0.90 m still cannot say, as before. In trial t119 (on a kerb's very edge, 1.150 m) that Y was refused and the rider was placed 7.9 s
-  after the get-off; in t126 (a pavement beside concrete road barriers, a parked truck a metre away, 1.014 m) the Y
-  ended in a fall, a second Y went 18 s later with no look before it, and 66 s after the get-off the rider was on foot
-  with no board. Now the search starts at once, and each place is judged by its own ground: the ground at its centre
-  must be within 0.25 m both of the ground the ray under the rider found and of where the rider stands by their height
-  (their reported height less 0.950 m), so a barrier's top, a car's roof or a drop is refused; its 12 ring points must
-  be level with that ground, and the lines to it, the ray up and the spokes are measured from it. The eight places
-  1.05 m away come first, then the same eight 1.65 m away, one a tick (at most 17 ticks, 45 rays a tick), and the
-  rider is placed once on the board at the place's ground and 0.950 m. After any Y that ends without the board (kept
-  on foot, a fall, the deadline with the rider down), once the rider stands on foot again a look is made from where
-  they stand and may place them in place of the next Y, unless the last look from that spot said level or found
-  nowhere, or the look made while that Y settled was made from there; on level ground the calls are still the previous version's, tested call by call. With nowhere found the
-  Ys and the stop are as before, with the HUD line above. This round is untried in the game until a trial of this
-  version, and t126's place has never been measured with rays: the tests build a pavement, barriers and a truck there.
+  standing on level ground, and is no longer asked with Y there; one reading under 0.90 m still cannot say, as
+  before. In trial t119 (on a kerb's very edge, 1.150 m) that Y was refused and the rider was placed 7.9 s after the
+  get-off. In t126 (1.014 m) the Y ended in a fall, a second Y 18 s later with no look before it ran to the settle's
+  deadline, and 66 s after the get-off the mod read the rider on the board, which came by the game's own doing; they
+  read on foot again 40 s later, after the pad script's next presses. Trial t139 then measured t126's place with rays
+  from an idle mod: the rider read 1.014 m there too, standing on a pavement about 0.064 m over the ground under
+  their root, concrete barriers ahead and to one side (tops 0.76 to 0.88 m), a parked truck beyond them, and from 135
+  to 315 degrees open ground within 0.018 m of the ground under the root. Now the search starts at once, from where
+  the rider stands (their reported height less 0.950 m): the places 1.05 m and 1.65 m away whose ground is within
+  0.08 m of where they stand come first, nearest first, then those within 0.08 m of the ground under the root; each
+  is taken at the level it is nearer, so t139's open ground is the ground under the root, not the rider's own level,
+  and is looked at second. The way and the place are judged as above, from that level, in at most 33 ticks (0.55 s),
+  45 rays a tick at most, and the rider is placed at the place's ground and 0.950 m. In a world built from t139's
+  numbers every place on the pavement is refused (the barriers on the way, or beside the line) and the rider is
+  placed on the open ground 1.05 m away at -90 degrees. After any Y that ends without the board (kept on foot, a
+  fall, the deadline with the rider down), once the rider stands on foot again a look is made from where they stand
+  and may place them in place of the next Y, unless the last look from that spot said level or found nowhere, or the
+  look made while that Y settled was made from there; after the fifth Y a rider still down gets the stop at once,
+  as before (the previous version could wait 3 minutes for them to stand). On level ground every Y, stop and
+  teleport is still the previous version's, tested call by call. With nowhere found the Ys and the stop are as
+  before, with the HUD line above. Neither this round nor the previous one (which took the first place in direction order within 0.25 m of both
+  levels) has been tried in the game.
   What the game has shown: in t101, with the mod idle and rays cast by hand at t87's spot, the ring read the road at
   7 of its 12 points and the kerb's top, 0.200 m higher, at the 5 behind the rider; the places ahead and 45 degrees
   either side had all of their ring on the road; and one teleport with on_board=true sent by hand to the place ahead,

@@ -15,11 +15,6 @@ constexpr bool advance(std::uint64_t& generation) noexcept {
     if (generation == std::numeric_limits<std::uint64_t>::max()) return false;
     ++generation; return true;
 }
-constexpr bool published(const actor_control::Snapshot& snapshot, std::uint64_t owner,
-    actor_control::Ticket ticket) noexcept {
-    return owner && ticket && snapshot.available && snapshot.owner == owner && snapshot.ticket == ticket &&
-        snapshot.domain == actor_control::Domain::equipment && snapshot.phase == actor_control::Phase::published;
-}
 // The global destruction epoch brackets a current observation. It is not the
 // durable identity of a local actor, and does not qualify child-object ABA.
 template<class Binding> constexpr bool same_identity(const Binding& left, const Binding& right) noexcept {

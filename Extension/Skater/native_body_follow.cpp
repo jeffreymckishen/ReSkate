@@ -4,70 +4,15 @@
 #include <cmath>
 
 namespace dingosdk::body_follow_native {
-const char* diagnostic_stage_name(DiagnosticStage stage) noexcept {
-    switch (stage) {
-    case DiagnosticStage::not_attempted: return "not_attempted";
-    case DiagnosticStage::prepare_guard: return "prepare_guard";
-    case DiagnosticStage::enter: return "enter";
-    case DiagnosticStage::inspect_first: return "inspect_first";
-    case DiagnosticStage::first_identity: return "first_identity";
-    case DiagnosticStage::first_admission: return "first_admission";
-    case DiagnosticStage::supplied_copy: return "supplied_copy";
-    case DiagnosticStage::supplied_finite: return "supplied_finite";
-    case DiagnosticStage::measure: return "measure";
-    case DiagnosticStage::measured_allocation: return "measured_allocation";
-    case DiagnosticStage::borrow: return "borrow";
-    case DiagnosticStage::borrow_current: return "borrow_current";
-    case DiagnosticStage::borrow_join: return "borrow_join";
-    case DiagnosticStage::transform: return "transform";
-    case DiagnosticStage::borrow_recheck: return "borrow_recheck";
-    case DiagnosticStage::inspect_closing: return "inspect_closing";
-    case DiagnosticStage::closing_identity: return "closing_identity";
-    case DiagnosticStage::closing_admission: return "closing_admission";
-    case DiagnosticStage::final_source: return "final_source";
-    case DiagnosticStage::final_published: return "final_published";
-    case DiagnosticStage::current_guard: return "current_guard";
-    case DiagnosticStage::inspect_current: return "inspect_current";
-    case DiagnosticStage::current_identity: return "current_identity";
-    case DiagnosticStage::current_admission: return "current_admission";
-    case DiagnosticStage::current_source: return "current_source";
-    case DiagnosticStage::current_published: return "current_published";
-    case DiagnosticStage::fence_guard: return "fence_guard";
-    case DiagnosticStage::fence_actor: return "fence_actor";
-    case DiagnosticStage::fence_basis: return "fence_basis";
-    case DiagnosticStage::fence_world: return "fence_world";
-    case DiagnosticStage::fence_state: return "fence_state";
-    case DiagnosticStage::fence_closing_actor: return "fence_closing_actor";
-    case DiagnosticStage::fence_drained: return "fence_drained";
-    case DiagnosticStage::park_history: return "park_history";
-    case DiagnosticStage::park_guard: return "park_guard";
-    case DiagnosticStage::park_actor: return "park_actor";
-    case DiagnosticStage::park_observe: return "park_observe";
-    case DiagnosticStage::park_closing_actor: return "park_closing_actor";
-    case DiagnosticStage::park_drained: return "park_drained";
-    case DiagnosticStage::park_match: return "park_match";
-    case DiagnosticStage::complete_drained: return "complete_drained";
-    case DiagnosticStage::complete_history: return "complete_history";
-    case DiagnosticStage::complete_actor: return "complete_actor";
-    case DiagnosticStage::complete_closing_drained: return "complete_closing_drained";
-    case DiagnosticStage::complete_retire: return "complete_retire";
-    }
-    return "unknown";
-}
 namespace {
 struct LastError {
     DWORD value{GetLastError()};
     ~LastError() { SetLastError(value); }
 };
-void at(Diagnostic& diagnostic, DiagnosticStage stage) noexcept { diagnostic.stage = stage; }
 bool inspect_at(const Binding& binding, actor_control_native::Actor& actor,
-    actor_control_native::State& state, actor_control_native::Reason& reason,
-    Diagnostic& diagnostic, DiagnosticStage stage, bool cleanup = false) noexcept {
-    diagnostic.stage = diagnostic.actor_stage = stage;
-    diagnostic.actor = {}; diagnostic.facts = {};
-    const bool result = actor_control_native::inspect(binding.owner, binding.sequence, binding.actor,
-        actor, state, reason, diagnostic.actor, diagnostic.facts, cleanup);
-    return result;
+    actor_control_native::State& state, actor_control_native::Reason& reason, bool cleanup = false) noexcept {
+    return actor_control_native::inspect(binding.owner, binding.sequence, binding.actor,
+        actor, state, reason, cleanup);
 }
 bool joined(const actor_control_native::Actor& actor, const owned_bodies::MeasuredSource& source) noexcept {
     return actor.domain == actor_control::Domain::follow &&
@@ -122,62 +67,42 @@ bool publish_binding(Binding& out, actor_control_native::Reason& reason) noexcep
 bool prepare_target(const Binding& binding, std::uintptr_t rig, std::uintptr_t context,
     const std::array<float, 16>* supplied, const Attachment& attachment,
     PreparedTarget& out, actor_control_native::Reason& reason) noexcept {
-    Diagnostic diagnostic;
-    return prepare_target(binding, rig, context, supplied, attachment, out, reason, diagnostic);
-}
-bool prepare_target(const Binding& binding, std::uintptr_t rig, std::uintptr_t context,
-    const std::array<float, 16>* supplied, const Attachment& attachment,
-    PreparedTarget& out, actor_control_native::Reason& reason, Diagnostic& diagnostic) noexcept {
     LastError error; reason = actor_control_native::Reason::unavailable;
-    diagnostic = {}; at(diagnostic, DiagnosticStage::prepare_guard);
     if (out.ready || out.call.active() || !binding.reserved || !binding.published || binding.stopped ||
         !supplied || binding.actor.rig != rig || binding.actor.context != context ||
         !binding.admission || !owned_body::finite(attachment.offset_from_com, 10) || !body_follow_transform::unit(attachment.root_in_body) || !published(binding)) return false;
-    diagnostic.stage = diagnostic.actor_stage = DiagnosticStage::enter;
-    if (!actor_control_native::enter(binding.owner, binding.sequence, binding.actor, out.call, diagnostic.actor)) return false;
+    if (!actor_control_native::enter(binding.owner, binding.sequence, binding.actor, out.call)) return false;
     actor_control_native::Actor first; actor_control_native::State state;
-    if (!inspect_at(binding, first, state, reason, diagnostic, DiagnosticStage::inspect_first)) return false;
+    if (!inspect_at(binding, first, state, reason)) return false;
     reason = actor_control_native::Reason::unavailable;
-    at(diagnostic, DiagnosticStage::first_identity);
     if (first != binding.actor) return false;
-    at(diagnostic, DiagnosticStage::first_admission);
     if (!binding.admission(state)) { reason = actor_control_native::Reason::unsupported_state; return false; }
-    at(diagnostic, DiagnosticStage::supplied_copy);
     if (!memory::peek(reinterpret_cast<std::uintptr_t>(supplied), out.value)) return false;
-    at(diagnostic, DiagnosticStage::supplied_finite);
     // Validate XYZ only; keep all supplied SIMD fourth words without rewriting them.
     const auto failed_lane = body_follow_transform::first_nonfinite_xyz(out.value);
     if (failed_lane != body_follow_transform::no_failed_lane) {
-        diagnostic.supplied_failed_lane = failed_lane;
         return false;
     }
-    at(diagnostic, DiagnosticStage::measure);
     if (!owned_bodies::try_measure_source(binding.owner, binding.source, out.source) ||
-        (at(diagnostic, DiagnosticStage::measured_allocation), !out.source.same_allocation(binding.source))) return false;
+        (!out.source.same_allocation(binding.source))) return false;
     {
         owned_bodies::SourceBorrow borrow;
-        at(diagnostic, DiagnosticStage::borrow);
         if (!owned_bodies::try_borrow_source(binding.owner, out.source, borrow)) return false;
-        at(diagnostic, DiagnosticStage::borrow_current);
         const auto* current = borrow.current();
-        if (!current || (at(diagnostic, DiagnosticStage::borrow_join), !joined(first, *current)) ||
-            (at(diagnostic, DiagnosticStage::transform), !body_follow_transform::transform(current->sample(), attachment.offset_from_com, attachment.root_in_body, out.value))) return false;
+        if (!current || (!joined(first, *current)) ||
+            (!body_follow_transform::transform(current->sample(), attachment.offset_from_com, attachment.root_in_body, out.value))) return false;
         out.sample = current->sample();
-        at(diagnostic, DiagnosticStage::borrow_recheck);
         if (!borrow.current()) return false;
     }
     // No body-service lock is held during actor recapture, and no body borrow
     // may cross the future original invocation. All facts remain sampled.
     actor_control_native::Actor after;
-    if (!inspect_at(binding, after, state, reason, diagnostic, DiagnosticStage::inspect_closing)) return false;
+    if (!inspect_at(binding, after, state, reason)) return false;
     reason = actor_control_native::Reason::unavailable;
-    at(diagnostic, DiagnosticStage::closing_identity);
     if (after != first) return false;
-    at(diagnostic, DiagnosticStage::closing_admission);
     if (!binding.admission(state)) { reason = actor_control_native::Reason::unsupported_state; return false; }
-    at(diagnostic, DiagnosticStage::final_source);
     if (!current_source(binding.owner, out.source, &after, true) ||
-        (at(diagnostic, DiagnosticStage::final_published), !published(binding))) return false;
+        (!published(binding))) return false;
     out.actor = binding.actor;
     out.owner = binding.owner; out.sequence = binding.sequence;
     out.ready = true; reason = actor_control_native::Reason::none;
@@ -185,13 +110,7 @@ bool prepare_target(const Binding& binding, std::uintptr_t rig, std::uintptr_t c
 }
 bool current_target(const Binding& binding, PreparedTarget& target,
     actor_control_native::Reason& reason) noexcept {
-    Diagnostic diagnostic;
-    return current_target(binding, target, reason, diagnostic);
-}
-bool current_target(const Binding& binding, PreparedTarget& target,
-    actor_control_native::Reason& reason, Diagnostic& diagnostic) noexcept {
     LastError error; reason = actor_control_native::Reason::unavailable;
-    diagnostic = {}; at(diagnostic, DiagnosticStage::current_guard);
     const bool candidate = target.ready && target.call.active();
     target.ready = false;
     if (!candidate || !binding.reserved || !binding.published || binding.stopped ||
@@ -199,12 +118,11 @@ bool current_target(const Binding& binding, PreparedTarget& target,
         !target.source.same_allocation(binding.source) ||
         !body_query::same_sample(target.sample, target.source.sample()) || !binding.admission || !published(binding)) return false;
     actor_control_native::Actor actor; actor_control_native::State state;
-    if (!inspect_at(binding, actor, state, reason, diagnostic, DiagnosticStage::inspect_current)) return false;
+    if (!inspect_at(binding, actor, state, reason)) return false;
     reason = actor_control_native::Reason::unavailable;
-    at(diagnostic, DiagnosticStage::current_identity);
-    if (actor != binding.actor || (at(diagnostic, DiagnosticStage::current_admission), !binding.admission(state)) ||
-        (at(diagnostic, DiagnosticStage::current_source), !current_source(binding.owner, target.source, &actor, true)) ||
-        (at(diagnostic, DiagnosticStage::current_published), !published(binding))) return false;
+    if (actor != binding.actor || (!binding.admission(state)) ||
+        (!current_source(binding.owner, target.source, &actor, true)) ||
+        (!published(binding))) return false;
     target.ready = true; reason = actor_control_native::Reason::none;
     return true;
 }
@@ -230,41 +148,32 @@ bool drained_follow(const Binding& binding) noexcept {
         state.domain == actor_control::Domain::follow && state.phase == actor_control::Phase::revoking &&
         state.required == required && state.in_flight == 0;
 }
-bool cleanup_actor(const Binding& binding, actor_control_native::Reason& reason,
-    Diagnostic& diagnostic, DiagnosticStage stage) noexcept {
+bool cleanup_actor(const Binding& binding, actor_control_native::Reason& reason) noexcept {
     actor_control_native::Actor actor; actor_control_native::State state;
-    return inspect_at(binding, actor, state, reason, diagnostic, stage, true) &&
+    return inspect_at(binding, actor, state, reason, true) &&
         actor == binding.actor;
 }
-bool cleanup_authority(const Binding& binding, actor_control_native::Reason& reason,
-    Diagnostic& diagnostic, DiagnosticStage stage) noexcept {
+bool cleanup_authority(const Binding& binding, actor_control_native::Reason& reason) noexcept {
     // owned_body is only an opt-in to the existing World cleanup authority.
     // Its current Anchor/world/body/shape/clock checks still execute unchanged.
     // The original Actor is an SDK claim key here, never native call arguments.
     if (binding.cleanup == CleanupPolicy::owned_body) return true;
     if (binding.cleanup != CleanupPolicy::actor_lifetime) return false;
-    return cleanup_actor(binding, reason, diagnostic, stage);
+    return cleanup_actor(binding, reason);
 }
 }
 bool capture_park_fence(const Binding& binding, ParkFence& out, actor_control_native::Reason& reason) noexcept {
-    Diagnostic diagnostic;
-    return capture_park_fence(binding, out, reason, diagnostic);
-}
-bool capture_park_fence(const Binding& binding, ParkFence& out, actor_control_native::Reason& reason,
-    Diagnostic& diagnostic) noexcept {
     LastError error; reason = actor_control_native::Reason::unavailable;
-    diagnostic = {}; at(diagnostic, DiagnosticStage::fence_guard);
     if (out.available() || !drained_follow(binding) ||
-        !cleanup_authority(binding, reason, diagnostic, DiagnosticStage::fence_actor)) return false;
+        !cleanup_authority(binding, reason)) return false;
     ParkFence value;
     // Cleanup reads a new clock floor, never renews the original source sample
     // or its actuation lease. No actor lock crosses the world-service read.
-    at(diagnostic, DiagnosticStage::fence_basis);
     if (!owned_bodies::capture_retirement_basis(binding.owner, binding.source, value.basis_) ||
-        (at(diagnostic, DiagnosticStage::fence_world), value.basis_.native_world() != binding.actor.world) ||
-        (at(diagnostic, DiagnosticStage::fence_state), value.basis_.native_state() != binding.actor.world_state) ||
-        !cleanup_authority(binding, reason, diagnostic, DiagnosticStage::fence_closing_actor) ||
-        (at(diagnostic, DiagnosticStage::fence_drained), !drained_follow(binding))) {
+        (value.basis_.native_world() != binding.actor.world) ||
+        (value.basis_.native_state() != binding.actor.world_state) ||
+        !cleanup_authority(binding, reason) ||
+        (!drained_follow(binding))) {
         if (reason == actor_control_native::Reason::none) reason = actor_control_native::Reason::unavailable;
         return false;
     }
@@ -282,13 +191,7 @@ bool park_history_matches(const Binding& binding, const ParkFence& fence,
 }
 bool observe_park(const Binding& binding, const ParkFence& fence, owned_bodies::RetainedParkReceipt& out,
     actor_control_native::Reason& reason) noexcept {
-    Diagnostic diagnostic;
-    return observe_park(binding, fence, out, reason, diagnostic);
-}
-bool observe_park(const Binding& binding, const ParkFence& fence, owned_bodies::RetainedParkReceipt& out,
-    actor_control_native::Reason& reason, Diagnostic& diagnostic) noexcept {
     LastError error; reason = actor_control_native::Reason::unavailable;
-    diagnostic = {}; at(diagnostic, DiagnosticStage::park_history);
     // A terminal receipt is history. Do not restamp it or repeat its retirement
     // proof every frame. Current gameplay authority is checked by its consumer.
     if (out.available()) {
@@ -296,16 +199,14 @@ bool observe_park(const Binding& binding, const ParkFence& fence, owned_bodies::
         if (matches) reason = actor_control_native::Reason::none;
         return matches;
     }
-    at(diagnostic, DiagnosticStage::park_guard);
     if (!fence.available() || fence.owner_ != binding.owner || fence.sequence_ != binding.sequence ||
         fence.actor_ != binding.actor || fence.cleanup_ != binding.cleanup || !drained_follow(binding) ||
-        !cleanup_authority(binding, reason, diagnostic, DiagnosticStage::park_actor)) return false;
+        !cleanup_authority(binding, reason)) return false;
     owned_bodies::RetainedParkReceipt observed;
-    at(diagnostic, DiagnosticStage::park_observe);
     if (!owned_bodies::observe_retained_park(binding.owner, fence.basis_, observed) ||
-        !cleanup_authority(binding, reason, diagnostic, DiagnosticStage::park_closing_actor) ||
-        (at(diagnostic, DiagnosticStage::park_drained), !drained_follow(binding)) ||
-        (at(diagnostic, DiagnosticStage::park_match), !park_history_matches(binding, fence, observed))) {
+        !cleanup_authority(binding, reason) ||
+        (!drained_follow(binding)) ||
+        (!park_history_matches(binding, fence, observed))) {
         if (reason == actor_control_native::Reason::none) reason = actor_control_native::Reason::unavailable;
         return false;
     }
@@ -336,20 +237,13 @@ bool seal_command_cleanup(const Binding& binding, const ParkFence& fence,
 }
 bool complete_stop(Binding& binding, const ParkFence& fence,
     const owned_bodies::RetainedParkReceipt& receipt) noexcept {
-    Diagnostic diagnostic;
-    return complete_stop(binding, fence, receipt, diagnostic);
-}
-bool complete_stop(Binding& binding, const ParkFence& fence,
-    const owned_bodies::RetainedParkReceipt& receipt, Diagnostic& diagnostic) noexcept {
     LastError error;
     actor_control_native::Reason reason;
-    diagnostic = {}; at(diagnostic, DiagnosticStage::complete_drained);
     if (!drained_follow(binding) ||
-        (at(diagnostic, DiagnosticStage::complete_history), !park_history_matches(binding, fence, receipt)) ||
-        !cleanup_authority(binding, reason, diagnostic, DiagnosticStage::complete_actor) ||
-        (at(diagnostic, DiagnosticStage::complete_closing_drained), !drained_follow(binding)) ||
-        (at(diagnostic, DiagnosticStage::complete_retire),
-            !(binding.cleanup == CleanupPolicy::owned_body ?
+        (!park_history_matches(binding, fence, receipt)) ||
+        !cleanup_authority(binding, reason) ||
+        (!drained_follow(binding)) ||
+        (!(binding.cleanup == CleanupPolicy::owned_body ?
                 actor_control_native::retire_follow_parked_sdk(binding.owner, binding.sequence, binding.actor, fence.basis_, receipt) :
                 actor_control_native::retire_follow(binding.owner, binding.sequence, binding.actor, fence.basis_, receipt)))) return false;
     // Only the actual matched Arbiter retirement can clear a published binding.

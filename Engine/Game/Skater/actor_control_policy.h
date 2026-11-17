@@ -6,7 +6,7 @@
 namespace dingosdk::actor_control {
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
     "Actor-control native callbacks require a lock-free 64-bit claim.");
-enum class Domain : std::uint8_t { equipment, follow };
+enum class Domain : std::uint8_t { follow };
 enum class Phase : std::uint8_t { idle, admitting, published, revoking };
 enum class Barrier : std::uint8_t { none = 0, native_consumed = 1, body_parked = 2 };
 constexpr Barrier operator|(Barrier a, Barrier b) noexcept {
@@ -21,7 +21,7 @@ struct Snapshot {
     bool available{};
     Ticket ticket{};
     std::uint64_t owner{};
-    Domain domain{Domain::equipment};
+    Domain domain{Domain::follow};
     Phase phase{Phase::idle};
     Barrier required{Barrier::none}, pending{Barrier::none};
     unsigned in_flight{};
@@ -216,7 +216,7 @@ public:
     }
 
 private:
-    static constexpr bool valid(Domain domain) noexcept { return domain == Domain::equipment || domain == Domain::follow; }
+    static constexpr bool valid(Domain domain) noexcept { return domain == Domain::follow; }
     static constexpr bool valid(Barrier barrier) noexcept { return static_cast<unsigned>(barrier) <= barrier_mask; }
     static constexpr std::uint64_t pack(Ticket ticket, Phase value) noexcept {
         return (ticket.generation << generation_shift) | static_cast<unsigned>(value);
@@ -232,7 +232,7 @@ private:
         return word;
     }
     std::atomic<std::uint64_t> word_{}, owner_{};
-    std::atomic<Domain> domain_{Domain::equipment};
+    std::atomic<Domain> domain_{Domain::follow};
     // The reserving word serializes access, including failed exhaustion.
     std::uint64_t next_;
 };

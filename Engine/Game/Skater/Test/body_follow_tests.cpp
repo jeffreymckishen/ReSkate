@@ -79,7 +79,7 @@ f::Receipt read(Session& session, f::Handle handle) {
     return receipt;
 }
 
-void admission_and_competing_domains() {
+void admission_and_competing_claims() {
     Fixture x; f::Handle handle{99, {99}}; f::Reason reason{};
     require(!x.session.reserve(0, x.actor, x.body, 100, handle, reason) && !handle.sequence &&
         reason == f::Reason::invalid_owner, "zero owner clears output without reserving");
@@ -89,13 +89,13 @@ void admission_and_competing_domains() {
     auto actor = x.actor; actor.lifetime = 0;
     require(!x.session.reserve(7, actor, x.body, 100, handle, reason), "unknown actor lifetime is not guessed");
     require(!x.session.reserve(7, x.actor, x.body, 0, handle, reason), "zero wall clock cannot qualify a lease");
-    c::Ticket equipment;
-    require(x.arbiter.reserve(99, c::Domain::equipment, equipment), "equipment takes same actual arbiter");
+    c::Ticket competing;
+    require(x.arbiter.reserve(99, c::Domain::follow, competing), "competing takes same actual arbiter");
     require(!x.session.reserve(7, x.actor, x.body, 100, handle, reason) && reason == f::Reason::busy,
-        "follow cannot bypass equipment admission");
-    require(x.arbiter.abandon(99, equipment), "equipment admission abandons its own generation");
+        "follow cannot bypass competing admission");
+    require(x.arbiter.abandon(99, competing), "competing admission abandons its own generation");
     x.reserve();
-    require(!x.arbiter.reserve(99, c::Domain::equipment, equipment), "follow admission already excludes competing writer");
+    require(!x.arbiter.reserve(99, c::Domain::follow, competing), "follow admission already excludes competing writer");
     require(!x.session.activate(8, x.handle, x.measured(), x.qualification(), 100), "other VM cannot activate reserved candidate");
     require(x.read().status == f::Status::admitting, "foreign activation leaves original admission intact");
     auto changed = x.qualification(); ++changed.actor.lifetime;
@@ -201,9 +201,9 @@ void original_return_is_not_either_cleanup_proof() {
         "observed original return only drains callbacks, never native/body barriers");
     require(!x.session.prove(7, x.handle, c::Barrier::native_consumed, before_return, 122),
         "pre-drain rejected fact cannot be cached and replayed after original return");
-    c::Call late; f::Publication selected; c::Ticket equipment;
+    c::Call late; f::Publication selected; c::Ticket competing;
     require(!x.session.enter(7, x.handle, x.qualification(), 123, late, selected), "no new writer can enter revoked generation");
-    require(!x.arbiter.reserve(8, c::Domain::equipment, equipment), "equipment waits through both cleanup barriers");
+    require(!x.arbiter.reserve(8, c::Domain::follow, competing), "competing waits through both cleanup barriers");
     auto proof = x.witness(123);
     require(!x.session.prove(8, x.handle, c::Barrier::native_consumed, proof, 123), "wrong owner cannot supply cleanup");
     auto wrong = x.witness(123, c::Barrier::body_parked); ++wrong.release.body.generation;
@@ -269,11 +269,11 @@ void mismatched_ownership_is_not_a_zero_callback_observation() {
     Fixture x; x.reserve();
     require(x.arbiter.abandon(7, x.handle.ticket), "simulate identity service withdrawing the original admission");
     c::Ticket foreign;
-    require(x.arbiter.reserve(9, c::Domain::equipment, foreign), "different owner takes a newer underlying ticket");
+    require(x.arbiter.reserve(9, c::Domain::follow, foreign), "different owner takes a newer underlying ticket");
     f::Receipt receipt;
     require(!x.session.read(7, x.handle, receipt), "nonmatching gate cannot be reported as known zero native calls");
     require(!x.session.release(7, x.handle, 101), "stale follow cannot release the newer underlying claim");
-    require(x.arbiter.owns(9, foreign, c::Domain::equipment) && x.arbiter.abandon(9, foreign),
+    require(x.arbiter.owns(9, foreign, c::Domain::follow) && x.arbiter.abandon(9, foreign),
         "only actual owner can retire the newer generation");
 }
 
@@ -459,13 +459,13 @@ void quarantine_never_borrows_foreign_or_unpublished_claims() {
         gate.actual.satisfy(7, handle.ticket, f::Session::release_barriers) && gate.actual.retire(7, handle.ticket),
         "external ownership service removes the original underlying generation");
     c::Ticket foreign;
-    require(gate.actual.reserve(9, c::Domain::equipment, foreign) && gate.actual.publish(9, foreign),
+    require(gate.actual.reserve(9, c::Domain::follow, foreign) && gate.actual.publish(9, foreign),
         "another owner publishes a newer actual claim");
     session.tick(111);
     require(!session.release(7, handle, 112) && !session.release(9, handle, 112), "old policy or foreign VM cannot adopt newer ownership");
     session.unload(7, 113);
     f::Receipt ignored;
-    require(gate.revoke_calls == 1 && gate.actual.owns(9, foreign, c::Domain::equipment) &&
+    require(gate.revoke_calls == 1 && gate.actual.owns(9, foreign, c::Domain::follow) &&
         !session.read(7, handle, ignored) && !session.acknowledge(7, handle), "quarantine retry touches no foreign ticket and invents no zero-call/release observation");
 
     RefuseOneRevoke unpublished_gate; f::BasicSession<RefuseOneRevoke> unpublished(unpublished_gate);
@@ -551,7 +551,7 @@ static_assert(!std::is_copy_constructible_v<f::Session> && !std::is_move_constru
 static_assert(std::is_same_v<f::Session, f::BasicSession<c::Arbiter>>);
 }
 int main() {
-    admission_and_competing_domains();
+    admission_and_competing_claims();
     qualification_and_sample_failures();
     publication_is_measured_monotonic_and_generation_bound();
     lease_and_identity_loss_stop_new_writers();

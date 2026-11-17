@@ -1,7 +1,6 @@
 #pragma once
 #include "Engine/Game/Skater/actor_control_policy.h"
 #include "Engine/Game/Skater/native_action_policy.h"
-#include "Engine/Game/Skater/actor_observation.h"
 #include "Engine/Game/Skater/actor_context.h"
 #include <cstdint>
 
@@ -11,32 +10,7 @@ namespace dingosdk::actor_control_native {
 using State = skater_action::State;
 using Reason = skater_action::Reason;
 
-using Observation = actor_observation::Trace;
 using Continuity = actor_context::Continuity;
-
-// Diagnostic facts only. Native identities never leave the existing captures.
-// Snapshot comparisons do not report guards as evaluated. The SDK-owned global
-// destruction epoch counters below are internal diagnostic values, not addresses.
-enum class InspectionCheck : std::uint8_t { unknown, equal, different };
-struct GlobalEpochSnapshotValues {
-    std::uint64_t expected{}, captured{};
-    // Both values are unknown until the complete existing opening capture succeeds.
-    bool available{};
-};
-struct BindingSnapshotFacts {
-    // Unknown until the existing opening capture succeeds. All comparisons
-    // then use that captured binding, even if a later guard is not reached.
-    InspectionCheck owner{}, game_context{}, world{}, world_state{};
-    InspectionCheck generation{}, global_epoch{}, actor_epoch{};
-    GlobalEpochSnapshotValues global_epoch_values;
-};
-struct InspectionFacts {
-    BindingSnapshotFacts opening_snapshot;
-    // These facts record only the original predicates actually reached,
-    // including the epoch-read success check.
-    InspectionCheck binding{};
-    InspectionCheck closing_owner{}, closing_generation{}, closing_epoch_read{}, closing_epoch{};
-};
 
 // Internal native identity only. Plugins never receive these addresses. The
 // shared owner service repeats the complete local chain at each use edge.
@@ -46,7 +20,7 @@ struct Actor {
     std::uint64_t world_generation{}, lifetime_epoch{}, actor_epoch{};
     actor_control::Ticket ticket{};
     Continuity continuity{Continuity::native_lifetime};
-    actor_control::Domain domain{actor_control::Domain::equipment};
+    actor_control::Domain domain{actor_control::Domain::follow};
     bool operator==(const Actor&) const = default;
 };
 
@@ -55,15 +29,8 @@ struct Actor {
 using Admission = bool (*)(const State&) noexcept;
 bool inspect(std::uint64_t owner, std::uint64_t sequence, const Actor& expected,
     Actor& actor, State& state, Reason& reason, bool cleanup = false) noexcept;
-bool inspect(std::uint64_t owner, std::uint64_t sequence, const Actor& expected,
-    Actor& actor, State& state, Reason& reason, Observation& observation, bool cleanup = false) noexcept;
-bool inspect(std::uint64_t owner, std::uint64_t sequence, const Actor& expected,
-    Actor& actor, State& state, Reason& reason, Observation& observation,
-    InspectionFacts& facts, bool cleanup = false) noexcept;
 bool enter(std::uint64_t owner, std::uint64_t sequence,
     const Actor& actor, actor_control::Call& call) noexcept;
-bool enter(std::uint64_t owner, std::uint64_t sequence,
-    const Actor& actor, actor_control::Call& call, Observation& observation) noexcept;
 // Follow admission uses this SAME process arbiter and native owner storage.
 // Reserve is deliberately unpublished: a service must join its independently
 // qualified body world/state before publishing. Only the follow path uses this adapter.

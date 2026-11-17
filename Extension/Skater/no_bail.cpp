@@ -281,42 +281,42 @@ bool observed_actor_fence(const ActionBinding& expected) noexcept {
     return a.watched_entity.load(std::memory_order_acquire) == expected.owner.entity &&
         a.actor_destruction.load(std::memory_order_acquire) == expected.actor_epoch;
 }
-skater_action::Reason action_check(actor_control_native::Observation* observation,
-    actor_observation::Phase phase, skater_action::Reason reason) noexcept {
-    if (observation) *observation = {phase, reason};
-    return reason;
-}
-constexpr actor_observation::Phase profile_observation_phase(LocalTeleportObservation observation) noexcept {
-    switch (observation) {
-    case LocalTeleportObservation::lock_refused: return actor_observation::Phase::controls_profile_lock;
-    case LocalTeleportObservation::inactive: return actor_observation::Phase::controls_profile_inactive;
-    case LocalTeleportObservation::manager_read_failed: return actor_observation::Phase::controls_profile_manager_read;
-    case LocalTeleportObservation::manager_null: return actor_observation::Phase::controls_profile_manager_null;
-    case LocalTeleportObservation::phase_read_failed: return actor_observation::Phase::controls_profile_phase_read;
-    case LocalTeleportObservation::exception: return actor_observation::Phase::controls_profile_exception;
-    case LocalTeleportObservation::queue_changed:
-    case LocalTeleportObservation::queue_exhausted:
-    case LocalTeleportObservation::not_attempted:
-    case LocalTeleportObservation::known: break;
+struct ActionStateWitness {
+    skater_action::State state;
+    std::uintptr_t trick{}, offboard{};
+    bool operator==(const ActionStateWitness&) const = default;
+};
+ActionStateWitness action_state(const Owner& owner) noexcept {
+    ActionStateWitness result; auto& state = result.state;
+    state.known = read(owner.context + action_addr::physics_state, state.value);
+    if (!state.known || state.value != offboard_physics_state) return result;
+    result.trick = pointer(owner.core, action_addr::trick_state);
+    result.offboard = pointer(result.trick, action_addr::offboard_state);
+    const auto offboard = result.offboard;
+    std::uint8_t ragdoll{}, air{};
+    if (offboard && read(offboard + action_addr::ragdoll, ragdoll) && ragdoll <= 1) {
+        state.ragdoll_known = true; state.ragdoll = ragdoll != 0;
     }
-    return actor_observation::Phase::controls_profile;
+    if (offboard && read(offboard + action_addr::in_air, air) && air <= 1) {
+        state.in_air_known = true; state.in_air = air != 0;
+    }
+    return result;
 }
-skater_action::Reason action_controls(actor_control_native::Observation* observation = nullptr,
-    teleport_observation::Result* teleport_view = nullptr) noexcept {
+skater_action::Reason action_controls(teleport_observation::Result* teleport_view = nullptr) noexcept {
     if (teleport_view) *teleport_view = {};
     DWORD process{};
     const auto window = GetForegroundWindow();
     if (!window || !GetWindowThreadProcessId(window, &process) || process != GetCurrentProcessId() ||
         overlay::interface_open() || !multiplayer::native_throwdown_gameplay_input_allowed())
-        return action_check(observation, actor_observation::Phase::controls_focus, skater_action::Reason::focus_changed);
+        return skater_action::Reason::focus_changed;
     bool teleporting{};
     LocalTeleportObservation profile_observation;
     teleport_observation::Result local_teleport;
     auto& teleport_result = teleport_view ? *teleport_view : local_teleport;
     if (!profile_runtime::observe_local_skater_teleport(teleporting, profile_observation, teleport_result))
-        return action_check(observation, profile_observation_phase(profile_observation), skater_action::Reason::unavailable);
+        return skater_action::Reason::unavailable;
     if (teleporting)
-        return action_check(observation, actor_observation::Phase::controls_teleport, skater_action::Reason::teleporting);
+        return skater_action::Reason::teleporting;
     return skater_action::Reason::none;
 }
 bool action_protection_locked(const Owner& owner, std::uint64_t now) noexcept {
@@ -333,37 +333,16 @@ void action_destroyed(std::uintptr_t entity) noexcept {
     if (entity && actions.watched_entity.load(std::memory_order_acquire) == entity)
         actions.actor_destruction.fetch_add(1, std::memory_order_release);
 }
-void action_snapshot_facts(const ActionBinding& expected, const ActionBinding& captured,
-    actor_control_native::InspectionFacts* facts) noexcept {
-    if (!facts) return;
-    using Check = actor_control_native::InspectionCheck;
-    const auto compared = [](bool equal) noexcept { return equal ? Check::equal : Check::different; };
-    auto& snapshot = facts->opening_snapshot;
-    // Compare values already captured by the original path. This does not
-    // evaluate, repeat or qualify any later guard or perform native reads.
-    snapshot.owner = compared(captured.owner == expected.owner);
-    snapshot.game_context = compared(captured.game_context == expected.game_context);
-    snapshot.world = compared(captured.world == expected.world);
-    snapshot.world_state = compared(captured.world_state == expected.world_state);
-    snapshot.generation = compared(captured.world_generation == expected.world_generation);
-    snapshot.global_epoch = compared(captured.lifetime_epoch == expected.lifetime_epoch);
-    snapshot.actor_epoch = compared(captured.actor_epoch == expected.actor_epoch);
-    // These are SDK-owned destruction counters from those same bindings. No
-    // additional counter/native read or lifetime decision is made here.
-    snapshot.global_epoch_values = {expected.lifetime_epoch, captured.lifetime_epoch, true};
-}
 skater_action::Reason action_validate(const ActionBinding& expected, ActionBinding& live,
                                      skater_action::State& state, std::uint64_t& epoch,
                                      bool nonblocking = false,
-                                     actor_control_native::Observation* observation = nullptr,
-                                      actor_context::Continuity continuity = actor_context::Continuity::native_lifetime,
-                                      actor_control_native::InspectionFacts* facts = nullptr) noexcept {
+                                     actor_context::Continuity continuity = actor_context::Continuity::native_lifetime) noexcept {
     teleport_observation::Result opening_teleport;
-    if (const auto issue = action_controls(observation, &opening_teleport); issue != skater_action::Reason::none) return issue;
+    if (const auto issue = action_controls(&opening_teleport); issue != skater_action::Reason::none) return issue;
     auto& p = protection();
     if (nonblocking) {
         if (!TryAcquireSRWLockShared(&p.lock))
-            return action_check(observation, actor_observation::Phase::validation_owner_lock, skater_action::Reason::unavailable);
+            return skater_action::Reason::unavailable;
     } else AcquireSRWLockShared(&p.lock);
     const auto ready = p.actions.ready && p.actions.world_contract &&
         (continuity == actor_context::Continuity::native_lifetime || p.actions.context_valid) &&
@@ -371,47 +350,46 @@ skater_action::Reason action_validate(const ActionBinding& expected, ActionBindi
     const auto generation = actor_context::generation(continuity, p.actions.world_generation, p.actions.context_generation);
     const auto lease = p.lease; const auto board = p.board;
     ReleaseSRWLockShared(&p.lock);
-    if (!ready) return action_check(observation, actor_observation::Phase::readiness, skater_action::Reason::unavailable);
+    if (!ready) return skater_action::Reason::unavailable;
     if ((continuity == actor_context::Continuity::observed_context && !observed_actor_fence(expected)) ||
         !action_capture(expected.owner, live, epoch))
-        return action_check(observation, actor_observation::Phase::capture, skater_action::Reason::actor_changed);
+        return skater_action::Reason::actor_changed;
     live.world_generation = generation;
-    action_snapshot_facts(expected, live, facts);
     if (live.actor_epoch != expected.actor_epoch)
-        return action_check(observation, actor_observation::Phase::actor_epoch, skater_action::Reason::actor_destroyed);
+        return skater_action::Reason::actor_destroyed;
     if (continuity == actor_context::Continuity::native_lifetime) {
         if (const auto fence = skater_action::lifetime_fence(expected.lifetime_epoch, live.lifetime_epoch,
             expected.world_generation, live.world_generation); fence != skater_action::Reason::none)
-            return action_check(observation, actor_observation::Phase::lifetime, fence);
+            return fence;
     }
     if (live.game_context != expected.game_context || live.world != expected.world ||
         live.world_state != expected.world_state || live.world_generation != expected.world_generation)
-        return action_check(observation, actor_observation::Phase::world, skater_action::Reason::world_changed);
+        return skater_action::Reason::world_changed;
     const auto now = GetTickCount64();
     if (dark_pop_protecting(now) || (lease.owner == expected.owner && lease.active(now)) ||
         (board.owner == expected.owner && now < board.until))
-        return action_check(observation, actor_observation::Phase::protection, skater_action::Reason::protection_conflict);
+        return skater_action::Reason::protection_conflict;
     const auto first_state = action_state(live.owner);
     ActionBinding after; std::uint64_t after_epoch{};
     if (!action_capture(expected.owner, after, after_epoch))
-        return action_check(observation, actor_observation::Phase::recapture, skater_action::Reason::actor_changed);
+        return skater_action::Reason::actor_changed;
     after.world_generation = generation;
     if (after != live || epoch != after_epoch || action_state(after.owner) != first_state)
-        return action_check(observation, actor_observation::Phase::context, skater_action::Reason::context_changed);
+        return skater_action::Reason::context_changed;
     if (continuity == actor_context::Continuity::observed_context && !observed_actor_fence(expected))
-        return action_check(observation, actor_observation::Phase::lifetime, skater_action::Reason::native_lifetime_changed);
+        return skater_action::Reason::native_lifetime_changed;
     if (!first_state.state.known) {
         state = first_state.state;
-        return action_check(observation, actor_observation::Phase::state, skater_action::Reason::unsupported_state);
+        return skater_action::Reason::unsupported_state;
     }
     // Close the current controls/teleport observation after full owner/world
     // recapture. This witness is local to this call, never an actor/clock key.
     teleport_observation::Result closing_teleport;
-    if (const auto issue = action_controls(observation, &closing_teleport); issue != skater_action::Reason::none) return issue;
+    if (const auto issue = action_controls(&closing_teleport); issue != skater_action::Reason::none) return issue;
     if (!teleport_observation::same_idle(opening_teleport, closing_teleport))
-        return action_check(observation, actor_observation::Phase::controls_profile, skater_action::Reason::unavailable);
+        return skater_action::Reason::unavailable;
     state = first_state.state;
-    return action_check(observation, actor_observation::Phase::qualified, skater_action::Reason::none);
+    return skater_action::Reason::none;
 }
 
 // Dark Pop borrows this protection around armed landings and the pops they make (defined with Dark Pop below).
@@ -2422,11 +2400,6 @@ bool update_no_bail(std::uintptr_t client, std::uintptr_t entity, bool manual,
         next.flight_until = flying ? flight_expires : 0;
     }
     AcquireSRWLockExclusive(&p.lock);
-    actor_control::IdleCall writer;
-    if (available && next.active(GetTickCount64()) && !p.actions.motion_claim.enter_idle(writer)) {
-        ReleaseSRWLockExclusive(&p.lock);
-        return false;
-    }
     p.lease = available ? next : Lease{};
     ReleaseSRWLockExclusive(&p.lock);
     return available;
@@ -2442,8 +2415,6 @@ bool set_teleport_on_board(std::uintptr_t component) noexcept {
 }
 bool prepare_on_board_teleport(std::uintptr_t client, std::uintptr_t entity) noexcept {
     LastError error;
-    actor_control::IdleCall writer;
-    if (!skater_action::enter_motion_writer(writer)) return false;
     Owner owner;
     if(!protection().ready.load(std::memory_order_acquire) || !resolve(client,entity,owner))return false;
     std::uint8_t board{};
@@ -2455,8 +2426,6 @@ bool prepare_on_board_teleport(std::uintptr_t client, std::uintptr_t entity) noe
 }
 bool prepare_teleport_equipment(const NoBailSkater& expected, bool on_board) noexcept {
     LastError error;
-    actor_control::IdleCall writer;
-    if (!skater_action::enter_motion_writer(writer)) return false;
     auto& p = protection();
     if (!p.ready.load(std::memory_order_acquire) || !TryAcquireSRWLockShared(&p.lock)) return false;
     struct Unlock { SRWLOCK& lock; ~Unlock() { ReleaseSRWLockShared(&lock); } } unlock{p.lock};
@@ -2482,8 +2451,6 @@ void update_board_lock(std::uintptr_t client, std::uintptr_t entity, bool locked
     auto& p = protection();
     if (!p.ready.load(std::memory_order_acquire)) return;
     if (locked) {
-        actor_control::IdleCall writer;
-        if (!skater_action::enter_motion_writer(writer)) return;
         // The owner does not resolve while a teleport is under way: the last one stands
         // until it expires.
         BoardLock next;
@@ -2517,10 +2484,7 @@ void clear_no_bail() noexcept {
 bool no_bail_skater(NoBailSkater& skater) noexcept { return published_skater(0, skater); }
 void dark_pop_update(bool enabled, std::uintptr_t board, bool unpatch, bool hold, bool one_press,
     unsigned route_stay, unsigned route_guard, bool keep_speed, bool catch_dismount, bool feet, bool adaptive, bool catch_timeout, float pop_strength, bool hold_landing, bool dark_exit, bool full_flight, bool hold_flight, unsigned stay_physical, bool early_physics, bool reaim, bool hide_dpad) noexcept {
-    LastError error;
     auto& d = dark_pop();
-    actor_control::IdleCall writer;
-    if (enabled && !skater_action::enter_motion_writer(writer)) return;
     d.hide_dpad.store(hide_dpad, std::memory_order_relaxed);
     d.reaim.store(reaim, std::memory_order_relaxed);
     d.early_physics.store(early_physics, std::memory_order_relaxed);
@@ -2544,11 +2508,8 @@ void dark_pop_update(bool enabled, std::uintptr_t board, bool unpatch, bool hold
     d.enabled.store(enabled, std::memory_order_release);
 }
 void dark_pop_publish_bodies(const std::uintptr_t* parts, std::size_t count) noexcept {
-    LastError error;
     auto& d = dark_pop();
     const auto n = std::min(count, body_parts);
-    actor_control::IdleCall writer;
-    if (n && !skater_action::enter_motion_writer(writer)) return;
     for (std::size_t i = 0; i < body_parts; ++i) d.parts[i].store(i < n && parts ? parts[i] : 0, std::memory_order_relaxed);
     d.part_count.store(static_cast<unsigned>(n), std::memory_order_relaxed);
 }
@@ -2685,9 +2646,6 @@ std::size_t fast_probe_drain(FastProbeRow* rows, std::size_t capacity) noexcept 
     return count;
 }
 void no_bail_request_wipeout(float magnitude) noexcept {
-    LastError error;
-    actor_control::IdleCall writer;
-    if (!skater_action::enter_motion_writer(writer)) return;
     auto& wanted = wanted_wipeout();
     wanted.magnitude.store(magnitude, std::memory_order_relaxed);
     wanted.until.store(GetTickCount64() + 250, std::memory_order_release);
@@ -2779,32 +2737,7 @@ bool enter_motion_writer(actor_control::IdleCall& call) noexcept {
     return protection().actions.motion_claim.enter_idle(call);
 }
 
-bool follow_no_bail_duties_idle() noexcept {
-    LastError error;
-    auto& p = protection();
-    const auto opening = p.actions.motion_claim.snapshot();
-    if (!opening.available || !opening.ticket || opening.domain != actor_control::Domain::follow ||
-        opening.phase != actor_control::Phase::admitting || !TryAcquireSRWLockShared(&p.lock)) return false;
-    const auto now = GetTickCount64();
-    const auto& a = p.actions;
-    const auto& d = dark_pop();
-    const bool idle = p.ready.load(std::memory_order_acquire) && a.ready && a.world_contract &&
-        now >= a.tick_at && now - a.tick_at < offer_timeout_ms && !p.lease.active(now) &&
-        !p.board.until && !p.board.owner.entity && !p.board_rearm &&
-        now >= wanted_wipeout().until.load(std::memory_order_acquire) &&
-        !d.enabled.load(std::memory_order_acquire) && !d.armed.load(std::memory_order_acquire) &&
-        !d.route_on.load(std::memory_order_acquire) && !d.route_live.load(std::memory_order_acquire) &&
-        !d.hold_restore.load(std::memory_order_acquire) && !d.hold_landing_up.load(std::memory_order_acquire) &&
-        !d.unpatch_on.load(std::memory_order_acquire) &&
-        !d.x_want.load(std::memory_order_acquire) && !d.hold_want.load(std::memory_order_acquire) &&
-        !d.attach_skater.load(std::memory_order_acquire) && !d.launch_pending.load(std::memory_order_acquire) &&
-        !d.flight_live.load(std::memory_order_acquire) && !d.guard_left.load(std::memory_order_acquire) &&
-        now >= d.pop_until.load(std::memory_order_acquire);
-    const auto closing = a.motion_claim.snapshot();
-    ReleaseSRWLockShared(&p.lock);
-    return idle && closing.available && closing.owner == opening.owner && closing.ticket == opening.ticket &&
-        closing.domain == opening.domain && closing.phase == opening.phase;
-}void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept {
+void tick(std::uintptr_t base, std::uintptr_t client, bool ready) noexcept {
     LastError error;
     auto& p = protection();
     bool listener = p.actions.listener, contract = p.actions.world_contract;
@@ -2893,7 +2826,7 @@ bool reserve_follow(std::uint64_t owner, std::uint64_t sequence, Admission admis
     ReleaseSRWLockShared(&p.lock);
     if (ready) a.watched_entity.store(expected.owner.entity, std::memory_order_release);
     ActionBinding live; skater_action::State state; std::uint64_t epoch{}, after{};
-    reason = ready ? action_validate(expected, live, state, epoch, false, nullptr, continuity) : Reason::unavailable;
+    reason = ready ? action_validate(expected, live, state, epoch, false, continuity) : Reason::unavailable;
     if (reason == Reason::none && !admission(state))
         reason = Reason::unsupported_state;
     // Equipment request bits belong to the game; this path neither inserts nor clears them.
@@ -3034,37 +2967,21 @@ bool retire_follow_parked_sdk(std::uint64_t owner, std::uint64_t sequence, const
 
 bool inspect(std::uint64_t owner, std::uint64_t sequence, const Actor& expected,
     Actor& actor, State& state, Reason& reason, bool cleanup) noexcept {
-    Observation observation;
-    return inspect(owner, sequence, expected, actor, state, reason, observation, cleanup);
-}
-
-bool inspect(std::uint64_t owner, std::uint64_t sequence, const Actor& expected,
-    Actor& actor, State& state, Reason& reason, Observation& observation, bool cleanup) noexcept {
-    InspectionFacts facts;
-    return inspect(owner, sequence, expected, actor, state, reason, observation, facts, cleanup);
-}
-bool inspect(std::uint64_t owner, std::uint64_t sequence, const Actor& expected,
-    Actor& actor, State& state, Reason& reason, Observation& observation,
-    InspectionFacts& facts, bool cleanup) noexcept {
-    LastError error; actor = {}; state = {}; reason = Reason::none; observation = {}; facts = {};
-    const auto noted = [](InspectionCheck& fact, bool equal) noexcept {
-        fact = equal ? InspectionCheck::equal : InspectionCheck::different;
-        return equal;
-    };
+    LastError error; actor = {}; state = {}; reason = Reason::none;
     auto& p = protection(); auto& a = p.actions;
     if (!TryAcquireSRWLockShared(&p.lock)) {
-        reason = action_check(&observation, actor_observation::Phase::inspect_owner_lock, Reason::unavailable); return false;
+        reason = Reason::unavailable; return false;
     }
     const bool owned = owned_locked(owner, sequence, expected);
     const auto generation = actor_context::generation(expected.continuity, a.world_generation, a.context_generation);
     ReleaseSRWLockShared(&p.lock);
     if (!owned) {
-        reason = action_check(&observation, actor_observation::Phase::inspect_ownership, Reason::motion_owned); return false;
+        reason = Reason::motion_owned; return false;
     }
     const auto binding = actor_binding(expected);
     ActionBinding first, second; skater_action::State observed; std::uint64_t epoch{}, after{};
     if (!cleanup) {
-        reason = action_validate(binding, first, observed, epoch, true, &observation, expected.continuity, &facts);
+        reason = action_validate(binding, first, observed, epoch, true, expected.continuity);
         if (reason != Reason::none) return false;
     } else {
         // Cancellation, an open menu, lost focus or a new protection lease
@@ -3072,71 +2989,53 @@ bool inspect(std::uint64_t owner, std::uint64_t sequence, const Actor& expected,
         // exact actor and world still have to survive both fresh captures.
         if ((expected.continuity == Continuity::observed_context && !observed_actor_fence(binding)) ||
             !action_capture(binding.owner, first, epoch)) {
-            reason = action_check(&observation, actor_observation::Phase::capture, Reason::actor_changed); return false;
+            reason = Reason::actor_changed; return false;
         }
         first.world_generation = generation;
-        action_snapshot_facts(binding, first, &facts);
-        const auto native_changed = [&]() noexcept {
-            const bool changed = first != binding;
-            (void)noted(facts.binding, !changed);
-            return changed;
-        };
-        if (expected.continuity == Continuity::native_lifetime ? native_changed() :
+        if (expected.continuity == Continuity::native_lifetime ? first != binding :
             !actor_context::same_identity(first, binding) || generation != expected.world_generation) {
-            reason = action_check(&observation, actor_observation::Phase::lifetime, Reason::native_lifetime_changed); return false;
+            reason = Reason::native_lifetime_changed; return false;
         }
         const auto before = action_state(first.owner);
         if (!action_capture(binding.owner, second, after)) {
-            reason = action_check(&observation, actor_observation::Phase::recapture, Reason::actor_changed); return false;
+            reason = Reason::actor_changed; return false;
         }
         second.world_generation = generation;
         if (first != second || epoch != after || action_state(second.owner) != before) {
-            reason = action_check(&observation, actor_observation::Phase::context, Reason::context_changed); return false;
+            reason = Reason::context_changed; return false;
         }
         observed = before.state;
     }
     if (!TryAcquireSRWLockShared(&p.lock)) {
-        reason = action_check(&observation, actor_observation::Phase::final_owner_lock, Reason::unavailable); return false;
+        reason = Reason::unavailable; return false;
     }
-    const bool unchanged = noted(facts.closing_owner, owned_locked(owner, sequence, expected)) &&
-        noted(facts.closing_generation,
-            actor_context::generation(expected.continuity, a.world_generation, a.context_generation) == generation) &&
+    const bool unchanged = owned_locked(owner, sequence, expected) &&
+        actor_context::generation(expected.continuity, a.world_generation, a.context_generation) == generation &&
         (expected.continuity == Continuity::native_lifetime ||
             (expected.base == p.base && a.context_valid && observed_actor_fence(binding))) &&
-        noted(facts.closing_epoch_read, multiplayer::entity_destruction_epoch(p.base, after)) &&
-        noted(facts.closing_epoch, after == epoch);
+        multiplayer::entity_destruction_epoch(p.base, after) && after == epoch;
     ReleaseSRWLockShared(&p.lock);
     if (!unchanged) {
-        reason = action_check(&observation, actor_observation::Phase::final_lifetime, Reason::native_lifetime_changed); return false;
+        reason = Reason::native_lifetime_changed; return false;
     }
     actor = expected.continuity == Continuity::observed_context ? expected : captured_actor(first, expected.ticket, expected.continuity, expected.domain);
     if (actor != expected) {
-        actor = {}; reason = action_check(&observation, actor_observation::Phase::identity, Reason::actor_changed); return false;
+        actor = {}; reason = Reason::actor_changed; return false;
     }
     state = observed;
-    observation = {actor_observation::Phase::qualified, Reason::none};
     return true;
 }
 
 bool enter(std::uint64_t owner, std::uint64_t sequence,
     const Actor& actor, actor_control::Call& call) noexcept {
-    Observation observation;
-    return enter(owner, sequence, actor, call, observation);
-}
 
-bool enter(std::uint64_t owner, std::uint64_t sequence,
-    const Actor& actor, actor_control::Call& call, Observation& observation) noexcept {
-    observation = {};
     auto& p = protection();
     if (!TryAcquireSRWLockShared(&p.lock)) {
-        observation = {actor_observation::Phase::enter_owner_lock, Reason::unavailable}; return false;
+        return false;
     }
     const bool owned = owned_locked(owner, sequence, actor);
     const bool entered = owned && p.actions.motion_claim.enter(owner, actor.ticket, call);
     ReleaseSRWLockShared(&p.lock);
-    observation = !owned ? Observation{actor_observation::Phase::enter_ownership, Reason::motion_owned} :
-        !entered ? Observation{actor_observation::Phase::enter_claim, Reason::busy} :
-        Observation{actor_observation::Phase::qualified, Reason::none};
     return entered;
 }
 

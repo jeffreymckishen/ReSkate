@@ -428,7 +428,14 @@ void produce(NativeHandle* incoming_pointer, std::uintptr_t wrapper) noexcept {
     }
     ReleaseSRWLockExclusive(&service.lock);
 }
-std::uintptr_t synchronize_hook(NativeHandle* incoming, std::uintptr_t wrapper);
+// The original synchronizer runs first; a pending command for this wrapper is produced after it.
+std::uintptr_t synchronize_hook(NativeHandle* incoming, std::uintptr_t wrapper) {
+    const auto original = service.original.load(std::memory_order_acquire);
+    const auto result = original(incoming, wrapper);
+    LastError error;
+    produce(incoming, wrapper);
+    return result;
+}
 bool initialize() noexcept {
     if (service.hook_attempted) return service.hooked.load(std::memory_order_acquire);
     service.hook_attempted = true;

@@ -703,6 +703,31 @@ local function capture_handed_back()
         and l.source_released==true and l.capture_reserved==false and l.orphaned==false and l.polls_in_flight==0
         and type(b)=="table" and b.creation_attempts==0 and b.body==false
 end
+-- What cycle_ready's uncreated reads: a Mount whose capture went live and whose bike was asked for, and whose Spawn
+-- then closed by itself before any create. The capture's receipt is the one the Source acknowledges only after the
+-- SDK's confirmed handback (lease_source.lua drain): complete, out of debt, no unknown callbacks or poll in flight,
+-- not orphaned, and handed back (nothing published, or a neutral release counted) or closed with its stream
+-- (quarantined, source_changed). The lease receipt is as capture_handed_back reads it.
+local function capture_ended_clean()
+    local f=status_of(source)
+    local c,l=f and f.capture_state,f and f.lease_state
+    return type(c)=="table" and c.phase=="complete" and c.debt==false and c.orphaned==false
+        and c.callbacks_unknown==false and c.polls_in_flight==0
+        and (c.quarantined==false and (c.publications=="0" or c.neutral_releases~="0")
+            or c.quarantined==true and c.reason=="source_changed")
+        and type(l)=="table" and (l.status=="released" or l.status=="revoked" or l.status=="expired")
+        and l.source_released==true and l.capture_reserved==false and l.orphaned==false and l.polls_in_flight==0
+end
+-- Spawn's own status of such a Mount: asked for once and closed, no create made, no body, nothing unknown, nothing
+-- handed to Follow or released, and every visual it asked for removed through this owner's ledger (none asked for
+-- when it stopped on its first update, as in the user's session of 2026-11-16 22:20:32).
+local function spawn_closed_clean()
+    local b=status_of(spawn)
+    return type(b)=="table" and b.phase=="closed" and b.used==true and b.creation_attempts==0 and b.body==false
+        and b.creation_unknown==false and b.cleanup_unknown==false and b.follow_handed_off==false
+        and b.body_release_attempted==false
+        and (b.visual_requested==false or b.visual_requested==true and b.visual_remove_requested==true and visuals_accepted())
+end
 local function spawn_cleanup_allowed()
     -- Unknown handoff/reservation results can hide SDK ownership even without a handle.
     if not force_clear() or T.handoff_unknown or T.reserve_unknown or T.follow then return false end
@@ -2179,7 +2204,9 @@ local function tick(dt)
         local b=status_of(spawn)
         if not current(generation) then stop_all("cancelled during spawn callback")
         elseif not b or b.cleanup_unknown or b.phase=="closed" or b.phase=="cleanup_unknown" or b.phase=="clock_prepared" then
-            stop_all("spawn stopped; no retry")
+            -- Spawn's own reason goes with it: the user's session of 2026-11-16 (22:20:32.507) logged only this
+            -- prefix, and which of Spawn's stops it was could not be read.
+            stop_all("spawn stopped; no retry: "..short(b and b.detail or "status unavailable"))
         elseif b.phase=="spawned" then handoff_and_follow();published_now=true end
     end
     -- The publish tick has already read the reservation receipt; its first
@@ -2295,19 +2322,35 @@ local function cycle_ready(expected,after_attempt,observed_onfoot)
     -- stays final for the chain, as the SDK will refuse the next create the same way.
     local retry=T.creation_retry==true and T.creation_refused==true and T.reserve_attempted~=true
         and T.handoff_attempted~=true and T.pose_mount_ms==nil and T.board_drop_tried~=true
+    -- Nor has one whose capture went live and whose bike was asked for, and whose Spawn then closed by itself before
+    -- any create: in the user's session of 2026-11-16 (22:20:32.507) the third Mount's Spawn stopped on its first
+    -- update, in the tick that asked for the bike ("spawn stopped; no retry", origin=nil, no core=spawning line), the
+    -- cleanup finished (capture=complete/cancelled lease=revoked/cancelled), and every later Mount said the bike was
+    -- stuck, from this test: capture_only stops at no bike asked for, and retry needs a refused create. What is owed then
+    -- is the Source's and Spawn's, and both must show it given back: Spawn asked for once, closed, no create, no body,
+    -- nothing unknown, handed off or released, and every visual it asked for removed (spawn_closed_clean); the capture
+    -- handed back by the Source's own rule and the lease ended (capture_ended_clean). Nothing was reserved, handed off,
+    -- published or transferred, the pose never mounted and the board was never dropped. A create made, unknown or
+    -- refused, a removal deferred, refused or unknown, or a Ride made (force_clear, stock_blocked above) keeps the
+    -- rules as before, and stays stuck.
+    local uncreated=T.capture_admitted==true and T.input_seen==true and T.spawn_requested==true
+        and T.reserve_attempted~=true and T.handoff_attempted~=true and T.publish_attempted~=true and T.transferred~=true
+        and T.pose_mount_ms==nil and T.board_drop_tried~=true and T.creation_refused~=true
+        and T.visual_cleanup_deferred~=true and T.removal_unknown~=true
+        and spawn_closed_clean() and capture_ended_clean()
     if not session or not mount_attempt_used or T.session_retired or T.unloaded or T.busy or T.saving
         or T.gear_requested or T.intent_inflight or T.storage_fault or T.clock_unknown
         or not T.ledger_owned or T.reload_blocked or T.marker_unknown or T.phase~="done"
         or T.bike_cleanup_complete~=true or stock_blocked() or not source_clean() or not force_clear()
-        or T.follow~=nil or T.body~=nil or not untouched and not capture_only and (not retry and (T.completed_ack~=true or T.acknowledged~=true
+        or T.follow~=nil or T.body~=nil or not untouched and not capture_only and not uncreated and (not retry and (T.completed_ack~=true or T.acknowledged~=true
         or T.ack_attempted~=true) or not visuals_accepted()) then return false,"Prior lifecycle is not fully clean" end
     local terminal=T.terminal
-    if not untouched and not retry and not capture_only and (type(terminal)~="table" or terminal.phase~="completed" or terminal.terminal~=true
+    if not untouched and not retry and not capture_only and not uncreated and (type(terminal)~="table" or terminal.phase~="completed" or terminal.terminal~=true
         or terminal.park_observed~=true or terminal.in_flight~=0 or type(terminal.pending)~="table" or next(terminal.pending)~=nil
         or terminal.final_revision=="0" or terminal.final_revision~=terminal.returned_revision
         or terminal.sequence~=T.sequence or terminal.orphaned~=false) then return false,"Matched park/Follow ACK required" end
     local pose,board=T.pose_status,T.board_status
-    if not untouched and not retry and not capture_only and (type(pose)~="table" or pose.stopped~=true or pose.state~="off" or pose.nil_accepted~=true
+    if not untouched and not retry and not capture_only and not uncreated and (type(pose)~="table" or pose.stopped~=true or pose.state~="off" or pose.nil_accepted~=true
         or pose.issue~=nil or type(board)~="table" or board.state~="restored" or board.clear_result~="cleared"
         or board.issue~=nil) then return false,"Pose and board cleanup must be confirmed" end
     local e=status_of(equipment)

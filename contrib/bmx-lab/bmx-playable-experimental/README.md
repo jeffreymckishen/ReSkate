@@ -643,6 +643,13 @@ offline the game does not keep it, so set it again each launch.
   the Mount ended 4.0 s after the bike began waiting for the controls, the HUD gave the first of those lines, the
   rider was back on the skateboard 6.4 s later, and the next Mount rode. A menu, an unplugged controller, bike mode
   and a level change at that point have constructed tests only.
+- A Mount whose bike was asked for but stopped before any bike was made no longer leaves the bike stuck: in the
+  user's play session of 2026-11-16 the third Mount ended "spawn stopped; no retry" at 22:20:32 with no bike drawn
+  (the log does not say why), the rider went back to the skateboard, and every later Mount said "The bike is stuck:
+  restart the game to ride again." until the game was restarted, whereas now such a Mount gives the controller back,
+  removes anything it drew, uses none of the launch's mounts and lets the next Mount ride, with the log naming why it
+  stopped and the HUD saying "You moved while the bike got ready. Going back to the skateboard." when the rider had
+  moved or turned since the ground was checked; this has constructed tests only and has not been tried in the game.
 - A Mount whose check of the ground finds the ground reading differently from what it had just measured, before any
   bike is asked for, no longer leaves the bike stuck. The HUD says "The ground here won't do for the bike. Move to
   open ground, then hold LB and press A." (in bike mode, "The ground here won't do for the bike. Move to open ground,
@@ -703,7 +710,10 @@ offline the game does not keep it, so set it again each launch.
   menu or another window still end that Mount as before. A controller lost while the repeat waits also ends it, with
   no Y reaching the game, in the tests: there the unplugged pad still reads neutral, so the repeat asks ReSkate for
   one pulse, which ReSkate refuses, where before the Mount had already ended and asked for none. What ReSkate does
-  with a controller really unplugged in that wait is not verified.
+  with a controller really unplugged in that wait is not verified. A step-off whose Y request ReSkate refuses as busy,
+  seen once in game trial t141 (2026-11-16) where that Mount stopped with no Y sent, is now asked for again once in
+  the same way, and if it is refused again the Mount goes back to the skateboard with no Y sent and the HUD says "The
+  game was busy, so the bike didn't start." (constructed tests only; this has not run in the game).
 - A Return that leaves the rider on foot right beside a kerb or another step gives them the board by placing them on
   it, on level ground about 1 m away, instead of asking for it with Y. The fault is from game trials t82 and t87
   (2026-11-15 and 16): the bike stopped on the road just past a 0.196 m kerb, the game answered the Return's Y by
@@ -722,35 +732,88 @@ offline the game does not keep it, so set it again each launch.
   height for the ground, so in trials t99 and t100 its rays stopped 0.45 m over the ground and every look, on the
   plaza and beside the kerb, said "the rays cannot say ... (0 level, 0 raised, 12 lower ...)", and the Return did
   what it did before: the board on the plaza, five Ys and the stop beside the kerb. Now, with no ground found under
-  the rider, or the rider reading outside 0.90 to 1.00 m over it, the look cannot say. Level all round, or anything
+  the rider, the look cannot say (a rider reading more than 1.00 m over it: see below). Level all round, or anything
   the rays cannot say, and the Return makes exactly the calls it made before, on the same ticks, on success and on
   failure (tested call by call against the previous version). Raised or lower ground beside level ground starts a
-  search, one place a tick, 1.05 m away: ahead first (at t87's spot the place with the most room from the kerb, and
-  the rider's own heading), then 45 degrees right and left, 90, 135 and straight back. A place is taken only when
-  seven level lines from the rider to it, 0.30 to 1.80 m over the rider's ground, are clear, nothing over it is lower
-  than 2 m over that ground, its ground and 12 points 0.60 m round it are level with the rider's ground, and 24 level
-  spokes out to those points, 1.0 m and 0.55 m up, the second turned half a step, are clear: 45 rays in a tick, under
-  the SDK's 64. The rider is then placed there once, on the board, with no Y, at the place's x and z and their own
-  height over its ground, and the Return ends as when a Y gives the board, once the game is done with the teleport
-  and the rider has read the same way for 250 ms (6 s at most). The Return's measured placement is not sent after
-  it. If the game leaves the rider on foot there, the Return asks with Y from where they stand, as before. When a Y
-  is answered with the rider still on foot after the whole switch, a look made while it settled may place the rider
-  in place of the next Y, once a Return, at no cost in tries. With nowhere to place the rider, the five Ys and the
-  stop are as before, and the stop's HUD says "The game wouldn't give the board here. Walk to open ground, then press
-  Y for your board." (in bike mode, "... then press Y to ride."). A Recover's Return makes no look, and asks with Y
-  as before.
-  What the game has shown: in t101, with the mod idle and rays cast by hand at t87's spot, the ring read the road at
-  7 of its 12 points and the kerb's top, 0.200 m higher, at the 5 behind the rider; the places ahead and 45 degrees
-  either side had all of their ring on the road; and one teleport with on_board=true sent by hand to the place ahead,
-  at the rider's own reported height, read the rider on the board 0.27 s later, 0.08 m from it, at rest, and still
-  there 12 s later (one of one). The Return's own placement beside the kerb is untried in the game until a trial of
-  this version.
+  search for a place 1.05 m away the rider could have reached themself in a straight line: ahead first (at t87's
+  spot the place with the most room from the kerb, and the rider's own heading), then 45 degrees right and left, 90,
+  135 and straight back. The centres of the eight are cast at once, and only those whose ground is level with the
+  rider's are looked at. For each, the way: the ground every 0.15 m from the rider to it may step 0.25 m at most
+  between neighbours (t101's kerb is 0.200 m; a barrier's foot, a wall or a hole is more), and seven level lines from
+  the rider's own centre to it, 0.30 to 1.80 m up, are clear on the line and 0.125 m and 0.25 m either side of it (a
+  body 0.50 m wide), so a fence, a post, a barrier or a vehicle however near the rider refuses every place behind
+  it, and an opening narrower than 0.50 m is not gone through. Then the place: nothing over it lower than 2 m over its
+  ground, 12 points 0.60 m round it level, and 24 level spokes out to those points, 1.0 m and 0.55 m up, the second
+  turned half a step, clear. Then the ground under the board: 35 rays down, 7 along the heading the rider is placed
+  with (0.84 m) by 5 across it (0.56 m), 0.14 m apart, and every step between neighbours must be within 0.03 m of the
+  ground's own slope there, so the ground under the whole board is one plane (see below). The way, the place and the
+  board take a tick each, 41, 37 and 35 rays (the first tick 21), under the SDK's 64, so a search ends within 25
+  ticks (0.42 s). The rider is then placed there once, on the board, with no Y,
+  at the place's x and z and their own height over its ground, and the Return ends as when a Y gives the board, once
+  the game is done with the teleport and the rider has read the same way for 250 ms (6 s at most). The Return's
+  measured placement is not sent after it. If the game leaves the rider on foot there, the Return asks with Y from
+  where they stand, as before. When a Y is answered with the rider still on foot after the whole switch, a look made
+  while it settled may place the rider in place of the next Y, once a Return, at no cost in tries. With nowhere to
+  place the rider, the five Ys and the stop are as before, and the stop's HUD says "The game wouldn't give the board
+  here. Walk to open ground, then press Y for your board." (in bike mode, "... then press Y to ride."). A
+  Recover's Return makes no look, and asks with Y as before.
+  A rider reading more than 1.00 m over the ground under them (the ground under them lower than their feet) is not
+  standing on level ground, and is no longer asked with Y there; one reading under 0.90 m still cannot say, as
+  before. In trial t119 (on a kerb's very edge, 1.150 m) the game kept the rider on foot after that Y and moved them
+  0.36 m onto the kerb's top, and the rider was placed 7.9 s after the get-off. In t126 (1.014 m) the Y ended in a
+  fall, a second Y 18 s later with no look before it ran to the settle's deadline, and 66 s after the get-off the mod
+  read the rider on the board, which came by the game's own doing; they read on foot again 40 s later, after the pad
+  script's next presses. Trial t139 then measured t126's place with rays from an idle mod: the rider read 1.014 m
+  there too, standing on a pavement about 0.064 m over the ground under their root, concrete barriers ahead and to
+  one side (tops 0.76 to 0.88 m), a parked truck beyond them, and from 157.5 to 315 degrees a road with lane markings
+  within 0.018 m of the ground under the root (at 135 degrees it is still the pavement). Now the search starts at
+  once, from where the rider stands (their reported height less 0.950 m): the places 1.05 m and 1.65 m away whose
+  ground is within 0.08 m of where they stand come first, nearest first, then those within 0.08 m of the ground under
+  the root; each is taken at the level it is nearer, so t139's road is the ground under the root, not the rider's own
+  level, and is looked at second. The way, the place and the board are judged as above, from that level, in at most
+  49 ticks (0.82 s), 45 rays a tick at most, and the rider is placed at the place's ground and 0.950 m. After any Y
+  that ends without the board (kept on foot, a fall, the deadline with the rider down), once the rider stands on foot
+  again a look is made from where they stand and may place them in place of the next Y, unless the last look from
+  that spot said level or found nowhere, or the look made while that Y settled was made from there; after the fifth Y
+  a rider still down gets the stop at once, as before (the previous version could wait 3 minutes for them to stand).
+  On level ground every Y, stop and teleport is still the previous version's, tested call by call. With nowhere found
+  the Ys and the stop are as before, with the HUD line above.
+  In the game (round 5, trials t140 to t145 on 2026-11-16, version 91581423): beside t101's kerb (t140, t143 and t144)
+  the rider was placed at t101's place ahead and read on the board 0.080 m from it, 0.50 s after the send; on the
+  kerb's very edge (t141, 1.150 m) they were placed on the pavement 1.05 m away at 135 degrees, 0.40 s after the send.
+  At t126's spot (t142 and t145) the seven places on the pavement were refused and the road 1.05 m away at -45
+  degrees taken; the rider read on the board there and 0.07 s later in state 402, the game's stall, with the board
+  across the lip of a low kerb (the t142 screenshot), and the Return waited on them, in t145 for the 37 s to the
+  trial's end. Trial t146 then cast a grid of rays down at that place: a lip 0.058 to 0.063 m high runs slantwise
+  through it, 0.45 m ahead of its centre on the board's line, which the ring's points 0.60 m out (within 0.08 m of the
+  place) did not catch; off the lip the ground there departs from a plane by 0.001 m. So now (round 6) the place must
+  be flat under the whole board, as above: 0.03 m is half the lowest lip t146 measured and 30 times what ordinary
+  ground there departs from a plane. A plane passes whatever its slope; the slope a place may have is still the
+  ring's, 0.08 m in 0.60 m (about 7.6 degrees). In a world the tests build from t146's grids and t139's rays at t142's
+  spot, 91581423 takes -45 degrees as t142 did, and this version refuses it for the lip and places the rider on the
+  road 1.05 m away at -90 degrees. A bollard 0.30 to 0.54 m tall under the board, which round 5's review found the
+  rider placed over, is refused too. And a rider read steadily in state 402 (for 250 ms over three reads), not
+  ragdolled and not in the air, is on the board: the Return ends on the skateboard with "Return: the rider is on the
+  board, held in a stall (state 402, ...)" in the log, after a placement or a Y; a Y whose board came with the rider
+  in the stall goes on without the measured placement behind it ("Return placement skipped: the rider is held in a
+  stall on the board (state 402)."). A stall of less than that, then 100 or 504, goes on as either. A Mount pressed
+  while the rider is still in the stall tells "Get on your skateboard, then hold LB and press A." (in bike mode,
+  "Press Y to ride again."), as for any rider not read on the board. Round 6 has not been tried in the game.
+  What the game has shown before: in t101, with the mod idle and rays cast by hand at t87's spot, the ring read the
+  road at 7 of its 12 points and the kerb's top, 0.200 m higher, at the 5 behind the rider; the places ahead and 45
+  degrees either side had all of their ring on the road; and one teleport with on_board=true sent by hand to the place
+  ahead, at the rider's own reported height, read the rider on the board 0.27 s later, 0.08 m from it, at rest, and
+  still there 12 s later (one of one).
   Known limits: the rays use the camera preset, which does not see people (character proxies), so someone standing at
-  the place is not seen; moving traffic is seen only where it was when its ray was cast; something thin between the
-  rays, away from the place's centre, can still be missed, and anything under 0.55 m tall between a place's ring
-  points; water at the rider's height is not told from ground. The look also starts beside a bench or a ledge 8 to
-  45 cm high, not only a kerb. The SDK cannot withdraw a queued teleport, so a Cancel or unload while the placement is
-  queued still lets the game carry it out; nothing of the mod acts on its arrival.
+  the place is not seen. Moving traffic is not looked at: it is seen only where it was when its ray was cast. Thin
+  bars and rail railings have not been measured. A low thing that fits between four of the board's rays (0.14 m
+  apart: a post or kerb stone up to 0.12 m wide, a round thing up to 0.198 m across), or between a place's ring
+  points, and is under 0.55 m tall can still be missed, and the board is then placed over it (found by review in
+  constructed worlds, not seen in the game). A pavement narrower than the board puts the rider
+  on the road beside the kerb, not on the pavement. How a rider held in a stall rolls on is not known: in t145 the
+  left stick and A did not end it. Water at the rider's height is not told from ground. The look also starts beside a
+  bench or a ledge 8 to 45 cm high, not only a kerb. The SDK cannot withdraw a queued teleport, so a Cancel or unload
+  while the placement is queued still lets the game carry it out; nothing of the mod acts on its arrival.
 - On the skateboard, LB + A no longer pushes the board before the Mount. In game trials t76, t83 and t85 (2026-11-15
   and 16, LB, then A 240 ms later) the game took the chord's A as its push, and the rider rolled off at up to about
   5 m/s and dropped off the raised pavement. In t83 and t85 the rider was 11 m away in the road when the step-off's Y

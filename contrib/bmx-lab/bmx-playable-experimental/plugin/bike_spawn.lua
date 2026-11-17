@@ -197,12 +197,18 @@ function Runtime:set_playable_grade(raw)
         heading=raw.heading,at_ms=raw.at_ms,expires_ms=raw.expires_ms,slope_deg=slope,surface=raw.surface,support=support})
     return true
 end
+-- Whether the rider is still where the survey measured the grade, and if not, by how much they moved and turned. The
+-- amounts go into the stop's reason: the user's session of 2026-11-16 (22:20:32.507) logged a Spawn stop whose cause
+-- could not be read, and this is one of the stops it can have been.
 local function grade_actor(self,actor)
     local g=self.grade
-    if not grade_clock(self) or not actor or not vec(actor.position) or not M.finite(actor.heading) then return false end
+    if not grade_clock(self) then return false,"measured grade expired" end
+    if not actor or not vec(actor.position) or not M.finite(actor.heading) then return false,"rider unreadable" end
     local dx,dz=actor.position.x-g.actor_position[1],actor.position.z-g.actor_position[3]
     local turn=(actor.heading-g.heading+math.pi)%(2*math.pi)-math.pi
-    return dx*dx+dz*dz<=.25*.25 and math.abs(turn)<=math.rad(5)
+    if dx*dx+dz*dz<=.25*.25 and math.abs(turn)<=math.rad(5) then return true end
+    return false,string.format("rider moved %.2f m and turned %.1f deg since the survey (at most 0.25 m and 5 deg)",
+        math.sqrt(dx*dx+dz*dz),math.deg(math.abs(turn)))
 end
 local function on_grade(g,hit)
     local expected=g.origin[2]+g.b*(hit.x-g.origin[1])+g.c*(hit.z-g.origin[3])
@@ -291,7 +297,9 @@ local function surface_place(self,floor_y)
 end
 local function grade_place(self)
     local got,actor=pcall(self.api.skater.get)
-    if not got or self.phase~="loading_assets" or not grade_actor(self,actor) then return nil,"Grade actor/heading/freshness changed" end
+    if not got or self.phase~="loading_assets" then return nil,"Grade actor/heading/freshness changed" end
+    local still,moved=grade_actor(self,actor)
+    if not still then return nil,"Grade actor/heading/freshness changed: "..moved end
     -- Keep the original center ray, above-actor/drop/segment checks and scalar
     -- floor_height meaning. It is not a globally level floor.
     local center,why,floor_y=floor_root(self.api,self.root,self.floor_actor_y)
@@ -366,6 +374,9 @@ function Runtime:status()
         body_release_owner=self.follow_handed_off and "external_follow_trial" or "spawn",
         body_release_scope="Spawn release acceptance only; external handoff cleanup and park are not observed here",
         follow_visual_error=self.follow_visual_error,posed_updates=self.posed_updates,
+        -- Whether any visual was asked for, so a stop that drew none owes no removal (bike_runtime_core.lua
+        -- spawn_closed_clean). A readiness retry clears it with the visuals it removed.
+        visual_requested=self.visual_requested==true,
         visual_remove_requested=self.visual_remove_requested,cleanup_unknown=self.cleanup_unknown,
         creation_attempts=self.creation_attempts,creation_unknown=self.creation_unknown,
         creation_refusal=self.creation_refusal,origin=self.origin,reuse_miss=self.reuse_miss,
@@ -550,7 +561,10 @@ function Runtime:_update(dt)
             -- +Z along the rider's facing; only the private trial moves under P.
             self.root={actor.position.x,actor.position.y+.5,actor.position.z}
             self.floor_actor_y=actor.position.y;self.floor_heading=actor.heading
-            if self.grade and not grade_actor(self,actor) then self:stop("Grade actor/heading/freshness changed before assets") return end
+            if self.grade then
+                local still,moved=grade_actor(self,actor)
+                if not still then self:stop("Grade actor/heading/freshness changed before assets: "..moved) return end
+            end
         end
         self.phase="loading_assets" self.phase_wall=self.wall
     end

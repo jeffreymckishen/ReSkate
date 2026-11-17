@@ -72,10 +72,14 @@ local function lifecycle_line(s)
     -- not say what the SDK still held. nil before a capture or lease was read, and after a new arm.
     local capture=plain(source.capture_state) and source.capture_state or {}
     local lease=plain(source.lease_state) and source.lease_state or {}
+    -- Spawn's own last words once it has closed, and its count of creates: in the user's session of 2026-11-16 the
+    -- third Mount's Spawn stopped before any create (22:20:32.507), and the log could not say why. Left out while Spawn
+    -- runs, where its detail changes each tick of the asset check and would print a line for each.
+    local spawn_closed=spawn.phase=="closed" or spawn.phase=="cleanup_unknown"
     return string.format("core=%s detail=%q stop=%q ride_issue=%q bike_clean=%s pending=%s unknown=%s blocked=%s gear_unknown=%s late=%s closed=%s"
         .." source=%s gear=%s/%s/%s attempt=%s retained=%s pulse=%s press=%s neutral=%s debt=%s mask=%s fall_state=%s fall_ragdoll=%s fall_wipeouts=%s/%s"
         .." origin=%s miss=%s refusal=%s ready_state=%s ready_ragdoll=%s ready_wipeouts=%s/%s settle_failure=%s"
-        .." capture=%s/%s capture_debt=%s capture_quarantined=%s lease=%s/%s",
+        .." capture=%s/%s capture_debt=%s capture_quarantined=%s lease=%s/%s spawn_creates=%s spawn_detail=%q",
         tostring(s.phase),text(s.detail,""),text(s.stop_reason,""),text(ride.issue,""),tostring(s.bike_cleanup_complete),tostring(s.cleanup_pending),
         tostring(s.cleanup_unknown),tostring(s.stock_toggle_blocked),tostring(s.gear_unknown),tostring(s.cleanup_expired),tostring(s.startup_closed),
         tostring(source.phase),tostring(e.phase),tostring(e.outcome),tostring(e.reason),tostring(e.attempt),tostring(e.retained),
@@ -84,7 +88,7 @@ local function lifecycle_line(s)
         tostring(spawn.origin),tostring(spawn.reuse_miss),tostring(spawn.creation_refusal),
         tostring(ready.state),tostring(ready.ragdoll),tostring(ready.wipeouts),tostring(initial.wipeouts),tostring(suffix.last_failure),
         tostring(capture.phase),tostring(capture.reason),tostring(capture.debt),tostring(capture.quarantined),
-        tostring(lease.status),tostring(lease.reason))
+        tostring(lease.status),tostring(lease.reason),tostring(spawn.creation_attempts),spawn_closed and text(spawn.detail,"") or "")
 end
 -- The Return's look: what is round the rider when the Return asks the game for the board, and where to put them.
 -- The fault. In game trials t82 (2026-11-15) and t87 (2026-11-16) the bike stopped on the road 0.35 m in front of a
@@ -105,7 +109,8 @@ end
 -- on the board off it (act 4), and after one with true kept them on (act 6).
 -- So before the Return's first stock request rays look round the rider. Level all round, or anything the rays cannot
 -- say, and the Return asks with Y as before, on the same tick. A step beside level ground starts a search for a place
--- reach_m away that is level with the rider's ground and clear round them (stand_place), and on the first one found one
+-- reach_m away that is level with the rider's ground and clear round them (stand_places, stand_way and stand_spot,
+-- round 5 below), and on the first one found one
 -- teleport with on_board=true gives the board there, by placement. Once the game is done with it, a rider read on the
 -- board ends the Return on the skateboard; one still on foot is asked for the board with Y, as before, from there.
 -- While a request is under way the look is made again from wherever the game leaves the rider, so a request the game
@@ -131,7 +136,92 @@ end
 -- (local_placements_runtime.cpp update_position_teleport); in t101 the root read 0.078 m higher than sent, the board's
 -- height over the on-foot one. The Return's own placement beside the kerb is untried in the game until a trial of this
 -- change: t101 sent the teleport by hand from an idle mod, and the tests (Test/two_cycle_entry_tests.lua,
--- Test/remount_routes_tests.lua) are constructed.
+-- Test/remount_routes_tests.lua) are constructed. Round 3 (516c6a58) was then placed beside the kerb in trial t118, 0.68
+-- s after the get-off and 0.08 m from the target.
+-- Round 4 (804b3609): a rider over the band is not on level ground. At round 3 a look whose ray found the ground under
+-- the rider outside 0.90 to 1.00 m could not say, and the Return asked with Y. Two trials show that Y failing and none
+-- shows it working: in t119 (a kerb's very edge, 1.150 m) the game answered it by keeping the rider on foot, and the
+-- look from where it left them placed them 7.9 s after the get-off; in t126 (BmxBeta_20261116_t126, its fourth Return,
+-- 1.014 m; its ReSkate.log) the look at 14:14:55.431 pressed Y, the Y ended in a fall at 14:14:56.917
+-- (gear=done/failed/fall_observed, fall_state=300), a second Y 18 s later with no look before it ended at the settle's
+-- deadline at 14:15:21.317, and at 14:16:01.761, 66 s after the get-off, the Entry read entry=skateboard, which it sets
+-- only when it reads the rider on the board (state 100): the board came by the game's own doing. The rider was read on
+-- foot at 14:16:41.945, after the pad script's next presses. The fault there is the fall and the 66 seconds. So a look
+-- that reads more than over_max_m presses no Y and searches; after any failed Y (whatever the switch's reason), once
+-- the rider stands on foot again, a look is made from where they stand in place of the next Y, unless the last look
+-- from that spot said level or found no place, or that request's own look (stand_watch) was made from there. A look
+-- that reads under over_min_m still cannot say and asks with Y: the ground found would be above the feet, and no
+-- trial has read one.
+-- t126's place, measured: trial t139 (BmxBeta_20261116_t139, its TRIAL_PLACE SCAN lines) teleported a rider on foot to
+-- 549.461,200.338,1042.317 heading 1.881 and cast rays round them from an idle mod. The rider read 1.014 m over the
+-- ground under them, as t126's Return did, so the reading belongs to the place. The rider stands on a surface about
+-- 0.064 m over the ground under their root (the rings ahead read +0.054 to +0.080); concrete barriers ahead and to
+-- one side (tops 0.76 to 0.88 m up; level lines 0.30 m up from the rider's centre hit their faces 0.45 to 0.83 m away);
+-- a parked truck beyond them (its side 1.28 to 1.39 m away at 0.90 and 1.50 m up, its top 2.04 to 2.24 m up); at
+-- 135 deg still the pavement (+0.074 at 1.05 m, +0.079 at 1.65 m); and from 157.5 to 315 deg a road within 0.018 m
+-- of the ground under the root out to 2.20 m (the t133 screenshot chop-twice-02-009s.png shows its lane markings).
+-- Its level lines from the rider's centre found nothing
+-- nearer than 0.45 m in 16 directions at 0.30, 0.90 and 1.50 m up, so the rays did not see whatever the rider carried;
+-- t101 showed they do not see the rider, and five looks that matched the geometry without the parked bike show they do
+-- not see the bike. In t138 a pavement sloping about 1.7 deg read 0.950 m: a slope does not take the reading out of
+-- the band; an edge under the root does.
+-- Round 5, after a review of round 4 found a rider placed through a gap in a barrier row, from the pavement into the
+-- road, and past a thin fence within 0.45 m of them (the review's worlds, now in Test/two_cycle_entry_tests.lua): a
+-- place is one the rider could have reached themself in a straight line, their own level first. (a) The way's lines
+-- start at the rider's own centre, so a fence, a railing, a barrier's face, a post, a wall or a vehicle however near
+-- them refuses every place behind it; the rider, the parked bike and what the rider carries are not seen (above). (b)
+-- They are a body's width: at every height in paths, on the line and at each offset in sides across it. (c) The ground
+-- on the way, sampled every cross_step_m from where the rider stands, steps no more than cross_m between neighbours.
+-- (d) Over the band the rider stands at about their reported height less root_m (s), and places level with that come
+-- first, nearest ring first, then places level with the ground under the root (g); each place is taken at the level
+-- its ground is nearer, within level_m, so at t139 the pavement (s+-0.016) is their own level and the road behind
+-- (g+-0.018 from 157.5 deg round, 0.046 m and more from s) is not, though it is within level_m of s. In the band s and
+-- g are one level, and the order is round 3's. (e) Each tick casts 45 rays at most (look_step). The target is round
+-- 3's in the band (the rider's own height over the place's ground) and round 4's over it (the place's ground and
+-- root_m: at t119's kerb edge the reported y is 0.196 m over the road).
+-- Round 5 in the game (BmxBeta_20261116_t140 to t145, on 91581423): beside t101's kerb (t140, t143, t144) the rider
+-- was placed at t101's place ahead, read done and on the board 0.080 m from it 0.50 s after the send; at the kerb's
+-- very edge (t141, 1.150 m) on the pavement 1.05 m away at +135 deg, 0.40 s after the send. At t126's spot (t142,
+-- t145: 549.493,200.338,1042.332, 1.014 m) the seven places on the pavement were refused and the road 1.05 m away at
+-- -45 deg was taken; 0.57 s later the rider read on the board there (state 100) and 0.07 s after that state 402, the
+-- game's stall: the t142 screenshot chop-kerb-10-029s.png shows the board across the lip of a low kerb, tail up on
+-- it, under the game's "BS Nose Blunt Stall", and the Return waited on (in t145 to the trial's end, 37 s, through A
+-- and the left stick). Trial t146 then cast a grid of rays down at that place (TRIAL_PLACE GRID, in its heading's
+-- frame): a lip 0.058 to 0.063 m high runs slantwise through it, on the board's own line 0.45 m ahead of its centre,
+-- and the ring's points at 0.60 m (within level_m of the place) passed it; everywhere off the lip the grid departs
+-- from a plane by 0.001 m.
+-- Round 6, so a place is flat under the whole board: after the place's own rays a third tick casts board_along x
+-- board_across rays down (35, stand_board) in the frame of the heading the rider is placed with, over 0.84 m along
+-- it (a board about 0.8 m long) and 0.56 m across it (a rider about 0.5 m wide), 0.14 m apart, so a lip or a step
+-- anywhere under them lies between two neighbouring rays and a thing 0.20 m across or wider meets a ray (t146's
+-- grid, 0.15 m apart, found the lip). A narrower low thing can stand between four rays and is not seen: a post or
+-- kerb stone up to 0.12 m wide, a round thing up to 0.198 m across, under 0.55 m tall and off the way's lines
+-- (round 6's safety review, in constructed worlds; not tried in the game). The
+-- ground there must be one plane: each step between neighbouring samples, along and across, is within flat_m of the
+-- middle (median) step that way, the ground's own slope. A plane of any slope passes this; the slope a place may
+-- have is still the ring's, 0.08 m in 0.60 m (7.6 deg), as before, and a board placed on a slope may roll, as on
+-- loop5's grade, which the Return's wait allows. flat_m=0.03: half the lowest lip t146 measured (0.058 m), and 30
+-- times the steps of ordinary ground off its slope (0.001 m at most in t146's grids, off the lip). Searches are now at most 1+3*8
+-- ticks in the band and 1+3*16 over it. In a world the tests build from t146's grids and t139's scan at t142's rest
+-- spot, 91581423 takes the road at -45 deg; this refuses it for the lip and takes the road 1.05 m away at -90 deg,
+-- where both grids read within 0.007 m.
+-- root_m: t101's on-foot reading over the ground, 0.950 m at three places; the SDK passes the y on to the game's
+-- teleport manager, which does its own ground checks (local_placements_runtime.cpp update_position_teleport), and in
+-- t101 a y 5.4 cm low read 199.894 after the teleport and the board's own 1.029 m was taken on arrival.
+-- far_m=reach_m+ring_m: the second ring's places have their rings just clear of the first ring's centres, for
+-- something beside a place 1.05 m away (a bollard, a bin) that is not across the way to the place behind it.
+-- cross_m: the highest step taken between neighbouring samples on the way, t101's kerb (0.196 to 0.200 m) and 0.05 m,
+-- round 4's own_m; a barrier's top (0.76 m and more at t139), a wall's foot or a hole is more. cross_step_m: a barrier's
+-- foot 0.15 m deep or more is sampled; anything thinner and over 0.30 m tall is crossed by the lines.
+-- sides: a body 0.50 m wide, lines at 0.125 m steps across it. A rider on a board stands across the deck with their
+-- feet along it: ReSkate's own board placement takes 0.48 m of the deck (placement_adapters.h board_ray_offsets,
+-- +-0.24 m), and a rider on foot is about that across the shoulders; nothing in the game has measured it. So an opening
+-- the way runs through must be 0.50 m wide about the line (nothing within 0.25 m of it either side at those heights),
+-- which a rider walking or rolling there passes, and anything 0.125 m across or more inside that width is hit wherever
+-- it stands; a thinner post between two lines is not seen, and does not close a way. The game's proxy for other
+-- players is a capsule of radius 0.5 m (remote_collision.h proxy_radius), wider than a rider: it would refuse a 0.8 m
+-- opening a rider walks through.
+-- A look is made only while no request is under way, or by stand_watch while one settles, never both in a tick.
 -- ring_m: sees a face 0.375 m away (t88's failing spots) with 0.22 m to spare, and leaves the 0.70 m that worked 0.10 m
 -- clear. level_m: the road and the kerb's top differ by 0.200 m (t101's rays); 0.08 m keeps a step of that size out of
 -- level ground, and t101's start spot, a slight grade, read within 0.018 m round the rider. step_m: higher than a kerb a
@@ -144,27 +234,31 @@ end
 -- and t100 read 199.887 to 199.898, 0.943 to 0.954 m over t101's 198.944 there. 0.05 m either side takes those and
 -- float32 rounding, and takes neither the board's 1.029 m nor a ray that found something 5 cm or more off the ground the
 -- rider stands on (a grate, a ledge under them, a hole): then the look cannot say, and the Return asks with Y as before.
--- body_m: nothing is cast nearer the rider than 0.45 m, past the board they hold at their side (t87's screenshot
--- chop-kerb-08-023s.png). reach_m=ring_m+body_m is the one distance at which a place's whole ring can be seen.
--- paths: lines from body_m out to the place every 0.25 m from 0.30 m over the rider's ground (over a kerb) to 1.80 m (a
--- rider's height), so a rail 0.25 m tall or more between them is crossed (the review's rail 0.45 to 0.70 m high).
--- spokes: two rings of rays level out from the place's centre to ring_m, at 1.0 m and 0.55 m over the rider's ground,
+-- reach_m: the distance t101's places were cast at, 0.45 m past ring_m, so a place's ring does not reach the rider.
+-- paths: the way's lines from the rider's centre to the place every 0.25 m from 0.30 m over the lower of where the
+-- rider stands and the place's ground (over a kerb) to 1.80 m (a rider's height), so a rail 0.25 m tall or more
+-- between them is crossed (round 3's review's rail 0.45 to 0.70 m high).
+-- spokes: two rings of rays level out from the place's centre to ring_m, at 1.0 m and 0.55 m over the place's ground,
 -- the second turned half a step, 24 directions 15 deg apart, so a post 4 cm thick standing through both is hit wherever
 -- it stands within 0.15 m of the centre (0.15 m * sin 7.5 deg is under its 2 cm half-width); further out the gap
 -- between neighbouring spokes grows to 0.16 m at the ring, and anything under 0.55 m tall between the ring's points is
--- not seen. up_m: the ray up from a place starts 0.30 m over the rider's ground.
--- One place a tick keeps a tick's rays to 13 for the ground under the rider and the rider's ring, or 45 for a place,
--- under the SDK's 64 (58 even if the two fell on one tick).
+-- not seen. up_m: the ray up from a place starts 0.30 m over its ground.
+-- Rays a tick (look_step): 21 at most on a look's first tick, then 41 or 45 for a place's way, 37 for the place and
+-- 35 for the ground under the board, under the SDK's 64 (50 with parked_bike.lua's 5 on the same tick). The board's
+-- 35 do not fit beside the place's 37, so they take a tick of their own.
 -- queue_ms: the SDK's 5 s teleport queue lifetime and 100 ms, as the Return's placement waits (handback_step). wait_ms
--- bounds the whole wait for the teleport; settle_ms and settle_samples are the rider read the same way (on the board, or
--- standing on foot) for that long before the Return goes on. looks: the most looks a Return makes. move_m and turn_rad:
+-- bounds the whole wait for the teleport; settle_ms and settle_samples are the rider read the same way (on the board,
+-- held in a stall on it, or standing on foot) for that long before the Return goes on; a stall read so long ends the
+-- Return on the skateboard (return_step). looks: the most looks a Return makes. move_m and turn_rad:
 -- a rider who moves or turns more than this since a look is not placed from it. Of these numbers the game has shown
 -- only what t101 measured above; ring_m, the eight places and reach_m are the ones its rays were cast at.
-local STAND=table.freeze({ring_m=.60,rays=12,level_m=.08,step_m=.45,top_m=2.0,depth_m=.5,body_m=.45,reach_m=1.05,
-    under_up_m=.30,under_down_m=1.50,over_min_m=.90,over_max_m=1.00,
+local STAND=table.freeze({ring_m=.60,rays=12,level_m=.08,step_m=.45,top_m=2.0,depth_m=.5,reach_m=1.05,
+    under_up_m=.30,under_down_m=1.50,over_min_m=.90,over_max_m=1.00,root_m=.950,far_m=1.65,
+    cross_m=.25,cross_step_m=.15,sides=table.freeze({0,.125,-.125,.25,-.25}),
     move_m=.05,turn_rad=math.rad(5),queue_ms=5100,wait_ms=6000,settle_ms=250,settle_samples=3,gap_ms=250,looks=8,
     directions=table.freeze({0,45,-45,90,-90,135,-135,180}),paths=table.freeze({.30,.55,.80,1.05,1.30,1.55,1.80}),
-    spokes=table.freeze({table.freeze({1.0,0}),table.freeze({.55,15})}),up_m=.30})
+    spokes=table.freeze({table.freeze({1.0,0}),table.freeze({.55,15})}),up_m=.30,
+    board_along=table.freeze({-.42,-.28,-.14,0,.14,.28,.42}),board_across=table.freeze({-.28,-.14,0,.14,.28}),flat_m=.03})
 -- The unit direction deg degrees round from heading (the SDK's atan2 of the facing's x and z), as the Mount's survey turns.
 local function stand_dir(heading,deg)
     local a=math.rad(deg)
@@ -246,6 +340,9 @@ function Entry.new(R,Runtime,Survey,options)
     -- An unswitchable state pauses the Return's ordinary timeout, but a grind,
     -- airtime or unreadable sample is not evidence that the rider must get up.
     local return_get_up=false
+    -- The rider read held in a stall (state() fourth answer) on each Return tick since first, last and n reads, with no
+    -- gap over STAND.gap_ms; nil when the last read was not one.
+    local return_stall=nil
     -- Whether the game has the rider ragdolled while Entry waits on the player outside a Return (DOWN_WAITS), read at
     -- most every 250 ms in step(). help_line runs every frame and reads nothing itself.
     -- A Mount that waits to prepare, survey or ask for the bike is in it too, on any ride, not only a launch's first:
@@ -442,9 +539,15 @@ function Entry.new(R,Runtime,Survey,options)
     -- game hitched. 73 and 60 characters, and 67 for the automatic Return's line.
     WORDS.lb_a.hitched="The game hitched and the ride stopped. Hold LB and press A to ride again."
     WORDS.y.hitched="The game hitched and the ride stopped. Press Y to ride again."
+    -- A step-off ReSkate refused as busy, twice or with no ask-again in time (step_busy below): no Y went out and the
+    -- rider is where they were. 71 and 59 characters.
+    WORDS.lb_a.game_busy="The game was busy, so the bike didn't start. Hold LB and press A again."
+    WORDS.y.game_busy="The game was busy, so the bike didn't start. Press Y again."
     local words=WORDS.lb_a
     local RIDE_RETURNING="The ride stopped. Going back to the skateboard."
     local HITCH_RETURNING="The game hitched and the ride stopped. Going back to the skateboard."
+    -- A Mount whose Spawn stopped because the rider moved after the survey (moved_before_bike). 65 characters.
+    local MOVED_RETURNING="You moved while the bike got ready. Going back to the skateboard."
     local stock_retries,stock_retry_at=0,nil
     -- This Return's look (STAND), made new by each Return: nothing of one Return's carries into the next.
     local stand=nil
@@ -461,8 +564,9 @@ function Entry.new(R,Runtime,Survey,options)
     local attempt_limit=two_cycle and 8 or 1
     -- Whether the SDK reports an origin: nil until a create has made a body.
     local body_reuse=nil
-    -- Mounts whose create the SDK refused for a retry: it made no body and reserved nothing, so they spend none of
-    -- the cap. attempts_used still counts them, since it also says which cycle comes next. One a Mount at most.
+    -- Mounts whose create the SDK refused for a retry, or whose Spawn closed before any create (uncreated): they made
+    -- no body and reserved nothing, so they spend none of the cap. attempts_used still counts them, since it also says
+    -- which cycle comes next. One a Mount at most.
     local unspent,mount_refunded=0,false
     local function mount_left() return attempt_limit==nil or attempts_used-unspent<attempt_limit end
     local fallen,recover_pending,recover_wait_context=nil,false,nil
@@ -533,6 +637,21 @@ function Entry.new(R,Runtime,Survey,options)
         return plain(b) and b.creation_refusal or nil
     end
     local function no_body() local class=refusal();return class and NO_BODY[class] or nil end
+    -- Whether this Mount's Spawn was asked for the bike and closed before any create, as the third Mount's did in the
+    -- user's session of 2026-11-16 (22:20:32.507). It made no body and took no body slot, so like a retry refusal it
+    -- spends none of the cap. Whether that Mount owes anything is Core's to prove (cycle_ready's uncreated).
+    local function uncreated()
+        local b=known and plain(latest) and latest.spawn
+        return plain(b) and b.used==true and b.phase=="closed" and b.creation_attempts==0 and b.body==false
+            and b.creation_refusal==nil
+    end
+    -- Whether Spawn stopped because the rider moved or turned from where the survey measured the ground
+    -- (bike_spawn.lua grade_actor), before any create.
+    local function moved_before_bike()
+        local b=known and plain(latest) and latest.spawn
+        return uncreated() and type(b.detail)=="string"
+            and string.find(b.detail,"^Grade actor/heading/freshness changed[%w ]*: rider moved ")~=nil
+    end
     -- Whether the hold is on now. Only a plain true holds, so an Entry no one set a hold on is as before.
     local function held_input()
         if input_hold==nil then return false end
@@ -672,7 +791,12 @@ function Entry.new(R,Runtime,Survey,options)
         if not out[1] or out.n~=2 or not plain(out[2]) or not plain(out[2].watch)
             or (out[2].watch.state~=100 and out[2].watch.state~=504) then
             -- Mid grind, mid fall, mid air: the stock switch waits for a state it can act on.
-            detail="Waiting for the rider to settle.";return nil,nil,get_up
+            -- The fourth answer: the rider held in a stall on the board, state 402 (t142 and t145: state=402
+            -- previous=100, the board lying across a kerb's lip under the game's "BS Nose Blunt Stall"), not
+            -- ragdolled, not in the air, no teleport pending. Only return_step reads it.
+            local stall=w~=nil and w.skater==true and watch~=nil and watch.valid==true and watch.state==402
+                and watch.ragdoll_known==true and watch.ragdoll==false and w.airborne==false and w.teleport_pending==false
+            detail="Waiting for the rider to settle.";return nil,nil,get_up,stall
         end
         -- The second answer: the game still has the rider down, ragdolled or in the air, which Core's switch refuses
         -- until it is over (bike_admission.lua upright, bike_runtime_core.lua request_stock_toggle).
@@ -1060,7 +1184,15 @@ function Entry.new(R,Runtime,Survey,options)
             local w=watch[2]
             if not watch[1] or watch.n~=2 or not plain(w) or w.skater~=true or w.teleport_pending~=false or w.airborne~=false
                 or not plain(w.watch) or w.watch.valid~=true or w.watch.state~=100 or w.watch.ragdoll_known~=true
-                or w.watch.ragdoll~=false or w.watch.wipeouts~=return_plan.wipeouts then return false,"Fresh grounded-stock Return context unavailable" end
+                or w.watch.ragdoll~=false or w.watch.wipeouts~=return_plan.wipeouts then
+                -- A rider held in a stall (state 402, not ragdolled, not in the air) is on the board but not on the
+                -- stock pose this placement needs. Round 6: return_step waits on it and, once it holds, goes on without
+                -- the placement, rather than blocking the Return as an unknown read.
+                if watch[1] and watch.n==2 and plain(w) and w.skater==true and w.teleport_pending==false and w.airborne==false
+                    and plain(w.watch) and w.watch.valid==true and w.watch.state==402 and w.watch.ragdoll_known==true
+                    and w.watch.ragdoll==false and w.watch.wipeouts==return_plan.wipeouts then return false,"stalled" end
+                return false,"Fresh grounded-stock Return context unavailable"
+            end
             now=clock();if not live() then return false,"cancelled" end
             -- The reads above take time too; a window that closed during them is the same as one closed before.
             if not now or now+5100>=return_plan.expires_ms then return false,"unplaced" end
@@ -1121,10 +1253,12 @@ function Entry.new(R,Runtime,Survey,options)
         return_position.diagnostic="state "..state_text.." pending "..pending_text..errors
         detail="Return observation: "..return_position.diagnostic
         if watch[1] and watch.n==2 and plain(w) and w.teleport_pending==true then return_position.pending_seen=true end
-        -- What both endings below need of the rider: on the board, out of ragdoll, not crashed since the stop.
+        -- What both endings below need of the rider: on the board, out of ragdoll, not crashed since the stop. On the
+        -- board is state 100, or 402, held in a stall on it (t142), for the held second only: the target is matched
+        -- only on 100.
         local rider=watch[1] and watch.n==2 and plain(w) and w.skater==true and type(w.teleport_pending)=="boolean"
             and plain(w.watch) and w.watch.valid==true and w.watch.ragdoll_known==true and w.watch.ragdoll==false
-            and w.watch.wipeouts==return_plan.wipeouts and w.watch.state==100
+            and w.watch.wipeouts==return_plan.wipeouts and (w.watch.state==100 or w.watch.state==402)
             and actor[1] and actor.n==2 and plain(a)
         -- Sparse samples do not establish a sustained suffix, for either ending.
         -- Use the equipment owner's existing maximum observation gap.
@@ -1135,7 +1269,7 @@ function Entry.new(R,Runtime,Survey,options)
             local p=return_position.target
             local dx,dy,dz=a.position.x-p[1],a.position.y-p[2],a.position.z-p[3]
             local turn=(a.heading-return_plan.heading+math.pi)%(2*math.pi)-math.pi
-            matched=w.teleport_pending==false and a.airborne==false and w.airborne==false
+            matched=w.watch.state==100 and w.teleport_pending==false and a.airborne==false and w.airborne==false
                 and dx*dx+dz*dz<=.25*.25 and math.abs(dy)<=.25 and math.abs(turn)<=math.rad(5)
         end
         if matched then
@@ -1239,92 +1373,260 @@ function Entry.new(R,Runtime,Survey,options)
         if n.level==STAND.rays then return "level",said end
         return "search",said
     end
-    -- The place reach_m from the rider at deg round from their heading: "place" with its ground's y and x, z; "refused"
-    -- with why; "unknown" when a ray gave no answer. Every height is measured from g, the ground under the rider. A place
-    -- is refused when anything is between the rider and it (a line from body_m out at each height in paths), under a
-    -- roof lower than top_m (a ray up from its centre, and the rays down start there), when its centre or any of its
-    -- ring is not level with g (a step, a ledge, a drop, a car or a wall's top), or when anything stands within ring_m of
-    -- its centre (the spokes, for a rail or a post a ray down misses, and walls taller than top_m that a ray down would
-    -- start inside). 45 rays, on one tick.
-    local function stand_place(r,g,deg,live)
-        local ux,uz=stand_dir(r.heading,deg)
-        local cx,cz=r.x+STAND.reach_m*ux,r.z+STAND.reach_m*uz
-        local sx,sz=r.x+STAND.body_m*ux,r.z+STAND.body_m*uz
-        for _,dy in STAND.paths do
-            local line=stand_line(sx,g+dy,sz,cx,g+dy,cz);if not live() then return "cancelled" end
-            if line=="unknown" then return "unknown" end
-            if line=="hit" then return "refused",string.format("something between, %.2f m up",dy) end
+    -- The look's places, by the ground at their centres, cast on the look's first tick (8 rays in the band, 16 over it):
+    -- in the band the eight places reach_m away whose ground is level with the ground g under the rider, in the order
+    -- of directions (round 3's order); over the band the eight reach_m away and the eight far_m away, each taken at the
+    -- level its ground is nearer, where the rider stands (l.s) or the ground under them (l.ground), within level_m:
+    -- those level with where they stand first, nearest ring first, then those level with the ground under them. Each
+    -- ray runs from top_m over the higher of the look's levels to depth_m under the lower. A place that is neither is
+    -- refused here, a line each. l.order gets the rest; "unknown" with the place when a ray gave no answer, as the
+    -- order cannot be known without every centre.
+    local function stand_places(o,l,head,live)
+        local hi,lo=l.ground,l.ground
+        if l.over then hi,lo=math.max(l.s,l.ground),math.min(l.s,l.ground) end
+        local own,root={},{}
+        for _,reach in l.over and {STAND.reach_m,STAND.far_m} or {STAND.reach_m} do
+            for _,deg in STAND.directions do
+                local ux,uz=stand_dir(o.heading,deg)
+                local cx,cz=o.x+reach*ux,o.z+reach*uz
+                local raw,from,to=stand_cast(cx,hi+STAND.top_m,cz,cx,lo-STAND.depth_m,cz)
+                if not live() then return "cancelled" end
+                local y=stand_hit(raw,from,to)
+                if y==nil then return "unknown",reach,deg end
+                local p={x=cx,z=cz,ux=ux,uz=uz,reach=reach,deg=deg,y=y}
+                local why
+                if y=="clear" then why="no ground under it"
+                elseif not l.over then
+                    if math.abs(y-l.ground)<=STAND.level_m then p.level,p.kind=l.ground,"ground";own[#own+1]=p
+                    else why=string.format("its ground %.3f is %+.3f m from the ground under the rider",y,y-l.ground) end
+                else
+                    local ds,dg=y-l.s,y-l.ground
+                    if math.abs(ds)<=STAND.level_m and math.abs(ds)<=math.abs(dg) then p.level,p.kind=l.s,"stand";own[#own+1]=p
+                    elseif math.abs(dg)<=STAND.level_m then p.level,p.kind=l.ground,"root";root[#root+1]=p
+                    else why=string.format("its ground %.3f is %+.3f m from where they stand and %+.3f m from the ground under them, neither within %.2f m",
+                        y,ds,dg,STAND.level_m) end
+                end
+                if why then trace(string.format("%s: the place %.2f m away at %+d deg is refused: %s.",head,reach,deg,why)) end
+            end
         end
-        local up=stand_line(cx,g+STAND.up_m,cz,cx,g+STAND.top_m,cz);if not live() then return "cancelled" end
+        for _,p in root do own[#own+1]=p end
+        l.order=own
+        if l.over then
+            trace(string.format("%s: %d places level with where they stand, %d with the ground under them; looking at them in that order.",
+                head,#own-#root,#root))
+        end
+        return "ok"
+    end
+    -- The way to place p, the first of its two ticks: the rider could have walked or rolled there in a straight line.
+    -- The ground on the way is sampled every cross_step_m from the rider out to the place's centre, each sample a ray
+    -- down from top_m over the higher of l.start (where the rider stands) and the place's ground to depth_m under the
+    -- lower; from l.start on, neighbouring samples may differ by cross_m at most (a kerb, not a barrier's foot, a wall
+    -- or a hole), and none may find no ground. Then level lines from the rider's own centre to the place's, at each
+    -- height in paths over the lower of the two, on the line and at each offset in sides across it (a body's width):
+    -- anything between the rider and the place, however near the rider, refuses it. 6 or 10 samples and 35 lines: 41
+    -- rays reach_m out, 45 far_m out. "clear", "refused" with why, or "unknown" when a ray gave no answer.
+    local function stand_way(o,l,p,live)
+        local hi,lo=math.max(l.start,p.y),math.min(l.start,p.y)
+        local n=math.floor(p.reach/STAND.cross_step_m+.5)-1
+        local prev=l.start
+        for k=1,n+1 do
+            local d,y=p.reach,p.y
+            if k<=n then
+                d=k*STAND.cross_step_m
+                local x,z=o.x+d*p.ux,o.z+d*p.uz
+                local raw,from,to=stand_cast(x,hi+STAND.top_m,z,x,lo-STAND.depth_m,z)
+                if not live() then return "cancelled" end
+                y=stand_hit(raw,from,to)
+                if y==nil then return "unknown" end
+                if y=="clear" then return "refused",string.format("no ground on the way %.2f m out",d) end
+            end
+            if math.abs(y-prev)>STAND.cross_m then
+                return "refused",string.format("the ground on the way steps %+.3f m %.2f m out, more than %.2f m",y-prev,d,STAND.cross_m)
+            end
+            prev=y
+        end
+        local px,pz=stand_dir(o.heading,p.deg+90)
+        for _,dy in STAND.paths do
+            for _,off in STAND.sides do
+                local line=stand_line(o.x+off*px,lo+dy,o.z+off*pz,p.x+off*px,lo+dy,p.z+off*pz)
+                if not live() then return "cancelled" end
+                if line=="unknown" then return "unknown" end
+                if line=="hit" then
+                    return "refused",string.format("something in the way, %.2f m up%s",dy,off==0 and " on the line" or string.format(", %+.3f m beside the line",off))
+                end
+            end
+        end
+        return "clear"
+    end
+    -- The place itself, the second tick: nothing over it lower than top_m over its ground (a ray up from its centre),
+    -- its 12 ring points at ring_m level with the level it is taken at (within level_m), and its 24 spokes, level lines
+    -- out to ring_m at the spokes' heights over its ground, clear (a rail or a post a ray down misses). 37 rays. "place",
+    -- "refused" with why, or "unknown" when a ray gave no answer.
+    local function stand_spot(o,l,p,live)
+        local up=stand_line(p.x,p.y+STAND.up_m,p.z,p.x,p.y+STAND.top_m,p.z);if not live() then return "cancelled" end
         if up=="unknown" then return "unknown" end
-        if up=="hit" then return "refused","a roof lower than "..STAND.top_m.." m" end
-        local class,y=stand_down(cx,cz,g);if not live() then return "cancelled" end
-        if class=="unknown" then return "unknown" end
-        if class~="level" then return "refused","its ground is not level with the rider's" end
+        if up=="hit" then return "refused",string.format("a roof lower than %.1f m over its ground",STAND.top_m) end
         for i=0,STAND.rays-1 do
-            local vx,vz=stand_dir(r.heading,i*360/STAND.rays)
-            local k=stand_down(cx+STAND.ring_m*vx,cz+STAND.ring_m*vz,g);if not live() then return "cancelled" end
+            local vx,vz=stand_dir(o.heading,i*360/STAND.rays)
+            local k=stand_down(p.x+STAND.ring_m*vx,p.z+STAND.ring_m*vz,p.level);if not live() then return "cancelled" end
             if k=="unknown" then return "unknown" end
-            if k~="level" then return "refused","the ground round it is not level" end
+            if k~="level" then return "refused",string.format("the ground within %.2f m of it is not level",STAND.ring_m) end
         end
         for _,spoke in STAND.spokes do
             for i=0,STAND.rays-1 do
-                local vx,vz=stand_dir(r.heading,i*360/STAND.rays+spoke[2])
-                local line=stand_line(cx,g+spoke[1],cz,cx+STAND.ring_m*vx,g+spoke[1],cz+STAND.ring_m*vz)
+                local vx,vz=stand_dir(o.heading,i*360/STAND.rays+spoke[2])
+                local line=stand_line(p.x,p.y+spoke[1],p.z,p.x+STAND.ring_m*vx,p.y+spoke[1],p.z+STAND.ring_m*vz)
                 if not live() then return "cancelled" end
                 if line=="unknown" then return "unknown" end
-                if line=="hit" then return "refused",string.format("something stands beside it, %.2f m up",spoke[1]) end
+                if line=="hit" then return "refused",string.format("something stands beside it, %.2f m over its ground",spoke[1]) end
             end
         end
-        return "place",y,cx,cz
+        return "place"
     end
-    -- One look from l.origin: the ground under the rider and the rider's ring on its first tick (13 rays), then one
-    -- place a tick. True once it has its answer in l.verdict: "level", "unknown" (the rays cannot say), "place"
-    -- (l.place), "none" (a step beside the rider and no place to put them) or "moved" (the rider moved, turned or
-    -- stopped standing during the search); l.line says it. l.ground: the ground under the rider, measured each look.
+    -- The ground under the board and the rider's feet, the third tick (round 6, over STAND): rays down at board_along x
+    -- board_across points in the frame of the heading the rider is placed with, each from top_m over the place's ground
+    -- to depth_m under it. The ground is one plane when every step between neighbouring samples, along the board and
+    -- across it, is within flat_m of the median step that way (the plane's own slope): a lip, a step or a thing standing
+    -- under the board makes a step off it in every row or column it crosses, and a lip crosses each row or column once
+    -- at most, so the medians stay the slope. 35 rays. "place", "refused" with why, or "unknown" when a ray gave no
+    -- answer.
+    local function stand_board(o,p,live)
+        local fx,fz=stand_dir(o.heading,0)
+        local lx,lz=stand_dir(o.heading,90)
+        local along,across=STAND.board_along,STAND.board_across
+        local y={}
+        for i,a in along do
+            y[i]={}
+            for j,c in across do
+                local x,z=p.x+a*fx+c*lx,p.z+a*fz+c*lz
+                local raw,from,to=stand_cast(x,p.y+STAND.top_m,z,x,p.y-STAND.depth_m,z);if not live() then return "cancelled" end
+                local h=stand_hit(raw,from,to)
+                if h==nil then return "unknown" end
+                if h=="clear" then
+                    return "refused",string.format("no ground under the board %+.2f m along it, %+.2f m across it",a,c)
+                end
+                y[i][j]=h
+            end
+        end
+        local function median(t)
+            local s={};for k,v in t do s[k]=v end;table.sort(s)
+            local n=#s
+            return n%2==1 and s[(n+1)/2] or (s[n/2]+s[n/2+1])/2
+        end
+        local da,dc={},{}
+        for i=1,#along-1 do for j=1,#across do da[#da+1]=y[i+1][j]-y[i][j] end end
+        for i=1,#along do for j=1,#across-1 do dc[#dc+1]=y[i][j+1]-y[i][j] end end
+        local ma,mc=median(da),median(dc)
+        local worst,why=STAND.flat_m,nil
+        for i=1,#along-1 do for j=1,#across do
+            local off=y[i+1][j]-y[i][j]-ma
+            if math.abs(off)>worst then
+                worst=math.abs(off)
+                why=string.format("%+.3f m off its slope between %+.2f and %+.2f m along it, %+.2f m across it",off,along[i],along[i+1],across[j])
+            end
+        end end
+        for i=1,#along do for j=1,#across-1 do
+            local off=y[i][j+1]-y[i][j]-mc
+            if math.abs(off)>worst then
+                worst=math.abs(off)
+                why=string.format("%+.3f m off its slope between %+.2f and %+.2f m across it, %+.2f m along it",off,across[j],across[j+1],along[i])
+            end
+        end end
+        if why then return "refused",string.format("the ground under the board is not flat: %s, more than %.2f m",why,STAND.flat_m) end
+        return "place"
+    end
+    -- One look from l.origin. Its first tick: the ground under the rider (1 ray); in the band the rider's ring (12),
+    -- and where it is not level the places' centres (8, stand_places): 21 at most; over the band the places' centres
+    -- (16): 17. Then each place in l.order takes up to three ticks, its way (stand_way), if that is clear the place
+    -- itself (stand_spot), and if that passes the ground under the board (stand_board): a search is at most 1+3*8
+    -- ticks in the band and 1+3*16 over it (0.42 s and 0.82 s at 60 Hz). True
+    -- once it has its answer in l.verdict: "level", "unknown" (the rays cannot say), "place" (l.place), "none" (a step
+    -- beside the rider and no place to put them) or "moved" (the rider moved, turned or stopped standing during the
+    -- search); l.line says it. l.ground: the ground under the rider, measured each look.
     local function look_step(l,version)
         local function live() return generation==version and not cancelled and not unloaded and return_pending end
         local o=l.origin
+        local head=l.label or "Return look"
         local at=string.format("%.3f,%.3f,%.3f heading %.3f",o.x,o.y,o.z,o.heading)
+        local function none()
+            l.verdict="none"
+            l.line=l.over and string.format("no place level with where they stand or with the ground under them, %.2f or %.2f m away",STAND.reach_m,STAND.far_m)
+                or string.format("no level, clear place %.2f m away",STAND.reach_m)
+            return true
+        end
         if not l.next then
             local g,why=stand_ground(o);if not live() then return false end
             if not g then l.verdict,l.line="unknown","the rays cannot say round "..at..": "..why;return true end
             local over=o.y-g
             at..=string.format(", ground %.3f, %.3f m under the rider",g,over)
-            if over<STAND.over_min_m or over>STAND.over_max_m then
+            if over<STAND.over_min_m then
+                -- Under the band the ray found something higher than a standing rider's feet under their root (inside
+                -- their legs); no trial has read one, so the look cannot say and the Return asks with Y as at 4b3d061d.
                 l.verdict,l.line="unknown",string.format("the rays cannot say round %s: a rider standing on foot reads %.2f to %.2f m over it",
                     at,STAND.over_min_m,STAND.over_max_m)
                 return true
             end
             l.ground=g
-            local verdict,said=stand_ring(o,g,live);if not live() then return false end
-            if verdict=="level" then
-                l.verdict,l.line="level",string.format("level ground within %.2f m of %s",STAND.ring_m,at);return true
+            if over>STAND.over_max_m then
+                -- Over the band the ground under the root is lower than the rider's feet: they are not standing on level
+                -- ground, and stand at about their reported height less root_m. No Y is pressed here: t119 and t126 (on
+                -- 4b3d061d) asked with Y here, and the game kept the rider on foot (1.150 m) and answered with a fall
+                -- (1.014 m). The search starts on this tick.
+                l.over,l.s=true,o.y-STAND.root_m;l.start=l.s
+                trace(string.format("%s: round %s: a rider standing on level ground reads %.2f to %.2f m over it, so they stand at about %.3f (their height less %.3f m) and not on level ground; no Y here: looking for a place level with where they stand, then one level with the ground under them, %.2f m then %.2f m away.",
+                    head,at,STAND.over_min_m,STAND.over_max_m,l.s,STAND.root_m,STAND.reach_m,STAND.far_m))
+            else
+                local verdict,said=stand_ring(o,g,live);if not live() then return false end
+                if verdict=="level" then
+                    l.verdict,l.line="level",string.format("level ground within %.2f m of %s",STAND.ring_m,at);return true
+                end
+                if verdict~="search" then l.verdict,l.line="unknown","the rays cannot say round "..at.." ("..said..")";return true end
+                l.start=g
+                trace(string.format("%s: the ground within %.2f m of %s is not level (%s); looking %.2f m away.",
+                    head,STAND.ring_m,at,said,STAND.reach_m))
             end
-            if verdict~="search" then l.verdict,l.line="unknown","the rays cannot say round "..at.." ("..said..")";return true end
-            l.next=1
-            trace(string.format("Return look: the ground within %.2f m of %s is not level (%s); looking %.2f m away.",
-                STAND.ring_m,at,said,STAND.reach_m))
+            local ok,reach,deg=stand_places(o,l,head,live);if not live() then return false end
+            if ok=="unknown" then l.verdict,l.line="unknown",string.format("the rays cannot say at %.2f m, %+d deg",reach,deg);return true end
+            l.next,l.stage=1,"way"
+            if #l.order==0 then return none() end
             return false
         end
         local r=stand_rider();if not live() then return false end
         if stand_moved(r,o) then l.verdict,l.line="moved","the rider moved or stopped standing during the search";return true end
-        local deg=STAND.directions[l.next];l.next+=1
         -- The search is from where the look began (o), not from the read just made, which may be up to move_m off it.
-        local found,y,cx,cz=stand_place(o,l.ground,deg,live);if not live() then return false end
-        if found=="unknown" then l.verdict,l.line="unknown",string.format("the rays cannot say at %+d deg",deg);return true end
+        local p=l.order[l.next]
+        local found,why
+        if l.stage=="way" then
+            found,why=stand_way(o,l,p,live);if not live() then return false end
+            if found=="clear" then l.stage="spot";return false end
+        elseif l.stage=="spot" then
+            found,why=stand_spot(o,l,p,live);if not live() then return false end
+            if found=="place" then l.stage="board";return false end
+        else
+            found,why=stand_board(o,p,live);if not live() then return false end
+        end
+        if found=="unknown" then l.verdict,l.line="unknown",string.format("the rays cannot say at %.2f m, %+d deg",p.reach,p.deg);return true end
         if found=="place" then
-            -- The target keeps the rider's own height over the ground, as t101 sent it by hand (the rider's reported y
-            -- over a place level with their ground) and the game put the rider on the board there.
-            local ty=o.y+(y-l.ground)
-            l.verdict,l.place="place",{x=cx,y=ty,z=cz,deg=deg,heading=o.heading}
-            l.line=string.format("a level, clear place at %.3f,%.3f,%.3f (%.2f m at %+d deg), its ground %.3f",cx,ty,cz,STAND.reach_m,deg,y)
+            l.verdict="place"
+            if l.over then
+                -- The target is the place's own ground and the standing root height t101 measured, not the rider's
+                -- reported y: that y is what the band could not trust.
+                local ty=p.y+STAND.root_m
+                l.place={x=p.x,y=ty,z=p.z,deg=p.deg,heading=o.heading,reach=p.reach}
+                l.line=string.format("a place level with %s at %.3f,%.3f,%.3f (%.2f m at %+d deg), its ground %.3f: %+.3f m from where they stand and %+.3f m from the ground under them; sent at its ground and %.3f m",
+                    p.kind=="stand" and "where they stand" or "the ground under them",p.x,ty,p.z,p.reach,p.deg,p.y,p.y-l.s,p.y-l.ground,STAND.root_m)
+            else
+                -- The target keeps the rider's own height over the ground, as t101 sent it by hand (the rider's reported
+                -- y over a place level with their ground) and the game put the rider on the board there.
+                local ty=o.y+(p.y-l.ground)
+                l.place={x=p.x,y=ty,z=p.z,deg=p.deg,heading=o.heading,reach=p.reach}
+                l.line=string.format("a level, clear place at %.3f,%.3f,%.3f (%.2f m at %+d deg), its ground %.3f",p.x,ty,p.z,p.reach,p.deg,p.y)
+            end
             return true
         end
-        trace(string.format("Return look: the place at %+d deg is refused: %s.",deg,y))
-        if l.next>#STAND.directions then
-            l.verdict,l.line="none",string.format("no level, clear place %.2f m away",STAND.reach_m);return true
-        end
+        trace(string.format("%s: the place %.2f m away at %+d deg is refused: %s.",head,p.reach,p.deg,why))
+        l.next+=1;l.stage="way"
+        if l.next>#l.order then return none() end
         return false
     end
     -- The placement: one teleport a Return, burned before it is sent, with on_board=true. Every teleport this mod sends
@@ -1339,7 +1641,7 @@ function Entry.new(R,Runtime,Survey,options)
         local s,l=stand,stand.place_look
         local q=l.place
         local function live() return generation==version and not cancelled and not unloaded and return_pending end
-        local where=string.format("%.3f,%.3f,%.3f (%.2f m at %+d deg) heading %.3f",q.x,q.y,q.z,STAND.reach_m,q.deg,q.heading)
+        local where=string.format("%.3f,%.3f,%.3f (%.2f m at %+d deg) heading %.3f",q.x,q.y,q.z,q.reach,q.deg,q.heading)
         local r=stand_rider();if not live() then return false end
         if stand_moved(r,l.origin) then
             s.phase="closed";trace("Return look: the rider moved or stopped standing since the look; no placement to "..where..".")
@@ -1366,7 +1668,7 @@ function Entry.new(R,Runtime,Survey,options)
     -- Run before each stock request of a Return, once the controls are let go and no request is under way: true when
     -- the request may go now, false to wait a tick (or when the Return ended). Its first look is made on the request's
     -- own tick, so on level ground, or where the rays cannot say, the request goes on that tick as at ca345253. A
-    -- search takes one place a tick, at most eight more ticks. A placement chosen after a request the game kept on foot
+    -- search takes up to three ticks a place, at most 24 more ticks in the band and 48 over it. A placement chosen after a request the game kept on foot
     -- (stand.phase "place") is sent on the tick that request's retry would have gone. stand.final: that request was the
     -- fifth, so a placement that leaves the rider on foot ends in the fifth request's stop, as before.
     local function stand_step(version)
@@ -1388,16 +1690,29 @@ function Entry.new(R,Runtime,Survey,options)
             if not r then return true end
             s.look={origin=r};s.looks+=1;s.phase="look"
         end
+        -- A look after a failed Y (stand.again, set where the request's answer is read in return_step), from where the
+        -- rider stands once they are on foot again. Not standing yet: a request left goes as before, and the look waits
+        -- for one that finds them standing; after the fifth, the old stop at once, as at 4b3d061d.
+        if s.phase=="again" then
+            local r=stand_rider();if not live() then return false end
+            if not r then
+                if s.final then s.phase="closed";return go() end
+                return true
+            end
+            s.look={origin=r,label="Return look, after a Y that ended "..s.again};s.looks+=1;s.phase="look"
+        end
         local done=look_step(s.look,version);if not live() then return false end
         if not done then return false end
         s.last,s.phase=s.look,"closed"
+        local head=s.look.label or "Return look"
         if s.look.verdict=="place" then
-            trace("Return look: "..s.look.line..".")
+            trace(head..": "..s.look.line..".")
             s.place_look,s.phase=s.look,"place"
             local asked=place_send(version,now);if not live() then return false end
             return asked and go()
         end
-        trace("Return look: "..s.look.line.."; asking for the board with Y.")
+        if s.final then trace(head..": "..s.look.line.."; no request is left.");return go() end
+        trace(head..": "..s.look.line.."; asking for the board with Y.")
         return true
     end
     -- While a request's switch settles, the look made again from where the game leaves the rider (in t87 the Y glided
@@ -1406,7 +1721,7 @@ function Entry.new(R,Runtime,Survey,options)
     -- else, so the request's own calls are unchanged. None once a placement has been sent, and at most looks a Return.
     local function stand_watch(version,now)
         local s=stand
-        if not now or s.off or s.sent or s.phase~="closed" then return end
+        if not now or s.off or s.sent or s.phase~="closed" and s.phase~="again" then return end
         local r=stand_rider();if generation~=version or cancelled or unloaded or not return_pending then return end
         local l=s.watch
         if l and stand_moved(r,l.origin) then s.watch,l=nil,nil end
@@ -1432,8 +1747,8 @@ function Entry.new(R,Runtime,Survey,options)
             s.last=s.watch;trace("Return look, a request under way: "..s.watch.line..".")
         end
     end
-    -- The rider after the placement: "board" (state 100) or "foot" (504), each not ragdolled and on the ground, with a
-    -- position; nil otherwise. The telemetry read is the second answer.
+    -- The rider after the placement: "board" (state 100), "stall" (402) or "foot" (504), each not ragdolled and on the
+    -- ground, with a position; nil otherwise. The telemetry read is the second answer.
     local function stand_read()
         local t=call(R.skater and R.skater.telemetry)
         local w=t[1] and t.n==2 and plain(t[2]) and t[2] or nil
@@ -1443,15 +1758,16 @@ function Entry.new(R,Runtime,Survey,options)
         if not w or w.skater~=true or w.airborne~=false or not watch or watch.valid~=true or watch.ragdoll_known~=true
             or watch.ragdoll~=false or not a or typeof(a.position)~="vector" or not finite(a.position.x)
             or not finite(a.position.y) or not finite(a.position.z) or a.airborne~=false then return nil,w end
-        local class=watch.state==100 and "board" or watch.state==504 and "foot" or nil
+        -- 402: held in a stall on the board (state(), t142).
+        local class=watch.state==100 and "board" or watch.state==504 and "foot" or watch.state==402 and "stall" or nil
         return class,w,a.position
     end
     -- The wait for the placement: done once the game is done with the teleport (its pending flag read true and then
     -- false, or false queue_ms after the send, as the Return's placement counts it in handback_step: an earlier false may
-    -- be a request the SDK has not taken yet) and the rider has then read the same way, on the board or standing on
-    -- foot, for settle_ms over settle_samples reads with no gap over gap_ms; at most wait_ms after the send. The Return
-    -- then goes on from where the rider is: on the board it ends on the skateboard (return_step's observed board), on
-    -- foot it asks with Y. A Cancel or an unload meanwhile leaves the teleport queued (Entry's cancel and unload). True
+    -- be a request the SDK has not taken yet) and the rider has then read the same way, on the board, held in a stall
+    -- on it or standing on foot, for settle_ms over settle_samples reads with no gap over gap_ms; at most wait_ms after
+    -- the send. The Return then goes on from where the rider is: on the board or held in a stall on it it ends on the
+    -- skateboard (return_step), on foot it asks with Y. A Cancel or an unload meanwhile leaves the teleport queued (Entry's cancel and unload). True
     -- when done.
     local function stand_wait(version,now)
         local s=stand
@@ -1473,8 +1789,8 @@ function Entry.new(R,Runtime,Survey,options)
         s.phase="closed"
         local q=s.place_look.place
         trace(string.format("Return look: the game is done with the placement; the rider is %s at %.3f,%.3f,%.3f, %.3f m from it%s.",
-            class=="board" and "on the board" or "on foot",p.x,p.y,p.z,math.sqrt((p.x-q.x)^2+(p.z-q.z)^2),
-            class=="board" and "" or "; asking for the board with Y"))
+            class=="board" and "on the board" or class=="stall" and "on the board, held in a stall (state 402)," or "on foot",
+            p.x,p.y,p.z,math.sqrt((p.x-q.x)^2+(p.z-q.z)^2),class=="foot" and "; asking for the board with Y" or ""))
         return true
     end
     local function return_step()
@@ -1485,7 +1801,17 @@ function Entry.new(R,Runtime,Survey,options)
         -- Capture can owe held controls long after a fall. Observe the rider even
         -- while that cleanup is pending, so its ordinary Return clock and prompt
         -- do not keep the pre-fall state. This read grants no effect or stock input.
-        local observed,down,get_up=state();if generation~=version or cancelled or unloaded then return end
+        local observed,down,get_up,stall=state();if generation~=version or cancelled or unloaded then return end
+        -- A stall is counted from this read, every tick, so a rider held in one is known by the end of the tick.
+        if stall and started then
+            if not return_stall or started-return_stall.last>STAND.gap_ms then return_stall={first=started,last=started,n=1}
+            elseif started>return_stall.last then return_stall.last=started;return_stall.n+=1 end
+        else return_stall=nil end
+        -- Held: read in a stall on this tick's read and on every tick for settle_ms over settle_samples reads.
+        local function stall_held()
+            return return_stall~=nil and return_stall.last==started and started-return_stall.first>=STAND.settle_ms
+                and return_stall.n>=STAND.settle_samples
+        end
         -- Unswitchable states, ragdoll and airtime pause the ordinary Return
         -- budget. The get-up prompt needs separate positive fall evidence.
         -- Upright stock with a control held still counts toward RETURN_LIMIT_MS.
@@ -1496,6 +1822,8 @@ function Entry.new(R,Runtime,Survey,options)
         if return_down and not was_down then
             trace("Return waits for the rider: "..(observed==nil and "neither on the board nor on foot" or "ragdolled or in the air")..".")
         end
+        -- A request's rider seen down while it was under way, so its answer is not told as one the game kept on foot.
+        if return_down and stock_attempted then stand.down_seen=true end
         -- Only a tick that the game could take the switch at both ends counts toward the limit. Time in another
         -- window or a menu, when no Y may be sent, does not run out a Return that is waiting to send one. A gap
         -- between ticks, as when the game stops ticking out of focus, counts as no more than 250 ms.
@@ -1547,6 +1875,13 @@ function Entry.new(R,Runtime,Survey,options)
                     -- the ordinary path below finishes on the skateboard.
                     trace("Return placement skipped: the stock switch finished too late in its 20 s window.")
                     return_plan,return_position=nil,nil
+                elseif not ready and why=="stalled" then
+                    -- Nothing has been placed. A stall that holds is the rider on the board: the Return goes on
+                    -- without its placement and the ordinary path below ends it on the skateboard. A shorter one waits,
+                    -- and a 100 after it is placed as before.
+                    if not stall_held() then return end
+                    trace("Return placement skipped: the rider is held in a stall on the board (state 402).")
+                    return_plan,return_position=nil,nil
                 elseif not ready and why=="settled" then
                     -- The game is done with the placement and the rider has held on the board for a second, off the
                     -- target. Waiting out the 20 s left them standing in the road in loop7, so the Return finishes
@@ -1584,10 +1919,20 @@ function Entry.new(R,Runtime,Survey,options)
             local done=stand_wait(version,started)
             if generation~=version or cancelled or unloaded or not done then return end
         end
-        local still_down
-        observed,still_down=state();if generation~=version or cancelled or unloaded then return end
-        if observed==nil then return end
-        if observed==100 then
+        local still_down,still_get_up,stalled
+        observed,still_down,still_get_up,stalled=state();if generation~=version or cancelled or unloaded then return end
+        -- A rider held in a stall is on the board: read so on this read and on every tick for settle_ms over
+        -- settle_samples reads, the Return ends on the skateboard as on state 100, whether a placement or a Y put them
+        -- there. In t145 a rider placed on the board read state 402 for the 37 s to the trial's end, through A and the
+        -- left stick held forward, and the Return waited on them (it would have run to RETURN_HARD_MS). A 402 read for
+        -- less than that, then 100 or 504, goes on as either.
+        local held=observed==nil and stalled and stall_held()
+        if observed==nil and not held then return end
+        if held then
+            trace(string.format("Return: the rider is on the board, held in a stall (state 402, not ragdolled, not in the air) for %.0f ms; the Return ends on the skateboard.",
+                started-return_stall.first))
+        end
+        if observed==100 or held then
             if return_plan and (not stock_attempted or return_position.observed~=true) then return_plan,return_position=nil,nil end
             return_pending=false
             if two_cycle and mount_left() then
@@ -1610,22 +1955,70 @@ function Entry.new(R,Runtime,Survey,options)
             -- look made while it was under way (stand_watch) found a place from where the rider still stands, and no
             -- placement has been sent in this Return, the board is given by placement on the tick the next request
             -- would have gone, in its place; it costs no try. Anything else, and the Return goes on exactly as before.
+            -- Any request that ended without the board is a failed Y, whatever its reason: kept on foot to the settle's
+            -- deadline (t87, t119), a fall (t126's first: fall_observed), or the deadline (t126's second). In t126 (on
+            -- 4b3d061d) the Return then pressed Y again 18 s after the fall, from where it left the rider, with no look,
+            -- and the board came only 66 s after the get-off, by the game's own doing. So once the rider stands on foot again the board is given by
+            -- placement from a look made where they now stand, in place of the next Y; it costs no try, and one
+            -- placement a Return stays the rule. No look is made again from a spot whose last look said level or found
+            -- no place, nor after a request whose own look (stand_watch) was made where the rider now stands, and the
+            -- Return goes on as before; so on level ground every Y, stop and teleport is the one it was at 4b3d061d
+            -- (the level-ground rows of Test/two_cycle_entry_tests.lua). Its SDK reads are not all 4b3d061d's: the
+            -- rider is read here at the answer of every failed Y, whatever its reason (stand_rider: one telemetry read,
+            -- and one skater.get when they stand on foot), where 4b3d061d read them so only after a Y the game kept on
+            -- foot; a rider down at the answer is read again before the next Y (stand_step, "again"); and a look that
+            -- could not say, or one from where the rider no longer stands, is made again, with its rays and its own
+            -- reads of the rider. Round 5's regression review traced these against 4b3d061d: with rays, five falls or
+            -- five interrupted presses add five telemetry and five skater.get reads, four slumps four telemetry reads;
+            -- with no rays, two telemetry, two skater.get and one probe a fall.
             local e=latest.equipment
-            if plain(e) and e.reason=="settle_deadline" and not still_down then
+            local why=plain(e) and type(e.reason)=="string" and text(e.reason,"unknown") or "unknown"
+            local final=stock_retries>STOCK_RETRIES
+            local again=not stand.off and not stand.sent and (stand.phase=="closed" or stand.phase=="again") and stand.looks<STAND.looks
+            if not still_down then
                 local r=stand_rider();if generation~=version or cancelled or unloaded then return end
                 local l=stand.watch
                 local fresh=l and l.verdict and not stand_moved(r,l.origin) and l or nil
-                trace("The game kept the rider on foot after the Return's Y"
-                    ..(r and string.format(", now at %.3f,%.3f,%.3f",r.x,r.y,r.z) or "")
-                    ..(fresh and fresh.verdict=="place" and "; giving the board by placement instead of asking again" or "")..".")
+                local last=stand.last
                 -- No look is made while a request settles once a placement has been sent (stand_watch), and each request
                 -- clears the last one's, so a fresh look here is always from before any placement.
-                if fresh and fresh.verdict=="place" then
-                    stand.place_look,stand.phase,stand.final=fresh,"place",stock_retries>STOCK_RETRIES
+                local place=fresh and fresh.verdict=="place"
+                -- A look already made from here needs no other: this request's own (made from where the Y left the
+                -- rider, whatever it said), or the last one, if the rider stands where it was made and it said level or
+                -- found no place. One from before the Y that could not say, or from where the rider no longer stands, is
+                -- made again. Each look counts toward STAND.looks.
+                local seen=fresh~=nil or last~=nil and not stand_moved(r,last.origin) and (last.verdict=="level" or last.verdict=="none")
+                -- After the fifth, only a rider read standing is looked at: the look is made on this tick (below), and
+                -- with no rider to look from the old stop comes on this tick, as it did at 4b3d061d.
+                local look=not place and again and not seen and (r~=nil or not final)
+                local suffix=place and "; giving the board by placement instead of asking again"
+                    or look and "; looking again from where they stand before "..(final and "the Return stops" or "the next Y") or ""
+                local now_at=r and string.format(", now at %.3f,%.3f,%.3f",r.x,r.y,r.z) or ""
+                if why=="settle_deadline" and not stand.down_seen then trace("The game kept the rider on foot after the Return's Y"..now_at..suffix..".")
+                elseif why=="settle_deadline" then trace("The Return's Y ran to the settle's deadline (settle_deadline) with the rider down; they are on foot again"..now_at..suffix..".")
+                elseif why=="fall_observed" then trace("The Return's Y ended in a fall (fall_observed); the rider is on foot again"..now_at..suffix..".")
+                else trace("The Return's Y ended without the board ("..why.."); the rider is on foot"..now_at..suffix..".") end
+                if place then
+                    stand.place_look,stand.phase,stand.final=fresh,"place",final
                     stock_attempted=false;return
                 end
+                if look then
+                    stand.phase,stand.again,stand.final="again",why,final;stock_attempted=false
+                    -- After the fifth no request follows, so the look starts now: where it says level or cannot say
+                    -- (both on its first tick), the old stop comes on the tick it came at 4b3d061d. A search takes
+                    -- further ticks, and goes on in stand_step once the controls are let go.
+                    if final then stand_step(version) end
+                    return
+                end
+                if stand.phase=="again" then stand.phase="closed" end
+            elseif again and not final then
+                -- Down at the answer (ragdolled or in the air): the look waits for them to stand (stand_step), and the
+                -- next Y goes as before if they are still down when it would. After the fifth request the old stop
+                -- comes at once, as at 4b3d061d: at 804b3609 the look waited here for a rider who stayed down, to the
+                -- Return's 180 s hard limit (RETURN_HARD_MS).
+                stand.phase,stand.again,stand.final="again",why,final;stock_attempted=false;return
             end
-            if stock_retries>STOCK_RETRIES then stock_stop();return end
+            if final then stock_stop();return end
             stock_attempted=false;return
         end
         if not environment(false) then return end
@@ -1644,7 +2037,7 @@ function Entry.new(R,Runtime,Survey,options)
             end
         end
         stock_attempted=true -- One existing equipment transaction, never a per-tick pulse.
-        stand.watch,stand.still=nil,nil -- each request's answer is read against a look made while it was under way
+        stand.watch,stand.still,stand.down_seen=nil,nil,nil -- each request's answer is read against a look made while it was under way
         local out=call(owner.request_stock_toggle,owner,slot)
         if generation~=version or cancelled or unloaded then return end
         if not out[1] or out[2]~=true then
@@ -1774,6 +2167,37 @@ function Entry.new(R,Runtime,Survey,options)
     -- ended at 18.465 with state 200, and the one press rode at 22:56:23.799 with one pulse.
     local STEP_STOP="Fresh target and equipment ACK required"
     local STEP_RETRY_MS=3000
+    -- t141 (2026-11-16 21:20:21.906): the step-off's one Y request was refused by ReSkate as busy (gear=done/failed/
+    -- request_refused:busy), and the Mount ended "Stopped: Fresh target and equipment ACK required" and blocked, with no
+    -- ask-again, as the test above admits only a switch that ended before it asked. A refusal is ReSkate's answer to
+    -- the request itself: pulse() answered no handle and a reason (plugin_api_input_pulse.cpp request, from
+    -- native_input_pulse.cpp request, which refuses before it makes any entry or presses anything), so no Y went out.
+    -- The step-off asks again once, under the same guards as above, for the reasons that read in ReSkate's code as a
+    -- moment's state rather than a lasting one: busy (the input gate, another press of the pulse service, or the
+    -- actor's control word held for one call; what held it in t141 is not known, and a lasting cause is not ruled
+    -- out, which is why it is asked again only once), client_tick_stale (the client tick over 250 ms old, as in a long
+    -- frame) and rate_limited (the service's starts of the last 1000 ms). Every other reason is not asked again: a menu,
+    -- focus, the controller, the actor, capacity, the clock, cleanup_pending (which leaves a revoked entry behind) or a
+    -- reason ReSkate does not name.
+    -- An answer that is not a known refusal (pulse raised, or a handle came back) is the adapter's unknown outcome,
+    -- which keeps its duty (retained) and is never one of these.
+    local STEP_REFUSED_AGAIN={busy=true,client_tick_stale=true,rate_limited=true}
+    -- The reason ReSkate gave when it refused the step-off's request, read from the switch's status (equipment_runtime.lua
+    -- status, request_result), or nil when its request was not refused that way.
+    local function step_refusal(e)
+        local r=plain(e) and plain(e.request_result) and e.request_result or nil
+        if not r or r.known~=true or r.accepted~=false or type(r.reason)~="string" or r.reason=="" or e.retained~=false
+            or e.phase~="done" or e.outcome~="failed" or e.reason~="request_refused:"..r.reason then return nil end
+        return r.reason
+    end
+    -- A step-off whose request ReSkate refused as busy again, or whose ask-again did not come true in time, ends with no
+    -- Y sent, the Mount given back and the rider left where the game has them; the Mount goes back to the skateboard,
+    -- where the next press starts a new attempt, and the HUD says why for NOTICE_MS.
+    local function step_busy(reason)
+        fail("ReSkate refused the step-off's Y request ("..reason.."); no Y was sent.")
+        phase,detail="skateboard","Skateboard observed. The step-off's request was refused; Mount asks again."
+        announce(words.game_busy,"The Mount is back on the skateboard; the next press starts a new attempt.")
+    end
     local BOARD_SIDE={[100]=true,[103]=true,[200]=true,[201]=true}
     local function board_side()
         local out=call(R.skater and R.skater.telemetry)
@@ -1783,7 +2207,10 @@ function Entry.new(R,Runtime,Survey,options)
     local function step_off(now)
         local version=generation
         if second_prepare_pending then
-            if step_retry and (now-step_retry.at>STEP_RETRY_MS or not board_side()) then fail(step_retry.why);return end
+            if step_retry and (now-step_retry.at>STEP_RETRY_MS or not board_side()) then
+                if step_retry.refused then step_busy(step_retry.refused) else fail(step_retry.why) end
+                return
+            end
             if not second_admitted_at or now<second_admitted_at or now-second_admitted_at>=60000 then
                 second_expired("Second Mount admission deadline expired; no step-off request.");return
             end
@@ -1824,22 +2251,30 @@ function Entry.new(R,Runtime,Survey,options)
         if not out[2] then
             if out[3]=="pending" then return end
             local e=known and plain(latest) and plain(latest.equipment) and latest.equipment or nil
+            -- Only the request this step-off made: one attempt on from the switch's attempt before it was asked.
+            local refused=e and step_attempt and e.attempt==step_attempt+1 and step_refusal(e) or nil
+            if refused then trace("Step-off's Y request refused by ReSkate: "..refused.."; no Y was sent.") end
+            local again=refused~=nil and STEP_REFUSED_AGAIN[refused]==true and out[3]==STEP_STOP
             local unsent=e and step_attempt and (e.attempt==step_attempt
-                or e.attempt==step_attempt+1 and e.reason=="baseline_changed")
+                or e.attempt==step_attempt+1 and (e.reason=="baseline_changed" or again))
             if not step_retried and out[3]==STEP_STOP and unsent then
                 local plain_play=environment(false)
                 if generation~=version or cancelled or unloaded then return end
                 local on_board,read=board_side()
                 if plain_play and on_board then
-                    step_retried=true;step_retry={at=now,why=out[3]}
+                    step_retried=true;step_retry={at=now,why=out[3],refused=again and refused or nil}
                     second_prepare_pending=true;reset_second_quiet()
-                    trace("Step-off asked for again, once: the stock switch ended before its Y ("
-                        ..(e.attempt==step_attempt and "its arm ended" or "baseline_changed").."), state "
+                    trace("Step-off asked for again, once: "..(again and "ReSkate refused its request ("..refused..")"
+                        or "the stock switch ended before its Y ("
+                        ..(e.attempt==step_attempt and "its arm ended" or "baseline_changed")..")")..", state "
                         ..tostring(read).."; no Y was sent.")
                     detail="Release controls and settle on stock100 before the single guarded step-off."
                     return
                 end
             end
+            -- Refused as busy again, or not asked again because the game was not in plain play or the rider not on the
+            -- board at the decision: no Y went out, and the Mount ends without blocking.
+            if again then step_busy(refused);return end
             fail(text(out[3],"On-foot preparation failed."))
             return
         end
@@ -2062,7 +2497,7 @@ function Entry.new(R,Runtime,Survey,options)
             return false,"Return is unavailable; Cancel may stop an unfinished preparation."
         end
         return_pending=true;return_plan=nil;return_position=nil;stock_retries=0;stock_retry_at=nil;return_used,return_seen,return_open=0,nil,false
-        return_total,return_down,return_get_up=0,false,false
+        return_total,return_down,return_get_up,return_stall=0,false,false,nil
         -- A Recover's Return makes no look, and so no placement, and asks with Y as it did before the look: its wait for
         -- the fallen rider (recovery_stock_wait) refuses a pending teleport, and with a placement queued it blocked the
         -- session on the next tick (the round-2 review's probe on the constructed Entry fixture; main.lua passes
@@ -2255,7 +2690,7 @@ function Entry.new(R,Runtime,Survey,options)
                     -- A refused create is not a fall, even on the remount after one: the board comes back, and a
                     -- retry refusal waits for the rider's Mount rather than asking again by itself.
                     fallen=fall_cause(latest) or not refusal() and fallen or nil
-                    if two_cycle and refusal()=="retry" and not mount_refunded then mount_refunded=true;unspent+=1 end
+                    if two_cycle and (refusal()=="retry" or uncreated()) and not mount_refunded then mount_refunded=true;unspent+=1 end
                     local refused=not fallen and (no_body() or refusal()=="retry" and NOT_READY) or nil
                     local why=fallen or refused or text(latest.stop_reason,"Ride stopped")
                     if why~=stop_told then
@@ -2272,10 +2707,14 @@ function Entry.new(R,Runtime,Survey,options)
                         -- A fall or knock-down says the rider came off and what comes next; a refusal already says
                         -- what to do. Core's reason goes to the log, the menu page and the dedupe above.
                         local hitched=not fallen and not refused and not unrested and frame.hitch(latest)
+                        -- A Spawn that stopped because the rider moved or turned after the survey says so: the bike
+                        -- was not made, and standing still is what makes the next one.
+                        local moved=not fallen and not refused and not unrested and not hitched and moved_before_bike()
                         local told=refused or fallen and "The rider came off. "..(not auto_return and words.ride_again
                             or auto_recover and mount_left() and "Getting back on the bike."
                             or "Going back to the skateboard.")
                             or unrested and words.unrested
+                            or moved and (auto_return and MOVED_RETURNING or words.moved)
                             or hitched and (auto_return and HITCH_RETURNING or words.hitched)
                             or auto_return and RIDE_RETURNING or words.ride_stopped
                         -- The frame part goes to the log only: the dedupe, the menu page's "Last ride ended" and the

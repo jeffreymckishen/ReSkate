@@ -2,10 +2,6 @@
 #include <cstdint>
 
 namespace dingosdk::skater_action {
-enum class Kind : std::uint8_t { on_foot, board };
-enum class Status : std::uint8_t {
-    pending, offered, selected, completed, already_target, rejected, cancelled, expired, invalidated
-};
 enum class Reason : std::uint8_t {
     none, invalid_owner, invalid_kind, unavailable, busy, receipt_capacity, context_changed,
     focus_changed, teleporting, motion_owned, actor_changed, actor_destroyed, world_changed,
@@ -13,36 +9,6 @@ enum class Reason : std::uint8_t {
     request_restore_failed, native_refused, selector_overridden, cancelled, expired, owner_released,
     native_lifetime_changed
 };
-struct Handle { std::uint64_t sequence{}; };
-struct Receipt {
-    Handle handle{};
-    Kind kind{};
-    Status status{Status::pending};
-    Reason reason{Reason::none};
-    std::uint64_t requested_ms{}, offered_ms{}, observed_ms{};
-    bool original_known{}, final_known{}, committed_known{};
-    std::uint32_t original_candidate{}, final_candidate{}, committed_state{};
-    bool ragdoll_known{}, ragdoll{}, in_air_known{}, in_air{};
-    bool flag_restored{};
-    bool quarantined{}; // terminal failure may still hold the native request guard
-};
-constexpr bool terminal(Status status) noexcept {
-    return status != Status::pending && status != Status::offered && status != Status::selected;
-}
-constexpr const char* status_name(Status status) noexcept {
-    switch (status) {
-    case Status::pending: return "pending";
-    case Status::offered: return "offered";
-    case Status::selected: return "selected";
-    case Status::completed: return "completed";
-    case Status::already_target: return "already_target";
-    case Status::rejected: return "rejected";
-    case Status::cancelled: return "cancelled";
-    case Status::expired: return "expired";
-    case Status::invalidated: return "invalidated";
-    }
-    return "invalid";
-}
 constexpr const char* reason_name(Reason reason) noexcept {
     switch (reason) {
     case Reason::none: return "none";

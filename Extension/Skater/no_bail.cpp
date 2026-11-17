@@ -491,8 +491,6 @@ bool reset_pending_causes(std::uintptr_t causes) noexcept {
 }
 bool filter_requests(std::uintptr_t object, std::uintptr_t Owner::* member) noexcept {
     LastError error;
-    actor_control::IdleCall writer;
-    if (!skater_action::enter_motion_writer(writer)) return false;
     Owner owner;
     // Native collision/landing checks also write the collector inline. Reset
     // it at each consumer, after those writes, before either animation's bail
@@ -502,8 +500,6 @@ bool filter_requests(std::uintptr_t object, std::uintptr_t Owner::* member) noex
 }
 bool suppress_cause(std::uintptr_t causes, std::int32_t reason, std::uintptr_t caller) noexcept {
     LastError error;
-    actor_control::IdleCall writer;
-    if (!skater_action::enter_motion_writer(writer)) return false;
     Owner owner;
     if (!protected_owner(causes, &Owner::causes, &owner)) return false;
     for (const auto& impact : impact_bail_calls) {
@@ -513,13 +509,11 @@ bool suppress_cause(std::uintptr_t causes, std::int32_t reason, std::uintptr_t c
     return true;
 }
 void record_cause(std::uintptr_t causes, std::int32_t reason, float magnitude) {
-    actor_control::IdleCall writer;
-    const bool optional_allowed = skater_action::enter_motion_writer(writer);
     const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     if (causes == state_watch().causes.load(std::memory_order_acquire)) {
         skater_events::note_cause(reason, magnitude);
     }
-    const bool protect = optional_allowed && suppress_cause(causes, reason, caller);
+    const bool protect = suppress_cause(causes, reason, caller);
     // Do not force the native recovery/stumble predicate (recovery_predicate). Its
     // result is also exported to animation at +0x9e, even without a collision.
     // Stop new causes before they reach either the wipeout or runout decision;
@@ -959,8 +953,6 @@ std::atomic<PlacementEntry> placement_original{};
 std::uint64_t __fastcall placement_entry(std::uintptr_t self, std::uintptr_t arg, std::uintptr_t r8, std::uintptr_t r9) noexcept {
     auto& d = dark_pop();
     const auto original = placement_original.load(std::memory_order_acquire);
-    actor_control::IdleCall writer;
-    if (!skater_action::enter_motion_writer(writer)) return original ? original(self, arg, r8, r9) : 0;
     bool mine = false;
     if (d.enabled.load(std::memory_order_relaxed)) {
         std::uintptr_t context{};
@@ -1271,8 +1263,6 @@ bool feet_clear_attach(std::uintptr_t self) noexcept {
 void __fastcall footplant_tick_hook(std::uintptr_t self, std::uintptr_t out) noexcept {
     auto& d = dark_pop();
     const auto original = footplant_tick_original.load(std::memory_order_acquire);
-    actor_control::IdleCall writer;
-    if (!skater_action::enter_motion_writer(writer)) { if (original) original(self, out); return; }
     if (d.enabled.load(std::memory_order_relaxed)) {
         std::uintptr_t context{};
         const auto want = d.context.load(std::memory_order_relaxed);
@@ -2212,9 +2202,7 @@ void fast_probe_record(std::uintptr_t selector, std::uint32_t current, std::uint
     f.head.store(head + 1, std::memory_order_release);
 }
 std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
-    actor_control::IdleCall writer;
-    const bool optional_allowed = skater_action::enter_motion_writer(writer);
-    if (optional_allowed) {
+    {
         LastError error;
         hold_off_board(selector, current);
         dark_pop_before(selector, current);
@@ -2222,7 +2210,7 @@ std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
     // A wipeout asked for (no_bail_request_wipeout): its cause goes in as the game's contact tests
     // record theirs, and the pick is Wipeout, as some of those tests return it directly.
     bool force_wipeout{};
-    if (auto& wanted = wanted_wipeout(); optional_allowed && wanted.until.load(std::memory_order_acquire) &&
+    if (auto& wanted = wanted_wipeout(); wanted.until.load(std::memory_order_acquire) &&
         selector == state_watch().selector.load(std::memory_order_acquire)) {
         LastError error;
         if (const auto until = wanted.until.exchange(0, std::memory_order_acq_rel); GetTickCount64() < until)
@@ -2242,7 +2230,7 @@ std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
         next = wipeout_physics_state;
     }
     auto chosen = filtered && next == wipeout_physics_state && protected_owner(selector, &Owner::selector) ? current : next;
-    if (optional_allowed) chosen = dark_pop_after(selector, current, chosen);
+    chosen = dark_pop_after(selector, current, chosen);
     fast_probe_record(selector, current, next, chosen);
     auto& w = state_watch();
     if (selector == w.selector.load(std::memory_order_acquire) && GetTickCount64() < w.until.load(std::memory_order_acquire)) {
@@ -2263,11 +2251,9 @@ std::uint32_t choose_state(std::uintptr_t selector, std::uint32_t current) {
     return chosen;
 }
 void skeleton_response(std::uintptr_t rig, float seconds, bool wipeout) {
-    actor_control::IdleCall writer;
-    const bool optional_allowed = skater_action::enter_motion_writer(writer);
     // The state post-update can raise another request after the selector ran.
     // Filter at this consumer, then let native constraints and recovery run.
-    if (optional_allowed && filter_requests(rig, &Owner::rig)) wipeout = false;
+    if (filter_requests(rig, &Owner::rig)) wipeout = false;
     std::array<NoBailStepObserver, no_bail_step_listener_slots> listeners{};
     bool any = false;
     for (std::size_t i = 0; i < listeners.size(); ++i) {
@@ -2277,10 +2263,12 @@ void skeleton_response(std::uintptr_t rig, float seconds, bool wipeout) {
     if (any) {
         LastError error;
         NoBailSkater skater;
-        if (published_skater(rig, skater))
+        if (published_skater(rig, skater)) {
             for (const auto listener : listeners)
                 if (listener) listener(skater, seconds, wipeout);
-    }    protection().skeleton_original(rig, seconds, wipeout);
+        }
+    }
+    protection().skeleton_original(rig, seconds, wipeout);
 }
 
 bool clear_contact_output(std::uintptr_t contacts) noexcept {
@@ -2530,14 +2518,9 @@ bool no_bail_skater(NoBailSkater& skater) noexcept { return published_skater(0, 
 void dark_pop_update(bool enabled, std::uintptr_t board, bool unpatch, bool hold, bool one_press,
     unsigned route_stay, unsigned route_guard, bool keep_speed, bool catch_dismount, bool feet, bool adaptive, bool catch_timeout, float pop_strength, bool hold_landing, bool dark_exit, bool full_flight, bool hold_flight, unsigned stay_physical, bool early_physics, bool reaim, bool hide_dpad) noexcept {
     LastError error;
-    auto& p = protection();
     auto& d = dark_pop();
     actor_control::IdleCall writer;
-    AcquireSRWLockExclusive(&p.lock);
-    if (enabled && !p.actions.motion_claim.enter_idle(writer)) {
-        ReleaseSRWLockExclusive(&p.lock);
-        return;
-    }
+    if (enabled && !skater_action::enter_motion_writer(writer)) return;
     d.hide_dpad.store(hide_dpad, std::memory_order_relaxed);
     d.reaim.store(reaim, std::memory_order_relaxed);
     d.early_physics.store(early_physics, std::memory_order_relaxed);
@@ -2559,22 +2542,15 @@ void dark_pop_update(bool enabled, std::uintptr_t board, bool unpatch, bool hold
     d.hold.store(hold, std::memory_order_relaxed);
     d.board.store(enabled ? board : 0, std::memory_order_relaxed);
     d.enabled.store(enabled, std::memory_order_release);
-    ReleaseSRWLockExclusive(&p.lock);
 }
 void dark_pop_publish_bodies(const std::uintptr_t* parts, std::size_t count) noexcept {
     LastError error;
-    auto& p = protection();
     auto& d = dark_pop();
     const auto n = std::min(count, body_parts);
     actor_control::IdleCall writer;
-    AcquireSRWLockExclusive(&p.lock);
-    if (n && !p.actions.motion_claim.enter_idle(writer)) {
-        ReleaseSRWLockExclusive(&p.lock);
-        return;
-    }
+    if (n && !skater_action::enter_motion_writer(writer)) return;
     for (std::size_t i = 0; i < body_parts; ++i) d.parts[i].store(i < n && parts ? parts[i] : 0, std::memory_order_relaxed);
     d.part_count.store(static_cast<unsigned>(n), std::memory_order_relaxed);
-    ReleaseSRWLockExclusive(&p.lock);
 }
 DarkPopLast dark_pop_last() noexcept {
     auto& d = dark_pop();

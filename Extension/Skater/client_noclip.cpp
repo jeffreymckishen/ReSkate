@@ -3,6 +3,7 @@
 #include "client_source_spawn_internal.h"
 #include "no_bail.h"
 #include "native_actions.h"
+#include "native_body_follow_service.h"
 #include "Engine/Game/Multiplayer/session_tools.h"
 #include "offboard_flight.h"
 #include "Engine/Core/Hooks/hooks.h"
@@ -1198,6 +1199,7 @@ bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
 void noclip_skater_motion(std::uintptr_t rig, std::uintptr_t context,
     const std::array<float,16>* supplied, std::uint8_t flags) {
     const auto original = source_state().motion_original.load(std::memory_order_acquire);
+    if (body_follow_service::dispatch(original, rig, context, supplied, flags)) return;
     actor_control::IdleCall writer;
     if (!skater_action::enter_motion_writer(writer)) {
         if (original) original(rig, context, supplied, flags);
@@ -1218,6 +1220,51 @@ void noclip_skater_motion(std::uintptr_t rig, std::uintptr_t context,
 
 namespace dingosdk {
 using namespace client_source::detail;
+
+bool client_follow_duties_idle() noexcept {
+    SourceLastError error;
+    auto& state = source_state();
+    if (!state.initialized.load(std::memory_order_acquire) ||
+        !state.velocity_guard_active.load(std::memory_order_acquire) ||
+        !state.motion_original.load(std::memory_order_acquire) ||
+        state.busy.test_and_set(std::memory_order_acquire)) return false;
+    SourceBusyScope scope{state.busy};
+    const auto& d = state.trial.debug;
+    if (d.noclip || d.no_bail || d.no_bail_restore || d.dark_pop || d.park_editor ||
+        d.noclip_velocity.valid || d.forward_velocity.valid || d.up_velocity.valid ||
+        d.offboard_up_velocity.valid || state.offboard_boost_core.load(std::memory_order_acquire) ||
+        jump_scale().pending.load(std::memory_order_acquire) ||
+        push_velocity().pending.load(std::memory_order_acquire) || skater_push::holding()) return false;
+    auto& v = plugin_velocity();
+    std::unique_lock velocity_lock(v.mutex, std::try_to_lock);
+    if (!velocity_lock || v.pending.load(std::memory_order_acquire)) return false;
+    const auto now = GetTickCount64();
+    const auto& p = push_speed();
+    const bool plugin_cruise = now < p.plugin_expires.load(std::memory_order_acquire) &&
+        p.plugin.load(std::memory_order_relaxed) > 0;
+    if (now < p.expires.load(std::memory_order_acquire) &&
+        (p.factor.load(std::memory_order_relaxed) != 1 || p.cruise.load(std::memory_order_relaxed) > 0 || plugin_cruise)) return false;
+    const auto& pump = pump_power();
+    if (now < pump.expires.load(std::memory_order_acquire) && pump.factor.load(std::memory_order_relaxed) != 1) return false;
+    const auto& g = air_gravity();
+    // These two actual native restoration duties outlive their tuning lease.
+    // They can only be cleared by the normal physics callback's real restore.
+    if (g.held || g.searches || g.animation_rate.load(std::memory_order_relaxed) != 1) return false;
+    if (now < g.expires.load(std::memory_order_acquire)) {
+        const auto factor = g.factor.load(std::memory_order_relaxed);
+        const auto landing = g.landing.load(std::memory_order_relaxed);
+        if (factor != 1 || (landing > 0 && landing != 1)) return false;
+    }
+    const auto& r = revert_boost();
+    if (now < r.expires.load(std::memory_order_acquire) && r.strength.load(std::memory_order_relaxed) > 0) return false;
+    auto& t = transition_run();
+    if (!TryAcquireSRWLockShared(&t.lock)) return false;
+    const auto a = t.assist;
+    const bool transition_active = now < t.expires.load(std::memory_order_acquire) &&
+        (a.carry > 0 || a.unstick > 0 || a.plant > 0);
+    ReleaseSRWLockShared(&t.lock);
+    return !transition_active;
+}
 
 bool queue_skater_push_velocity(std::uintptr_t client,std::uintptr_t entity,const std::array<float,3>& velocity) noexcept {
     actor_control::IdleCall writer;
@@ -1426,5 +1473,11 @@ bool start_client_noclip_velocity(std::uintptr_t base) noexcept {
         state.velocity_guard_active.store(true, std::memory_order_release);
         return true;
     } catch (...) { return false; }
+}
+}
+
+namespace dingosdk::skater_action {
+bool follow_duties_idle() noexcept {
+    return follow_no_bail_duties_idle() && skater_push::follow_duties_idle() && client_follow_duties_idle();
 }
 }

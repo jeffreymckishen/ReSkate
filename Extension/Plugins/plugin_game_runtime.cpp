@@ -62,6 +62,7 @@
 #include "Extension/Travel/local_location_travel.h"
 #include "Extension/World/world_entities.h"
 #include "Extension/World/owned_bodies.h"
+#include "Extension/Skater/native_body_follow_service.h"
 #include "Extension/World/traffic_vehicles.h"
 #include "Extension/Skater/bone_cam.h"
 #include "Extension/Skater/pad_flight.h"
@@ -207,7 +208,68 @@ public:
     std::string body_receipt(std::uint64_t owner, const owned_body::Handle& h, std::uint64_t selected, owned_body::Receipt& r) override { return owned_bodies::receipt(owner, h, selected, r); }
     std::string body_acknowledge(std::uint64_t owner, const owned_body::Handle& h, std::uint64_t sequence) override { return owned_bodies::acknowledge(owner, h, sequence); }
     std::string body_release(std::uint64_t owner, const owned_body::Handle& h) override { return owned_bodies::release(owner, h); }
-    void body_release_all(std::uint64_t owner) override { owned_bodies::release_all(owner); }
+    void body_release_all(std::uint64_t owner) override {
+        body_follow_service::release_all(owner);
+        owned_bodies::release_all(owner);
+    }
+    bool body_follow_reserve(std::uint64_t owner, const owned_body::Handle& body,
+        const body_follow_api::Attachment& attachment, body_follow_api::Handle& handle, body_follow_api::Reason& reason) override {
+        handle = {}; reason = body_follow_api::Reason::unavailable;
+        if (!owner) { reason = body_follow_api::Reason::invalid_owner; return false; }
+        if (!body_follow_api::valid(attachment)) return false;
+        owned_bodies::MeasuredSource source;
+        if (!owned_bodies::capture_source(owner, body, source)) return false;
+        const body_follow_native::Attachment native_attachment{attachment.offset_from_com, attachment.root_in_body, attachment.cleanup};
+        body_follow_service::Handle native_handle;
+        const bool accepted = body_follow_service::reserve(owner, body, source, native_attachment,
+            body_follow_api::eligible, native_handle, reason);
+        // A partially acquired reservation keeps a cleanup handle on refusal.
+        handle.sequence = native_handle.sequence;
+        return accepted;
+    }
+    bool body_follow_publish(std::uint64_t owner, body_follow_api::Handle handle, body_follow_api::Reason& reason) override {
+        return body_follow_service::publish(owner, {handle.sequence}, reason);
+    }
+    body_follow_api::ReadStatus body_follow_read_status(std::uint64_t owner, body_follow_api::Handle handle,
+        body_follow_api::Receipt& out) override {
+        out = {};
+        body_follow_service::Receipt native;
+        const auto status = body_follow_service::read_status(owner, {handle.sequence}, native);
+        if (status != body_follow_api::ReadStatus::ok) return status;
+        body_follow_api::Phase phase;
+        switch (native.phase) {
+        case body_follow_service::Phase::reserved: phase = body_follow_api::Phase::reserved; break;
+        case body_follow_service::Phase::following: phase = body_follow_api::Phase::following; break;
+        case body_follow_service::Phase::stopping: phase = body_follow_api::Phase::stopping; break;
+        case body_follow_service::Phase::retained: phase = body_follow_api::Phase::retained; break;
+        case body_follow_service::Phase::abandoned: phase = body_follow_api::Phase::abandoned; break;
+        case body_follow_service::Phase::completed: phase = body_follow_api::Phase::completed; break;
+        default: return body_follow_api::ReadStatus::unavailable;
+        }
+        body_follow_api::Pending pending;
+        switch (native.pending) {
+        case actor_control::Barrier::none: pending = body_follow_api::Pending::none; break;
+        case actor_control::Barrier::body_parked: pending = body_follow_api::Pending::body_parked; break;
+        default: return body_follow_api::ReadStatus::unavailable; // Do not silently reinterpret the older dual-barrier contract.
+        }
+        out.handle = handle; out.phase = phase; out.pending = pending;
+        out.reason = native.reason; out.park_reason = native.park_reason;
+        out.final_revision = native.final_revision; out.final_native_epoch = native.final_native_epoch;
+        out.returned_revision = native.returned_revision; out.in_flight = native.in_flight;
+        out.claim_known = native.claim_known; out.orphaned = native.orphaned;
+        out.park_observed = native.park_observed; out.native_retirement_known = native.native_retirement_known;
+        return body_follow_api::ReadStatus::ok;
+    }
+    bool body_follow_stop(std::uint64_t owner, body_follow_api::Handle handle) override {
+        return body_follow_service::stop(owner, {handle.sequence});
+    }
+    bool body_follow_acknowledge(std::uint64_t owner, body_follow_api::Handle handle) override {
+        // Each internal ACK repeats its own exact live/history checks. A Lua
+        // receipt, phase string or boolean is never accepted as authority.
+        return body_follow_service::acknowledge_abandoned(owner, {handle.sequence}) ||
+            body_follow_service::acknowledge_completed(owner, {handle.sequence});
+    }
+
     std::string object_physics(std::string_view plugin, std::uint64_t id, const std::optional<ObjectPhysics>& options) override {
         return placement_physics::configure(base_, plugin, id, options);
     }

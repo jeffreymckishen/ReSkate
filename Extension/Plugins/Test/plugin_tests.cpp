@@ -42,6 +42,7 @@ namespace board_material = dingosdk::board_material;
 namespace mods = dingosdk::mods;
 namespace owned_body = dingosdk::owned_body;
 namespace body_query = dingosdk::body_query;
+namespace body_follow_api = dingosdk::body_follow_api;
 namespace traffic_vehicles = dingosdk::traffic_vehicles;
 namespace {
 void check(bool value, const std::string& message) { if (!value) throw std::runtime_error(message); }
@@ -287,6 +288,7 @@ struct FakeGame final : Game {
         b->mailbox.cancel();
         return {};
     }
+#include "body_follow_fake_game_fixture.inc"
     void body_release_all(std::uint64_t owner) override {
         body_releases.push_back(owner);
         for (auto& [id, b] : owned) { (void)id; if (b.owner == owner) { b.released = true; b.mailbox.cancel(); } }
@@ -1204,10 +1206,12 @@ struct FakeGame final : Game {
     InputFocus input_focus() override { ++focus_reads; return focus_now; }
     void dialog_close(std::string_view plugin, std::string_view id) override { calls.push_back(std::format("dialog close {} {}", plugin, id)); }
     std::string skater_push(std::string_view plugin, const Vec3& v) override {
+        if (follow_held) return "skater motion is owned by another action";
         calls.push_back(std::format("push {} {:.0f} {:.0f} {:.0f}", plugin, v[0], v[1], v[2]));
         return {};
     }
     std::string skater_push_wait(std::string_view plugin) override {
+        if (follow_held) return "skater motion is owned by another action";
         calls.push_back(std::format("push wait {}", plugin));
         return {};
     }
@@ -1637,6 +1641,55 @@ void stopped(const Host& host, std::string_view id, std::string_view because) {
     check(status.reason.find(because) != std::string::npos, std::string(id) + " stopped for \"" + status.reason + "\", not for " + std::string(because));
 }
 
+void body_follow_permission_and_writer_refusal() {
+    check(known_permission("world.physics.follow"), "follow permission is absent");
+    bool dependent_denied{};
+    try { (void)parse_manifest(manifest(R"("world.physics.follow")")); }
+    catch (const std::exception&) { dependent_denied = true; }
+    check(dependent_denied, "follow permission did not require world.physics");
+    {
+        TestEnvironment e; Host host(e, Side::client);
+        host.apply({script("follow-denied", R"(
+            local ok, why = pcall(function() return reskate.world.physics.reserve_follow({}, {}) end)
+            assert(not ok and why:find('world.physics.follow', 1, true))
+        )", R"("world.physics")")});
+        running(host, "follow-denied", e);
+        check(e.fake.follow_reserves == 0, "unapproved plugin reached follow reserve");
+    }
+    const auto program = R"(
+        local P, v = reskate.world.physics, vector.create
+        local body = assert(P.create({mass=12, inertia=v(2,3,4), position=v(1,2,3), rotation={0,0,0,1},
+            capsules={{a=v(0,0,0), b=v(0,1,0), radius=.1}}}))
+        local follow, why = P.reserve_follow(body, {offset_from_com=v(0,.4,0), root_in_body={0,0,0,1}, cleanup='owned_body'})
+        if not follow then assert(why == 'busy'); return end
+        assert(why == nil)
+        assert(P.publish_follow(follow))
+        assert(P.read_follow(follow).phase == 'following')
+        local pushed, refusal = reskate.skater.push(v(1,0,0))
+        assert(not pushed and refusal == 'skater motion is owned by another action')
+        assert(P.stop_follow(follow))
+        assert(reskate.skater.push(v(1,0,0)))
+        local receipt = assert(P.read_follow(follow))
+        assert(receipt.phase == 'completed' and receipt.park_observed and receipt.terminal)
+        assert(P.acknowledge_follow(follow))
+    )";
+    const std::string permissions = R"("world.physics","world.physics.follow","skater.control")";
+    {
+        TestEnvironment e; e.fake.follow_writer_active = true; Host host(e, Side::client);
+        host.apply({script("follow-busy", program, permissions)});
+        running(host, "follow-busy", e);
+        check(e.fake.follow_reserves == 1 && !e.fake.follow_held && !e.fake.follow_owner,
+            "active writer did not refuse follow reserve");
+    }
+    {
+        TestEnvironment e; Host host(e, Side::client);
+        host.apply({script("follow-writer", program, permissions)});
+        running(host, "follow-writer", e);
+        check(e.fake.follow_reserves == 1 && e.fake.follow_publishes == 1 && e.fake.follow_stops == 1 &&
+            e.fake.follow_acks == 1 && !e.fake.follow_held && !e.fake.follow_owner,
+            "follow claim or writer refusal did not round trip through the host");
+    }
+}
 void effects_require_resident_roots() {
     auto declaration = dingosdk::Json::parse(manifest(R"("effects")"));
     const std::string particle = "effects/reskate/test/ebp_spark";
@@ -7777,6 +7830,7 @@ int main() {
 #ifdef _WIN32
         run(animation_values_require_occupied_typed_local_pages);
 #endif
+        run(body_follow_permission_and_writer_refusal);
         run(plugins_reach_cruise_and_read_the_mouse);
         run(plugins_set_the_flip_speed);
         run(plugins_show_a_viewmodel);

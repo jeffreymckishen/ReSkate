@@ -7,6 +7,7 @@
 #include "Extension/World/traffic_vehicles.h"
 #include "Engine/Core/Json/json.h"
 #include "Engine/Game/World/body_query.h"
+#include "Engine/Game/Skater/body_follow_api.h"
 #include "Extension/AnimationStudio/anim_core.h"
 #include "Extension/Skater/pose_place.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
@@ -319,6 +320,20 @@ public:
     virtual std::string body_release(std::uint64_t, const owned_body::Handle&) { return unavailable; }
     // When the VM closes: every body it still owns is released (retained and parked).
     virtual void body_release_all(std::uint64_t) {}
+    virtual bool body_follow_reserve(std::uint64_t, const owned_body::Handle&, const body_follow_api::Attachment&,
+        body_follow_api::Handle& handle, body_follow_api::Reason& reason) {
+        handle = {}; reason = body_follow_api::Reason::unavailable; return false;
+    }
+    virtual bool body_follow_publish(std::uint64_t, body_follow_api::Handle, body_follow_api::Reason& reason) {
+        reason = body_follow_api::Reason::unavailable; return false;
+    }
+    virtual bool body_follow_read(std::uint64_t, body_follow_api::Handle, body_follow_api::Receipt&) { return false; }
+    virtual body_follow_api::ReadStatus body_follow_read_status(std::uint64_t owner, body_follow_api::Handle handle,
+        body_follow_api::Receipt& out) { return body_follow_read(owner, handle, out) ? body_follow_api::ReadStatus::ok : body_follow_api::ReadStatus::unavailable; }
+    virtual bool body_follow_stop(std::uint64_t, body_follow_api::Handle) { return false; }
+    virtual bool body_follow_acknowledge(std::uint64_t, body_follow_api::Handle) { return false; }
+    // Actor-scoped copied diagnostics do not require an owned body.
+
     // Client-only particles and projected materials. Handles are owned by their plugin.
     virtual std::uint64_t effect_create(std::string_view, const EffectRequest&) { return 0; }
     // Asks for one of the game's effect bundles, so the named effect in it can be played.

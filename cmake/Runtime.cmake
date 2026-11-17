@@ -3,6 +3,8 @@ add_library(dingosdk_runtime SHARED
     Extension/Objects/placement_physics.cpp
     Extension/Objects/placement_adapters.cpp
     Extension/Skater/skater_movement.cpp
+    Extension/Skater/native_body_follow.cpp
+    Extension/Skater/native_body_follow_service.cpp
     Runtime/runtime_state.cpp
     Runtime/client_tick.cpp
     Runtime/frame_timing.cpp

@@ -23,6 +23,7 @@ void reset() noexcept;
 void hold(bool on) noexcept;
 bool try_hold(bool on) noexcept;
 bool holding() noexcept;
+bool follow_duties_idle() noexcept;
 // A push is waiting for its physics step.
 bool pending() noexcept;
 // The physics step: the velocity to write now (the pending push, else zero while held), or nothing.

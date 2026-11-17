@@ -392,6 +392,7 @@ private:
     int effect_calls_{};
     int raycasts_{};                    // since the last tick
     body_query::Budget native_casts_{}; // world.probe's and probe_batch's native casts, failed ones included
+    unsigned follow_reserves_{}, follow_publishes_{}, follow_reads_{}, follow_stops_{}, follow_acknowledgements_{};
     unsigned body_prepares_{};          // explicit native body preparation calls since the last tick
     unsigned body_reuses_{};            // creates that asked to reuse a parked native body since the last tick
     std::optional<float> touch_reach_;

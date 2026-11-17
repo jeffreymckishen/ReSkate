@@ -20,6 +20,7 @@
 #include "Extension/UI/Overlay/game_map.h"
 #include "Extension/Skater/skater_movement.h"
 #include "Extension/Skater/native_actions.h"
+#include "Extension/Skater/native_body_follow_service.h"
 #include "Extension/Plugins/plugin_game_runtime.h"
 #include "Engine/Game/World/load_completion.h"
 #include "Extension/ReplayKeyframes/replay_keyframes.h"
@@ -1210,6 +1211,7 @@ void update_model(std::uintptr_t client, TickState& frame) {
     if (r.observer_failed) {
         // A skipped client observation must not leave actor admission ready.
         dingosdk::skater_action::tick(r.base, client, false);
+        dingosdk::body_follow_service::tick(false);
         return;
     }
     {
@@ -1226,6 +1228,7 @@ void update_model(std::uintptr_t client, TickState& frame) {
         const bool actor_ready = named_context_ready && !debug_busy && !loading;
         dingosdk::owned_bodies::tick(r.base, client, actor_ready);
         dingosdk::skater_action::tick(r.base, client, actor_ready);
+        dingosdk::body_follow_service::tick(actor_ready);
         frame.actor_ready_published = true;
         dingosdk::skater_movement::set_client(client);
         dingosdk::plugins::on_client_tick();
@@ -1661,6 +1664,7 @@ void tick(std::uintptr_t client, std::uintptr_t update) {
             update_model(client, tick_state);
             if (!tick_state.actor_ready_published && r.engine_thread.load() == GetCurrentThreadId())
                 dingosdk::skater_action::tick(r.base, client, false);
+        dingosdk::body_follow_service::tick(false);
         }
         if (r.engine_thread.load() != GetCurrentThreadId()) return;
         DWORD state{},game_type{};
@@ -1867,6 +1871,7 @@ void tick(std::uintptr_t client, std::uintptr_t update) {
     catch (const std::exception&) {
         if (r.engine_thread.load() == GetCurrentThreadId())
             dingosdk::skater_action::tick(r.base, client, false);
+        dingosdk::body_follow_service::tick(false);
         if (!r.observer_failed.exchange(true)) activity_line(dingosdk::ConsoleSource::runtime,
             "Debug controller stopped after an observation error. See the runtime log.", dingosdk::ConsoleSeverity::error);
         std::lock_guard lock(r.mutex);

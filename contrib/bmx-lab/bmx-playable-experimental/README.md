@@ -685,7 +685,10 @@ offline the game does not keep it, so set it again each launch.
   menu or another window still end that Mount as before. A controller lost while the repeat waits also ends it, with
   no Y reaching the game, in the tests: there the unplugged pad still reads neutral, so the repeat asks ReSkate for
   one pulse, which ReSkate refuses, where before the Mount had already ended and asked for none. What ReSkate does
-  with a controller really unplugged in that wait is not verified.
+  with a controller really unplugged in that wait is not verified. A step-off whose Y request ReSkate refuses as busy,
+  seen once in game trial t141 (2026-11-16) where that Mount stopped with no Y sent, is now asked for again once in
+  the same way, and if it is refused again the Mount goes back to the skateboard with no Y sent and the HUD says "The
+  game was busy, so the bike didn't start." (constructed tests only; this has not run in the game).
 - A Return that leaves the rider on foot right beside a kerb or another step gives them the board by placing them on
   it, on level ground about 1 m away, instead of asking for it with Y. The fault is from game trials t82 and t87
   (2026-11-15 and 16): the bike stopped on the road just past a 0.196 m kerb, the game answered the Return's Y by

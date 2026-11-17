@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "matrix": "closed-experimental-two-cycle-v1",
-  "flat_file_count": 109,
-  "quota_file_count": 110,
-  "expected_processes": 56,
-  "expected_cases": 1201,
-  "expected_assertions": 300646,
+  "flat_file_count": 110,
+  "quota_file_count": 111,
+  "expected_processes": 57,
+  "expected_cases": 1210,
+  "expected_assertions": 301134,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -137,8 +137,8 @@
     {
       "source": "plugin/bmx_playable_entry.lua",
       "destination": "bmx_playable_entry.lua",
-      "bytes": 178197,
-      "sha256": "E6862D8AEAA4DC59DD2BD3F4DA8B4C8EAED7F5707270457052073EC9C1BB47C6"
+      "bytes": 182361,
+      "sha256": "A251838A14ED4308C79A513DE107E204293DA65D5EF1825F0E68E1A5AEA513DD"
     },
     {
       "source": "plugin/ride_r1_record.lua",
@@ -605,6 +605,12 @@
       "sha256": "A2EF706646F46F993F17A7C9B4EEBF8A21679EE9AA293D19BE83FE6B70362C28"
     },
     {
+      "source": "Test/step_refused_tests.lua",
+      "destination": "step_refused_tests.lua",
+      "bytes": 19298,
+      "sha256": "CDE86056369B55850B8689DD045995FA37440177E7DD66BABDC29FC2FB227F6E"
+    },
+    {
       "source": "Test/y_button_tests.lua",
       "destination": "y_button_tests.lua",
       "bytes": 121829,
@@ -710,8 +716,8 @@
     },
     {
       "source": "plugin/bmx_playable_entry.lua",
-      "bytes": 178197,
-      "sha256": "E6862D8AEAA4DC59DD2BD3F4DA8B4C8EAED7F5707270457052073EC9C1BB47C6"
+      "bytes": 182361,
+      "sha256": "A251838A14ED4308C79A513DE107E204293DA65D5EF1825F0E68E1A5AEA513DD"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -830,8 +836,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 101464,
-      "sha256": "3D8802304F54A6E7031D17F88D25C6DC6B3B51863BD2E657355A5C1884039184"
+      "bytes": 101850,
+      "sha256": "AE3A18FF2FAEA9D7FB52379B80F837437708E1F045375B80153116B2646C689D"
     },
     {
       "source": "reskate-plugin.json",
@@ -1303,6 +1309,13 @@
       "context": "flat",
       "expected_cases": 19,
       "expected_assertions": 23578
+    },
+    {
+      "suite": "step_refused_tests",
+      "invoked": "step_refused_tests",
+      "context": "flat",
+      "expected_cases": 9,
+      "expected_assertions": 488
     },
     {
       "suite": "y_button_tests",

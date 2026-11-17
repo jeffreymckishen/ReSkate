@@ -442,6 +442,10 @@ function Entry.new(R,Runtime,Survey,options)
     -- game hitched. 73 and 60 characters, and 67 for the automatic Return's line.
     WORDS.lb_a.hitched="The game hitched and the ride stopped. Hold LB and press A to ride again."
     WORDS.y.hitched="The game hitched and the ride stopped. Press Y to ride again."
+    -- A step-off ReSkate refused as busy, twice or with no ask-again in time (step_busy below): no Y went out and the
+    -- rider is where they were. 71 and 59 characters.
+    WORDS.lb_a.game_busy="The game was busy, so the bike didn't start. Hold LB and press A again."
+    WORDS.y.game_busy="The game was busy, so the bike didn't start. Press Y again."
     local words=WORDS.lb_a
     local RIDE_RETURNING="The ride stopped. Going back to the skateboard."
     local HITCH_RETURNING="The game hitched and the ride stopped. Going back to the skateboard."
@@ -1774,6 +1778,37 @@ function Entry.new(R,Runtime,Survey,options)
     -- ended at 18.465 with state 200, and the one press rode at 22:56:23.799 with one pulse.
     local STEP_STOP="Fresh target and equipment ACK required"
     local STEP_RETRY_MS=3000
+    -- t141 (2026-11-16 21:20:21.906): the step-off's one Y request was refused by ReSkate as busy (gear=done/failed/
+    -- request_refused:busy), and the Mount ended "Stopped: Fresh target and equipment ACK required" and blocked, with no
+    -- ask-again, as the test above admits only a switch that ended before it asked. A refusal is ReSkate's answer to
+    -- the request itself: pulse() answered no handle and a reason (plugin_api_input_pulse.cpp request, from
+    -- native_input_pulse.cpp request, which refuses before it makes any entry or presses anything), so no Y went out.
+    -- The step-off asks again once, under the same guards as above, for the reasons that read in ReSkate's code as a
+    -- moment's state rather than a lasting one: busy (the input gate, another press of the pulse service, or the
+    -- actor's control word held for one call; what held it in t141 is not known, and a lasting cause is not ruled
+    -- out, which is why it is asked again only once), client_tick_stale (the client tick over 250 ms old, as in a long
+    -- frame) and rate_limited (the service's starts of the last 1000 ms). Every other reason is not asked again: a menu,
+    -- focus, the controller, the actor, capacity, the clock, cleanup_pending (which leaves a revoked entry behind) or a
+    -- reason ReSkate does not name.
+    -- An answer that is not a known refusal (pulse raised, or a handle came back) is the adapter's unknown outcome,
+    -- which keeps its duty (retained) and is never one of these.
+    local STEP_REFUSED_AGAIN={busy=true,client_tick_stale=true,rate_limited=true}
+    -- The reason ReSkate gave when it refused the step-off's request, read from the switch's status (equipment_runtime.lua
+    -- status, request_result), or nil when its request was not refused that way.
+    local function step_refusal(e)
+        local r=plain(e) and plain(e.request_result) and e.request_result or nil
+        if not r or r.known~=true or r.accepted~=false or type(r.reason)~="string" or r.reason=="" or e.retained~=false
+            or e.phase~="done" or e.outcome~="failed" or e.reason~="request_refused:"..r.reason then return nil end
+        return r.reason
+    end
+    -- A step-off whose request ReSkate refused as busy again, or whose ask-again did not come true in time, ends with no
+    -- Y sent, the Mount given back and the rider left where the game has them; the Mount goes back to the skateboard,
+    -- where the next press starts a new attempt, and the HUD says why for NOTICE_MS.
+    local function step_busy(reason)
+        fail("ReSkate refused the step-off's Y request ("..reason.."); no Y was sent.")
+        phase,detail="skateboard","Skateboard observed. The step-off's request was refused; Mount asks again."
+        announce(words.game_busy,"The Mount is back on the skateboard; the next press starts a new attempt.")
+    end
     local BOARD_SIDE={[100]=true,[103]=true,[200]=true,[201]=true}
     local function board_side()
         local out=call(R.skater and R.skater.telemetry)
@@ -1783,7 +1818,10 @@ function Entry.new(R,Runtime,Survey,options)
     local function step_off(now)
         local version=generation
         if second_prepare_pending then
-            if step_retry and (now-step_retry.at>STEP_RETRY_MS or not board_side()) then fail(step_retry.why);return end
+            if step_retry and (now-step_retry.at>STEP_RETRY_MS or not board_side()) then
+                if step_retry.refused then step_busy(step_retry.refused) else fail(step_retry.why) end
+                return
+            end
             if not second_admitted_at or now<second_admitted_at or now-second_admitted_at>=60000 then
                 second_expired("Second Mount admission deadline expired; no step-off request.");return
             end
@@ -1824,22 +1862,30 @@ function Entry.new(R,Runtime,Survey,options)
         if not out[2] then
             if out[3]=="pending" then return end
             local e=known and plain(latest) and plain(latest.equipment) and latest.equipment or nil
+            -- Only the request this step-off made: one attempt on from the switch's attempt before it was asked.
+            local refused=e and step_attempt and e.attempt==step_attempt+1 and step_refusal(e) or nil
+            if refused then trace("Step-off's Y request refused by ReSkate: "..refused.."; no Y was sent.") end
+            local again=refused~=nil and STEP_REFUSED_AGAIN[refused]==true and out[3]==STEP_STOP
             local unsent=e and step_attempt and (e.attempt==step_attempt
-                or e.attempt==step_attempt+1 and e.reason=="baseline_changed")
+                or e.attempt==step_attempt+1 and (e.reason=="baseline_changed" or again))
             if not step_retried and out[3]==STEP_STOP and unsent then
                 local plain_play=environment(false)
                 if generation~=version or cancelled or unloaded then return end
                 local on_board,read=board_side()
                 if plain_play and on_board then
-                    step_retried=true;step_retry={at=now,why=out[3]}
+                    step_retried=true;step_retry={at=now,why=out[3],refused=again and refused or nil}
                     second_prepare_pending=true;reset_second_quiet()
-                    trace("Step-off asked for again, once: the stock switch ended before its Y ("
-                        ..(e.attempt==step_attempt and "its arm ended" or "baseline_changed").."), state "
+                    trace("Step-off asked for again, once: "..(again and "ReSkate refused its request ("..refused..")"
+                        or "the stock switch ended before its Y ("
+                        ..(e.attempt==step_attempt and "its arm ended" or "baseline_changed")..")")..", state "
                         ..tostring(read).."; no Y was sent.")
                     detail="Release controls and settle on stock100 before the single guarded step-off."
                     return
                 end
             end
+            -- Refused as busy again, or not asked again because the game was not in plain play or the rider not on the
+            -- board at the decision: no Y went out, and the Mount ends without blocking.
+            if again then step_busy(refused);return end
             fail(text(out[3],"On-foot preparation failed."))
             return
         end

@@ -855,16 +855,19 @@ local function score_number(v,lo,hi) return M.finite(v) and v>=lo and v<=hi end
 local function score_count(v,hi) return score_number(v,0,hi) and v%1==0 end
 -- Project the bounded mod view before putting it in status. A scoring fault
 -- must not introduce callback tables, cycles or unbounded data into Ride.
+-- Key lists the checks below walk, made once rather than on every call.
+local SCORE_TOTALS=table.freeze({"pending_points","pending_score","eligible_pending_score","banked_total","best_combo","landed_combos"})
+local SCORE_TRICK_COUNTS=table.freeze({"tricks","observed_command_tricks"})
 local function score_snapshot(v)
     if not score_plain(v) or v.scope~="authored_mod_score_only" or v.calibration~="C0_UNRUN"
         or v.native_score~=false or type(v.active)~="boolean" or type(v.stopped)~="boolean"
         or type(v.issue)~="string" or #v.issue>180 then return nil end
     local out={scope=v.scope,calibration=v.calibration,native_score=false,active=v.active,stopped=v.stopped,issue=v.issue}
-    for _,name in ipairs({"pending_points","pending_score","eligible_pending_score","banked_total","best_combo","landed_combos"}) do
+    for _,name in ipairs(SCORE_TOTALS) do
         if not score_count(v[name],999999999) then return nil end
         out[name]=v[name]
     end
-    for _,name in ipairs({"tricks","observed_command_tricks"}) do
+    for _,name in ipairs(SCORE_TRICK_COUNTS) do
         if not score_count(v[name],16) then return nil end
         out[name]=v[name]
     end
@@ -1055,15 +1058,18 @@ end
 local pad_keys={left_x=true,left_y=true,right_x=true,right_y=true,left_trigger=true,right_trigger=true,playstation=true,buttons=true}
 local button_keys={up=true,down=true,left=true,right=true,start=true,back=true,left_stick=true,right_stick=true,
     lb=true,rb=true,a=true,b=true,x=true,y=true}
+local PAD_STICKS=table.freeze({"left_x","left_y","right_x","right_y"})
+local PAD_TRIGGERS=table.freeze({"left_trigger","right_trigger"})
+local PAD_REQUIRED_BUTTONS=table.freeze({"a","b","right_stick","lb","rb"})
 local function pad_copy(pad)
     if type(pad)~="table" or getmetatable(pad)~=nil or type(pad.buttons)~="table" or getmetatable(pad.buttons)~=nil then return nil end
     for name in pairs(pad) do if not pad_keys[name] then return nil end end
     local out={buttons={}}
-    for _,name in ipairs({"left_x","left_y","right_x","right_y"}) do
+    for _,name in ipairs(PAD_STICKS) do
         if not M.finite(pad[name]) or math.abs(pad[name])>1 then return nil end
         out[name]=pad[name]
     end
-    for _,name in ipairs({"left_trigger","right_trigger"}) do
+    for _,name in ipairs(PAD_TRIGGERS) do
         if not M.finite(pad[name]) or pad[name]<0 or pad[name]>1 then return nil end
         out[name]=pad[name]
     end
@@ -1073,16 +1079,19 @@ local function pad_copy(pad)
         if not button_keys[name] or type(value)~="boolean" then return nil end
         out.buttons[name]=value
     end
-    for _,name in ipairs({"a","b","right_stick","lb","rb"}) do if type(out.buttons[name])~="boolean" then return nil end end
+    for _,name in ipairs(PAD_REQUIRED_BUTTONS) do if type(out.buttons[name])~="boolean" then return nil end end
     return out
 end
+local SOURCE_KEY_U64=table.freeze({"sequence","source_epoch","context_generation","observation_serial","observed_ms"})
+local SAME_SOURCE_KEYS=table.freeze({"lease_handle","generation","user","sequence","source_epoch","context_generation"})
+local OBSERVATION_KEYS=table.freeze({"observation_serial","observed_ms","packet"})
 local function source_key(frame)
     if type(frame) ~= "table" or getmetatable(frame)~=nil or frame.input_ok ~= true or type(frame.lease_handle) ~= "userdata"
         or type(frame.generation) ~= "number" or frame.generation < 0 or frame.generation > MAX_SAFE
         or frame.generation % 1 ~= 0 or type(frame.sample) ~= "table" or getmetatable(frame.sample)~=nil then return nil end
     local sample = frame.sample
     if type(sample.user) ~= "number" or sample.user < 0 or sample.user > 3 or sample.user % 1 ~= 0 then return nil end
-    for _, name in ipairs({"sequence","source_epoch","context_generation","observation_serial","observed_ms"}) do
+    for _, name in ipairs(SOURCE_KEY_U64) do
         if not Identity.is_nonzero_u64(sample[name]) then return nil end
     end
     if not M.finite(sample.packet) or sample.packet<0 or sample.packet>4294967295 or sample.packet%1~=0 then return nil end
@@ -1094,26 +1103,26 @@ local function source_key(frame)
 end
 local function same_source(a, b)
     if not a or not b then return false end
-    for _, name in ipairs({"lease_handle","generation","user","sequence","source_epoch","context_generation"}) do
+    for _, name in ipairs(SAME_SOURCE_KEYS) do
         if a[name] ~= b[name] then return false end
     end
     return true
 end
+local function equal_tree(x,y)
+    if type(x)~=type(y) then return false end
+    if type(x)~="table" then return x==y end
+    for key,value in pairs(x) do if not equal_tree(value,y[key]) then return false end end
+    for key in pairs(y) do if x[key]==nil then return false end end
+    return true
+end
 local function same_input(a,b)
     if not same_source(a,b) then return false end
-    for _,name in ipairs({"observation_serial","observed_ms","packet"}) do if a[name]~=b[name] then return false end end
-    local function equal(x,y)
-        if type(x)~=type(y) then return false end
-        if type(x)~="table" then return x==y end
-        for key,value in pairs(x) do if not equal(value,y[key]) then return false end end
-        for key in pairs(y) do if x[key]==nil then return false end end
-        return true
-    end
-    return equal(a.pad,b.pad)
+    for _,name in ipairs(OBSERVATION_KEYS) do if a[name]~=b[name] then return false end end
+    return equal_tree(a.pad,b.pad)
 end
 local function same_observation(a,b)
     if not same_source(a,b) then return false end
-    for _,name in ipairs({"observation_serial","observed_ms","packet"}) do if a[name]~=b[name] then return false end end
+    for _,name in ipairs(OBSERVATION_KEYS) do if a[name]~=b[name] then return false end end
     return true
 end
 local function stage_input(s,frame,key)
@@ -1251,8 +1260,11 @@ end
 -- Fixed first report-backed support-classification edge, not collision evidence.
 -- V2: at most 96 value slots, depth 3, SDK JSON bound 2948 bytes
 -- (2970 including its metrics member). The unchanged 48000-byte ledger owns admission.
+local function support_vec(v) return v and {v[1],v[2],v[3]} or nil end
+local SUPPORT_SCALARS=table.freeze({"physics_time","front_gap","rear_gap","body_height","front_normal_load","rear_normal_load"})
+local SUPPORT_VECTORS=table.freeze({"rear_hub_position","rear_hit_position","rear_hit_normal"})
 local function metric_support_row(row,facts)
-    local function vec(v) return v and {v[1],v[2],v[3]} or nil end
+    local vec=support_vec
     local out={serial=row.serial,physics_time=facts.physics_time,report=row.report,grounded=row.grounded,
         input_observed_ms=facts.input_observed_ms,rear_hub_position=vec(facts.measured_rear_hub),
         rear_hit_position=vec(facts.measured_rear_hit),rear_hit_normal=vec(facts.measured_rear_normal),
@@ -1263,11 +1275,11 @@ local function metric_support_row(row,facts)
     -- SDK JSON converts integral -0 to 0. Keep its sign in a six-bit mask:
     -- time, front gap, rear gap, height, front load, rear load, in that order.
     local negative_zero=0
-    for i,name in ipairs({"physics_time","front_gap","rear_gap","body_height","front_normal_load","rear_normal_load"}) do
+    for i,name in ipairs(SUPPORT_SCALARS) do
         if out[name]==0 and 1/out[name]==-math.huge then negative_zero+=2^(i-1) end
     end
     -- Preserve the v1 bits 0..5; append hub XYZ, hit XYZ, normal XYZ at bits 6..14.
-    for i,name in ipairs({"rear_hub_position","rear_hit_position","rear_hit_normal"}) do
+    for i,name in ipairs(SUPPORT_VECTORS) do
         local value=out[name]
         if value then for axis=1,3 do
             if value[axis]==0 and 1/value[axis]==-math.huge then negative_zero+=2^(5+(i-1)*3+axis) end
@@ -1749,6 +1761,7 @@ local function wheel_plan(frame,geometry,gravity,probe_extra,steer)
     end
     return freeze(rays),centers
 end
+local BINDING_SOURCE_KEYS=table.freeze({"generation","user","sequence","source_epoch","context_generation","observation_serial","observed_ms","packet"})
 local function contact_binding(s,frame,decoded,count)
     if type(decoded)~="table" or decoded.valid~=true or type(decoded.binding)~="table"
         or decoded.binding.body_handle~=frame.body_handle or decoded.binding.physics_epoch~=frame.physics_epoch
@@ -1760,7 +1773,7 @@ local function contact_binding(s,frame,decoded,count)
         or decoded.query.owned_bodies_excluded~=true or decoded.query.budget_exhausted~=false then
         return nil,"contact decode binding or native exclusions unavailable"
     end
-    for _,name in ipairs({"generation","user","sequence","source_epoch","context_generation","observation_serial","observed_ms","packet"}) do
+    for _,name in ipairs(BINDING_SOURCE_KEYS) do
         if decoded.frame.source[name]~=frame.source[name] then return nil,"contact selected source identity mismatch" end
     end
     local qualified=invoke(s,s.contact.actor_lane_qualified,decoded.query)
@@ -1841,12 +1854,14 @@ local function wheel_contacts(s,frame,decoded,centers,geometry)
             actor_tripwire=decoded.query.actor_lane=="identity" and "not_required_identity_lane" or nil,
             landing_quality_available=false,reason="landing_quality_not_qualified"}}
 end
+-- The authored capsule points below, read only.
+local TRIPWIRE_POINTS=table.freeze({table.freeze({0,.89,-.305}),table.freeze({0,1.085,-.225}),table.freeze({0,1.40,.135})})
 local function rider_tripwire_plan(frame,geometry)
     -- These authored capsule crossings require P2 before a private trial may
     -- qualify them. Clear rows only avoid this refusal; they grant no identity.
     local lateral=M.mul(M.turn(frame.body.orientation,{1,0,0}),.6)
     local rays={}
-    for i,point in ipairs({{0,.89,-.305},{0,1.085,-.225},{0,1.40,.135}}) do
+    for i,point in ipairs(TRIPWIRE_POINTS) do
         local center=M.add(frame.body.center_of_mass,M.turn(frame.body.orientation,M.sub(point,geometry.com)))
         local a,b=M.sub(center,lateral),M.add(center,lateral)
         if not M.vec(a,100000) or not M.vec(b,100000) then return nil end

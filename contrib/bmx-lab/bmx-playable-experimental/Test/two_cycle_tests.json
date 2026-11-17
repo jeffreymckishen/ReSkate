@@ -4,8 +4,8 @@
   "flat_file_count": 114,
   "quota_file_count": 115,
   "expected_processes": 57,
-  "expected_cases": 1217,
-  "expected_assertions": 311813,
+  "expected_cases": 1219,
+  "expected_assertions": 311834,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -227,14 +227,14 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime.lua",
-      "bytes": 191033,
-      "sha256": "C415EF445CD767DE5749A49EACEDABB2FD2265FB73346E8B46ADCAEABD56E167",
+      "bytes": 191813,
+      "sha256": "C7C3F72C07059D9FA2F67ACB80AA4E01118E2BE11E4BCC0541317E50211DA1F2",
       "test_transform": {
         "kind": "inert_raw_ride_fixture",
         "before": "local ACTIVATION_QUALIFIED = true",
         "after": "local ACTIVATION_QUALIFIED = false",
-        "bytes": 191034,
-        "sha256": "95F5F7E40BC9982C4F1277E45CA7598A44E29847FF8FDAAC77B82FB1E4C24800"
+        "bytes": 191814,
+        "sha256": "EFC4A0F62E2FF285CFD878FA8DEFEF725D22B382DE9524C1E2779338CD83F348"
       }
     },
     {
@@ -282,8 +282,8 @@
     {
       "source": "plugin/forces.lua",
       "destination": "forces.lua",
-      "bytes": 155493,
-      "sha256": "36A7707588FEDB8FBF6B394669BB5A3D7A3AD056EE8A650C265E72B1C237524F"
+      "bytes": 155803,
+      "sha256": "06673591B5EA84FEAD9E00DEFE02CFFC53E62790B8378E87F0AE4B7C12DE7B45"
     },
     {
       "source": "plugin/ride_inflight.lua",
@@ -294,8 +294,8 @@
     {
       "source": "plugin/frame_identity.lua",
       "destination": "frame_identity.lua",
-      "bytes": 12178,
-      "sha256": "9B1984E1FF3BAFA05829DBA36259F34F8D9D0128E594E9D49FB53059F013CBC8"
+      "bytes": 13658,
+      "sha256": "FDA075BE936496BCBF491D2E6EAB8143340629DF2D8D4A0B060A4BBEA7CA9E25"
     },
     {
       "source": "plugin/bones.lua",
@@ -318,8 +318,8 @@
     {
       "source": "plugin/pump.lua",
       "destination": "pump.lua",
-      "bytes": 3204,
-      "sha256": "83010293A795D8FA0C1076F5112A486D153B12EBD4C63FB94859CA9DBDC43A47"
+      "bytes": 3254,
+      "sha256": "CF0092986FA1E5E05B37C4B22ADA6FD4A696FCC450AA26B180AAB8870C70A795"
     },
     {
       "source": "plugin/force_solver.lua",
@@ -390,8 +390,8 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime_qualified_fixture.lua",
-      "bytes": 191033,
-      "sha256": "C415EF445CD767DE5749A49EACEDABB2FD2265FB73346E8B46ADCAEABD56E167"
+      "bytes": 191813,
+      "sha256": "C7C3F72C07059D9FA2F67ACB80AA4E01118E2BE11E4BCC0541317E50211DA1F2"
     },
     {
       "source": "Test/barspin_rider_pose_integration_tests.lua",
@@ -438,8 +438,8 @@
     {
       "source": "plugin/measured_landing.lua",
       "destination": "measured_landing.lua",
-      "bytes": 16042,
-      "sha256": "908147220721F5BF816A9FE9FEF35FBCEEEC15E90F9201C5C9FD08B00673399F"
+      "bytes": 16182,
+      "sha256": "BFFA1A25898623E20DFAE9A4C76E93138FC7E6AABFE28D5F8E6A8B2868CDCE33"
     },
     {
       "source": "plugin/y_button.lua",
@@ -534,8 +534,8 @@
     {
       "source": "Test/measured_landing_tests.lua",
       "destination": "measured_landing_tests.lua",
-      "bytes": 24064,
-      "sha256": "3A3AD3A136D15C1F923CD9311AE14E0B8C9E15751615A4E635BF45067907AA8F"
+      "bytes": 28225,
+      "sha256": "E72D2E74A2B9CA6DBF1A9BE0B595A5A0AD269D6D7E65073E01B5A853C8413DA6"
     },
     {
       "source": "Test/ride_score_wiring_tests.lua",
@@ -631,14 +631,14 @@
     {
       "source": "plugin/ride_runtime.lua",
       "destination": "ride_runtime_presentation.lua",
-      "bytes": 191033,
-      "sha256": "C415EF445CD767DE5749A49EACEDABB2FD2265FB73346E8B46ADCAEABD56E167",
+      "bytes": 191813,
+      "sha256": "C7C3F72C07059D9FA2F67ACB80AA4E01118E2BE11E4BCC0541317E50211DA1F2",
       "test_transform": {
         "kind": "presentation_export",
         "before": "return table.freeze(Ride)",
         "after": "Ride.__presentation=presentation\nreturn table.freeze(Ride)",
-        "bytes": 191066,
-        "sha256": "5E417809BF4F70B9F58271F6AC99A1A4CC7E2BCCFB0B02D2DC7A4BD5CF59759E"
+        "bytes": 191846,
+        "sha256": "27840CCB98121B656ECEB1DC61DDA9D6434E2218F609B6F26697E136F70CAB5A"
       }
     },
     {
@@ -802,13 +802,13 @@
     },
     {
       "source": "plugin/forces.lua",
-      "bytes": 155493,
-      "sha256": "36A7707588FEDB8FBF6B394669BB5A3D7A3AD056EE8A650C265E72B1C237524F"
+      "bytes": 155803,
+      "sha256": "06673591B5EA84FEAD9E00DEFE02CFFC53E62790B8378E87F0AE4B7C12DE7B45"
     },
     {
       "source": "plugin/frame_identity.lua",
-      "bytes": 12178,
-      "sha256": "9B1984E1FF3BAFA05829DBA36259F34F8D9D0128E594E9D49FB53059F013CBC8"
+      "bytes": 13658,
+      "sha256": "FDA075BE936496BCBF491D2E6EAB8143340629DF2D8D4A0B060A4BBEA7CA9E25"
     },
     {
       "source": "plugin/input.lua",
@@ -837,8 +837,8 @@
     },
     {
       "source": "plugin/pump.lua",
-      "bytes": 3204,
-      "sha256": "83010293A795D8FA0C1076F5112A486D153B12EBD4C63FB94859CA9DBDC43A47"
+      "bytes": 3254,
+      "sha256": "CF0092986FA1E5E05B37C4B22ADA6FD4A696FCC450AA26B180AAB8870C70A795"
     },
     {
       "source": "plugin/ride_inflight.lua",
@@ -857,8 +857,8 @@
     },
     {
       "source": "plugin/ride_runtime.lua",
-      "bytes": 191033,
-      "sha256": "C415EF445CD767DE5749A49EACEDABB2FD2265FB73346E8B46ADCAEABD56E167"
+      "bytes": 191813,
+      "sha256": "C7C3F72C07059D9FA2F67ACB80AA4E01118E2BE11E4BCC0541317E50211DA1F2"
     },
     {
       "source": "plugin/tire.lua",
@@ -897,8 +897,8 @@
     },
     {
       "source": "plugin/measured_landing.lua",
-      "bytes": 16042,
-      "sha256": "908147220721F5BF816A9FE9FEF35FBCEEEC15E90F9201C5C9FD08B00673399F"
+      "bytes": 16182,
+      "sha256": "BFFA1A25898623E20DFAE9A4C76E93138FC7E6AABFE28D5F8E6A8B2868CDCE33"
     },
     {
       "source": "plugin/y_button.lua",
@@ -1275,8 +1275,8 @@
       "suite": "measured_landing_tests",
       "context": "flat",
       "invoked": "measured_landing_tests",
-      "expected_cases": 23,
-      "expected_assertions": 196
+      "expected_cases": 25,
+      "expected_assertions": 217
     },
     {
       "suite": "ride_score_wiring_tests",

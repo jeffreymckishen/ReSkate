@@ -15,10 +15,13 @@ local LOW_TANGENT_SPEED,QUIET_ANGULAR_SPEED=.1,.25
 local function finite(v)return type(v)=="number" and v==v and math.abs(v)<math.huge end
 local function plain(v)return type(v)=="table" and getmetatable(v)==nil end
 local function same(a,b)return a==b and (a~=0 or 1/a==1/b)end
+local AXES=table.freeze({"x","y","z"})
+local SAMPLE_VECTORS=table.freeze({"position","velocity","angular_velocity","inertia"})
+local CONTACT_SOURCE_KEYS=table.freeze({"generation","user","sequence","source_epoch","context_generation","observation_serial","observed_ms","packet"})
 local function vector_same(a,b)
     local native=typeof(a)=="vector"
     if not native and not plain(a) then return false end
-    for _,axis in ipairs({"x","y","z"})do
+    for _,axis in ipairs(AXES)do
         local v=native and a[axis] or rawget(a,axis)
         if not finite(v) or not same(v,b[axis]) then return false end
     end
@@ -63,7 +66,7 @@ local function current_application(f,proofs,last_sequence)
                 or not same(successor.mass,f.sample.mass) or not array_same(successor.rotation,f.sample.rotation,4) then
                 return nil,"application_successor_mismatch"
             end
-            for _,name in ipairs({"position","velocity","angular_velocity","inertia"})do
+            for _,name in ipairs(SAMPLE_VECTORS)do
                 if not vector_same(successor[name],f.sample[name]) then return nil,"application_successor_changed" end
             end
             if not sequence or Identity.compare(r.sequence,sequence)==1 then sequence=r.sequence end
@@ -87,7 +90,7 @@ local function contact_facts(f,c,tripwire,authored_steer)
         or not plain(q) or q.epoch_matches~=true or q.measurements_complete~=true
         or q.owned_bodies_excluded~=true or q.budget_exhausted~=false
         or dense(d.rays,2)~=2 or dense(c.samples,2)~=2 then return nil,"measured_contact_binding_unavailable" end
-    for _,name in ipairs({"generation","user","sequence","source_epoch","context_generation","observation_serial","observed_ms","packet"})do
+    for _,name in ipairs(CONTACT_SOURCE_KEYS)do
         if d.frame.source[name]~=f.source[name] then return nil,"contact_source_changed" end
     end
     if q.actor_lane=="identity" then

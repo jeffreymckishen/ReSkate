@@ -306,16 +306,9 @@ local function result(issue)
         manual_active=false,manual_couple=0,manual_offset=0,manual_target_offset=0,manual_carve_rate=0,manual_shift=0,
         nose_manual_active=false,nose_manual_offset=0,nose_yaw_couple=0,nose_air_couple=0}
 end
-local function tuning_valid(t)
-    if not M.vec(t.gravity,100) or M.length(t.gravity)<.1 then return false end
-    for _,name in {"contact_iterations","brake_iterations"} do
-        local x=t[name] local maximum=name=="contact_iterations" and 32 or 128
-        if not M.finite(x) or x<1 or x>maximum or x%1~=0 then return false end
-    end
-    for _,name in {"wheelbase","steer_limit","steer_speed_scale","force_limit","torque_limit","wheel_speed_limit"} do
-        if not M.finite(t[name]) or t[name]<=0 or t[name]>1e6 then return false end
-    end
-    for _,name in {"pedal_torque","front_brake_torque","rear_brake_torque","balance_stiffness","balance_damping","balance_torque_limit",
+local TUNING_ITERATIONS=table.freeze({"contact_iterations","brake_iterations"})
+local TUNING_POSITIVE=table.freeze({"wheelbase","steer_limit","steer_speed_scale","force_limit","torque_limit","wheel_speed_limit"})
+local TUNING_BOUNDED=table.freeze({"pedal_torque","front_brake_torque","rear_brake_torque","balance_stiffness","balance_damping","balance_torque_limit",
         "lean_limit","air_pitch_torque","air_turn_rate","air_turn_time","air_turn_torque","air_turn_ramp","air_turn_face","air_turn_walk",
         "air_turn_deadband","air_turn_short","hop_delta_speed","hop_pitch_push","contact_gap","maximum_penetration",
         "recovery_fraction","recovery_speed_limit","pedal_fade_start","pedal_cutoff","pedal_top_speed","pedal_resume_speed","rider_power",
@@ -326,10 +319,21 @@ local function tuning_valid(t)
         "manual_damping","manual_min_speed","manual_start_speed","manual_carve_rate","manual_carve_damping","manual_carve_torque",
         "nose_hold_forward","nose_hold_back","nose_low","nose_high","nose_carve_rate","nose_carve_lateral","nose_yaw_damping",
         "nose_yaw_torque","nose_roll_gain","nose_catch_torque","nose_catch_rate","nose_catch_span","nose_catch_seconds",
-        "nose_air_seconds","nose_brake_fade"} do if not M.finite(t[name]) or t[name]<0 or t[name]>1e6 then return false end end
+        "nose_air_seconds","nose_brake_fade"})
+local TUNING_FRICTION=table.freeze({"longitudinal_friction","lateral_friction"})
+local function tuning_valid(t)
+    if not M.vec(t.gravity,100) or M.length(t.gravity)<.1 then return false end
+    for _,name in TUNING_ITERATIONS do
+        local x=t[name] local maximum=name=="contact_iterations" and 32 or 128
+        if not M.finite(x) or x<1 or x>maximum or x%1~=0 then return false end
+    end
+    for _,name in TUNING_POSITIVE do
+        if not M.finite(t[name]) or t[name]<=0 or t[name]>1e6 then return false end
+    end
+    for _,name in TUNING_BOUNDED do if not M.finite(t[name]) or t[name]<0 or t[name]>1e6 then return false end end
     if not M.finite(t.manual_low) or not M.finite(t.manual_high) then return false end
     if type(t.friction)~="table" then return false end
-    for _,key in {"longitudinal_friction","lateral_friction"} do local x=t.friction[key] if not M.finite(x) or x<0 or x>10 then return false end end
+    for _,key in TUNING_FRICTION do local x=t.friction[key] if not M.finite(x) or x<0 or x>10 then return false end end
     if t.manual_hold_back>.3 or t.manual_hold_forward>.3 or t.manual_high< -.3 or t.manual_high>=t.manual_low or t.manual_low>.3 or
         t.manual_pull>t.balance_torque_limit or t.manual_pull_ramp<=0 or t.manual_rate>4 or t.manual_gain>10 or
         t.manual_start_speed<t.manual_min_speed or t.manual_start_speed>5 or t.manual_pull_seconds>5 or t.manual_risen_slack>.1 or t.manual_face_offset>.3 then return false end
@@ -462,6 +466,9 @@ function Controller:clone()
     setmetatable(out,Controller) setmetatable(out.pump,getmetatable(self.pump)) return out
 end
 function Controller:consumed_hop_event_id() return self.last_hop_event end
+local CONTROL_NUMBERS=table.freeze({"pedal","brake","steer","manual","manual_held_amount","nose_manual","nose_manual_held_amount","air_yaw","hop_strength","ground_pump"})
+local CONTROL_FLAGS=table.freeze({"enabled","recovery_step_verified","rotation_reserved","contact_rotation_reserved","trick_rotation","crash","air_turn_released","pump_operator_available","pump_inhibited",
+        "contact_compliance_available","landing_contact_compliance_selected","manual_held","nose_manual_held"})
 function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     local out=result() local t=self.tuning
     local prior_normals,prior_direction,air,prior_steering,pump=M.copy(self.normals),self.travel_direction,M.copy(self.air),M.copy(self.steering),M.copy(self.pump)
@@ -496,9 +503,8 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     if not M.finite(h) or math.abs(h-F.native_seconds)>1e-8 then out.issue="unsupported_step" return out end
     if not tuning_valid(t) or not M.valid_body(measured) or not M.vec(measured.linear_velocity,50) or not M.vec(measured.angular_velocity,40) or
         not M.valid_wheel(wheels[1]) or not M.valid_wheel(wheels[2]) then return out end
-    for _,name in {"pedal","brake","steer","manual","manual_held_amount","nose_manual","nose_manual_held_amount","air_yaw","hop_strength","ground_pump"} do if not M.finite(c[name]) then return out end end
-    for _,name in {"enabled","recovery_step_verified","rotation_reserved","contact_rotation_reserved","trick_rotation","crash","air_turn_released","pump_operator_available","pump_inhibited",
-        "contact_compliance_available","landing_contact_compliance_selected","manual_held","nose_manual_held"} do if type(c[name])~="boolean" then return out end end
+    for _,name in CONTROL_NUMBERS do if not M.finite(c[name]) then return out end end
+    for _,name in CONTROL_FLAGS do if type(c[name])~="boolean" then return out end end
     if c.nose_manual_held_amount<0 or c.nose_manual_held_amount>1 then out.issue="invalid_held_nose_amount" return out end
     if c.manual_held_amount<0 or c.manual_held_amount>1 then out.issue="invalid_held_manual_amount" return out end
     if not M.finite(c.hop_event_id) or c.hop_event_id<0 or c.hop_event_id%1~=0 or c.hop_event_id>9007199254740991 then return out end

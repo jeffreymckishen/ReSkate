@@ -380,6 +380,69 @@ function Tests.run()
         local unfocused=f:at(2,0);unfocused.gates.focused=false
         check(Frame.classify(current,unfocused).reason=="gate_facts_changed","current focus facts remain part of continuity classification")
     end
+    -- Frame.copy keeps the projection of a raw frame whose every table it reads is frozen. Each part left open in turn:
+    -- a change to it after a copy is read by the next copy, never answered from the kept projection.
+    cases+=1 do
+        local function seal(value,open)
+            if type(value)=="table" then
+                for _,child in value do seal(child,open) end
+                if not rawequal(value,open) then table.freeze(value) end
+            end
+            return value
+        end
+        local parts={
+            {"frame",function(r) return r end,function(r) r.fresh=false end,function(c) return c and c.fresh==false end},
+            {"sample",function(r) return r.sample end,function(r) r.sample.time+=H end,function(c,why) return c==nil and why=="sample_alias_mismatch" end},
+            {"sample.rotation",function(r) return r.sample.rotation end,function(r) r.sample.rotation[2]=1;r.sample.rotation[4]=0 end,
+                function(c,why) return c==nil and why=="body_alias_mismatch" end},
+            {"sample.velocity",function(r) return r.sample.velocity end,function(r) r.sample.velocity.z=9 end,
+                function(c,why) return c==nil and why=="body_alias_mismatch" end},
+            {"body",function(r) return r.body end,function(r) r.body.mass=105 end,function(c,why) return c==nil and why=="body_alias_mismatch" end},
+            {"body.linear_velocity",function(r) return r.body.linear_velocity end,function(r) r.body.linear_velocity[3]=9 end,
+                function(c,why) return c==nil and why=="body_alias_mismatch" end},
+            {"source",function(r) return r.source end,function(r) r.source.packet=-1 end,function(c,why) return c==nil and why=="invalid_source" end},
+            {"owner",function(r) return r.owner end,function(r) r.owner.lease_handle=newproxy() end,
+                function(c,why) return c==nil and why=="owner_alias_mismatch" end},
+            {"gates",function(r) return r.gates end,function(r) r.gates.focused=false end,function(c) return c and c.gates.focused==false end},
+        }
+        for _,part in ipairs(parts) do
+            local f=fixture()
+            local raw=f:at(0,0)
+            seal(raw,part[2](raw))
+            local first=assert(Frame.copy(raw))
+            check(first.fresh==true and first.gates.focused==true,"the "..part[1].." case starts from a valid frame")
+            part[3](raw)
+            local again,why=Frame.copy(raw)
+            check(part[4](again,why),"a change to an open "..part[1].." after a copy is read again, not kept")
+        end
+    end
+    -- Sealed all through, a raw frame cannot change: its one projection is answered again, equal to a fresh copy
+    -- of the same values, and a sealed frame that fails is refused every time.
+    cases+=1 do
+        local function seal(value)
+            if type(value)=="table" then
+                for _,child in value do seal(child) end
+                table.freeze(value)
+            end
+            return value
+        end
+        local f=fixture()
+        local raw=seal(f:at(3,0))
+        local first=assert(Frame.copy(raw))
+        check(rawequal(Frame.copy(raw),first) and table.isfrozen(first),"a sealed raw frame's projection is kept")
+        local open=f:at(3,0)
+        open.physics_epoch=raw.physics_epoch;open.sample.epoch=raw.sample.epoch;open.owner=raw.owner;open.source=raw.source
+        open.body_handle=raw.body_handle
+        local fresh=assert(Frame.copy(open))
+        check(not rawequal(fresh,first) and fresh.serial==first.serial and fresh.time==first.time
+            and fresh.body.linear_velocity[3]==first.body.linear_velocity[3] and fresh.sample.position.x==first.sample.position.x
+            and fresh.source.observation_serial==first.source.observation_serial and fresh.gates.focused==first.gates.focused,
+            "the kept projection equals a fresh copy of the same values")
+        local bad=f:at(4,0);bad.sample.time+=H;seal(bad)
+        local a,why_a=Frame.copy(bad)
+        local b,why_b=Frame.copy(bad)
+        check(a==nil and b==nil and why_a=="sample_alias_mismatch" and why_b==why_a,"a sealed invalid frame is refused every time")
+    end
     return {cases=cases,assertions=n,native_actions=0,game_evidence=false,calibration="C0_UNRUN"}
 end
 return table.freeze(Tests)

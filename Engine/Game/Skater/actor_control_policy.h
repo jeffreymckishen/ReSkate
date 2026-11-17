@@ -8,10 +8,7 @@ static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
     "Actor-control native callbacks require a lock-free 64-bit claim.");
 enum class Domain : std::uint8_t { follow };
 enum class Phase : std::uint8_t { idle, admitting, published, revoking };
-enum class Barrier : std::uint8_t { none = 0, native_consumed = 1, body_parked = 2 };
-constexpr Barrier operator|(Barrier a, Barrier b) noexcept {
-    return static_cast<Barrier>(static_cast<unsigned>(a) | static_cast<unsigned>(b));
-}
+enum class Barrier : std::uint8_t { none = 0, body_parked = 1 };
 struct Ticket {
     std::uint64_t generation{};
     bool operator==(const Ticket&) const = default;
@@ -28,9 +25,9 @@ struct Snapshot {
 };
 
 class Arbiter;
-// A cooperating SDK writer can run only while no claim exists. Its marker is
-// in the same atomic word as reservation, so an idle read cannot race admission.
-// This is dispatch exclusion, not native consumption or restoration evidence.
+// A cooperating SDK writer can run only while no claim exists. Its in-flight
+// count is checked after the reserve sets claimed. Sequential consistency makes
+// either the writer see claimed or the reserve see the writer's count.
 class IdleCall {
 public:
     IdleCall() noexcept = default;
@@ -63,13 +60,12 @@ private:
 };
 
 // This is an internal ownership gate, not an actuator or a native completion
-// detector. FOLLOW always requires body park and actual publisher drain. A
-// particular operation may explicitly require native consumption as well;
-// synchronous copied values need not claim native pose-history erasure.
+// detector. FOLLOW always requires body park and actual publisher drain.
+// Synchronous copied values do not claim native pose-history erasure.
 // A single atomic word binds phase, callbacks and barriers to one generation.
 class Arbiter {
-    static constexpr unsigned required_shift = 2, pending_shift = 4, count_shift = 6, generation_shift = 14;
-    static constexpr std::uint64_t phase_mask = 3, barrier_mask = 3, count_unit = std::uint64_t{1} << count_shift;
+    static constexpr unsigned required_shift = 2, pending_shift = 3, count_shift = 4, generation_shift = 12;
+    static constexpr std::uint64_t phase_mask = 3, barrier_mask = 1, count_unit = std::uint64_t{1} << count_shift;
     static constexpr std::uint64_t reserving = std::numeric_limits<std::uint64_t>::max();
     static constexpr unsigned attempts = 64;
 public:
@@ -83,32 +79,30 @@ public:
 
     bool enter_idle(IdleCall& call) noexcept {
         if (call.active()) return false;
-        for (unsigned attempt = 0; attempt < attempts; ++attempt) {
-            auto word = word_.load(std::memory_order_acquire);
-            // An idle writer word has no generation and no phase/barriers.
-            if ((word & ~(static_cast<std::uint64_t>(maximum_in_flight) << count_shift)) ||
-                count(word) == maximum_in_flight) return false;
-            if (word_.compare_exchange_weak(word, word + count_unit, std::memory_order_acq_rel)) {
-                call.arbiter_ = this; return true;
-            }
-        }
+        idle_in_flight_.fetch_add(1);
+        if (!claimed_.load()) { call.arbiter_ = this; return true; }
+        idle_in_flight_.fetch_sub(1);
+#if defined(DINGOSDK_ACTOR_CONTROL_TEST)
+        slow_path_entries_.fetch_add(1);
+#endif
         return false;
     }
     bool leave_idle(IdleCall& call) noexcept {
         if (call.arbiter_ != this) return false;
-        // Reservation requires exactly zero. This still-active marker prevents
-        // any claim generation from occupying the word until this subtraction.
-        // fetch_sub cannot strand a marker after bounded-CAS contention.
-        (void)word_.fetch_sub(count_unit, std::memory_order_acq_rel);
+        idle_in_flight_.fetch_sub(1);
         call.arbiter_ = nullptr; return true;
     }
     bool reserve(std::uint64_t owner, Domain domain, Ticket& ticket) noexcept {
         ticket = {};
         if (!owner || !valid(domain)) return false;
+        if (claimed_.exchange(true)) return false;
+        if (idle_in_flight_.load()) { claimed_.store(false); return false; }
         std::uint64_t idle{};
-        if (!word_.compare_exchange_strong(idle, reserving, std::memory_order_acq_rel)) return false;
+        if (!word_.compare_exchange_strong(idle, reserving, std::memory_order_acq_rel)) {
+            claimed_.store(false); return false;
+        }
         if (!next_ || next_ > maximum_generation) {
-            word_.store(0, std::memory_order_release); return false;
+            word_.store(0, std::memory_order_release); claimed_.store(false); return false;
         }
         const auto generation = next_;
         next_ = generation == maximum_generation ? 0 : generation + 1;
@@ -128,16 +122,14 @@ public:
     bool abandon(std::uint64_t owner, Ticket ticket) noexcept {
         auto word = current(owner, ticket);
         if (!word || phase(word) != Phase::admitting) return false;
-        return word_.compare_exchange_strong(word, 0, std::memory_order_acq_rel);
+        if (!word_.compare_exchange_strong(word, 0, std::memory_order_acq_rel)) return false;
+        claimed_.store(false); return true;
     }
     bool revoke(std::uint64_t owner, Ticket ticket, Barrier required = Barrier::none) noexcept {
-        if (!valid(required)) return false;
+        if (required != Barrier::body_parked) return false;
         for (unsigned attempt = 0; attempt < attempts; ++attempt) {
             auto word = current(owner, ticket);
             if (!word) return false;
-            if (domain_.load(std::memory_order_acquire) == Domain::follow &&
-                required != Barrier::body_parked &&
-                required != (Barrier::native_consumed | Barrier::body_parked)) return false;
             if (phase(word) == Phase::revoking) return barriers(word, required_shift) == required;
             if (phase(word) != Phase::published) return false;
             const auto bits = static_cast<std::uint64_t>(required);
@@ -170,7 +162,7 @@ public:
         call.arbiter_ = nullptr; call.owner_ = 0; call.ticket_ = {}; return true;
     }
     bool satisfy(std::uint64_t owner, Ticket ticket, Barrier proof) noexcept {
-        if (!valid(proof) || proof == Barrier::none) return false;
+        if (proof != Barrier::body_parked) return false;
         for (unsigned attempt = 0; attempt < attempts; ++attempt) {
             auto word = current(owner, ticket);
             if (!word || phase(word) != Phase::revoking) return false;
@@ -186,9 +178,12 @@ public:
         auto word = current(owner, ticket);
         if (!word || phase(word) != Phase::revoking || count(word) ||
             barriers(word, pending_shift) != Barrier::none) return false;
-        return word_.compare_exchange_strong(word, 0, std::memory_order_acq_rel);
+        if (!word_.compare_exchange_strong(word, 0, std::memory_order_acq_rel)) return false;
+        claimed_.store(false); return true;
     }
-    bool publication_allowed() const noexcept { return word_.load(std::memory_order_acquire) == 0; }
+#if defined(DINGOSDK_ACTOR_CONTROL_TEST)
+    unsigned slow_path_entries() const noexcept { return slow_path_entries_.load(); }
+#endif
     bool owns(std::uint64_t owner, Ticket ticket, Domain domain) const noexcept {
         const auto word = current(owner, ticket);
         return word && valid(domain) && domain_.load(std::memory_order_acquire) == domain &&
@@ -198,14 +193,7 @@ public:
         Snapshot out;
         const auto word = word_.load(std::memory_order_acquire);
         if (word == reserving) return out;
-        if (!word) { out.available = true; return out; }
-        if (!(word & ~(static_cast<std::uint64_t>(maximum_in_flight) << count_shift))) {
-            // Do not leak a previous claim's retained owner/domain as the
-            // identity of a generation-zero idle dispatch marker.
-            out.in_flight = count(word);
-            out.available = word_.load(std::memory_order_acquire) == word;
-            return out.available ? out : Snapshot{};
-        }
+        if (!word) { out.available = !claimed_.load() && !idle_in_flight_.load(); return out; }
         out.ticket.generation = word >> generation_shift;
         out.owner = owner_.load(std::memory_order_acquire);
         out.domain = domain_.load(std::memory_order_acquire);
@@ -217,7 +205,6 @@ public:
 
 private:
     static constexpr bool valid(Domain domain) noexcept { return domain == Domain::follow; }
-    static constexpr bool valid(Barrier barrier) noexcept { return static_cast<unsigned>(barrier) <= barrier_mask; }
     static constexpr std::uint64_t pack(Ticket ticket, Phase value) noexcept {
         return (ticket.generation << generation_shift) | static_cast<unsigned>(value);
     }
@@ -232,6 +219,11 @@ private:
         return word;
     }
     std::atomic<std::uint64_t> word_{}, owner_{};
+    std::atomic<bool> claimed_{};
+    std::atomic<std::uint64_t> idle_in_flight_{};
+#if defined(DINGOSDK_ACTOR_CONTROL_TEST)
+    std::atomic<unsigned> slow_path_entries_{};
+#endif
     std::atomic<Domain> domain_{Domain::follow};
     // The reserving word serializes access, including failed exhaustion.
     std::uint64_t next_;

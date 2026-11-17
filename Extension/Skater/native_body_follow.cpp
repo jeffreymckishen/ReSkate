@@ -16,7 +16,6 @@ bool inspect_at(const Binding& binding, actor_control_native::Actor& actor,
 }
 bool joined(const actor_control_native::Actor& actor, const owned_bodies::MeasuredSource& source) noexcept {
     return actor.domain == actor_control::Domain::follow &&
-        actor.continuity == actor_control_native::Continuity::native_lifetime &&
         actor.world && actor.world == source.native_world() &&
         actor.world_state && actor.world_state == source.native_state();
 }

@@ -3,17 +3,15 @@
 
 namespace dingosdk::skater_action {
 enum class Reason : std::uint8_t {
-    none, invalid_owner, invalid_kind, unavailable, busy, receipt_capacity, context_changed,
+    none, invalid_owner, unavailable, busy, receipt_capacity, context_changed,
     focus_changed, teleporting, motion_owned, actor_changed, actor_destroyed, world_changed,
-    unsupported_state, protection_conflict, request_bits_conflict, request_write_failed,
-    request_restore_failed, native_refused, selector_overridden, cancelled, expired, owner_released,
+    unsupported_state, protection_conflict, cancelled, expired, owner_released,
     native_lifetime_changed
 };
 constexpr const char* reason_name(Reason reason) noexcept {
     switch (reason) {
     case Reason::none: return "none";
     case Reason::invalid_owner: return "invalid_owner";
-    case Reason::invalid_kind: return "invalid_kind";
     case Reason::unavailable: return "unavailable";
     case Reason::busy: return "busy";
     case Reason::receipt_capacity: return "receipt_capacity";
@@ -26,11 +24,6 @@ constexpr const char* reason_name(Reason reason) noexcept {
     case Reason::world_changed: return "world_changed";
     case Reason::unsupported_state: return "unsupported_state";
     case Reason::protection_conflict: return "protection_conflict";
-    case Reason::request_bits_conflict: return "request_bits_conflict";
-    case Reason::request_write_failed: return "request_write_failed";
-    case Reason::request_restore_failed: return "request_restore_failed";
-    case Reason::native_refused: return "native_refused";
-    case Reason::selector_overridden: return "selector_overridden";
     case Reason::cancelled: return "cancelled";
     case Reason::expired: return "expired";
     case Reason::owner_released: return "owner_released";

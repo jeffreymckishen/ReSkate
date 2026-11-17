@@ -1,3 +1,4 @@
+#define DINGOSDK_ACTOR_CONTROL_TEST
 #include "Engine/Game/Skater/actor_control_policy.h"
 #include <array>
 #include <barrier>
@@ -13,6 +14,10 @@ void require(bool condition, const char* why) {
     ++checks;
     if (!condition) { std::cerr << "actor control: " << why << '\n'; std::exit(1); }
 }
+bool unclaimed(const c::Arbiter& gate) {
+    const auto state = gate.snapshot();
+    return state.available && state.phase == c::Phase::idle;
+}
 void release_requires_original_drain_and_body_park() {
     c::Arbiter gate; c::Ticket ticket, other;
     c::Call original, overlapping;
@@ -21,56 +26,27 @@ void release_requires_original_drain_and_body_park() {
     require(gate.enter(17, ticket, original) && gate.enter(17, ticket, overlapping), "two original invocations enter");
     require(!gate.enter(17, ticket, original), "same cookie cannot enter twice");
     const auto required = c::Barrier::body_parked;
-    require(!gate.revoke(17, ticket) && !gate.revoke(17, ticket, c::Barrier::native_consumed) &&
-        !gate.revoke(17, ticket, static_cast<c::Barrier>(4)),
+    require(!gate.revoke(17, ticket) && !gate.revoke(17, ticket, static_cast<c::Barrier>(4)),
         "follow cannot omit body park or request unknown proof bits");
     require(gate.revoke(17, ticket, required), "release stops new entries before waiting");
     c::Call late;
     require(!gate.enter(17, ticket, late) && !late.active(), "revoked generation cannot enter new native call");
     require(!gate.retire(17, ticket), "pending proofs and originals hold publication gate");
-    require(!gate.satisfy(17, ticket, c::Barrier::native_consumed), "native history consumption is not a prepaid or fabricated SDK proof");
-    require(!gate.retire(17, ticket), "missing body park and native calls retain ownership");
     require(gate.leave(original) && !original.active(), "one original return leaves once");
     require(!gate.leave(original) && gate.snapshot().in_flight == 1, "duplicate return cannot subtract another original");
     require(gate.satisfy(17, ticket, c::Barrier::body_parked), "independent body park proof recorded");
     require(!gate.retire(17, ticket), "positive body park cannot bypass outstanding native call");
     require(!gate.reserve(19, c::Domain::follow, other), "other VM stays blocked through release barrier");
     require(gate.leave(overlapping) && gate.retire(17, ticket), "only all conditions retire");
-    require(gate.publication_allowed(), "exact SDK drain and park open legacy gate");
+    require(unclaimed(gate), "exact SDK drain and park open legacy gate");
     require(gate.reserve(19, c::Domain::follow, other), "later native action admitted");
     require(!gate.satisfy(17, ticket, required) && !gate.retire(17, ticket), "old proof cannot retire new action");
     require(gate.abandon(19, other), "later action can abandon");
 }
-void stronger_follow_keeps_its_explicit_native_barrier() {
-    c::Arbiter gate; c::Ticket ticket;
-    c::Call original;
-    constexpr auto both = c::Barrier::native_consumed | c::Barrier::body_parked;
-    require(gate.reserve(57, c::Domain::follow, ticket) && gate.publish(57, ticket), "stronger follow admitted");
-    require(gate.enter(57, ticket, original), "stronger follow original entered");
-    require(gate.revoke(57, ticket, both), "explicit stronger native/body contract remains supported");
-    const auto initial = gate.snapshot();
-    require(initial.available && initial.required == both && initial.pending == both && initial.in_flight == 1,
-        "stronger follow retains both actual pending barriers and original");
-    require(!gate.revoke(57, ticket, c::Barrier::body_parked), "repeated revoke cannot weaken an explicit stronger contract");
-    require(gate.revoke(57, ticket, both), "same stronger revoke is idempotent");
-    require(gate.satisfy(57, ticket, c::Barrier::body_parked) && !gate.retire(57, ticket), "body park cannot bypass stronger native debt or original");
-    require(gate.snapshot().pending == c::Barrier::native_consumed, "only explicitly supplied body proof cleared");
-    require(gate.leave(original) && !gate.retire(57, ticket), "drain alone cannot erase explicitly required native proof");
-    require(!gate.satisfy(58, ticket, c::Barrier::native_consumed), "foreign owner cannot discharge stronger native proof");
-    require(gate.satisfy(57, ticket, c::Barrier::native_consumed) && gate.retire(57, ticket), "both explicit stronger proofs and drain retire exact claim");
-    c::Ticket reverse;
-    require(gate.reserve(57, c::Domain::follow, reverse) && reverse.generation > ticket.generation && gate.publish(57, reverse), "stronger proof test uses later exact generation");
-    require(gate.revoke(57, reverse, both), "second stronger contract accepted");
-    require(gate.satisfy(57, reverse, c::Barrier::native_consumed) && !gate.retire(57, reverse), "native proof alone cannot replace mandatory body park");
-    require(gate.snapshot().pending == c::Barrier::body_parked, "stronger pending body proof remains exact");
-    require(gate.satisfy(57, reverse, c::Barrier::body_parked) && gate.retire(57, reverse), "stronger proofs can arrive in either order");
-}
 void proof_scope_and_raii() {
     c::Arbiter gate, wrong_gate; c::Ticket ticket;
     require(gate.reserve(27, c::Domain::follow, ticket), "scope admission");
-    require(!gate.satisfy(27, ticket, c::Barrier::native_consumed), "proof cannot be prepaid during admission");
     require(gate.publish(27, ticket), "scope publishes");
-    require(!gate.satisfy(27, ticket, c::Barrier::native_consumed), "proof cannot be prepaid before revoke");
     {
         c::Call native;
         require(gate.enter(27, ticket, native), "RAII native call");
@@ -85,7 +61,6 @@ void proof_scope_and_raii() {
     }
     require(gate.snapshot().in_flight == 0, "original scope return decrements exact native generation");
     require(!gate.retire(27, ticket), "scope return alone is no body park proof");
-    require(!gate.satisfy(27, ticket, c::Barrier::native_consumed), "SDK completion does not claim native history retirement");
     require(gate.satisfy(27, ticket, c::Barrier::body_parked) && gate.retire(27, ticket), "actual call drain and positive body park retire SDK ownership");
 }
 void capacity_and_generation_exhaustion() {
@@ -104,7 +79,7 @@ void capacity_and_generation_exhaustion() {
     require(final.reserve(37, c::Domain::follow, last) && last.generation == c::Arbiter::maximum_generation, "last representable token");
     require(final.abandon(37, last), "last admission retires");
     require(!final.reserve(37, c::Domain::follow, never) && !never, "token exhaustion fails without wrapping");
-    require(final.publication_allowed() && !final.publish(37, last), "exhausted service neither blocks legacy nor revives stale token");
+    require(unclaimed(final) && !final.publish(37, last), "exhausted service neither blocks legacy nor revives stale token");
     c::Arbiter invalid(0);
     require(!invalid.reserve(37, c::Domain::follow, never), "zero seed cannot create zero identity");
 }
@@ -124,15 +99,15 @@ void simultaneous_follow_claims_contend_on_actual_core() {
         first.join(); second.join();
         require(accepted[0] != accepted[1], "concurrent follow claims have exactly one winner");
         const unsigned winner = accepted[0] ? 0 : 1;
-        require(!tickets[1 - winner] && !gate.publication_allowed(), "loser gets no token and cannot open gate");
-        require(gate.abandon(47 + winner, tickets[winner]) && gate.publication_allowed(), "only admission winner retires");
+        require(!tickets[1 - winner] && !unclaimed(gate), "loser gets no token and cannot open gate");
+        require(gate.abandon(47 + winner, tickets[winner]) && unclaimed(gate), "only admission winner retires");
     }
 }
 void contended_scope_returns_preserve_exact_drain() {
     c::Arbiter gate; c::Ticket ticket;
     constexpr std::uint64_t owner = 67;
     constexpr unsigned churn_calls = 128, workers = 16;
-    constexpr auto required = c::Barrier::native_consumed | c::Barrier::body_parked;
+    constexpr auto required = c::Barrier::body_parked;
     require(gate.reserve(owner, c::Domain::follow, ticket) && gate.publish(owner, ticket), "contended follow publishes");
     {
         c::Call retained;
@@ -173,14 +148,10 @@ void contended_scope_returns_preserve_exact_drain() {
         require(gate.snapshot().in_flight == workers + 1, "synchronized originals contribute exact independent counts");
         require(gate.revoke(owner, ticket, required), "revocation retains all active cookies and explicit barriers");
         require(gate.satisfy(owner, ticket, c::Barrier::body_parked), "body proof precedes concurrent scope returns");
-        require(!gate.retire(owner, ticket), "pending native proof and original scopes prevent retirement");
+        require(!gate.retire(owner, ticket), "original scopes prevent retirement after park");
         return_all.arrive_and_wait();
-        // Race the other barrier's update with actual scope destruction. Its
-        // bounded refusal is permitted; the exact callback decrements are not.
-        const bool proof_during_drain = gate.satisfy(owner, ticket, c::Barrier::native_consumed);
         returned_all.arrive_and_wait();
         for (auto& original : originals) original.join();
-        require(proof_during_drain || gate.satisfy(owner, ticket, c::Barrier::native_consumed), "native proof remains satisfiable after contention");
         const auto after = gate.snapshot();
         require(after.available && after.ticket == ticket && after.owner == owner && after.phase == c::Phase::revoking &&
             after.in_flight == 1 && after.required == required && after.pending == c::Barrier::none,
@@ -191,19 +162,48 @@ void contended_scope_returns_preserve_exact_drain() {
     c::Ticket replacement;
     require(gate.reserve(owner + 1, c::Domain::follow, replacement) && replacement.generation > ticket.generation,
         "drained ownership admits a distinct replacement generation");
-    require(!gate.retire(owner, ticket) && !gate.satisfy(owner, ticket, c::Barrier::native_consumed) &&
+    require(!gate.retire(owner, ticket) && !gate.satisfy(owner, ticket, c::Barrier::none) &&
         gate.owns(owner + 1, replacement, c::Domain::follow), "old cleanup cannot mutate the replacement after exact drain");
-    require(gate.abandon(owner + 1, replacement) && gate.publication_allowed(), "no phantom callback remains to trap future writers");
+    require(gate.abandon(owner + 1, replacement) && unclaimed(gate), "no phantom callback remains to trap future writers");
+}
+void idle_writer_and_reserve_race() {
+    c::Arbiter gate;
+    for (unsigned i = 0; i < 10000; ++i) {
+        c::IdleCall writer;
+        require(gate.enter_idle(writer) && writer.active(), "unclaimed writer always enters");
+    }
+    require(gate.slow_path_entries() == 0, "unclaimed writers never enter the slow path");
+
+    std::barrier writer_entered(2), writer_return(2);
+    std::thread worker([&] {
+        c::IdleCall writer;
+        require(gate.enter_idle(writer), "worker enters before reserve");
+        writer_entered.arrive_and_wait();
+        writer_return.arrive_and_wait();
+    });
+    writer_entered.arrive_and_wait();
+    c::Ticket ticket;
+    require(!gate.reserve(31, c::Domain::follow, ticket) && !ticket,
+        "reserve reports busy while writer is in flight");
+    writer_return.arrive_and_wait();
+    worker.join();
+    require(gate.reserve(31, c::Domain::follow, ticket), "reserve succeeds on next try after writer drains");
+    c::IdleCall refused;
+    require(!gate.enter_idle(refused) && !refused.active() && gate.slow_path_entries() == 1,
+        "held claim sends writer through refusal path");
+    require(gate.abandon(31, ticket), "admission abandons after refusal");
+    c::IdleCall resumed;
+    require(gate.enter_idle(resumed), "writer resumes after release");
 }
 static_assert(!std::is_copy_constructible_v<c::Call> && !std::is_move_constructible_v<c::Call>);
 static_assert(!std::is_copy_constructible_v<c::Arbiter> && !std::is_move_constructible_v<c::Arbiter>);
 }
 int main() {
     release_requires_original_drain_and_body_park();
-    stronger_follow_keeps_its_explicit_native_barrier();
     proof_scope_and_raii();
     capacity_and_generation_exhaustion();
     simultaneous_follow_claims_contend_on_actual_core();
     contended_scope_returns_preserve_exact_drain();
+    idle_writer_and_reserve_race();
     std::cout << "actor control: " << checks << " checks passed\n";
 }

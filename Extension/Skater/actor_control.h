@@ -1,7 +1,6 @@
 #pragma once
 #include "Engine/Game/Skater/actor_control_policy.h"
 #include "Engine/Game/Skater/native_action_policy.h"
-#include "Engine/Game/Skater/actor_context.h"
 #include <cstdint>
 
 
@@ -10,7 +9,6 @@ namespace dingosdk::actor_control_native {
 using State = skater_action::State;
 using Reason = skater_action::Reason;
 
-using Continuity = actor_context::Continuity;
 
 // Internal native identity only. Plugins never receive these addresses. The
 // shared owner service repeats the complete local chain at each use edge.
@@ -19,7 +17,6 @@ struct Actor {
         selector{}, causes{}, rig{}, game_context{}, world{}, world_state{};
     std::uint64_t world_generation{}, lifetime_epoch{}, actor_epoch{};
     actor_control::Ticket ticket{};
-    Continuity continuity{Continuity::native_lifetime};
     actor_control::Domain domain{actor_control::Domain::follow};
     bool operator==(const Actor&) const = default;
 };

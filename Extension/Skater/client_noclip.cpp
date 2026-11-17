@@ -1199,10 +1199,10 @@ bool noclip_motion_target(std::uintptr_t rig, std::uintptr_t context,
 void noclip_skater_motion(std::uintptr_t rig, std::uintptr_t context,
     const std::array<float,16>* supplied, std::uint8_t flags) {
     const auto original = source_state().motion_original.load(std::memory_order_acquire);
-    if (body_follow_service::dispatch(original, rig, context, supplied, flags)) return;
     actor_control::IdleCall writer;
     if (!skater_action::enter_motion_writer(writer)) {
-        if (original) original(rig, context, supplied, flags);
+        if (!body_follow_service::dispatch(original, rig, context, supplied, flags) && original)
+            original(rig, context, supplied, flags);
         return;
     }
     alignas(16) std::array<float,16> target{};

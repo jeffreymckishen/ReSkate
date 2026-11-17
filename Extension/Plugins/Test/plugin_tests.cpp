@@ -1504,7 +1504,7 @@ struct TestEnvironment final : Environment {
     Game& game() override { return fake; }
     Teleport teleport(std::string_view, const Vec3& position, float heading, std::optional<bool> on_board = std::nullopt) override {
         if (teleport_forbidden) return Teleport::forbidden;
-        if (teleport_unavailable || !local_skater) return Teleport::unavailable;
+        if (fake.follow_held || teleport_unavailable || !local_skater) return Teleport::unavailable;
         teleports.emplace_back(position, heading);
         teleport_equipment.push_back(on_board);
         return Teleport::sent;
@@ -1667,13 +1667,16 @@ void body_follow_permission_and_writer_refusal() {
         assert(P.read_follow(follow).phase == 'following')
         local pushed, refusal = reskate.skater.push(v(1,0,0))
         assert(not pushed and refusal == 'skater motion is owned by another action')
+        local moved, why_move = reskate.skater.teleport(v(10,0,20))
+        assert(not moved and why_move == 'teleporting is unavailable now (no skater, or a load)')
         assert(P.stop_follow(follow))
         assert(reskate.skater.push(v(1,0,0)))
+        assert(reskate.skater.teleport(v(10,0,20)))
         local receipt = assert(P.read_follow(follow))
         assert(receipt.phase == 'completed' and receipt.park_observed and receipt.terminal)
         assert(P.acknowledge_follow(follow))
     )";
-    const std::string permissions = R"("world.physics","world.physics.follow","skater.control")";
+    const std::string permissions = R"("world.physics","world.physics.follow","skater.control","skater.teleport")";
     {
         TestEnvironment e; e.fake.follow_writer_active = true; Host host(e, Side::client);
         host.apply({script("follow-busy", program, permissions)});
@@ -1682,12 +1685,12 @@ void body_follow_permission_and_writer_refusal() {
             "active writer did not refuse follow reserve");
     }
     {
-        TestEnvironment e; Host host(e, Side::client);
+        TestEnvironment e; e.local_skater = SkaterState{{1, 0, 2}, 0, 0, 0, false, 0}; Host host(e, Side::client);
         host.apply({script("follow-writer", program, permissions)});
         running(host, "follow-writer", e);
         check(e.fake.follow_reserves == 1 && e.fake.follow_publishes == 1 && e.fake.follow_stops == 1 &&
-            e.fake.follow_acks == 1 && !e.fake.follow_held && !e.fake.follow_owner,
-            "follow claim or writer refusal did not round trip through the host");
+            e.fake.follow_acks == 1 && !e.fake.follow_held && !e.fake.follow_owner && e.teleports.size() == 1,
+            "follow claim, teleport refusal and release did not round trip through the host");
     }
 }
 void effects_require_resident_roots() {

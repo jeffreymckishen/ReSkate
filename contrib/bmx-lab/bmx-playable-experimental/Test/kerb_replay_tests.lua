@@ -13,6 +13,13 @@
 --                            the pedal, stalled and rolled back, its hub within millimetres of the lip; its ray found
 --                            the top every twelve ticks or so while its tyre never touched anything. f95c455c drew the
 --                            bike popping up and down at n=2327, 2336 and 2343 (lift 4.0 cm at n=2327).
+--   kerb_stall_t112_noprior_fixture  AN EDITED RECORDING: the stall's window with the front's six returns onto the top
+--                            before the bike rolled back (18 rows, n=2256 to 2319) replaced by unheld hits on the
+--                            road straight under the same hub, as the recorded road rows read; its header says how.
+--                            Its front first comes back onto the top at n=2327, the bike rolling back at 9 mm/s. In
+--                            all 21 recordings the first return after a tyre left a top came with the bike still
+--                            rolling forward (0.03 to 0.32 m/s), so this order is not one the game has shown; fd7983bc
+--                            drew it as f95c455c drew the stall, lift 4.0 cm at n=2327 and 8.75 cm at n=2329.
 -- The stall's state at n=2246 is f95c455c's own replay of the ride up to there, which equals the game's on every
 -- tick; the other two start at that replay's state too. The state is used whole: f95c455c's fit holds no field this
 -- runtime added (eased, away, flick, all nil there, as this runtime keeps them at those ticks when it replays the whole
@@ -133,8 +140,9 @@ function T.run()
         end
         local longest=0
         for _,row in ipairs(rows) do if row.hold1 then longest=math.max(longest,row.hold1) end end
-        check(longest>.25 and longest<=.6+1e-9,
-            string.format("%s: the longest hold, %.3f s, is past a quarter second and within FIT_HOLD",name,longest))
+        -- t112's last hold runs 19 steps, n=2343 to 2361 (0.317 s): past a quarter second, within FIT_HOLD's 0.6.
+        check(longest>.31 and longest<.32 and held[2361]~=nil and held[2362]==nil,
+            string.format("%s: the longest hold, %.3f s, runs 19 steps to n=2361, within FIT_HOLD",name,longest))
         local lift_rev,lift_at=reversal(rows,lift_of)
         local pitch_rev,pitch_at=reversal(rows,pitch_of)
         check(lift_rev<=.01,string.format("%s: a lift of %.4f m appears and reverses within six ticks at n=%s",name,lift_rev,tostring(lift_at)))
@@ -144,6 +152,36 @@ function T.run()
         check(lift_step<=climb_lift and pitch_step<=climb_pitch,
             string.format("%s: one tick changes the drawn bike %.4f m lift (n=%s) and %.4f m at the far hub (n=%s), more than the climb's",
                 name,lift_step,tostring(ls_at),pitch_step,tostring(ps_at)))
+    end
+    -- The stall, edited: no return onto the top before the bike rolls back, so no earlier hold. Its front is held on
+    -- the body at its first return all the same, from what the wheel is (away from the top it left, still beside it),
+    -- not from an earlier hold in the same creep.
+    cases+=1
+    do
+        local name="kerb_stall_t112_noprior_fixture"
+        local F=require("./"..name)
+        check(#F.edited==18 and F.edited[1]==2256 and F.edited[#F.edited]==2319,name..": the 18 edited front rows are n=2256 to 2319")
+        local away_at={}
+        local stats=F.replay(present,{recording=true,on_tick=function(t,row,_,_,_,motion2)
+            local f=motion2 and motion2.fit and motion2.fit[1]
+            away_at[t.n]=f~=nil and f.away==true and f.left~=nil
+        end})
+        check(stats.refused==nil and stats.rows~=nil and #stats.rows==#F.published() and stats.seeded==0,
+            name..": every tick replayed from the fixture's state: "..tostring(stats.refused))
+        local rows=stats.rows
+        for _,row in ipairs(rows) do
+            check(row.result=="ok",name..": the result at n="..row.n)
+            check(row.pitch==0 and row.lift==nil and row.shift==nil,
+                string.format("%s n=%d: the stalled bike, first back on the top after it rolled back, is drawn where the body has it, not pitch %s lift %s shift %s",
+                    name,row.n,tostring(row.pitch),tostring(row.lift),tostring(row.shift)))
+            if row.n<2327 then check(row.hold1==nil,string.format("%s n=%d: no hold before n=2327 (held %s)",name,row.n,tostring(row.hold1))) end
+        end
+        local held={}
+        for _,row in ipairs(rows) do held[row.n]=row.hold1 end
+        check(away_at[2326]==true,name..": at n=2326 the front is away from the top it left, the top still remembered")
+        for _,n in ipairs({2327,2336,2343}) do
+            check(held[n]~=nil,string.format("%s n=%d: the front, its ray back on the top it left, is held on the body",name,n))
+        end
     end
     return {cases=cases,assertions=assertions}
 end

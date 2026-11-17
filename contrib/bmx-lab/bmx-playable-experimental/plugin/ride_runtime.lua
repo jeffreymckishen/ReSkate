@@ -103,18 +103,41 @@ local LIFT_SLACK, LIFT_RATE, LIFT_LEAST, LIFT_TILT, LIFT_TURN = .01, 3, .005, ma
 -- three ticks about every twelve. Most were held as falling, but at n=2327, 2336 and 2343 the hub came down at 0.21
 -- and 0.09 m/s, then went up at 0.09, and its travel along the bike, under 0.3 mm a step, was noise with its step back
 -- along the way it left. f95c455c drew each as a climb: the bike lifted 8.8 and 7.5 cm and set down within six ticks,
--- then 5.6 cm and let down over 14 (published lift, n=2329, 2337 and 2344). So a hub also keeps whether its tyre is away from the ground it left: from the step that ground is
--- remembered until its ray finds ground within ON_GROUND of its tyre on a step it is not held. While it is away it
--- keeps where its hub was last held beside that top (flick); a ray that comes back onto the top's level is then held
--- whichever way the hub goes, and the top is forgotten only past a wheel radius both from where the tyre left it and
--- from where the hub was last held. A tyre that has touched down since is judged by its travel, as above.
--- A hold lasts no longer than FIT_HOLD seconds, the most of the kernel's climb out of a kerb (.25 to .6 s): t112's
--- last ran 16 steps (0.267 s) as its tyre came up to the top, past the quarter second this was, and a stall that
--- sits longer at the lip is held as long as the slowest climb. A hold that runs out is not let go at once, which
--- drew the wheel up out of the top at LIFT_RATE, 5 cm a step: it is eased up toward its ray at FIT_EASE, in m/s, 5 mm
--- a step, about the rate the kernel lifted t112's front tyre there (5.4 to 5.8 mm a tick at n=2346 to 2352), while
--- its ray stays on that top with its tyre under it, then drawn as before. A held tyre is drawn at most 0.24 m inside
--- the top, where the body has it (HELD_FLAT_FLOOR bounds a held row).
+-- then 5.6 cm and let down over 14 (published lift, n=2329, 2337 and 2344). So a hub also keeps whether its tyre is
+-- away from the ground it left (away): set on the step that ground is remembered, kept while the remembered ground
+-- is, and dropped on the first step its ray finds ground, any ground, within ON_GROUND of its tyre on a step it is
+-- not held. "Touching nothing" means only that: in t112 the tyre sat 3 to 13 cm under the top's level on held rows.
+-- An away wheel is still beside the top it left, so its ray coming back onto that top's level, with its hub no
+-- further out than one step past where its tyre left (it is over that top, not over another as high beyond it), is
+-- held whichever way the hub or the bike goes. fd7983bc held such a return only once an earlier return in the same
+-- creep had been held as falling or outward: the motion review's edit of t112 with the returns before the bike
+-- rolled back made road rows (kerb_replay_tests, kerb_stall_t112_noprior_fixture) drew 8.75 cm up and down again at
+-- n=2329 there. In the 21 recordings the first return after a tyre left a top always came with the bike still rolling
+-- forward (0.025 to 0.32 m/s, the hub 0.03 to 1.4 cm past where the tyre left), so that order is not one the game has
+-- shown. The bound on the hub matters: a front rolling on over a gutter 15 or 2 cm wide between two tops of one
+-- height is away when its ray reaches the far top, at the top's level, 15 or 2 cm out, and is drawn climbing it, as
+-- before (kerb_fit_tests). While it is away it also keeps where its hub was last held beside that top (flick); a ray
+-- that comes back onto the top's level is then held wherever the hub drifts (a wheel turned along the edge creeps
+-- along it, kerb_fit_tests' 45 degree roll-off), and the top is forgotten only past a wheel radius both from where
+-- the tyre left it and from where the hub was last held. A tyre that has touched down since is judged by its travel,
+-- as above.
+-- A hold lasts no longer than FIT_HOLD seconds, 0.6, the most of the kernel's climb out of a kerb. t112's last ran 19
+-- steps (0.317 s, n=2343 to 2361) as its tyre came up to the top, and no other recording held a wheel longer than
+-- 0.05 s; a quarter second let t112 go four ticks early and drew it 0.7 mm up. A wheel backing up onto the kerb it
+-- has just rolled off is away from it and comes back onto its level, so it is held too, its tyre drawn inside the
+-- top where the body has it until the hold runs out or the tyre comes up out of it (sweeps of 7278 closed-loop
+-- rides: 107 drawn differently from the round before, each with its tyre longer inside a top, none with a larger
+-- reversal or one-tick step). A 0.4 s hold drew 189 fewer ticks with a tyre inside a top over all the rides, but 11
+-- rides with a new eased bump of up to 1.4 cm, which 0.6 s does not draw.
+-- A hold that runs out is not let go at once, which drew the wheel up out of the top at LIFT_RATE, 5
+-- cm a step: it is eased at FIT_EASE, in m/s, 5 mm a step, about the rate the kernel lifted t112's front tyre there
+-- (5.4 to 5.8 mm a tick at n=2346 to 2352), toward what the rules ask, up or down: up toward its ray while that stays
+-- on the top with the tyre under it, back down when the ray leaves it, toward the body again when it is held anew. It
+-- ends once the wheel is drawn where the rules ask with its ray no longer on that top under it. fd7983bc ended it on
+-- reaching the ray and then let the wheel down at LIFT_RATE as soon as the ray left the top (the motion review's
+-- held14: up a few millimetres a step, then down 4 cm in one). A wheel being eased keeps its own eased rise rather than the other
+-- wheel's (below). A held tyre is drawn at most 0.24 m inside the top, where the body has it (HELD_FLAT_FLOOR bounds
+-- a held row).
 local FIT_FALL, FIT_JUMP, FIT_ABOVE, FIT_HOLD = .25, .025, .01, .6
 local FIT_EASE = .3
 local FIT_LEAP = .25
@@ -580,29 +603,38 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
     for i=1,2 do
         local row,at,t=samples[i],centers[i],step[i]
         local last,went,gap,moved,came=t.last,t.went,t.gap,t.moved,t.came
-        local beside,eased,left=nil,nil,last and last.left
+        local beside,ran,left=nil,false,last and last.left
         if left then
             local function across(p) local off=M.sub(at,p) return M.length(M.sub(off,M.mul(left.normal,M.dot(off,left.normal)))) end
             if across(left.at)>geometry.wheel_radius and not (last.flick and across(last.flick)<=geometry.wheel_radius) then left=nil end
         end
         if last and moved then
-            if last.beside or last.eased then
-                if math.abs(gap-came)<=FIT_JUMP and gap< -FIT_ABOVE then
-                    if last.beside and last.beside+h<=FIT_HOLD then beside=last.beside+h
-                    else
-                        eased=(last.eased or 0)+FIT_EASE*h
-                        if eased<want[i] then want[i]=eased else eased=nil end
-                    end
+            local still=came~=nil and math.abs(gap-came)<=FIT_JUMP and gap< -FIT_ABOVE
+            if last.beside or (last.eased and still) then
+                if still then
+                    if last.beside and last.beside+h<=FIT_HOLD then beside=last.beside+h else ran=true end
                 end
             elseif (not came or gap<came-FIT_JUMP) and gap-moved< -FIT_ABOVE then
                 local v=body.linear_velocity
                 local along=M.dot(went,v)-M.dot(went,up)*M.dot(v,up)
                 if came and along<=0 and M.dot(M.point_velocity(body,at),up)< -FIT_FALL then beside=h
                 elseif left and math.abs(M.dot(M.sub(row.ray_point or row.contact.point,left.point),left.normal))<=FIT_JUMP
-                    and (along<=0 or last.flick~=nil or M.dot(went,left.out)>=0 and M.dot(M.sub(at,left.at),left.out)<=M.dot(left.out,left.out)) then beside=h end
+                    and (along<=0 or last.flick~=nil or (last.away or M.dot(went,left.out)>=0) and M.dot(M.sub(at,left.at),left.out)<=M.dot(left.out,left.out)) then beside=h end
             end
             if beside then want[i]=0 end
         end
+        -- An ease, from a hold run out (ran) or carried from the step before, moves this wheel's want toward what the
+        -- rules above ask, up or down, by no more than FIT_EASE a second, and ends once it is there unless the hold's
+        -- ray is still on that top with the tyre under it.
+        local from=last and last.eased or (ran and 0) or nil
+        local eased=nil
+        if from then
+            local most=FIT_EASE*h
+            local e=from+math.clamp(want[i]-from,-most,most)
+            if ran or e~=want[i] then eased=e end
+            want[i]=e
+        end
+        t.eased=eased
         local away=left~=nil and last.away
         if last and last.on and (not moved or gap>came+FIT_JUMP) then
             left={point=last.point,normal=last.normal,at=last.at,out=M.sub(went,M.mul(last.normal,M.dot(went,last.normal)))}
@@ -615,8 +647,10 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
         if away and (beside or not (hit and math.abs(gap)<=ON_GROUND)) then hubs[i].away,hubs[i].flick=true,beside and at or last.flick end
     end
     local want_front,want_back=want[1],want[2]
-    if front_down and not back_down then want_back=math.min(want_front,clearance(samples[2])-ON_GROUND)
-    elseif back_down and not front_down then want_front=math.min(want_back,clearance(samples[1])-ON_GROUND) end
+    -- A wheel being eased keeps its eased want: taking the other wheel's rise instead let an eased front, its ray
+    -- gone from the top onto the road under it, fall at LIFT_RATE.
+    if front_down and not back_down and not step[2].eased then want_back=math.min(want_front,clearance(samples[2])-ON_GROUND)
+    elseif back_down and not front_down and not step[1].eased then want_front=math.min(want_back,clearance(samples[1])-ON_GROUND) end
     local was=previous.movement_bike_pitch~=0 or previous.movement_bike_lift~=nil
     -- The direction a drawn bike is lifted along turns from the last step's no faster than LIFT_TURN, and is followed
     -- every step, drawn or not, from world up at the start. It is kept in the world, so the body turning under it does

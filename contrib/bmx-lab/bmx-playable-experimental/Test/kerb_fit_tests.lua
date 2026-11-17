@@ -948,9 +948,9 @@ function T.run()
     local LEVEL=T77_TOP+R-REAR[2]+COM[2]
     local function front_of(pose) return hub_of({center_of_mass=pose.position,orientation=pose.rotation},FRONT) end
     case(function() -- A bike come to rest with its front ray over a kerb it fell beside is drawn in it FIT_HOLD, 0.6 s, then eased up onto it at FIT_EASE, 0.3 m/s.
-        -- Game trial t112's front, stalled at a kerb's lip, was held 0.267 s before its tyre touched the top
-        -- (kerb_replay_tests); a quarter second let go of it a tick before and drew it up 5 cm in one step. Let go, it
-        -- is eased up 5 mm a step, about the rate the kernel lifted t112's front tyre there, never LIFT_RATE's 5 cm.
+        -- Game trial t112's front, stalled at a kerb's lip, was held 0.317 s before its tyre came up to the top
+        -- (kerb_replay_tests); a quarter second let go of it four ticks early. Let go, it is eased up 5 mm a step,
+        -- about the rate the kernel lifted t112's front tyre there, never LIFT_RATE's 5 cm.
         local poses,edge=from_t77(function(last)
             local out={}
             for i=1,100 do out[i]={com=last.com,phi=last.phi} end
@@ -979,6 +979,99 @@ function T.run()
         end
         print(string.format("MEASURE come to rest beside a kerb: held %d steps, then eased up to %.4f, reached %s steps after",held,last,tostring(full)))
         check(last>.15 and full and full>=30 and full<=40,string.format("and is eased up out of it in 30 to 40 steps, to %.4f (%s)",last,tostring(full)))
+    end)
+    case(function() -- A front eased up onto a kerb's top after a full hold comes down no faster than it went up when its ray leaves the top, and is then drawn as before.
+        -- As the rest case, then the body rolls on 5 cm at 1 cm a step, its front ray off the top onto the road with the
+        -- tyre about 3 cm over it, rests, rolls back to where it rested for three steps (its ray back on the top it
+        -- left, held again) and on again, rests, and rolls on to a second kerb of the same height half a metre past the
+        -- first, its rear hub still on the first. fd7983bc let the eased front go at LIFT_RATE once its ray left the
+        -- top: the motion review's held14 dropped 4 cm a step after easing up at 5 mm a step. Back on the top while it
+        -- comes down, the front is held again and keeps coming down. The second kerb, more than a tyre's radius from
+        -- where the front left the first, is climbed by travel and drawn up at LIFT_RATE as before: an ease that never
+        -- ended would draw it up at 5 mm a step.
+        local poses,edge=from_t77(function(last)
+            local out={}
+            local function at(dz) out[#out+1]={com=M.add(last.com,{0,0,dz}),phi=last.phi} end
+            for i=1,100 do at(0) end
+            for i=1,5 do at(.01*i) end
+            for i=1,8 do at(.05) end
+            at(.025);at(0);at(0);at(0);at(.025)
+            for i=1,47 do at(.05) end
+            for i=1,60 do at(.05+.01*i) end
+            return out
+        end)
+        local second=edge+.5
+        local ground=terrain(function(_,z) if z<edge or z>=second then return T77_TOP end return 0 end)
+        local steps=run(ground,poses,check,"eased up onto a kerb, then off it")
+        -- The step the rest ends on, and the first step the front ray is past the first kerb's edge.
+        local rest_end=at579+100
+        local leave
+        for k=rest_end+1,#poses do if not leave and front_of(poses[k])[3]>=edge then leave=k end end
+        check(leave and leave<=rest_end+5,"the front ray leaves the top within the 5 cm roll")
+        local peak=steps[rest_end].front[2]-steps[rest_end].body_front[2]
+        check(peak>.15,string.format("at the end of the rest the front is drawn eased up onto the top, %.4f",peak))
+        local ease=.3*h
+        local last,down=peak,nil
+        for k=rest_end+1,rest_end+65 do
+            local up=steps[k].front[2]-steps[k].body_front[2]
+            check(last-up<=ease+1e-6,string.format("step %d after the rest: drawn %.4f on %.4f, down no faster than one FIT_EASE step",k-rest_end,up,last))
+            check(up<=last+1e-6,string.format("step %d after the rest: drawn %.4f on %.4f, never back up",k-rest_end,up,last))
+            if not down and math.abs(up)<1e-4 then down=k-leave end
+            last=up
+        end
+        print(string.format("MEASURE let go after a full hold: from %.4f, on the body %s steps after the ray left the top",peak,tostring(down)))
+        check(down and down>=math.floor(peak/ease)-1,string.format("it comes down to the body over %s steps, no fewer than %.4f at FIT_EASE",tostring(down),peak))
+        local climb
+        for k=rest_end+66,#poses do if not climb and front_of(poses[k])[3]>=second then climb=k end end
+        check(climb~=nil,"the front ray reaches the second kerb")
+        local up=steps[climb].front[2]-steps[climb].body_front[2]
+        local before=steps[climb-1].front[2]-steps[climb-1].body_front[2]
+        check(math.abs(before)<1e-4 and math.abs(up-STEP_RISE)<.004,
+            string.format("the second kerb is drawn up at LIFT_RATE as before: %.4f on %.4f",up,before))
+    end)
+    case(function() -- A rear eased up onto a kerb's top after a full hold comes down at FIT_EASE when its ray leaves the top, though the front stands on the ground and the rear does not.
+        -- The rear hub falls at 0.30 m/s back over the edge of a top 30 cm deep behind the bike, its tyre 5 cm under the
+        -- top's level (as the falling case below poses it), while the front tyre stands on ground of its own 5 mm under
+        -- it. It rests there past FIT_HOLD, is eased up toward the top, and the body rolls on 3 cm: the rear ray finds
+        -- the road 15 cm under the tyre, so the rear is off the ground and the front on it. A wheel off the ground takes
+        -- the other's rise, here none; the eased rear keeps its own and comes down 5 mm a step.
+        local edge=1
+        local rel=M.sub(REAR,COM)
+        local za=edge+.001-rel[3]
+        local phi=0
+        for _=1,60 do
+            local z=za+rel[2]*math.sin(phi)+rel[3]*math.cos(phi)
+            phi+=(z-(edge-.001))/-rel[2]
+        end
+        local y3=LEVEL-.05
+        local y4=y3-.30*h-(rel[2]*math.cos(phi)-rel[3]*math.sin(phi)-rel[2])
+        local track={}
+        for k=1,3 do track[k]={com={0,y3,za},phi=0} end
+        for k=4,4+55 do track[k]={com={0,y4,za},phi=phi} end
+        local rest_end=#track
+        for i=1,3 do track[#track+1]={com={0,y4,za+.01*i},phi=phi} end
+        for i=1,40 do track[#track+1]={com={0,y4,za+.03},phi=phi} end
+        local front_ground=hub(track[4].com,FRONT,phi,0)[2]-R-.005
+        local ground=terrain(function(_,z)
+            if z<edge and z>edge-.3 then return T77_TOP elseif z>=edge+.5 then return front_ground end
+            return 0
+        end)
+        local what="a rear eased up onto a top behind the bike, then rolled off it"
+        local steps=run(ground,posed(track,0),check,what)
+        local held=math.floor(.6/h+.5)
+        for k=4,3+held do check(not drawn(steps[k].shown),string.format("%s: step %d, held, is the body's",what,k)) end
+        local peak=steps[rest_end].rear[2]-steps[rest_end].body_rear[2]
+        check(peak>.02,string.format("%s: eased up %.4f by the end of the rest",what,peak))
+        local ease=.3*h
+        local last,down=peak,nil
+        for k=rest_end+1,#steps do
+            local up=steps[k].rear[2]-steps[k].body_rear[2]
+            check(last-up<=ease+1e-6,string.format("%s: step %d after the rest, drawn %.4f on %.4f, down no faster than one FIT_EASE step",what,k-rest_end,up,last))
+            if not down and math.abs(up)<1e-4 then down=k-rest_end end
+            last=up
+        end
+        print(string.format("MEASURE rear let go after a full hold: from %.4f, on the body %s steps after the rest",peak,tostring(down)))
+        check(down~=nil,what..": the rear comes down to the body")
     end)
     case(function() -- A front held beside a kerb stays held when its ray crosses a 1 cm seam on the top: the ground under it moved less than FIT_JUMP.
         local poses,edge=from_t77(function(last)

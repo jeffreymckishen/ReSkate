@@ -3,6 +3,7 @@ local Main=require("./playable_main_fixture")
 local YButton=require("./y_button")
 local ScoreLine=require("./score_line")
 local ParkedBike=require("./parked_bike")
+local TickCost=require("./tick_cost")
 local Tests={}
 function Tests.run()
     local cases,assertions=0,0
@@ -93,7 +94,7 @@ function Tests.run()
             f.options=options
             return controller
         end
-        local modules={["./bike_runtime"]=Runtime,["./mount_surface"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton,["./score_line"]=ScoreLine,["./parked_bike"]=ParkedBike}
+        local modules={["./bike_runtime"]=Runtime,["./mount_surface"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton,["./score_line"]=ScoreLine,["./parked_bike"]=ParkedBike,["./tick_cost"]=TickCost}
         local function require_one(name) check(modules[name]~=nil,"no undeclared main dependency");f.requires[#f.requires+1]=name;return modules[name] end
         Main(R,require_one)
         local ui={}
@@ -108,8 +109,8 @@ function Tests.run()
         end
         f.R=R;f.ui=ui;return f
     end
-    case("one inert controller and six declared Lua dependencies",function()
-        local f=setup();check(f.new_calls==1 and #f.requires==6 and f.requires[4]=="./y_button" and f.requires[5]=="./score_line",
+    case("one inert controller and seven declared Lua dependencies",function()
+        local f=setup();check(f.new_calls==1 and #f.requires==7 and f.requires[7]=="./tick_cost" and f.requires[4]=="./y_button" and f.requires[5]=="./score_line",
             "main creates one owner coordinator once")
         check(f.options.auto_recover==false and type(f.options.parked_bike)=="table","fall leaves a parked bike and waits for explicit remount")
         check(type(f.callbacks.tick)=="function" and type(f.callbacks.draw)=="function" and type(f.callbacks.unload)=="function" and type(f.callbacks.action)=="function" and type(f.menu)=="function","entry binds normal events/menu")

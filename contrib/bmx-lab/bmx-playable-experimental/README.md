@@ -349,6 +349,21 @@ included. Measured on a 170 Hz screen, frames arrive 16.7 ms apart with VSync Of
 with it On. Every 2nd refresh with Uncapped is also steady, at 85 frames a second. The change applies at once. Played
 offline the game does not keep it, so set it again each launch.
 
+## What the mod's ticks cost
+
+The SDK gives each plugin a time budget a tick and stops a plugin that stays over it. The budget is the player's
+setting where the SDK has one (the launcher: Settings, GAME, Plugin time budget; the log's "Plugins: looking in Mods"
+line then names it); an SDK without that setting keeps its own fixed budget. The mod cannot read the budget, so it
+names none. To show what its ticks cost on any PC, the log gets one line when a ride ends ("Tick cost, ride N ended")
+and one when a Mount ends ("Mount N rode" or "Mount N stopped"). The ride's line gives its ticks, the mean and longest
+ms of the mod's own tick, the worst mean over a 1 s window and each section of the tick (entry, parked, y, score,
+help, rest). The Mount's line gives the ms and ticks of each stage from its first lifecycle line, the time from the
+survey's read of the rider to Spawn's last check of it (the rider must stay within 0.25 m and 5 degrees of that read),
+and the same numbers for the Mount's ticks and for the returning and other ticks since the last Mount line. While
+riding nothing else is written, unless a 1 s window's mean is over 4.5 ms and the worst of that ride, at most once
+every 10 s: a plugin the SDK stops for its time runs no unload, so that ride would end with no line. On the
+developer's PC the trial profiler measured a riding tick of about 3.5 ms. These lines have not yet run in the game.
+
 ## What to expect
 
 - The rider's pose uses the same current measured bike position and rotation as the bike visual, with current

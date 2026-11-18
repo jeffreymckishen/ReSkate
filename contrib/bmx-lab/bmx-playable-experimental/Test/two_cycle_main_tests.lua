@@ -26,7 +26,7 @@ function T.run()
         return object
     end}
     local modules={["./bike_runtime"]=Runtime,["./mount_surface"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton,
-        ["./score_line"]=require("./score_line"),["./parked_bike"]=require("./parked_bike")}
+        ["./score_line"]=require("./score_line"),["./parked_bike"]=require("./parked_bike"),["./tick_cost"]=require("./tick_cost")}
     Main(R,function(name)check(modules[name]~=nil,"no new SDK or module dependency");return modules[name]end)
     check(count==1,"one inert manager is constructed once")
     check(count_binds==6,"exactly six binds")

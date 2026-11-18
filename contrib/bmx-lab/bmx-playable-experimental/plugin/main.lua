@@ -8,10 +8,14 @@ local Entry=require("./bmx_playable_entry")
 local YButton=require("./y_button")
 local ScoreLine=require("./score_line")
 local ParkedBike=require("./parked_bike")
+local TickCost=require("./tick_cost")
 local parked=ParkedBike.new(reskate)
+-- What the mod's own tick costs, by section and by stage, and how long a Mount's stages take: one line at a ride's end
+-- and one at a Mount's end (tick_cost.lua). The Entry hands it its phase and its lifecycle changes.
+local cost=TickCost.new(reskate)
 -- The one storage key that outlives a launch: whether bike mode is on. Entry keeps it at load and clears the rest.
 local SETTINGS_KEY="bmx_settings_v1"
-local bike=Entry.new(reskate,Runtime,Survey,{admitted=EXPERIMENTAL_ADMITTED,slot=SLOT,experimental_two_cycle=true,session_renewable=SESSION_RENEWABLE,auto_return=true,auto_recover=false,parked_bike=parked,settings_key=SETTINGS_KEY})
+local bike=Entry.new(reskate,Runtime,Survey,{admitted=EXPERIMENTAL_ADMITTED,slot=SLOT,experimental_two_cycle=true,session_renewable=SESSION_RENEWABLE,auto_return=true,auto_recover=false,parked_bike=parked,settings_key=SETTINGS_KEY,tick_cost=cost})
 -- Bike mode: Y gets on the bike and off it. Made after Entry, whose load has already cleared a malformed setting.
 local ybutton=YButton.new(reskate,bike,SETTINGS_KEY)
 -- While the bike rides, its tricks go to skate.'s own score HUD at the bottom left, display only (score_line.lua).
@@ -86,17 +90,26 @@ reskate.on("action",function(name)
     elseif name=="bmx_mount_pad" then bike:mount() end
 end)
 reskate.on("tick",function(dt_ms)
+    -- Each section is timed by the clock read after it (tick_cost.lua); the numbers are the sections, in this order.
+    cost:begin()
     bike:step(dt_ms)
+    cost:lap(1)
     -- Ride and mount queries get the budget first; parking can wait a frame.
     pcall(parked.step,parked)
+    cost:lap(2)
     ybutton:step()
+    cost:lap(3)
     -- In its own pcall too: the score line reads Entry's score view and status, and a fault in it ends nothing else.
     pcall(scoreline.step,scoreline,dt_ms)
+    cost:lap(4)
     -- The help is read in its own pcall, so it cannot interrupt the riding owner, and the draw reads only what it left.
     local ok,help=pcall(read_help)
     help_text=ok and help or nil
+    cost:lap(5)
     -- Last, so the Entry's frame clock counts the whole tick as the mod's own time (bmx_playable_entry.lua frame).
     pcall(bike.tick_done,bike)
+    -- In a pcall as the others: a ride's or a Mount's end line is written from here.
+    pcall(cost.finish,cost)
 end)
 reskate.on("draw",function(d) pcall(draw_help,d) end)
 reskate.menu.page("BMX",function(ui)
@@ -130,4 +143,5 @@ end)
 -- Rides do not carry across levels in this launch. Close parking on the explicit event too;
 -- a same-named loaded event must not revive an old-world candidate.
 reskate.on("level_unloading",function() pcall(parked.unload,parked) end)
-reskate.on("unload",function() unloaded=true;help_text=nil;pcall(parked.unload,parked);pcall(scoreline.unload,scoreline);ybutton:unload();bike:unload() end)
+-- The tick cost's unload is last: a ride or a Mount the unload ended says so in its line.
+reskate.on("unload",function() unloaded=true;help_text=nil;pcall(parked.unload,parked);pcall(scoreline.unload,scoreline);ybutton:unload();bike:unload();pcall(cost.unload,cost) end)

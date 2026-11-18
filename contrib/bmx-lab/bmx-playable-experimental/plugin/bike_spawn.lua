@@ -202,8 +202,12 @@ end
 -- could not be read, and this is one of the stops it can have been.
 local function grade_actor(self,actor)
     local g=self.grade
-    if not grade_clock(self) then return false,"measured grade expired" end
+    local now=grade_clock(self)
+    if not now then return false,"measured grade expired" end
     if not actor or not vec(actor.position) or not M.finite(actor.heading) then return false,"rider unreadable" end
+    -- main.lua's tick cost dates this check by the clock just read (Core's reading of this tick), whatever it finds:
+    -- the last one before the floor query is the end of the window the rider must stay put in (tick_cost.lua).
+    if self.tick_cost then self.tick_cost:rider_checked(now) end
     local dx,dz=actor.position.x-g.actor_position[1],actor.position.z-g.actor_position[3]
     local turn=(actor.heading-g.heading+math.pi)%(2*math.pi)-math.pi
     if dx*dx+dz*dz<=.25*.25 and math.abs(turn)<=math.rad(5) then return true end
@@ -356,6 +360,7 @@ function S.new(api,options)
     local session_renewable=type(options)=="table" and options.session_renewable==true
     return setmetatable({api=api or reskate,phase="idle",detail="No Lua bike spawned.",used=false,session_renewable=session_renewable,
         parked_bike=type(options)=="table" and options.parked_bike or nil,
+        tick_cost=type(options)=="table" and type(options.tick_cost)=="table" and options.tick_cost or nil,
         wall=0,phase_wall=0,read_wall=0,updates=0,body_release_attempted=false,
         visual_remove_requested=false,body_release_accepted=false,cleanup_unknown=false,posed_updates=0,
         creation_attempts=0,creation_unknown=false,clock_retried=false,asset_part=1},Runtime)

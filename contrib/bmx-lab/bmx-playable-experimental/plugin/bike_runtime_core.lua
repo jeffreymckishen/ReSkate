@@ -505,6 +505,7 @@ local R=type(supplied)=="table" and supplied or {}
 local qualification_only=type(options)=="table" and options.qualification_only==true
 local session_renewable=type(options)=="table" and options.session_renewable==true
 local parked_bike=type(options)=="table" and options.parked_bike or nil
+local tick_cost=type(options)=="table" and options.tick_cost or nil
 local T=shared_state or {phase="idle",detail="Stock switching and inspection only; native bike qualification unavailable.",
     generation=0,cancel_version=0,calls={},counts={},receipts={},omitted_calls=0,omitted_receipts=0,
     remove_attempted={},remove_accepted={}}
@@ -1908,7 +1909,7 @@ function object:prepare_backend()
     end
     spawn_api.time={now=function() return T.now end} -- Existing guarded clock cache; no new SDK call.
     create_refusal=BikeSpawn.create_refusal
-    spawn=BikeSpawn.new(spawn_api,{session_renewable=session_renewable,parked_bike=parked_bike})
+    spawn=BikeSpawn.new(spawn_api,{session_renewable=session_renewable,parked_bike=parked_bike,tick_cost=tick_cost})
     T.spawn_instances=(T.spawn_instances or 0)+1
     return true
 end

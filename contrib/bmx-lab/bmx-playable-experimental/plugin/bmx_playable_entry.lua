@@ -305,7 +305,10 @@ function Entry.new(R,Runtime,Survey,options)
     -- first ride's proof (preflight_clear) accepts it as the only one. Core and the equipment owner never write it.
     local settings_key=type(options)=="table" and type(options.settings_key)=="string" and #options.settings_key<=64
         and string.match(options.settings_key,"^[%w_]+$") and options.settings_key or nil
-    local made=call(two_cycle and Runtime.new_experimental_two_cycle or Runtime.new,R,{qualification_only=true,session_renewable=session_renewable,parked_bike=parked_bike})
+    -- main.lua's tick cost (tick_cost.lua): told this Entry's phase as each step begins, its lifecycle changes, and the
+    -- survey's read of the rider; Spawn tells it its rider checks. Without it nothing here changes.
+    local timing=type(options)=="table" and type(options.tick_cost)=="table" and options.tick_cost or nil
+    local made=call(two_cycle and Runtime.new_experimental_two_cycle or Runtime.new,R,{qualification_only=true,session_renewable=session_renewable,parked_bike=parked_bike,tick_cost=timing})
     assert(made[1] and made.n==2 and type(made[2])=="table","one inert lifecycle owner required")
     local owner=made[2] -- Constructed exactly once; never replaced or rearmed here.
     local admitted=type(options)=="table" and options.admitted==true
@@ -838,9 +841,12 @@ function Entry.new(R,Runtime,Survey,options)
         return true
     end
     local namespace_clear=fresh_namespace()
-    local function start_survey()
+    -- now is the clock prep_step read just before this, after the SDK's prepare answered ready.
+    local function start_survey(now)
         local version=generation
         local a=actor();if not a or generation~=version or cancelled or unloaded then return end
+        -- This read of the rider is the one the survey and the grade Spawn checks against are made from.
+        if timing then timing:survey_read(now) end
         local p={a.position.x,a.position.y,a.position.z}
         survey={state="running",phase="floor",p=p,heading=a.heading,next=1,ticks=0,floor={},misses=0,hits=0,unavailable=0,
             rays=Survey.survey_floor_rays(p,a.heading)}
@@ -1072,7 +1078,7 @@ function Entry.new(R,Runtime,Survey,options)
         local returned=clock()
         if not returned or generation~=version or cancelled or unloaded then return end
         if returned-prep_at>=30000 then prep_timed_out();return end
-        if out[2] then start_survey();return end
+        if out[2] then start_survey(returned);return end
         if out[3]~=PREP_COLD and out[3]~=PREP_CLOCK and out[3]~=PREP_PHASE then
             fail(text(out[3],"Native preparation refused."));return
         end
@@ -2635,6 +2641,8 @@ function Entry.new(R,Runtime,Survey,options)
         if unloaded then return end
         if ticking then self:cancel();return end
         frame.mark()
+        -- The phase this tick began in: a string the Entry already holds, so nothing is made for it.
+        if timing then timing:began(phase) end
         ticking=true
         local function advance()
             local out=call(owner.step,owner,dt_ms)
@@ -2734,7 +2742,11 @@ function Entry.new(R,Runtime,Survey,options)
         -- One line for each change of what Entry and Core say, and none for the ticks of a ride.
         if known and not (phase=="riding" and logged_phase=="riding") then
             local line="entry="..phase.." attempts="..attempts_used.." "..lifecycle_line(latest)
-            if line~=logged_line then logged_line=line;trace(line.." pad="..(pad_released() and "rest" or "held")) end
+            if line~=logged_line then
+                logged_line=line;trace(line.." pad="..(pad_released() and "rest" or "held"))
+                -- The phases this line shows date the stages of a Mount and a ride's start and end (tick_cost.lua).
+                if timing then timing:lifecycle(phase,latest.phase) end
+            end
         end
         logged_phase=phase
         -- A crash can leave the rider lying after the mod has stopped waiting for them: in loop5 (2026-11-04) the

@@ -24,6 +24,10 @@ end
 function P.new(R)
     local bounds,requested,accepted={},{},{}
     local current,closed,level=nil,false,nil
+    -- A complete set of the eight parts' boxes, each checked by one Spawn's whole check of the bike's model, held for
+    -- the level it was made on (held_level). Spawn asks for it (held_box) so that a later Mount of the same level
+    -- re-reads one wheel's box instead of all eight, and it is forgotten on any sign the model may have changed.
+    local held,held_level=false,nil
     local generation,calling,removing=0,false,false
     local object={}
     -- Callback cancellation changes the generation. Reentrant callbacks may clean up,
@@ -39,6 +43,22 @@ function P.new(R)
     end
     function object:set_bounds(part,low,high)
         bounds[part]={{low.x,low.y,low.z},{high.x,high.y,high.z}}
+    end
+    -- Spawn's whole check passed all eight parts, each one's box given to set_bounds just now. Held for the level this
+    -- object last read, which is the level Core checks a Mount is on; with none read yet nothing is held.
+    function object:bounds_checked()
+        if closed or type(level)~="string" then return false end
+        for part=1,#G.blueprints do if not bounds[part] then return false end end
+        held,held_level=true,level
+        return true
+    end
+    function object:forget_bounds() held,held_level=false,nil end
+    -- The held box of one part, as {{low},{high}}, while a checked set is held for the level last read; nil otherwise.
+    -- The level is the one step() last read, without a read of its own: main.lua's level_unloading unloads this object,
+    -- and Core refuses a Mount on a level other than the one it began on.
+    function object:held_box(part)
+        if closed or not held or type(level)~="string" or held_level~=level then return nil end
+        return bounds[part]
     end
     local function remove()
         if removing then return next(requested)==nil end
@@ -63,6 +83,8 @@ function P.new(R)
         -- An unavailable name is not evidence of travel. Wait without touching entities or ground.
         if type(name)~="string" or #name==0 then return nil end
         if name~=level then
+            -- Another level's model may differ: its parts are checked again.
+            held,held_level=false,nil
             object:clear()
             if closed or generation~=version+1 then return nil end
             level=name
@@ -204,6 +226,7 @@ function P.new(R)
     end
     function object:unload()
         closed=true -- Fence late callbacks before the first cleanup call can reenter.
+        held,held_level=false,nil
         self:clear()
     end
     function object:status()

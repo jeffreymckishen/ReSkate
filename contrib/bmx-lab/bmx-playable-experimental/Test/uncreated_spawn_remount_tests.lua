@@ -107,7 +107,10 @@ local function session(kind,options)
     R.entities.status=function(id) if w.part_state and w.part_state[id] then return w.part_state[id] end;return status(id) end
     local reserve=R.world.physics.reserve_follow
     R.world.physics.reserve_follow=function(...) w.reserves+=1;return reserve(...) end
-    w.after_entry=function() pcall(w.parked.step,w.parked) end
+    -- The cases here stop Spawn at points of its whole check of the bike's model, on a later Mount too, so the parked
+    -- bike's checked set is forgotten each tick and every Mount checks every part, as each did when they were written.
+    -- held_bounds_tests.lua covers a later Mount that holds the set.
+    w.after_entry=function() pcall(w.parked.step,w.parked);w.parked:forget_bounds() end
     assert(w.entry:set_controls(kind),"controls: "..kind)
     return w,lines,ctx
 end

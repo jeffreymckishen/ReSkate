@@ -501,11 +501,39 @@ function Runtime:follow_visual(sample,now_ms,pose)
     self.follow_visual_error=tostring(why or "Follow visual update refused")
     return false,self.follow_visual_error
 end
+-- The parked bike's held set of the model's boxes (parked_bike.lua held_box), forgotten. A parked bike from before
+-- the held set has none of these, and every Mount then checks every part.
+local function forget_bounds(self)
+    local parked=self.parked_bike
+    if parked and type(parked.forget_bounds)=="function" then parked:forget_bounds() end
+end
+-- The wheel a later Mount re-reads: the front wheel, a part whose box the whole check also measures against the
+-- mod's own wheel size.
+local HELD_PART=3
 function Runtime:_assets()
     -- Exact names avoid a cold walk of the complete native asset registry.
     -- One lookup per tick keeps the eight-part preflight inside one deadline.
     local part=self.asset_part
     if part>#G.blueprints then return true end
+    local parked=self.parked_bike
+    -- A later Mount of the level: the parked bike holds the eight boxes an earlier Mount's whole check passed. One
+    -- wheel's box read again and found the same goes on in this tick; anything else forgets the set and checks every
+    -- part from the next tick, with the words and the 5 s bound of the whole check.
+    if part==1 and not self.assets_whole and parked and type(parked.held_box)=="function" then
+        local box=parked:held_box(HELD_PART)
+        if box then
+            local name=G.blueprints[HELD_PART]
+            local low,high=self.api.entities.bounds(name)
+            if vec(low) and vec(high) and low.x==box[1][1] and low.y==box[1][2] and low.z==box[1][3]
+                and high.x==box[2][1] and high.y==box[2][2] and high.z==box[2][3] then
+                self.asset_part=#G.blueprints+1
+                return true
+            end
+            self.assets_whole=true
+            forget_bounds(self)
+            return false,"loaded mesh bounds differ from the last check: "..name
+        end
+    end
     local name=G.blueprints[part]
     local low,high=self.api.entities.bounds(name)
     -- The bike's model comes with the mod's own native pack, which the game loads with its data: a mod turned on
@@ -531,6 +559,8 @@ function Runtime:_assets()
     if self.parked_bike then self.parked_bike:set_bounds(part,low,high) end
     self.asset_part+=1
     if self.asset_part<=#G.blueprints then return false,"checked loaded mesh bounds: "..name end
+    -- All eight passed in this Spawn, from part 1: the parked bike may hold them for the next Mount of the level.
+    if parked and type(parked.bounds_checked)=="function" then parked:bounds_checked() end
     return true
 end
 function Runtime:_place(matrices)
@@ -576,12 +606,13 @@ function Runtime:_update(dt)
     if not ready then self:stop("focus/menu/gameplay changed") return end
     if self.phase=="loading_assets" then
         if self.wall-self.phase_wall>5000 then
+            forget_bounds(self)
             self:stop(self.asset_missing and "the bike's model is not loaded ("..self.asset_missing.."): apply mods or restart the game"
                 or "bike asset preflight timed out")
             return
         end
         local assets,why=self:_assets()
-        if assets==nil then self:stop(why) return end
+        if assets==nil then forget_bounds(self) self:stop(why) return end
         if not assets then
             self.detail=why
             return
@@ -611,9 +642,9 @@ function Runtime:_update(dt)
         end
         for id=1,8 do
             local state=self.api.entities.status(id)
-            if state=="missing" or state=="hidden" then self:stop("bike part is unavailable: "..id) return end
+            if state=="missing" or state=="hidden" then forget_bounds(self) self:stop("bike part is unavailable: "..id) return end
             if state~="ready" then
-                if self.wall-self.phase_wall>5000 then self:stop("bike entity readiness timed out") end
+                if self.wall-self.phase_wall>5000 then forget_bounds(self) self:stop("bike entity readiness timed out") end
                 return
             end
         end

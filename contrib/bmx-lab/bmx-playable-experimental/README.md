@@ -21,7 +21,9 @@ its frame texture's names, so with both on, one of them is drawn with the other'
 
 Put this folder in `Mods`, start the game and turn the plugin on when it asks. The bike's model loads with the
 game's data, so a mod turned on while the game runs needs APPLY TO LOAD in the modding menu, or a restart, before
-the bike can spawn; until then the mod says the bike's model is not loaded.
+the bike can spawn; until then the mod says the bike's model is not loaded. The first Mount of a level checks the
+model's eight parts one a frame; a later Mount on that level checks one wheel against that check and, if it matches,
+places the bike in the same frame, and checks every part again if anything about the model looked different.
 
 Stand where you want to ride and face the direction the bike should point. On a long, narrow platform, face along
 its length and leave ground under both wheels. Hold LB, press A, then let go of the controls while the bike gets

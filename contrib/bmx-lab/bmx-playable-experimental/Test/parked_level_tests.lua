@@ -830,29 +830,48 @@ function T.run()
             check(rn["held_box: level.current"]==2 and rn["suspend: entities.remove"]==8 and rn["resume: level.current"]==1
                 and rn["resume: time.now"]==1 and rn["resume: entities.set"]==8,how..": the refused Mount: "..refused)
             -- A ride's end: leave's one read, one clock read and eight sets, then step's settle in the same tick, which
-            -- reads the rider once, in that tick.
+            -- reads the rider once, in that tick; the watch's reads after it cast no ray.
+            local settles={}
             for n=1,3 do
                 local rows=rows_of(g,by["ride "..n.."'s end"])
                 local _,c=tally(rows)
                 check(c["leave: level.current"]==1 and c["leave: time.now"]==1 and c["leave: entities.set"]==8
-                    and c["step: world.raycast"]==7 and c["step: skater.get"]==1,how..": ride "..n.."'s end: "..tally(rows))
-                local ray_ticks={}
-                for _,r in rows do if r.call=="world.raycast" then ray_ticks[r.tick]=true end end
-                for _,r in rows do
-                    check(r.call~="skater.get" or ray_ticks[r.tick],how..": ride "..n.."'s end: the rider read in the settle's tick")
-                end
+                    and c["step: world.raycast"]==7 and (c["step: skater.get"] or 0)>=1,how..": ride "..n.."'s end: "..tally(rows))
+                local ray_ticks,at={},nil
+                for _,r in rows do if r.call=="world.raycast" then ray_ticks[r.tick]=true;at=at or r.tick end end
+                local in_settle=0
+                for _,r in rows do if r.call=="skater.get" and ray_ticks[r.tick] then in_settle+=1 end end
+                check(in_settle==1 and next(ray_ticks,next(ray_ticks))==nil,how..": ride "..n.."'s end: one settle tick, one rider read in it")
+                settles[n]=at
             end
-            -- The rider is read in the settles only: three in the whole order, none in any other span.
-            local rider_reads=0
-            for _,s in spans do
-                local _,c=tally(rows_of(g,s))
-                local n=c["step: skater.get"] or 0
-                rider_reads+=n
-                check(string.find(s.label,"'s end$")~=nil or n==0,how..": "..s.label..": no rider read: "..n)
+            -- The rider is read in the settles and by the watch only (the chain's rider does not move, clear of the bike):
+            -- after each settle one read every WATCH_TICKS ticks, from 30 to 480 ticks after it, or up to the next
+            -- suspend (a Mount's) when that comes first, none after, and no ray but the settles'.
+            local suspends={}
+            for _,r in g.rows do if r.method=="suspend" and r.call~=nil then suspends[#suspends+1]=r.tick end end
+            local reads,rays={},{}
+            for _,r in g.rows do
+                if r.call=="skater.get" then check(r.method=="step",how..": a rider read by "..r.method);reads[#reads+1]=r.tick end
+                if r.call=="world.raycast" then rays[r.tick]=true end
             end
-            local all=0
-            for _,r in g.rows do if r.call=="skater.get" then all+=1 end end
-            check(rider_reads==3 and all==3,how..": three rider reads in the whole order, all by step: "..rider_reads.." "..all)
+            local want={}
+            for n=1,3 do
+                local s=settles[n]
+                local until_tick=math.huge
+                for _,u in suspends do if u>s then until_tick=math.min(until_tick,u) end end
+                want[#want+1]=s
+                local k=0
+                for i=1,16 do if s+30*i<until_tick then want[#want+1]=s+30*i;k+=1 end end
+                print(how..": ride "..n.."'s end: settle at tick "..s..", "..k.." watch reads, the next suspend at tick "..tostring(until_tick))
+                check(k>=2,how..": ride "..n.."'s end: the watch read before the next Mount: "..k)
+            end
+            check(#reads==#want,how..": rider reads "..#reads.." against "..#want..": "..table.concat(reads," "))
+            for i,t in want do check(reads[i]==t,how..": rider read "..i.." at tick "..tostring(reads[i]).." against "..t) end
+            for t in rays do
+                check(t==settles[1] or t==settles[2] or t==settles[3],how..": a ray outside the settles at tick "..t)
+            end
+            local per={}
+            for _,r in g.rows do if r.call=="skater.get" then per[r.tick]=(per[r.tick] or 0)+1;check(per[r.tick]==1,how..": one rider read a tick") end end
             -- Over the whole order: step calls only while a bike is parked, and the only level reads without one are
             -- the model check's and leave's.
             local reads={}
@@ -1840,7 +1859,7 @@ function T.run()
         end
     end)
 
-    case("the rider is read only in a settle attempt: not while nothing is parked, nor once settled, nor between attempts",function()
+    case("the rider is read only in a settle attempt and by the watch: not while nothing is parked, nor between attempts",function()
         local f=laid({skater=rider_at(0,0)})
         for _=1,10 do f.now+=16;f.step() end
         check(f.rider_reads==0,"nothing parked: no read")
@@ -1854,13 +1873,313 @@ function T.run()
         check(f.rider_reads==2,"the next attempt reads once more")
         f.ground=nil;f.now+=500;f.step()
         check(f.rider_reads==3 and f.owner:status().settled,"the attempt that settles")
+        -- Settled: the watch's one read in 50 ticks, at the 30th (no read here before the watch).
         for _=1,50 do f.now+=500;f.step() end
-        check(f.rider_reads==3,"settled: no read")
+        check(f.rider_reads==4,"settled: the watch's one read in 50 ticks: "..f.rider_reads)
         f.owner:suspend();f.now+=500;f.step()
-        check(f.rider_reads==3,"suspended: no read")
-        f.owner:resume();f.now+=500;f.step()
-        check(f.rider_reads==3 and f.owner:status().settled,"resumed settled: no read")
+        check(f.rider_reads==4,"suspended: no read")
+        f.owner:resume()
+        for _=1,600 do f.now+=16;f.step() end
+        check(f.rider_reads==4 and f.owner:status().settled,"resumed settled: no read, the watch not started again: "..f.rider_reads)
         for _,n in f.per_step do check(n<=19,"at most 19 rays a step: "..n) end
+    end)
+
+    -- The watch after the lay (parked_bike.lua step), with parked_bike.lua's constants for it.
+    local WATCH_TICKS,WATCH_READS,KEEP_CLEAR_M=30,16,.25
+    -- A skater.get whose read k (1: the settle attempt's) is places[k], the last one after the list ends: {r_s, r_a} as
+    -- rider_at takes them, or a function of f giving a position.
+    local function path(places)
+        return function(f)
+            local p=places[math.min(f.rider_reads,#places)]
+            if type(p)=="function" then return {position=p(f),heading=0} end
+            return rider_at(p[1],p[2])(f)
+        end
+    end
+    -- The ticks of the first k watch reads after the lay.
+    local function every(k) local out={};for i=1,k do out[i]=i*WATCH_TICKS end;return out end
+    local function same(a,b) if #a~=#b then return false end;for i=1,#a do if a[i]~=b[i] then return false end end;return true end
+    local function list(a) return "{"..table.concat(a," ").."}" end
+    -- The laid fixture (o; before(f) runs first) laid by its leave and one step, then n ticks more 16 ms apart, by tick
+    -- after the lay: the ticks with a rider read, a ray or a set (w.read_at, w.ray_at, w.set_at) and each tick's counts.
+    -- Every tick: at most 19 rays and one skater.get. w.run(m, hook) steps m ticks more, hook(t) before tick t's step.
+    local function watched(o,n,before)
+        local f=laid(o)
+        if o.floor then f.ground=function() return o.floor end end
+        if before then before(f) end
+        local upright
+        check(f.leave(),"drawn upright")
+        upright=f.copy()
+        f.now+=500;f.step()
+        check(f.owner:status().settled and f.rider_reads==1,"laid by the first attempt, the rider read once")
+        local w={f=f,upright=upright,laid=f.copy(),read_at={},ray_at={},set_at={},per={}}
+        function w.run(m,hook)
+            for _=1,m do
+                local t=#w.per+1
+                if hook then hook(t) end
+                local reads,rays,sets=f.rider_reads,#f.rays,f.set_calls
+                f.now+=16;f.step()
+                local p={reads=f.rider_reads-reads,rays=#f.rays-rays,sets=f.set_calls-sets}
+                w.per[t]=p
+                check(p.rays<=19 and p.reads<=1,"tick "..t..": at most 19 rays and one rider read: "..p.rays.." "..p.reads)
+                if p.reads>0 then w.read_at[#w.read_at+1]=t end
+                if p.rays>0 then w.ray_at[#w.ray_at+1]=t end
+                if p.sets>0 then w.set_at[#w.set_at+1]=t end
+            end
+        end
+        w.run(n)
+        return w
+    end
+    -- Whether every part is drawn with exactly the matrices of a.
+    local function drawn_as(f,a)
+        for id=9,16 do
+            if not f.sets[id] then return false end
+            for k=1,16 do if f.sets[id][k]~=a[id][k] then return false end end
+        end
+        return true
+    end
+    local WO={yaw=.7,boxes=SHIPPED}
+    local function wo(skater) return {yaw=WO.yaw,boxes=WO.boxes,skater=skater} end
+
+    case("the watch: a rider who never moves is read sixteen times, 30 to 480 ticks after the lay, and nothing moves",function()
+        for _,o in {wo(path({{0,-.05}})),{yaw=0,skater=path({{0,0}})},{yaw=T363.yaw,root=T363.root,boxes=SHIPPED,floor=T363.floor,skater=path({{0,-.066}})}} do
+            local w=watched(o,700)
+            check(same(w.read_at,every(WATCH_READS)),"one read every 30 ticks, sixteen, none from 510: "..list(w.read_at))
+            check(#w.ray_at==0 and #w.set_at==0 and drawn_as(w.f,w.laid),"no ray and nothing published: "..list(w.ray_at).." "..list(w.set_at))
+            check(w.f.owner:status().settled and not w.f.owner:status().pending,"settled throughout")
+        end
+    end)
+
+    case("the watch: the game's step after a Return, 0.12 m to the other side and 0.2 m ahead, moves nothing, with the bike on either side",function()
+        -- On the line at the lay and at two reads, then stepped (trials t359, t360, t363 and t364, "rider later" lines).
+        local places={{0,-.066},{0,-.066},{0,-.066},{-.12,.134}}
+        for _,which in {"first","other"} do
+            local o={yaw=T363.yaw,root=T363.root,boxes=SHIPPED,skater=path(places)}
+            local e=extents({yaw=T363.yaw,boxes=SHIPPED})
+            local w=watched(o,600,function(f)
+                -- Flat ground 0.005 m over the root; for the other side, t363's second ride: a top 0.20 m higher under the
+                -- first side's far front corner refuses it.
+                local corner=rule_shift(0,0,e[1])+e[1].t1
+                f.ground=function(x,z)
+                    local dx,dz=x-f.root[1],z-f.root[3]
+                    if which=="other" and dx*f.side[1]+dz*f.side[3]>corner-.1 and dx*f.heading[1]+dz*f.heading[3]>e[1].a1-.1 then
+                        return T363.floor+.20
+                    end
+                    return T363.floor
+                end
+            end)
+            local f=w.f
+            local p=rider_at(-.12,.134)(f).position
+            local rx,rz,root,h=as_read(f,p)
+            local s,_,u=laid_side(f,root)
+            check(s==(which=="first" and 1 or -1),which..": laid on that side: "..s)
+            local near=lying_on(f.sets,SHIPPED,root,u,h,0)
+            local gap=near-(rx*u[1]+rz*u[3])
+            if which=="other" then check(gap>.295 and gap<.305,"stepped toward the bike, 0.30 m from its nearest corner: "..gap)
+            else check(gap>.53,"stepped away from the bike: "..gap) end
+            check(same(w.read_at,every(WATCH_READS)) and #w.ray_at==0 and #w.set_at==0 and drawn_as(f,w.laid),
+                which..": sixteen reads, nothing moves: "..list(w.read_at).." "..list(w.ray_at))
+        end
+    end)
+
+    case("the watch: a rider at rest 0.24 m from where the bike lies is too near, 0.26 m is not, across and beyond either end",function()
+        local e=extents({yaw=WO.yaw,boxes=SHIPPED})
+        for _,s in {1,-1} do
+            local ex=e[s]
+            local near=rule_shift(0,0,ex)+ex.t0
+            -- Read 0.30 m to the other side as the bike is laid, so that side s is moved less than on the line, 0.13 m.
+            local off=rule_shift(-.3,0,ex)+ex.t0
+            for _,d in {.24,.26} do
+                local places={
+                    {r=near-d,a=0,edge="its nearest corner"},
+                    {r=.8,a=ex.a1+d,edge="beyond its front end"},
+                    {r=.8,a=ex.a0-d,edge="beyond its back end"},
+                    {r=off-d,a=0,lay=-.3,edge="its nearest corner, laid 0.13 m out"}}
+                for _,p in places do
+                    -- r_s along side s; laid on side s with the rider on the line (side 1 refused at its first ray for
+                    -- s = -1), or p.lay along it (side s then first by the rule).
+                    local w=watched(wo(path({{s*(p.lay or 0),0},{s*p.r,p.a}})),600,function(f)
+                        if s==-1 and not p.lay then f.ground=function(_,_,y,n) if n==1 and #f.per_step==0 then return nil end;return y end end
+                    end)
+                    local why=string.format("side %d, %.2f m from %s",s,d,p.edge)
+                    check(laid_side({sets=w.laid,side=w.f.side},w.f.root)==s,why..": laid on that side")
+                    if d<.25 then
+                        check(same(w.read_at,every(3)) and same(w.ray_at,{90}) and same(w.set_at,{90}),
+                            why..": at rest at the third read, laid again then: "..list(w.read_at).." "..list(w.ray_at).." "..list(w.set_at))
+                    else
+                        check(same(w.read_at,every(WATCH_READS)) and #w.ray_at==0 and #w.set_at==0,why..": clear, nothing moves: "..list(w.ray_at))
+                    end
+                end
+            end
+        end
+    end)
+
+    case("the watch: still at the first read and moved 0.5 m at the second is not at rest there, nor at the third",function()
+        local w=watched(wo(path({{0,0},{0,0},{.5,0}})),600)
+        check(same(w.read_at,every(4)) and same(w.ray_at,{120}) and same(w.set_at,{120}),
+            "nothing at reads 2 and 3; at rest at the fourth, laid again: "..list(w.read_at).." "..list(w.ray_at).." "..list(w.set_at))
+    end)
+
+    case("the watch: the first guess wrong, the rider at rest 1.0 m to the first side: laid once more on the other side, clear of them",function()
+        local w=watched(wo(path({{0,0},{.5,0},{1,0}})),600)
+        local f=w.f
+        check(same(w.read_at,every(4)),"reads 30 to 120, none after the one more attempt: "..list(w.read_at))
+        check(same(w.ray_at,{120}) and w.per[120].rays==7 and same(w.set_at,{120}) and w.per[120].sets==8,
+            "one more attempt at the fourth read, seven rays, published once: "..list(w.ray_at).." "..list(w.set_at))
+        local p=rider_at(1,0)(f).position
+        local rx,rz,root,h=as_read(f,p)
+        local e=extents({yaw=WO.yaw,boxes=SHIPPED})
+        local s,shift,u=laid_side(f,root)
+        local r1=rx*f.side[1]+rz*f.side[3]
+        check(s==-1 and math.abs(shift-rule_shift(-r1,rx*h[1]+rz*h[3],e[-1]))<1e-5 and math.abs(shift)<1e-4,"the other side at the rule's shift, 0: "..s.." "..shift)
+        local near=lying_on(f.sets,SHIPPED,root,u,h,0)
+        check(near-(rx*u[1]+rz*u[3])>=.95,"every corner at least 0.95 m from the rider across: "..(near-(rx*u[1]+rz*u[3])))
+        check(f.owner:status().settled and not f.owner:status().pending,"settled")
+    end)
+
+    case("the watch: t361 as it would now go, laid on the other side, the rider at rest where they fell: nothing moves",function()
+        local function at(p) return function() return vector.create(unpack(p)) end end
+        local mid={(T361.rider[1]+T361.later[1])/2,T361.later[2],(T361.rider[3]+T361.later[3])/2}
+        local places={at(T361.rider),at(mid),at(T361.later),at(T361.later),at(T361.later),at({610.150,198.845,1102.628})}
+        local w=watched({root=T361.root,yaw=T361.yaw,boxes=SHIPPED,floor=T361.floor,skater=path(places)},600)
+        local f=w.f
+        check(laid_side(f,f.root)==-1,"laid on the other side")
+        check(same(w.read_at,every(WATCH_READS)) and #w.ray_at==0 and #w.set_at==0 and drawn_as(f,w.laid),
+            "sixteen reads, at rest and clear: nothing moves: "..list(w.ray_at).." "..list(w.set_at))
+    end)
+
+    case("the watch: a rider crossing the lying bike while moving, at rest beyond it, or moving at every read: nothing moves",function()
+        local crossing=wo(path({{0,0},{.3,0},{.8,0},{1.3,0},{1.8,0},{2.3,0}}))
+        local moving={{0,0}}
+        for i=1,20 do moving[#moving+1]=i%2==1 and {.6,.1} or {.9,-.1} end
+        for name,o in {["crossing"]=crossing,["moving"]=wo(path(moving)),
+            ["crossing along"]=wo(path({{0,0},{.8,-1.2},{.8,-.6},{.8,0},{.8,.6},{.8,1.2},{.8,1.6}}))} do
+            local w=watched(o,600)
+            check(same(w.read_at,every(WATCH_READS)) and #w.ray_at==0 and #w.set_at==0 and drawn_as(w.f,w.laid),
+                name..": sixteen reads, then none, nothing moves: "..list(w.read_at).." "..list(w.ray_at))
+        end
+    end)
+
+    case("the watch: at rest and clear, then moved into where the bike lies and at rest there: laid again once, unless too late",function()
+        -- Reads 1 to 5 on the line, at rest and clear from the second; moved at 6 and 7, at rest inside from the ninth.
+        local places={{0,0},{0,0},{0,0},{0,0},{0,0},{0,0},{.5,0},{.9,0}}
+        local w=watched(wo(path(places)),600)
+        check(same(w.read_at,every(9)) and same(w.ray_at,{270}) and same(w.set_at,{270}),
+            "the one more attempt at the ninth read, then no read: "..list(w.read_at).." "..list(w.ray_at).." "..list(w.set_at))
+        local f=w.f
+        local p=rider_at(.9,0)(f).position
+        local rx,rz,root,h=as_read(f,p)
+        local s,shift,u=laid_side(f,root)
+        local near=lying_on(f.sets,SHIPPED,root,u,h,0)
+        check(s==-1 and math.abs(shift)<1e-4 and near-(rx*u[1]+rz*u[3])>=.85,"moved clear by the rule: "..s.." "..shift)
+        -- The same move at reads 15 and 16: at rest would be at a seventeenth read, after the watch ends.
+        local late={{0,0}}
+        for _=1,14 do late[#late+1]={0,0} end
+        late[#late+1]={.9,0}
+        local v=watched(wo(path(late)),600)
+        check(same(v.read_at,every(WATCH_READS)) and #v.ray_at==0 and #v.set_at==0 and drawn_as(v.f,v.laid),
+            "too late: nothing moves: "..list(v.read_at).." "..list(v.ray_at))
+    end)
+
+    case("the watch: the one more attempt that finds no place, or the place the bike lies in, publishes nothing",function()
+        -- At rest inside the footprint, every ray then missing: three rays, the bike exactly where it lies, no later attempt.
+        local w=watched(wo(path({{0,0},{.8,0}})),0)
+        w.run(600,function(t) if t==1 then w.f.ground=function() return nil end end end)
+        check(same(w.read_at,every(3)) and same(w.ray_at,{90}) and w.per[90].rays==3 and #w.set_at==0 and drawn_as(w.f,w.laid),
+            "no place: nothing published, no read or ray after: "..list(w.read_at).." "..list(w.ray_at))
+        check(w.f.owner:status().settled and w.f.owner:status().visible,"still settled and drawn")
+        -- Laid in place (both sides' ground missing) and the rider at rest on the line: in place again, nothing published.
+        local v=watched({yaw=WO.yaw,boxes=SHIPPED,skater=path({{0,0}})},600,function(f)
+            f.ground=function(x,z,y) if f.in_place(x,z) then return y end;return nil end
+        end)
+        check(v.f.per_step[1]==7,"laid in place: "..v.f.per_step[1])
+        check(same(v.read_at,every(2)) and same(v.ray_at,{60}) and v.per[60].rays==7 and #v.set_at==0 and drawn_as(v.f,v.laid),
+            "at rest at the second read, in place again: nothing published, nothing after: "..list(v.read_at).." "..list(v.ray_at))
+    end)
+
+    case("the watch: an unreadable read ends it",function()
+        for _,bad in {"nil","a throw","a metatable","no vector"} do
+            local function skater(f)
+                if f.rider_reads==4 then
+                    if bad=="nil" then return nil elseif bad=="a throw" then error("constructed rider unavailable")
+                    elseif bad=="a metatable" then return setmetatable({position=vector.create(f.root[1],0,f.root[3])},{}) end
+                    return {position={f.root[1],0,f.root[3]}}
+                end
+                return rider_at(0,0)(f)
+            end
+            local w=watched(wo(skater),600)
+            check(same(w.read_at,every(3)) and #w.ray_at==0 and #w.set_at==0,bad..": three reads, then none: "..list(w.read_at))
+        end
+    end)
+
+    case("the watch ends at suspend, the level's unloading, unload and clear, and a resume does not start it again",function()
+        for _,ending in {"suspend","level_unloading","unload","clear"} do
+            local w=watched(wo(path({{0,0}})),45)
+            local f=w.f
+            check(same(w.read_at,{30}),ending..": one read before")
+            f.owner[ending](f.owner)
+            if ending=="suspend" then check(f.owner:resume() and f.owner:status().settled and drawn_as(f,w.laid),"a refused Mount restores it") end
+            w.run(700)
+            check(same(w.read_at,{30}) and #w.ray_at==0,ending..": no read after: "..list(w.read_at))
+            if ending~="suspend" then check(next(f.sets)==nil and not f.owner:resume(),ending..": nothing drawn or restored") end
+        end
+        -- Inside a watch read, and inside the one more attempt's rays.
+        for _,what in {"level_unloading","unload"} do
+            local w=watched(wo(path({{0,0}})),0)
+            local f=w.f
+            f.on_rider=function() f.owner[what](f.owner) end
+            w.run(700)
+            check(same(w.read_at,{30}) and #w.ray_at==0 and next(f.sets)==nil and not f.owner:resume(),what.." inside the watch's read: nothing after")
+            local v=watched(wo(path({{0,0},{.5,0},{1,0}})),0)
+            local g=v.f
+            v.run(700,function(t) if t==120 then g.on_ray=function(n) if n==3 then g.on_ray=nil;g.owner[what](g.owner) end end end end)
+            check(same(v.read_at,every(4)) and same(v.ray_at,{120}) and v.per[120].rays==3 and next(g.sets)==nil and not g.owner:resume(),
+                what.." inside the one more attempt's third ray: nothing drawn or restored, nothing after: "..list(v.ray_at))
+        end
+    end)
+
+    case("the watch: a publish of the new place that fails part-way stays pending, retried with no read or ray, never upright",function()
+        local ref=watched(wo(path({{0,0},{.5,0},{1,0}})),130)
+        local moved=ref.f.copy()
+        local w=watched(wo(path({{0,0},{.5,0},{1,0}})),0)
+        local f=w.f
+        local retries=0
+        w.run(300,function(t)
+            if t==120 then f.refuse_set=12 end
+            if t==250 then f.refuse_set=nil end
+            if t>120 then
+                local st=f.owner:status()
+                check(st.settled and st.visible,"tick "..t..": settled and drawn")
+                for id=9,16 do
+                    local m=f.sets[id]
+                    local same_as=function(a) for k=1,16 do if m[k]~=a[id][k] then return false end end;return true end
+                    check(same_as(w.laid) or same_as(moved),"tick "..t..": part "..id.." drawn lying, where it lay or where it goes")
+                    check(not same_as(w.upright),"tick "..t..": part "..id.." never upright")
+                end
+                if t<250 then check(st.pending,"tick "..t..": pending") end
+            end
+        end)
+        for _,t in w.set_at do if t>120 and t<250 then retries+=1 end end
+        check(same(w.read_at,every(4)) and same(w.ray_at,{120}),"no read or ray after the attempt: "..list(w.read_at).." "..list(w.ray_at))
+        check(retries>=3,"retried while pending: "..retries)
+        check(not f.owner:status().pending and f.owner:status().settled and drawn_as(f,moved),"the retry that works publishes the new place")
+        w.run(600)
+        check(same(w.read_at,every(4)),"and nothing after")
+    end)
+
+    case("a first attempt whose publish fails part-way starts the watch once the retry completes",function()
+        local f=laid({yaw=WO.yaw,boxes=SHIPPED,skater=path({{0,0}})})
+        check(f.leave(),"drawn")
+        f.refuse_set=12;f.now+=500;f.step()
+        check(f.owner:status().pending and f.rider_reads==1,"the lay pending")
+        local reads={}
+        for t=1,700 do
+            if t==100 then f.refuse_set=nil end
+            local n=f.rider_reads
+            f.now+=16;f.step()
+            if f.rider_reads>n then reads[#reads+1]=t end
+        end
+        check(#reads==WATCH_READS and reads[1]>100,"no read while pending; sixteen after: "..list(reads))
+        for i=2,#reads do check(reads[i]-reads[i-1]==WATCH_TICKS,"30 ticks apart: "..list(reads)) end
     end)
 
     case("a bench or low wall 0.30 m wide along the heading anywhere in a side's footprint refuses that side",function()

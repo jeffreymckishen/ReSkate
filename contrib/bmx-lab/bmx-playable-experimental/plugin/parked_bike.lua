@@ -67,6 +67,30 @@ local SIDE_PREFER_M=.05
 -- kept, a ride that ends in the air within this of the height of a raised top beside it (a bench, a wall's or a
 -- ledge's top) has its bike laid on that top, not on the ground under the ride's end.
 local SIDE_STEP_M=.20
+-- Once the bike is laid the rider is watched for a while, as the read made then follows the riding bike, not where the
+-- rider comes to rest (RIDER_AT_END_M): in trial t361 the rider lay inside the lying bike's boxes a second after it was
+-- laid. One read every this many ticks of step, which runs once a tick, so no clock is read: about half a second, as
+-- the game ran 60 ticks in the last second of each ride ("Ride ended" lines, t359 and t361 line 635).
+local WATCH_TICKS=30
+-- A rider who moved no more than this, horizontally, from the place read before, at a watch read and at the read
+-- before it, is at rest: still for two reads running, about a second. In trial t359 (2026-11-19) the rider moved 0.24
+-- m after the crash in the two seconds between the reads 60 and 180 ticks after the lay (ReSkate.log lines 658, 664),
+-- about 0.06 m a half second, which must count as rest; in t361 the knocked-down rider moved 0.98 m (0.95 m of it
+-- across) in the first second after the lay and 0.025 m in the next two (lines 645, 651, 654). One still read is not
+-- enough: a rider knocked down may hang near the bike for a moment before they fall.
+local REST_M=.10
+-- The watch's reads in all, about eight seconds after the lay; then it ends whatever the rider is doing, so the bike
+-- does not keep dodging the player for as long as it lies there. Riders were moved between 1 and 5 s after the ride's
+-- end: at the upright stops of t359 and t360 the rider was where the settle read them 60 ticks after the lay and 0.11
+-- to 0.12 m to the other side and 0.13 to 0.23 m ahead 180 ticks after it (t359 line 746; t360 lines 662, 732, 796); in
+-- t362 (the plain copy) the Return's looks 1.63 and 4.45 s after the first ride's end were round places 0.87 m apart
+-- along the heading (lines 640, 653, 655); and t362's second Return took 7.85 s (lines 752, 776).
+local WATCH_READS=16
+-- How near a rider at rest may be to where the bike lies before it is laid again, about half the 0.5 m a rider on a
+-- board is taken to be wide (LAY_CLEAR_M), so the boxes are then inside the rider's own outline. Less than LAY_CLEAR_M
+-- on purpose: after the game's own step of 0.12 m toward a bike laid 0.42 m clear (trial t363's second ride, line 728)
+-- the rider is 0.30 m from it, which must not move the bike.
+local KEEP_CLEAR_M=.25
 -- side 1 reclines the bike as it always has; side -1 is its mirror image, the recline the other way about the heading.
 local function resting_rotation(normal,forward,side)
     local basis=M.basis(normal,forward)
@@ -199,6 +223,18 @@ function P.new(R)
         candidate.clock_at=now
         return now
     end
+    -- One skater.get: true when the candidate went during it; else the rider from the ride's end's root, (x,z), when the
+    -- read is a plain table with a finite vector position, and nothing more when it is not. A settle attempt and the
+    -- watch take a read by this test alone.
+    local function rider(candidate,version)
+        local read,got=invoke(type(R.skater)=="table" and R.skater.get)
+        if not live(candidate,version) then return true end
+        local position=read and type(got)=="table" and getmetatable(got)==nil and got.position
+        if typeof(position)=="vector" and M.finite(position.x) and M.finite(position.y) and M.finite(position.z) then
+            return false,position.x-candidate.root[1],position.z-candidate.root[3]
+        end
+        return false
+    end
     local function publish(candidate,version,matrices,settled)
         candidate.pending={matrices=matrices,settled=settled}
         for part,matrix in ipairs(matrices) do
@@ -250,7 +286,8 @@ function P.new(R)
     function object:suspend()
         generation+=1
         unloadings_at_suspend=unloadings
-        if current then current.suspended=true end
+        -- The next Mount ends the watch of this ride's end for good: a refused Mount's resume does not start one.
+        if current then current.suspended=true;current.watch=nil;current.watched=true end
         -- Spawn calls suspend before native create. A thrown removal must not let it create
         -- while an old visual request remains; Spawn's existing protected update stops it.
         if not remove() then error("parked visual removal unavailable before mount",0) end
@@ -320,23 +357,59 @@ function P.new(R)
         retry_owed()
         if closed or calling or not observe_level() then return end
         local candidate=current
-        if not candidate or candidate.suspended or candidate.settled and not candidate.pending then return end
+        if not candidate or candidate.suspended then return end
         local version=generation
-        local now=clock(candidate,version)
-        if not now or candidate.retry_at and now<candidate.retry_at then return end
-        candidate.retry_at=now+RETRY_MS
-        if candidate.pending then
-            local pending=candidate.pending
-            publish(candidate,version,pending.matrices,pending.settled)
-            return
+        -- again: the watch's read of a rider at rest where the bike lies (below); this tick's attempt is then the one more
+        -- attempt, with that read.
+        local again=nil
+        if candidate.settled and not candidate.pending then
+            -- The watch, from the attempt that laid the bike: a tick counted each step, one skater.get every WATCH_TICKS
+            -- ticks and no other call, WATCH_READS reads at most, and nothing after it ends. A read the settle attempt
+            -- would not take ends it. A rider still at this read and the read before is at rest; a rider moving is never
+            -- acted on, also when they are crossing the bike. A rider at rest is checked against where the bike lies,
+            -- with KEEP_CLEAR_M: not too near, nothing happens and the watch goes on, as the game may yet move the rider
+            -- (it stands them on the board a second or two after a Return); too near, the watch ends and the attempt
+            -- below runs once more, on this tick, with this read. The lying bike keeps its matrices and stays settled
+            -- until new ones are published.
+            local watch=candidate.watch
+            if not watch then return end
+            watch.ticks+=1
+            if watch.ticks<WATCH_TICKS then return end
+            watch.ticks=0;watch.reads+=1
+            local gone,x,z=rider(candidate,version)
+            if gone then return end
+            if not x then candidate.watch=nil;return end
+            local still=(x-watch.x)^2+(z-watch.z)^2<=REST_M^2
+            local rest=still and watch.still
+            watch.x,watch.z,watch.still=x,z,still
+            -- The rider in the lying bike's frame: r_s along its side's way, r_a along the heading, from the ride's end.
+            local frame=watch.frame
+            local r_s,r_a=x*frame.across[1]+z*frame.across[3],x*frame.along[1]+z*frame.along[3]
+            if not (rest and r_a>=frame.a0-KEEP_CLEAR_M and r_a<=frame.a1+KEEP_CLEAR_M
+                and r_s>watch.shift+frame.t0-KEEP_CLEAR_M and r_s<watch.shift+frame.t1+KEEP_CLEAR_M) then
+                if watch.reads>=WATCH_READS then candidate.watch=nil end
+                return
+            end
+            candidate.watch=nil
+            again={x=x,z=z,place=watch.place,shift=watch.shift}
+        else
+            local now=clock(candidate,version)
+            if not now or candidate.retry_at and now<candidate.retry_at then return end
+            candidate.retry_at=now+RETRY_MS
+            if candidate.pending then
+                local pending=candidate.pending
+                publish(candidate,version,pending.matrices,pending.settled)
+                return
+            end
         end
         -- Streaming can take longer than a few frames. Retry at most once per half second.
         -- The bike is laid down beside where the ride ended, clear of the rider. After a Return from an upright stop
         -- the game stands the rider on the skateboard at the bike's own root (trial t176, 2026-11-19: the Return's look
         -- 4 cm from the leave's root), so a bike laid where it stood was drawn through the rider's foot and board in
         -- every close screenshot between rides of trials t176 to t178; after a crash the rider is somewhere else
-        -- (t207, LAY_CLEAR_M). So the rider's place is read once an attempt, here, and nowhere else (skater.get; not
-        -- available, the rider is taken to be at the ride's end, which gives the place of 194a94b4). Three places are
+        -- (t207, LAY_CLEAR_M). So the rider's place is read once a first attempt, here, and then by the watch above
+        -- (skater.get; not available, the rider is taken to be at the ride's end, which gives the place of 194a94b4);
+        -- the one more attempt after the watch takes the watch's read and reads nothing itself. Three places are
         -- tried, the first whose ground passes taken: to the side the bike has always reclined to, to the other side
         -- with the recline mirrored, in that order unless the other side's shift is smaller by more than
         -- SIDE_PREFER_M, and then in place as before. Each side place is moved off the ride's end along the way the
@@ -351,11 +424,11 @@ function P.new(R)
         local root=candidate.root
         -- The rider from the ride's end, (rx,rz); (0,0) when the read gives no plain table with a finite vector position.
         local rx,rz=0,0
-        local read,rider=invoke(type(R.skater)=="table" and R.skater.get)
-        if not live(candidate,version) then return end
-        local position=read and type(rider)=="table" and getmetatable(rider)==nil and rider.position
-        if typeof(position)=="vector" and M.finite(position.x) and M.finite(position.y) and M.finite(position.z) then
-            rx,rz=position.x-root[1],position.z-root[3]
+        if again then rx,rz=again.x,again.z
+        else
+            local gone,x,z=rider(candidate,version)
+            if gone then return end
+            if x then rx,rz=x,z end
         end
         local on_line=math.abs(rx*candidate.forward[3]-rz*candidate.forward[1])<=RIDER_AT_END_M
         -- A ray straight down at (x,z) from 1 m over the ride's end to 20 m under it. nil: a miss, a hit off its x,z
@@ -475,6 +548,20 @@ function P.new(R)
                 spot(t0+(t1-t0)/4,am),spot(t0+3*(t1-t0)/4,am)}}
         end
         local first,other=side_frame(1),side_frame(-1)
+        -- Publish a place this attempt gives: side 1 or -1 (place) at its frame's shift, or in place (place 0, which the
+        -- watch takes as side 1 at shift 0). A first attempt starts the watch from the rider it read (the ride's end when
+        -- it read none), holding where the bike lies; the watch counts once the publication completes, by a later retry
+        -- when this one fails part-way. The one more attempt publishes nothing when it gives the place the bike lies in.
+        local in_place=first
+        local function lay(place,frame,matrices)
+            local shift=place==0 and 0 or frame.shift
+            if again and again.place==place and again.shift==shift then return end
+            if not again and not candidate.watched and frame then
+                candidate.watched=true
+                candidate.watch={x=rx,z=rz,still=false,ticks=0,reads=0,place=place,shift=shift,frame=frame}
+            end
+            publish(candidate,version,matrices,true)
+        end
         if first and other and other.shift<first.shift-SIDE_PREFER_M then first,other=other,first end
         for _,frame in ipairs({first or false,other or false}) do
             local side=frame and frame.side
@@ -495,7 +582,7 @@ function P.new(R)
                     if not at_end or math.abs(back-at_end.y)>SIDE_STEP_M then plane=nil end
                 end
                 local matrices=plane and rest(place.x,place.z,plane,side)
-                if matrices then publish(candidate,version,matrices,true) return end
+                if matrices then lay(side,frame,matrices) return end
             end
         end
         -- Neither side passed: in place, exactly as before, on the five world-axis rays round the ride's end; the first
@@ -506,7 +593,7 @@ function P.new(R)
         if not plane then return end
         local matrices=rest(root[1],root[3],plane,1)
         if not matrices then return end
-        publish(candidate,version,matrices,true)
+        lay(0,in_place,matrices)
     end
     -- main.lua's handler for the SDK's level_unloading. Unlike unload it leaves this object open, so the next ride to
     -- end leaves its bike again. In this order, each before the removal calls, which can reenter: the generation fences

@@ -633,8 +633,8 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
 - After a crash (the bike going over, a hit at speed, or the rider being knocked off), press A to get up and
   release the controls for the return to the skateboard. The bike stays at the last measured position, then is laid
   on its side beside where the ride ended, clear of the rider, along consistent ground, including banks up to 35
-  degrees. Where the rider is is read once, as the bike is laid; if it cannot be read, the rider is taken to be where
-  the ride ended. Each side is moved off the ride's end, across, until the bike's nearest part is about 0.42 m beyond
+  degrees. Where the rider is is read as the bike is laid, and then for a few seconds after (below); if it cannot be
+  read as the bike is laid, the rider is taken to be where the ride ended. Each side is moved off the ride's end, across, until the bike's nearest part is about 0.42 m beyond
   the rider (0.30 m for a rider about 0.5 m wide, and 0.12 m for the step aside the game gives the rider when it stands
   them on the board, below); not at all when the rider is more than 0.42 m beyond either end of the bike, more than
   0.42 m beyond its far side, or already that far clear of it. A rider within 0.02 m of the line the ride ended on is
@@ -649,7 +649,16 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   within 0.20 m of that; so a ride that ends in the air within 0.20 m of the height of a raised top beside it (a
   bench, a wall's or a ledge's top) can have the bike laid on that top. The ground of each side is measured where the bike will lie, on seven rays: the centre and
   corners of where it will lie and two more across its middle. Missing, uneven or steeper ground in all three keeps
-  the bike visible in its last measured pose while placement retries. In the game (trials t205, t206 and t208,
+  the bike visible in its last measured pose while placement retries. Once the bike is laid the rider is read again
+  every half second (30 ticks), sixteen times, about eight seconds, and then not again. A rider who moved no more
+  than 0.10 m across the ground since the read before, at one read and at the read before it, is at rest; a rider
+  still moving is never acted on, also when they cross the bike. A rider at rest within 0.25 m of where the bike lies
+  (its boxes' footprint, across or beyond either end) has it laid once more, by the same rule from where they are now:
+  it moves when that gives another place, and stays where it lies when it gives none or the same one; either way it is
+  not laid again for that ride's end. A rider at rest further than that leaves it where it is and the reads go on. The
+  margin is less than the 0.42 m the bike is laid with, so the game's own step of the rider onto the board toward a
+  bike laid 0.42 m clear (0.30 m left, as in t363 below) does not move it. The next Mount, a level's unloading or
+  unloading the mod ends the reads. This has run in tests only until a game trial. In the game (trials t205, t206 and t208,
   2026-11-19, the plugin at 194a94b4): after each of the seven Returns on about level ground (three each in t205 and
   t206, one in t208) the parked bike was drawn on its side to the rider's right as seen from behind them, with a strip
   of ground between the rider's nearest shoe or the board and the near tyre, and no part of the rider or the board
@@ -713,10 +722,16 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   still covered in tests only. Not seen in the game: the 0.20 m rule beside a real ledge, a bank. Known: the 0.42 m is
   worked out on flat ground; on a bank the tilt brings the nearest part closer: in constructed runs with the shipped
   mesh's boxes and the bank falling in 16 directions, down to 0.37 m on a 20 degree bank and 0.30 m on a 34 degree
-  one, least where it falls diagonally to the heading (0.41 and 0.40 m where it falls along or across it). Where the
-  rider is is read once, when the bike is laid, as the ride ends and before the Return places the rider: a rider still
-  moving then (thrown clear in a crash, or knocked down, as in t361) is not followed, and on that tick the read
-  follows the riding bike's lean, not where the rider will come to rest. Where the ground round the rider is not level (beside a kerb, for one) the Return can put the
+  one, least where it falls diagonally to the heading (0.41 and 0.40 m where it falls along or across it). Riders
+  were moved for several seconds after the bike was laid: besides the step onto the board above, in t362 (the plain
+  copy) the Return's looks 1.63 and 4.45 s after the first ride's end were round places 0.87 m apart along the
+  heading (lines 640, 653, 655), and its second Return took 7.85 s and logged "Return waits for the rider: neither on
+  the board nor on foot" five times (lines 752, 765, 771, 776); so the rider is read again for about eight seconds
+  after the lay (above). Known: the read as the bike is laid, on the tick the ride ends, follows the riding bike's
+  lean, not where the rider will come to rest, so after a fall the first place can be wrong, and the bike laid once
+  more a second or so later is a visible jump. A rider who is moved, or who gets up from the ground and steps into
+  the bike, later than about eight seconds after the ride's end is not followed, and after the one more lay the bike
+  does not move again. Where the ground round the rider is not level (beside a kerb, for one) the Return can put the
   rider at one of eight places 1.05 m away round them, one straight to either side among them
   (bmx_playable_entry.lua, STAND), which may be where the bike now lies. Only the ground under a place's seven rays is
   looked at: something narrower than about 0.26 m across, or shorter than the bike along it, standing between the

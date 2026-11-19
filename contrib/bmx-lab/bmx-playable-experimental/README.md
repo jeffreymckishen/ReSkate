@@ -633,15 +633,21 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
 - After a crash (the bike going over, a hit at speed, or the rider being knocked off), press A to get up and
   release the controls for the return to the skateboard. The bike stays at the last measured position, then is laid
   on its side beside where the ride ended, along consistent ground, including banks up to 35 degrees: first to the
-  side it falls to on its own, its nearest part 0.30 m from the line the ride ended on; when the ground there is
-  missing, uneven or too steep, to the other side; and when neither side's ground passes, where it stood, as before.
-  The ground of each side is measured where the bike will lie. Missing, uneven or steeper ground in all three keeps
-  the bike visible in its last measured pose while placement retries. Laying it beside has run in tests only; it
-  has not yet been seen in the game. Known: the bike is laid down as the ride ends, before the Return places the
-  rider; where the ground round the rider is not level (beside a kerb, for one) the Return can put the rider at one of
-  eight places 1.05 m away round them, one straight to either side among them (bmx_playable_entry.lua, STAND), which
-  may be where the bike now lies. And only the ground under the five rays of a place is looked at, so a post or wall standing there
-  is not seen. It is a parked visual model; it does not
+  side it has always been laid on (the same side of its heading after every ride, whichever way the bike leaned),
+  its nearest part about 0.30 m from the line the ride ended on; when the ground
+  there is missing, uneven, too steep, or more than 0.20 m above or below where the ride ended (a ledge, stairs or a
+  raised top beside it), to the other side; and when neither side's ground passes, where it stood, as before. The
+  ground of each side is measured where the bike will lie, on seven rays: the centre and corners of where it will lie
+  and two more across its middle. Missing, uneven or steeper ground in all three keeps the bike visible in its last
+  measured pose while placement retries. Laying it beside has run in tests only; it has not yet been seen in the
+  game. Known: the 0.30 m is worked out on flat ground; on a bank the tilt brings the nearest part closer: in
+  constructed runs with the shipped mesh's boxes, down to 0.26 m on a 20 degree bank and 0.20 m on a 34 degree one. The bike is laid down as the ride ends, before the
+  Return places the rider; where the ground round the rider is not level (beside a kerb, for one) the Return can put
+  the rider at one of eight places 1.05 m away round them, one straight to either side among them
+  (bmx_playable_entry.lua, STAND), which may be where the bike now lies. Only the ground under a place's seven rays is
+  looked at: something narrower than about 0.26 m across, or shorter than the bike along it, standing between the
+  rays (a post, a railing, a row of kerb stones) is not seen, and what a ray reports that starts inside something
+  over 1 m tall (a wall, a parked car) is not known. It is a parked visual model; it does not
   roll or collide with the player. The bank placement has constructed tests and still needs a live fall trial.
   Mount again when ready, either there or wherever you have moved. There is only one bike: a successful mount
   replaces the parked model, and a refused mount restores it. Changing levels or unloading the mod removes it.
@@ -659,19 +665,20 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   eight parts; in t176 and t177 it was still there when the next Mount began. The next Mount took it away and placed
   the riding bike in one frame: spawning took 18 to 20 ms in 1 tick at the four later Mounts of t176 and t177, as on
   the beta before the fix. No screenshot shows two bikes or a part left behind. In t176 the bike lay down in the same
-  tick as the ride's end; in t178, after a ride that was still moving, it stayed upright for 2.05 s, because two of the five
-  ground rays met something 0.69 to 1.00 m above the ground (what they met is not known), and then lay down. What a
+  tick as the ride's end; in t178, after a ride that was still moving, it stayed upright for 2.05 s, because one or two of the
+  five ground rays met something 0.69 to 1.00 m above the ground (what they met is not known), and then lay down. What a
   player sees is wrong in one way: the game puts the rider on the skateboard where the bike stood, so the lying bike
   was drawn through the rider's foot and board in every close screenshot between rides (which is why the bike is now
   laid beside where the ride ended, above). One launch of those files
   died: in trial t174, the first launch of the fix, the game ended during the play level's load (exit code
-  0xc0000409, no dump, and Windows' error reporting recorded that it ended the process). The 29 launches that followed
-  on the same files did not die (t176 to t178 and the launch checks t179 to t204), nor did about 120 earlier launches
-  on the same ReSkate. Two readings of the SDK's source found no way for the parked bike to end the game, and the
-  cause is not known. In that window the only thing the fix did that the beta before it did not was read the level's
-  name on every tick. Since 2026-11-19 the parked bike makes no SDK call while no bike is parked: it reads the level's
-  name only when a ride ends, when a Mount's model check holds its boxes or uses them, and while a bike is parked.
-  That part has run in tests only. Its parts are set as solid objects: as far as the trials show they
+  0xc0000409, no dump; a Windows error-reporting entry names WerSvcKernelMsgDone as what ended the process). The 29
+  launches that followed on the same files did not die (t176 to t178 and the launch checks t179 to t204), nor, by the
+  trial notes' count, did about 120 earlier launches on the same ReSkate. Two readings of the SDK's source found no way
+  for the parked bike to end the game, and the cause is not known. In that window the only thing the fix did that the
+  beta before it did not was read the level's name on every tick. Since 2026-11-19 the parked bike makes no SDK call
+  while no bike is parked: it reads the level's name only when a ride ends, when a Mount's model check holds its boxes
+  or uses them, and while a bike is parked. That part has run in tests only, and it is not known to have anything to
+  do with the t174 death. Its parts are set as solid objects: as far as the trials show they
   have no physics bodies of their own, so the bike still collides with nothing, and the SDK does not search a solid
   object for bodies to make not solid (the parked parts made no such line in t176 to t178). For the riding bike's
   parts, which are set not solid, that search found and ghosted a body that was not theirs (trial t161, 2026-11-18).

@@ -244,7 +244,7 @@ end
 -- between neighbouring spokes grows to 0.16 m at the ring, and anything under 0.55 m tall between the ring's points is
 -- not seen. up_m: the ray up from a place starts 0.30 m over its ground.
 -- Rays a tick (look_step): 21 at most on a look's first tick, then 41 or 45 for a place's way, 37 for the place and
--- 35 for the ground under the board, under the SDK's 64 (50 with parked_bike.lua's 5 on the same tick). The board's
+-- 35 for the ground under the board, under the SDK's 64 (64 with parked_bike.lua's 19 on the same tick). The board's
 -- 35 do not fit beside the place's 37, so they take a tick of their own.
 -- queue_ms: the SDK's 5 s teleport queue lifetime and 100 ms, as the Return's placement waits (handback_step). wait_ms
 -- bounds the whole wait for the teleport; settle_ms and settle_samples are the rider read the same way (on the board,

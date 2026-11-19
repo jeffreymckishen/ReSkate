@@ -127,7 +127,7 @@ reskate.menu.page("BMX",function(ui)
     end
     ui:note("Mount where you want to ride, including slopes and uneven ground: hold LB, press A, then let go of the controls. Leave a little room for the bike.")
     ui:note("A pedals, B brakes, the left stick steers, clicking the right stick hops.")
-    ui:note("F8 or LB + RB + R3 goes back to the skateboard. After a fall, press A to get up. The bike stays where you left it; mount again when you are ready.")
+    ui:note("F8 or LB + RB + R3 goes back to the skateboard. After a fall, press A to get up. The bike is left lying where you got off; mount again when you are ready.")
     ui:note("Back on the skateboard, hold LB, then press A to ride again, standing still with the controls released. Pausing or opening Insert ends the ride.")
     -- Only a ReSkate that cannot reuse the parked bike limits the mounts of a launch.
     if s.body_reuse==false then ui:note("This ReSkate allows "..tostring(s.attempt_limit).." mounts a game launch; restart the game for more.") end

@@ -75,7 +75,13 @@ local function game()
         if g.depth>0 then note("entities.remove "..id);g.seq[#g.seq+1]="remove "..id;g.drawn[id]=nil end
         return remove(id)
     end
-    function R.level.current() note("level.current");return current() end
+    -- g.blank_check: the name cannot be read inside the parked bike's bounds_checked (Spawn's whole check), and only
+    -- there. CONSTRUCTED: the SDK gives an empty name only between an unloading and the next load (plugin_api.cpp level).
+    function R.level.current()
+        note("level.current")
+        if g.blank_check and g.method=="bounds_checked" then return {name=""} end
+        return current()
+    end
     function R.time.now() note("time.now");return now() end
     function R.world.raycast(...) note("world.raycast");return raycast(...) end
     function R.world.physics.create(...) g.creates+=1;g.seq[#g.seq+1]="create";return create(...) end
@@ -203,7 +209,8 @@ local function laid(o)
         local y=f.b*(from.x-f.root[1])+f.c*(from.z-f.root[3])
         if f.ground then y=f.ground(from.x,from.z,y,f.n) end
         if y==nil then return nil end
-        return vector.create(from.x,y,from.z)
+        -- f.off(n): how far off its x the n-th ray's hit is reported.
+        return vector.create(from.x+(f.off and f.off(f.n) or 0),y,from.z)
     end
     function api.entities.set(id,_,transform)
         f.set_calls+=1;f.sets[id]=table.clone(transform.matrix);return true
@@ -718,7 +725,7 @@ function T.run()
                 local rows=rows_of(g,by["ride "..n.."'s end"])
                 local _,c=tally(rows)
                 check(c["leave: level.current"]==1 and c["leave: time.now"]==1 and c["leave: entities.set"]==8
-                    and c["step: world.raycast"]==5,how..": ride "..n.."'s end: "..tally(rows))
+                    and c["step: world.raycast"]==7,how..": ride "..n.."'s end: "..tally(rows))
             end
             -- Over the whole order: step calls only while a bike is parked, and the only level reads without one are
             -- the model check's and leave's.
@@ -832,12 +839,17 @@ function T.run()
     end)
 
     case("a set held while the name cannot be read is held under the last name read, and the first name read decides",function()
-        -- No name read yet: held under none, so the first readable name forgets it (as when step read the level each tick).
+        -- No name read since the load: held under none. The set was checked since the load (an unloading would have
+        -- forgotten it), so the first readable name is not evidence that it came from another level: kept.
         local f=lone()
         f.world=nil
         check(f.owner:bounds_checked() and f.owner:held_box(1)~=nil and f.owner:held_box(3)~=nil,"held; part 1's unreadable name keeps it")
         f.world="first level"
-        check(f.owner:held_box(1)==nil,"the first name read forgets a set held under none")
+        check(f.owner:held_box(1)~=nil,"the first name read keeps a set held under none")
+        f.world="another level"
+        check(f.owner:held_box(1)==nil,"a second name read forgets it")
+        f.world="first level"
+        f.boxes()
         -- A name read, then an unreadable one at the whole check: held under the name read.
         check(f.owner:bounds_checked() and f.owner:held_box(1)~=nil,"held under first level")
         f.world=nil
@@ -885,7 +897,7 @@ function T.run()
             check(m[5]*side[1]+m[7]*side[3]>.9 and math.abs(m[6]-math.cos(math.rad(75)))<1e-6,how..": its top towards that side, reclined 75 degrees")
             local per={}
             for n=at+1,#g.rows do local row=g.rows[n];if row.call=="world.raycast" then per[row.tick]=(per[row.tick] or 0)+1 end end
-            for tick,n in per do check(n<=15,how..": at most 15 rays in tick "..tick..": "..n) end
+            for tick,n in per do check(n<=19,how..": at most 19 rays in tick "..tick..": "..n) end
         end
     end)
 
@@ -894,7 +906,7 @@ function T.run()
             local first=laid({yaw=yaw})
             check(first.leave(),"drawn upright")
             first.now+=500;first.step()
-            check(first.owner:status().settled and first.per_step[#first.per_step]==5,"flat ground: the first side on five rays")
+            check(first.owner:status().settled and first.per_step[#first.per_step]==7,"flat ground: the first side on seven rays")
             local m1=first.copy()
             for _,kind in {"step","miss","high"} do
                 local f=laid({yaw=yaw})
@@ -920,7 +932,7 @@ function T.run()
                 local s=f.side
                 local reflected=M.sub(u1,M.mul(s,2*M.dot(u1,s)))
                 check(M.length(M.sub(u2,reflected))<1e-9 and M.dot(u2,s)<-.9,kind..": the top is the mirror of the first side's")
-                check(f.per_step[#f.per_step]<=10,kind..": no in-place rays: "..f.per_step[#f.per_step])
+                check(f.per_step[#f.per_step]<=14,kind..": no in-place rays: "..f.per_step[#f.per_step])
             end
         end
     end)
@@ -957,7 +969,7 @@ function T.run()
         check(f.owner:status().settled,"ground that comes back settles it")
     end)
 
-    case("never more than 15 rays in a step: each place refused at its fifth ray",function()
+    case("each place refused at its fifth ray: 15 rays a step",function()
         for _,yaw in {0,1.1} do
             local f=laid({yaw=yaw})
             f.ground=function(_,_,y,n) if n%5==0 then return nil end;return y end
@@ -976,7 +988,7 @@ function T.run()
                 if which=="other" then f.ground=function(_,_,y,n) if n==1 then return nil end;return y end end
                 check(f.leave(),"drawn")
                 f.now+=500;f.step()
-                check(f.owner:status().settled and f.per_step[1]==(which=="first" and 5 or 6),which..": settled on its side: "..f.per_step[1])
+                check(f.owner:status().settled and f.per_step[1]==(which=="first" and 7 or 8),which..": settled on its side: "..f.per_step[1])
                 local side=which=="first" and f.side or {-f.side[1],0,-f.side[3]}
                 local near,_,gap=lying(f.sets,f.low,f.high,f.root,side,f.b,f.c)
                 check(math.abs(gap-.015)<1e-6,which..": 15 mm over the slope: "..gap)
@@ -1036,6 +1048,170 @@ function T.run()
             check(M.dot({ma[5],ma[6],ma[7]},a.side)>.9 and M.dot({mb[5],mb[6],mb[7]},a.side)<-.9,"up axes on opposite sides")
             check(math.abs(ma[6]-mb[6])<1e-12,"the same recline from vertical")
             check(math.abs(ma[9]-mb[9])<1e-12 and math.abs(ma[10]-mb[10])<1e-12 and math.abs(ma[11]-mb[11])<1e-12,"the heading kept")
+        end
+    end)
+
+    case("P2 with the name unreadable at every whole check: the next Mount still takes the one-tick check, as at bd622e22",function()
+        -- bd622e22's step read the name on idle ticks, so a whole check that could not read it held the set under the
+        -- name read before; here the set is held under none since the unloading, and the leave's first read keeps it.
+        for _,same_call in {false,true} do
+            local how=same_call and "unloading and loaded in one call" or "unloading, then loaded later"
+            local g=game()
+            g.blank_check=true
+            local w=g.w
+            local kinds={}
+            local function mount(label)
+                local from=#g.bounds
+                g.mount(label)
+                kinds[#kinds+1]=label.." "..g.check_kind(from,#g.bounds)
+            end
+            g.start(same_call)
+            mount("Mount 1");g.ride_and_return();w.tick(70)
+            mount("Mount 2");g.ride_and_return();w.tick(70)
+            if same_call then w.level=PLAY;g.level_changed(PLAY,PLAY)
+            else w.level=nil;g.level_changed(PLAY,"");w.tick(3);w.level=PLAY;g.level_changed("",PLAY) end
+            w.tick(200)
+            mount("Mount 3");g.ride_and_return();w.tick(70)
+            mount("Mount 4")
+            local text=table.concat(kinds,", ")
+            check(text=="Mount 1 whole, Mount 2 one tick, Mount 3 whole, Mount 4 one tick",how..": "..text)
+        end
+    end)
+
+    case("a set checked after an unloading while the name could not be read is kept by the first name read after it",function()
+        local f=lone()
+        check(f.leave(),"drawn in the first level")
+        f.owner:level_unloading()
+        f.world=nil
+        f.mount()
+        check(f.owner:bounds_checked(),"the next Mount's whole check holds the set, the name unreadable")
+        f.world="next level"
+        check(f.leave("next level") and f.drawn(),"its ride's end, the name read again, leaves its bike")
+        check(f.owner:held_box(1)~=nil and f.owner:held_box(3)~=nil,"and the set is still held for the next Mount")
+        f.owner:unload()
+    end)
+
+    case("a suspended bike's step still reads the level each tick: a name change while suspended removes it before any resume",function()
+        local f=lone()
+        check(f.leave() and f.drawn(),"drawn")
+        f.owner:suspend()
+        local reads=f.level_reads
+        for _=1,3 do f.now+=16;f.owner:step() end
+        check(f.level_reads==reads+3,"three steps, three level reads: "..(f.level_reads-reads))
+        f.world="a level with no event"
+        f.now+=16;f.owner:step()
+        check(not f.owner:resume() and not f.drawn() and not f.owner:status().visible,"the name change cleared it: nothing to resume")
+        f.owner:unload()
+    end)
+
+    case("a leave whose name cannot be read is compared with the last name read, and refused when Core's differs",function()
+        local f=lone()
+        check(f.owner:bounds_checked(),"the model check read the first level")
+        f.world=nil
+        check(not f.leave("second level"),"Core's level is another: refused")
+        local st=f.owner:status()
+        check(not st.pending and not st.visible and not f.drawn(),"and no candidate is kept")
+        f.owner:unload()
+    end)
+
+    case("a side place's ground rays: the centre, the four corners and two more across the middle of the lying bike's footprint",function()
+        for _,yaw in {0,.7,math.rad(-145)} do
+            local f=laid({yaw=yaw})
+            check(f.leave(),"drawn")
+            f.now+=500;f.step()
+            check(f.owner:status().settled and f.per_step[1]==7,"the first side on seven rays")
+            -- The footprint from the drawn boxes: flat ground, so the lying bike is the flat recline moved up only.
+            local t0,t1,a0,a1=math.huge,-math.huge,math.huge,-math.huge
+            each_corner(f.sets,f.low,f.high,function(p)
+                local d=M.sub(p,f.root)
+                local t,a=d[1]*f.side[1]+d[3]*f.side[3],d[1]*f.heading[1]+d[3]*f.heading[3]
+                t0,t1,a0,a1=math.min(t0,t),math.max(t1,t),math.min(a0,a),math.max(a1,a)
+            end)
+            check(math.abs(t0-LAY_CLEAR_M)<1e-6,"its near edge 0.30 m across: "..t0)
+            local tm,am=(t0+t1)/2,(a0+a1)/2
+            local want={{tm,am},{t0,a0},{t1,a0},{t1,a1},{t0,a1},{t0+(t1-t0)/4,am},{t0+3*(t1-t0)/4,am}}
+            for i,s in want do
+                local r=f.rays[i]
+                local d={r[1]-f.root[1],0,r[2]-f.root[3]}
+                local t,a=d[1]*f.side[1]+d[3]*f.side[3],d[1]*f.heading[1]+d[3]*f.heading[3]
+                check(math.abs(t-s[1])<1e-6 and math.abs(a-s[2])<1e-6,"ray "..i.." at across "..t.." along "..a.." against "..s[1].." "..s[2])
+            end
+        end
+    end)
+
+    case("a side place's ray whose hit is reported off its x,z refuses that place only",function()
+        local f=laid({yaw=.4})
+        f.off=function(n) return n==2 and .03 or 0 end
+        check(f.leave(),"drawn")
+        f.now+=500;f.step()
+        check(f.owner:status().settled and f.per_step[1]==2+7,"the first side refused at its second ray, the other side taken: "..f.per_step[1])
+        local near=lying(f.sets,f.low,f.high,f.root,{-f.side[1],0,-f.side[3]})
+        check(math.abs(near-LAY_CLEAR_M)<1e-6,"on the other side: "..near)
+    end)
+
+    case("a side place lower or higher than the ride's end, a ledge, stairs or a raised top, is refused; a kerb's height is not",function()
+        for _,o in {{yaw=0},{yaw=.7},{b=math.tan(math.rad(15)),yaw=-1.2}} do
+            for _,drop in {-.5,-3,-15,.6,.95,-.15,.15} do
+                local f=laid(o)
+                -- The ground more than 0.25 m to the first side is drop higher; flat elsewhere.
+                f.ground=function(x,z,y)
+                    local t=(x-f.root[1])*f.side[1]+(z-f.root[3])*f.side[3]
+                    if t>.25 then return y+drop end
+                    return y
+                end
+                check(f.leave(),drop..": drawn")
+                f.now+=500;f.step()
+                check(f.owner:status().settled,drop..": settled")
+                local kerb=math.abs(drop)<=.2
+                local side=kerb and f.side or {-f.side[1],0,-f.side[3]}
+                local near=lying(f.sets,f.low,f.high,f.root,side,f.b,f.c)
+                check(near>.27 and near<.32,drop..": "..(kerb and "the first side, a kerb's step" or "refused, the other side taken")..": "..near)
+                -- Refused after its seven rays, or at a ray that meets ground over 1 m above the ride's end (on the bank).
+                check(kerb and f.per_step[1]==7 or not kerb and f.per_step[1]>7 and f.per_step[1]<=14,drop..": rays "..f.per_step[1])
+            end
+        end
+        -- Both sides over a drop (the top of a narrow wall): the in-place rays 0.6 m out meet the drop too, nothing settles.
+        local f=laid()
+        f.ground=function(x,z,y) if math.abs(x-f.root[1])>.25 then return y-1 end;return y end
+        check(f.leave(),"drawn")
+        f.now+=500;f.step()
+        check(not f.owner:status().settled and f.owner:status().visible,"on a narrow top the upright bike stays")
+    end)
+
+    case("a bench or low wall 0.30 m wide along the heading anywhere in a side's footprint refuses that side",function()
+        for _,yaw in {0,1.9} do
+            local base=laid({yaw=yaw})
+            base.leave();base.now+=500;base.step()
+            local _,far=lying(base.sets,base.low,base.high,base.root,base.side)
+            local width=far-LAY_CLEAR_M
+            check((width/4)<.30,"the middle rays split the footprint into spans under 0.30 m: "..width)
+            local count=0
+            local from=LAY_CLEAR_M-.29
+            while from<=far do
+                local f=laid({yaw=yaw})
+                f.ground=function(x,z,y)
+                    local t=(x-f.root[1])*f.side[1]+(z-f.root[3])*f.side[3]
+                    if t>from and t<from+.30 then return y+.45 end
+                    return y
+                end
+                f.leave();f.now+=500;f.step()
+                check(f.owner:status().settled,"settled")
+                local near=lying(f.sets,f.low,f.high,f.root,{-f.side[1],0,-f.side[3]})
+                check(math.abs(near-LAY_CLEAR_M)<1e-6,"a bench from "..from.." m: the other side: "..near)
+                count+=1;from+=.02
+            end
+            check(count>40,"benches tried: "..count)
+        end
+    end)
+
+    case("never more than 19 rays in a step: each place refused at its last ray",function()
+        for _,yaw in {0,1.1} do
+            local f=laid({yaw=yaw})
+            f.ground=function(_,_,y,n) if n==7 or n==14 or n==19 then return nil end;return y end
+            check(f.leave(),"drawn")
+            for _=1,4 do f.now+=500;f.step() end
+            for i,n in f.per_step do check(n==19,"step "..i..": 19 rays: "..n) end
+            check(not f.owner:status().settled,"nothing settled")
         end
     end)
 

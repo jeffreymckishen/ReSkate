@@ -13,6 +13,12 @@ local MAX_SLOPE=math.tan(math.rad(35))
 -- rider on a board as about 0.5 m wide (bmx_playable_entry.lua, round 6: 0.56 m across), 0.25 m either side, so the
 -- boxes stay clear of that; the boxes are larger than the mesh, so the mesh is at least this far.
 local LAY_CLEAR_M=.30
+-- How far a side place's ground, its fitted plane carried back to the ride's end, may be above or below the ride's end:
+-- a kerb's height. A side place further down or up is over a ledge, stairs or a roof edge, or on a raised top beside
+-- the ride's end, and is refused (the in-place settle cannot be: one of its rays is at the ride's end). The ride's end
+-- is on the ground: in trials t176 and t178 (2026-11-19, TRIAL_PARK "settle rays" lines) the in-place ray there met
+-- the ground 0.001 to 0.005 m above it at every settle attempt.
+local SIDE_STEP_M=.20
 -- side 1 reclines the bike as it always has; side -1 is its mirror image, the recline the other way about the heading.
 local function resting_rotation(normal,forward,side)
     local basis=M.basis(normal,forward)
@@ -91,8 +97,12 @@ function P.new(R)
         -- An unavailable name is not evidence of travel. Wait without touching entities or ground.
         if type(name)~="string" or #name==0 then return nil end
         if name~=level then
-            -- Another level's model may differ: its parts are checked again.
-            held=false
+            -- Another level's model may differ: its parts are checked again. But the first name read since the load or
+            -- the last unloading (level nil) is not evidence of another level: a set held now was checked since then,
+            -- as the unloading forgot any older set, and the SDK changes a non-empty name only through an unloading
+            -- (plugin_host.cpp set_level). So a set held under no name is kept, as it was at bd622e22, whose step had
+            -- read the name on the idle ticks before.
+            if level~=nil then held=false end
             object:clear()
             if closed or generation~=version+1 then return nil end
             level=name
@@ -104,9 +114,12 @@ function P.new(R)
     -- leave or step, or forget_bounds. The name is read here, before the set is held, so the set is held under the
     -- level it was checked in: step reads no level while nothing is parked. A name that cannot be read now is not
     -- evidence of travel, so the set is held under the last name read, as it was when step read the level every tick;
-    -- when no name has been read since the last unloading, the first name read later is a change and forgets the set,
-    -- so a set held under no name is used only while the name stays unreadable, the level events still forgetting it.
-    -- Closed, or inside one of this object's own SDK calls, it reads nothing, as before.
+    -- when no name has been read since the last unloading, it is held under none, and the first name read later keeps
+    -- it (observe_level). Closed, or inside one of this object's own SDK calls, it reads nothing, as before.
+    -- One difference from bd622e22 remains, by design: a name that goes A, B, A with no level event while nothing is
+    -- parked is read only at the ends, so the set is kept where bd622e22 forgot it. The SDK fires level_unloading
+    -- whenever a non-empty name changes (plugin_host.cpp set_level), which forgets the set on both, and Spawn's
+    -- one-tick check still compares all eight boxes exactly.
     function object:bounds_checked()
         for part=1,#G.blueprints do if not bounds[part] then return false end end
         if not closed and not calling then
@@ -249,9 +262,9 @@ function P.new(R)
         -- (2026-11-19) the game died during the play level's load (exit 0xc0000409, no dump; 29 later launches of the
         -- same files did not), when this step read the level every tick. Two readings of the SDK's source found no way
         -- for that read to end the game and the cause is not known; but nothing needs the read while nothing is
-        -- parked, and it cost every tick (the tick cost's parked section 0.004 to 0.009 ms in t176 to t178, against
-        -- 0.001 to 0.002 ms in t175 on 20281f90). The level is read where it is needed: leave, bounds_checked and held_box. Removals still owed
-        -- are retried as before, without the read.
+        -- parked, and it cost every tick (the tick cost's parked section was 0.004 to 0.009 ms in t176 to t178 across
+        -- riding and parked ticks, against 0.001 to 0.002 ms in t175 on 20281f90). The level is read where it is
+        -- needed: leave, bounds_checked and held_box. Removals still owed are retried as before, without the read.
         if not current then
             if next(requested)~=nil then retry_owed() end
             return
@@ -277,11 +290,13 @@ function P.new(R)
         -- passes taken: to the side the bike has always reclined to, to the other side with the recline mirrored, and
         -- in place as before. Each side place is moved off the ride's end along the way the bike's own top points once
         -- reclined on flat ground, until its nearest box corner is LAY_CLEAR_M from the upright plane through the
-        -- ride's end along the heading, and its ground is measured where it will lie. At most 15 rays an attempt,
-        -- under the SDK's 64 a tick for the plugin. None passing, the upright bike stays and the next attempt comes
-        -- RETRY_MS later, as before.
+        -- ride's end along the heading, and its ground is measured where it will lie, on seven rays; a side place
+        -- whose ground is more than SIDE_STEP_M above or below the ride's end is refused. At most 19 rays an attempt
+        -- (7, 7 and 5): with the Return's look's 45 on the same tick, 64, the SDK's limit a tick for the plugin
+        -- (plugin_api.cpp raycast refuses the ray after raycasts_per_tick, 64 in plugin_vm.h). None passing, the
+        -- upright bike stays and the next attempt comes RETRY_MS later, as before.
         local root=candidate.root
-        -- Five rays straight down at spots, each from 1 m over the ride's end to 20 m under it, and the plane fitted
+        -- A ray straight down at each spot, each from 1 m over the ride's end to 20 m under it, and the plane fitted
         -- to the hits about (cx,cz). nil refuses this place only: a miss, a hit off its x,z or out of that reach, an
         -- uneven plane or one too steep. The second result says the candidate went during a ray.
         local function ground(cx,cz,spots)
@@ -338,8 +353,12 @@ function P.new(R)
             return matrices
         end
         -- A side place, from the boxes on flat ground with that side's recline: the root moved along the horizontal
-        -- of the bike's own up axis until the nearest corner is LAY_CLEAR_M across, and five spots for the ground, the
-        -- centre and four corners of the lying bike's footprint (a rectangle along the heading). nil without boxes.
+        -- of the bike's own up axis until the nearest corner is LAY_CLEAR_M across, and seven spots for the ground,
+        -- the centre and four corners of the lying bike's footprint (a rectangle along the heading) and two more
+        -- across its middle, a quarter of its width in from each long side. The corners alone leave the footprint's
+        -- middle unseen across about 0.52 m (the shipped boxes: 1.03 m wide): a bench or low wall along the heading
+        -- there was missed and the bike drawn through it. With the two more, no span across the middle is wider than a
+        -- quarter of the width, 0.26 m. nil without boxes.
         local function side_place(side)
             local flat=resting_rotation({0,1,0},candidate.forward,side)
             if not flat then return nil end
@@ -357,13 +376,19 @@ function P.new(R)
             local offset=LAY_CLEAR_M-t0
             local x,z=root[1]+across[1]*offset,root[3]+across[3]*offset
             local function spot(t,a) return {x+across[1]*t+along[1]*a,z+across[3]*t+along[3]*a} end
-            return {x=x,z=z,spots={spot((t0+t1)/2,(a0+a1)/2),spot(t0,a0),spot(t1,a0),spot(t1,a1),spot(t0,a1)}}
+            local am=(a0+a1)/2
+            return {x=x,z=z,spots={spot((t0+t1)/2,am),spot(t0,a0),spot(t1,a0),spot(t1,a1),spot(t0,a1),
+                spot(t0+(t1-t0)/4,am),spot(t0+3*(t1-t0)/4,am)}}
         end
         for _,side in ipairs({1,-1}) do
             local place=side_place(side)
             if place then
                 local plane,gone=ground(place.x,place.z,place.spots)
                 if gone then return end
+                -- The plane carried back to the ride's end: further than a kerb from it is another level of ground.
+                if plane and math.abs(plane.a+plane.b*(root[1]-place.x)+plane.c*(root[3]-place.z)-root[2])>SIDE_STEP_M then
+                    plane=nil
+                end
                 local matrices=plane and rest(place.x,place.z,plane,side)
                 if matrices then publish(candidate,version,matrices,true) return end
             end

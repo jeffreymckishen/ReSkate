@@ -584,7 +584,7 @@ function Tests.run()
     for _=1,600 do now+=16;delayed:step() end
     check(delayed:status().visible and not delayed:status().settled,
         "more than 120 unavailable frames retain the measured bike")
-    -- Each attempt tries the two side places and in place, five rays each, each refused at its fifth here.
+    -- Each attempt tries the two side places (seven rays each) and in place (five), each refused at its fifth here.
     check(queries>15 and queries<=15*(1+math.floor((now-began)/500)),
         "even failures at the fifth ray use at most one bounded attempt of 15 rays per half second")
     missing_fifth=false;now+=500;delayed:step()
@@ -640,8 +640,8 @@ function Tests.run()
                 if f.missing_fifth and f.queries%5==0 then return nil end
                 local dx,dz=from.x-f.root[1],from.z-f.root[3]
                 local y=f.b*dx+f.c*dz
-                -- The centre of every place: each place's first ray (two side places, then in place, five rays each).
-                if (f.queries-1)%5==0 then y+=f.center_bump end
+                -- The centre of every place: each place's first ray (two side places of seven rays, then in place).
+                if f.queries==1 or f.queries==8 or f.queries==15 then y+=f.center_bump end
                 if f.invalid_y then y=0/0 end
                 return vector.create(from.x,y,from.z)
             end
@@ -700,8 +700,8 @@ function Tests.run()
         }) do
             parked_slope_cases+=1
             local f=slope_fixture(unpack(surface));f.owner:step()
-            check(f.owner:status().visible and f.owner:status().settled and f.queries==5,
-                "flat ground, either bank direction and the accepted 35 degree edge settle from five hits")
+            check(f.owner:status().visible and f.owner:status().settled and f.queries==7,
+                "flat ground, either bank direction and the accepted 35 degree edge settle from seven hits")
             plane_clearance(f)
             local queries,calls,matrices=f.queries,f.set_calls,copy(f.sets)
             for _=1,300 do f.now+=16;f.owner:step() end
@@ -721,12 +721,12 @@ function Tests.run()
             check(f.owner:status().visible and not f.owner:status().settled and same_visible(f.sets,f.original),
                 "missing, conflicting, too-steep or non-finite floor retains the measured visual")
             local queries,calls=f.queries,f.set_calls
-            check(queries>=1 and queries<=15 and calls==8,"failed slope placement never partly replaces the retained bike")
+            check(queries>=1 and queries<=19 and calls==8,"failed slope placement never partly replaces the retained bike")
             for _=1,20 do f.owner:step() end
             f.now=499;f.owner:step()
             check(f.queries==queries and f.set_calls==calls,"invalid floor still respects the half-second retry bound")
             f[bad.name]=bad.repair;f.now=500;f.owner:step()
-            check(f.owner:status().visible and f.owner:status().settled and f.queries==queries+5,
+            check(f.owner:status().visible and f.owner:status().settled and f.queries==queries+7,
                 "the same retained bike can settle when streaming or floor data recovers")
             plane_clearance(f)
             f.owner:unload()
@@ -842,7 +842,7 @@ function Tests.run()
                 "one bounded retry republishes the same eight IDs before any ground work")
             f.now=999;f.owner:step();check(f.queries==0,"successful recovery does not busy-retry settlement")
             f.now=1000;f.owner:step()
-            check(f.queries==5 and f.owner:status().settled,"later ground placement uses the original five-ray policy")
+            check(f.queries==7 and f.owner:status().settled,"later ground placement settles on the first side's seven rays")
             f.owner:unload();check(next(f.sets)==nil and not f.owner:status().cleanup_pending,"unload removes every attempted ID")
         end
         local uncertain=persistent_fixture();uncertain.throw_id=12

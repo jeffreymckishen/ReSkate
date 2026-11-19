@@ -4,8 +4,8 @@
   "flat_file_count": 121,
   "quota_file_count": 122,
   "expected_processes": 63,
-  "expected_cases": 1338,
-  "expected_assertions": 323374,
+  "expected_cases": 1347,
+  "expected_assertions": 323742,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -137,8 +137,8 @@
     {
       "source": "plugin/bmx_playable_entry.lua",
       "destination": "bmx_playable_entry.lua",
-      "bytes": 216388,
-      "sha256": "21B32FAEE4054C760125BD2EB7038727AAFA925A7219D1CB4E88840703650BFB"
+      "bytes": 216389,
+      "sha256": "066CAB186E5DF104ABB544AFE93BEC73D5CFE83D046451867500FE66738914C4"
     },
     {
       "source": "plugin/ride_r1_record.lua",
@@ -161,8 +161,8 @@
     {
       "source": "Test/playable_main_fixture.lua",
       "destination": "playable_main_fixture.lua",
-      "bytes": 10394,
-      "sha256": "DD4769F0E449A6CC44100354DA34638C7831E863632E1F50490D3D2075778BEB"
+      "bytes": 10402,
+      "sha256": "241A0034001F7392895FA14659081A2318C0F6391E070056547946D84A563C15"
     },
     {
       "source": "plugin/lease_source.lua",
@@ -420,8 +420,8 @@
     {
       "source": "Test/playable_grade_spawn_tests.lua",
       "destination": "playable_grade_spawn_tests.lua",
-      "bytes": 77925,
-      "sha256": "8553C12B9B70D568F540636769EF63FD93158F37B6D9EEC61E9B51D6063FE064"
+      "bytes": 77965,
+      "sha256": "E10F8963ACBA02481C551658E3A6E4FCEEE9062DBB097DF01A999500A71E811D"
     },
     {
       "source": "Test/core_session_renewable_tests.lua",
@@ -668,8 +668,8 @@
     {
       "source": "plugin/parked_bike.lua",
       "destination": "parked_bike.lua",
-      "bytes": 25903,
-      "sha256": "9652A89CDEE65F2ACB2A3C891A4F503BB35B4C928109BF540BB68B1BA40F2ECC"
+      "bytes": 28345,
+      "sha256": "0FA486B01AF4D14F235D3A694103745C0F3F8E640AE86DFC8496B25242D779D2"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -752,8 +752,8 @@
     {
       "source": "Test/parked_level_tests.lua",
       "destination": "parked_level_tests.lua",
-      "bytes": 71912,
-      "sha256": "FEDF3F1B31852772F7F3510418387398DC932FD662E90D923920E9E0FB650883"
+      "bytes": 81496,
+      "sha256": "8545EE90B38CB4D1EEA85571FBCB1A8002A44CA4075DBFDCDB02322095C2ED79"
     }
   ],
   "runtime_files": [
@@ -789,8 +789,8 @@
     },
     {
       "source": "plugin/bmx_playable_entry.lua",
-      "bytes": 216388,
-      "sha256": "21B32FAEE4054C760125BD2EB7038727AAFA925A7219D1CB4E88840703650BFB"
+      "bytes": 216389,
+      "sha256": "066CAB186E5DF104ABB544AFE93BEC73D5CFE83D046451867500FE66738914C4"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -869,8 +869,8 @@
     },
     {
       "source": "plugin/main.lua",
-      "bytes": 10355,
-      "sha256": "D1EB2F34EC226FF55F7243BE58CE8E72FF0E5973F4D10595603DFD14DD6F6D24"
+      "bytes": 10363,
+      "sha256": "4AFBC6601D28454CC7823983175A3F75A0C01D6D58005812DCEF667649546F99"
     },
     {
       "source": "plugin/mounted_pose.lua",
@@ -909,8 +909,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 119661,
-      "sha256": "BC80A2B893934F7DAE6D2714B0DCC575AAEB9B8522382ED7B194372662B8AE2D"
+      "bytes": 120492,
+      "sha256": "1FA12BFAEAC437AA4C74E1B3C30C020D395E61B5B9BEFC72990FDF13E327F84A"
     },
     {
       "source": "reskate-plugin.json",
@@ -954,8 +954,8 @@
     },
     {
       "source": "plugin/parked_bike.lua",
-      "bytes": 25903,
-      "sha256": "9652A89CDEE65F2ACB2A3C891A4F503BB35B4C928109BF540BB68B1BA40F2ECC"
+      "bytes": 28345,
+      "sha256": "0FA486B01AF4D14F235D3A694103745C0F3F8E640AE86DFC8496B25242D779D2"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -987,8 +987,8 @@
     {
       "source": "plugin/main.lua",
       "fixture": "Test/playable_main_fixture.lua",
-      "source_sha256": "D1EB2F34EC226FF55F7243BE58CE8E72FF0E5973F4D10595603DFD14DD6F6D24",
-      "fixture_sha256": "DD4769F0E449A6CC44100354DA34638C7831E863632E1F50490D3D2075778BEB",
+      "source_sha256": "4AFBC6601D28454CC7823983175A3F75A0C01D6D58005812DCEF667649546F99",
+      "fixture_sha256": "241A0034001F7392895FA14659081A2318C0F6391E070056547946D84A563C15",
       "prefix": "return function(reskate, require)\n",
       "suffix": "\nend\n"
     },
@@ -1469,8 +1469,8 @@
       "suite": "parked_level_tests",
       "invoked": "parked_level_tests",
       "context": "flat",
-      "expected_cases": 27,
-      "expected_assertions": 7722
+      "expected_cases": 36,
+      "expected_assertions": 8090
     }
   ]
 }

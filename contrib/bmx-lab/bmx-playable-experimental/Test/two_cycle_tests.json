@@ -4,8 +4,8 @@
   "flat_file_count": 120,
   "quota_file_count": 121,
   "expected_processes": 62,
-  "expected_cases": 1309,
-  "expected_assertions": 315615,
+  "expected_cases": 1311,
+  "expected_assertions": 315641,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -221,8 +221,8 @@
     {
       "source": "plugin/bike_spawn.lua",
       "destination": "bike_spawn.lua",
-      "bytes": 46752,
-      "sha256": "480346649512F2B3E676C069D8A24001975C9B4C3DB9C5E7B0D00F8F6016ADB9"
+      "bytes": 47366,
+      "sha256": "CD09D4BB9A58366D4DD462CE43415B15C1C5629146BC001A272B85425AD38CC2"
     },
     {
       "source": "plugin/ride_runtime.lua",
@@ -668,8 +668,8 @@
     {
       "source": "plugin/parked_bike.lua",
       "destination": "parked_bike.lua",
-      "bytes": 12400,
-      "sha256": "5DFF6E6E343052CD6FAA7F85EC8F023B7F2165DEC9185040B01D3AC3D9FF0454"
+      "bytes": 12855,
+      "sha256": "D6080CD65C70BEB6DB49FD517C3867BBB2EAAB55FBC512FCA65DCB0E9A1D312C"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -734,8 +734,8 @@
     {
       "source": "Test/tick_cost_tests.lua",
       "destination": "tick_cost_tests.lua",
-      "bytes": 27363,
-      "sha256": "C8FF4D8FB4F945F66ED4DE11A4D572C6CD10994639883893B6CF01FF43E072AD"
+      "bytes": 27383,
+      "sha256": "F61816047956B8F6008B9E0F70E7A8A1CF1FA63A6DE227E60613B35A004287DE"
     },
     {
       "source": "Test/tick_cost_chain_tests.lua",
@@ -746,8 +746,8 @@
     {
       "source": "Test/held_bounds_tests.lua",
       "destination": "held_bounds_tests.lua",
-      "bytes": 22962,
-      "sha256": "84B805B4D87BC510B97F9B97B2AF1893D8E1A46BD83071885EFFDE21F721C97D"
+      "bytes": 27425,
+      "sha256": "8A9E7429CFD15E82827F50559ED93F6D3FC3E5950965921F9A1A0016ED3554C6"
     }
   ],
   "runtime_files": [
@@ -773,8 +773,8 @@
     },
     {
       "source": "plugin/bike_spawn.lua",
-      "bytes": 46752,
-      "sha256": "480346649512F2B3E676C069D8A24001975C9B4C3DB9C5E7B0D00F8F6016ADB9"
+      "bytes": 47366,
+      "sha256": "CD09D4BB9A58366D4DD462CE43415B15C1C5629146BC001A272B85425AD38CC2"
     },
     {
       "source": "plugin/bike_visual.lua",
@@ -903,8 +903,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 112581,
-      "sha256": "16A1259D7BDE9CFC20C987874A95244B2BDF729F78BDC5F78A8A950F02064EE3"
+      "bytes": 114051,
+      "sha256": "B3B94475064F967E7CFD8B35FFF27CCC95B07DC161C4C1B13CFB3D2E2A5D5399"
     },
     {
       "source": "reskate-plugin.json",
@@ -948,8 +948,8 @@
     },
     {
       "source": "plugin/parked_bike.lua",
-      "bytes": 12400,
-      "sha256": "5DFF6E6E343052CD6FAA7F85EC8F023B7F2165DEC9185040B01D3AC3D9FF0454"
+      "bytes": 12855,
+      "sha256": "D6080CD65C70BEB6DB49FD517C3867BBB2EAAB55FBC512FCA65DCB0E9A1D312C"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -1456,8 +1456,8 @@
       "suite": "held_bounds_tests",
       "invoked": "held_bounds_tests",
       "context": "flat",
-      "expected_cases": 13,
-      "expected_assertions": 129
+      "expected_cases": 15,
+      "expected_assertions": 155
     }
   ]
 }

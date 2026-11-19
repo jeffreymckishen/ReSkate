@@ -258,7 +258,7 @@ function T.run()
         check(string.find(h.lines[#h.lines],"riding 21 ticks (20 measured), mean 2.000 ms",1,true)~=nil,h.lines[#h.lines])
     end)
 
-    case("a clock that goes back or stands still between ticks leaves out what it spans, never a wrong number",function()
+    case("a clock that goes back past the last tick's first read, or stands still, leaves out what it spans, never a wrong number",function()
         -- Back an hour between two ticks of Core's armed: that stage, the Mount's total and the survey-to-Spawn
         -- window span the jump and are unmeasured; the stages after it are measured afresh.
         local h=harness({start=1e7})

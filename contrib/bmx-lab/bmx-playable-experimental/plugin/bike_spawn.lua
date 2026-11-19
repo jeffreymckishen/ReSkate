@@ -514,7 +514,8 @@ function Runtime:_assets()
     local part=self.asset_part
     if part>#G.blueprints then return true end
     local parked=self.parked_bike
-    -- A later Mount of the level: the parked bike holds the eight boxes an earlier Mount's whole check passed. All
+    -- A later Mount: the parked bike holds the eight boxes an earlier Mount's whole check passed, whether or not it is
+    -- open (parked_bike.lua; it forgets them on the level's unloading, which main.lua passes to it). All
     -- eight are read again in this tick and each compared with its held box exactly; the same, the whole check would
     -- pass them as it did, and the Mount goes on in this tick. The first that is missing or different forgets the set
     -- and the whole check runs from part 1 on the next tick, with its words and the 5 s bound from the arm. Reading
@@ -522,7 +523,12 @@ function Runtime:_assets()
     -- them, which the whole check refuses (review fixture verify-mesh, 'another part changed'). The eight reads in
     -- one tick go against the line above: the SDK answers a name it found in the last 5 s from its cache, and searches
     -- for it otherwise (world_entities.cpp blueprint_bounds), so a later Mount more than 5 s after the last check
-    -- can make eight searches in this tick. What that costs in the game has not been measured.
+    -- can make eight searches in this tick. Trial t162 (2026-11-18, a trial copy whose parked bike held the set while
+    -- closed, as it now does) took this path on two later Mounts, 27 s and 30 s after the last check: all eight boxes
+    -- read equal, spawning took 18 and 20 ms in one tick where the whole check took eight, and the longest mounting
+    -- tick was 4.2 and 4.5 ms, against 4.0 to 4.7 ms for later Mounts without it (t158 to t160).
+    -- The verdict below on each part depends only on its index, its two corners and constants: so eight boxes equal to
+    -- eight that passed it pass it again.
     if part==1 and not self.assets_whole and parked and type(parked.held_box)=="function" and parked:held_box(1) then
         for held_part,name in ipairs(G.blueprints) do
             local box=parked:held_box(held_part)
@@ -567,7 +573,7 @@ function Runtime:_assets()
     if self.parked_bike then self.parked_bike:set_bounds(part,low,high) end
     self.asset_part+=1
     if self.asset_part<=#G.blueprints then return false,"checked loaded mesh bounds: "..name end
-    -- All eight passed in this Spawn, from part 1: the parked bike may hold them for the next Mount of the level.
+    -- All eight passed in this Spawn, from part 1: the parked bike holds them for the next Mount.
     if parked and type(parked.bounds_checked)=="function" then parked:bounds_checked() end
     return true
 end

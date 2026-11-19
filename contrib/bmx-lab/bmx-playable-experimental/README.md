@@ -24,7 +24,10 @@ game's data, so a mod turned on while the game runs needs APPLY TO LOAD in the m
 the bike can spawn; until then the mod says the bike's model is not loaded. The first Mount of a level checks the
 model's eight parts one a frame; a later Mount on that level reads all eight again in one frame and, if each is
 exactly what that check passed, places the bike in the same frame, and otherwise checks every part again one a frame.
-This has not yet run in the game.
+In trial t162 (2026-11-18, a trial copy whose held set worked as this mod's does and which otherwise differed only
+by log lines) the two later Mounts of a launch placed the bike in one frame where the whole check took eight: spawning
+took 18 and 20 ms, against 136 to 138 ms for later Mounts in t158 and t159, about 0.12 s sooner. The mod's own files
+as they are now have not run in the game yet.
 
 Stand where you want to ride and face the direction the bike should point. On a long, narrow platform, face along
 its length and leave ground under both wheels. Hold LB, press A, then let go of the controls while the bike gets
@@ -365,7 +368,15 @@ survey's read of the rider to Spawn's last check of it (the rider must stay with
 and the same numbers for the Mount's ticks and for the returning and other ticks since the last Mount line. While
 riding nothing else is written, unless a 1 s window's mean is over 4.5 ms and the worst of that ride, at most once
 every 10 s: a plugin the SDK stops for its time runs no unload, so that ride would end with no line. On the
-developer's PC the trial profiler measured a riding tick of about 3.5 ms. These lines have not yet run in the game.
+developer's PC the trial profiler measured a riding tick of about 3.5 ms. On that PC on one evening (trials t158 to
+t160, 2026-11-18, six rides) the lines said: riding, a mean of 3.28 to 3.78 ms a tick, the longest tick 5.81 to
+6.59 ms and the worst 1 s 3.55 to 4.10 ms, nearly all of it the entry section; no early riding line was written. A
+launch's first Mount, on foot: preparing 100 to 101 ms, survey 99 to 100 ms, wait 34 to 35 ms, startup 450 ms, Core
+armed 615 to 633 ms, capturing 32 to 34 ms, spawning 152 to 153 ms; 1486 ms in all, and 1349 to 1350 ms from the
+survey's read of the rider to Spawn's last check of it. A later Mount, from the board: step-off 4468 to 4486 ms,
+preparing 13 to 15 ms, survey 100 ms, wait 36 to 38 ms, startup 31 to 33 ms, Core armed 614 to 631 ms, capturing 31
+to 34 ms, spawning 136 to 153 ms (eight or nine frames, the whole check); 933 to 950 ms from the survey's read to
+Spawn's last check. Idle ticks cost 0.23 to 0.32 ms.
 
 ## What to expect
 
@@ -613,6 +624,9 @@ developer's PC the trial profiler measured a riding tick of about 3.5 ms. These 
   replaces the parked model, and a refused mount restores it. Changing levels or unloading the mod removes it.
   Temporary level-read or drawing failures retain the parked pose for retry; drawing waits for the same known
   level and retries at most once per half second. A confirmed level unload retires the parked model for this launch.
+  Trial t161 (2026-11-18) found that in the game as it starts today the SDK reports a level unload about 3 s after
+  the mod loads, before play, which retires the parked model for the whole launch, so it is not drawn in the game.
+  This is not yet fixed.
   Banks and quarter pipes do not count as going over.
 - If something does not finish, the HUD says what to do next, usually "That didn't finish. Hold LB and press A to
   ride again." In bike mode it says "That didn't finish. Press Y to ride again." On the first ride

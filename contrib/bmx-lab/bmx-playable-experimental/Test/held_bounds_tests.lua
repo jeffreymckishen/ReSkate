@@ -1,5 +1,6 @@
 -- The bike's model checked once a level (plugin/parked_bike.lua's held set, plugin/bike_spawn.lua's _assets): the
--- first Mount of a level checks the eight parts one a tick, as before; a later Mount re-reads all eight boxes on its
+-- first Mount of a level, or the first after the level's unloading, checks the eight parts one a tick, as before,
+-- whether or not the parked bike is open; a later Mount re-reads all eight boxes on its
 -- arm tick and, each the same, goes on in that tick to the floor query and placement. REAL: Spawn and the parked bike.
 -- CONSTRUCTED: the SDK (flat ground, every part loaded and ready unless a case says otherwise), and the ticks.
 local Spawn=require("./bike_spawn")
@@ -12,7 +13,7 @@ local WHEEL=3
 -- One SDK for a launch: its calls are counted by tick, and the parked bike and every Spawn share it.
 local function launch(options)
     options=options or {}
-    local f={now=1000,tick=0,level="constructed",calls={},log={},state={}}
+    local f={now=1000,tick=0,level=options.level or "constructed",calls={},log={},state={}}
     local R={time={},input={},skater={},entities={},world={physics={}},level={}}
     local function note(name) local n=f.calls[f.tick] or {};n[#n+1]=name;f.calls[f.tick]=n end
     function R.time.now() return f.now end
@@ -223,7 +224,7 @@ function T.run()
         check(f.reads(third)==FULL,"the stop held no set: "..f.reads(third))
     end)
 
-    case("the set is forgotten on a change of level, the level's unloading and unload",function()
+    case("the set is forgotten on a change of level, the level's unloading and unload, and a later whole check holds it again",function()
         local f=launch()
         spawned(f.mount(),"first")
         f.level="another"
@@ -244,7 +245,73 @@ function T.run()
         local _,fifth=f.mount()
         check(f.reads(fifth)==FULL,"after unloading: "..f.reads(fifth))
         local _,sixth=f.mount()
-        check(f.reads(sixth)==FULL,"an unloaded parked bike holds no set again: "..f.reads(sixth))
+        -- A closed parked bike holds the set a later whole check passed (in the game it is closed before play, t161).
+        check(f.reads(sixth)==LATER,"the whole check after unloading holds a set again: "..f.reads(sixth))
+    end)
+
+    case("the game's order: the parked bike is unloaded before play, and later Mounts still read all eight in their arm tick",function()
+        -- Trial t161 (2026-11-18, TRIAL_HELD log lines): the plugin loads while the game loads its Splash level, the
+        -- parked bike reads the Splash name, and the SDK fires level_unloading 3 s after the load and 68 s before the
+        -- first Mount; main.lua then unloads the parked bike, which stays closed for the launch. Replayed here in that
+        -- order on the real parked bike and Spawn.
+        local f=launch({level="levels/Game/DingoLevel_Splash/DingoLevel_Splash"})
+        f.step_parked()
+        f.parked:unload() -- main.lua's level_unloading handler
+        f.level="the play level"
+        for _=1,5 do f.tick+=1;f.now+=16;f.step_parked() end
+        local s,first=f.mount()
+        spawned(s,"the first Mount")
+        check(f.reads(first)==FULL,"the first Mount checks a part a tick: "..f.reads(first))
+        for n=2,3 do
+            local sn,at=f.mount()
+            spawned(sn,"Mount "..n)
+            check(f.reads(at)==LATER,"Mount "..n.." reads all eight on its arm tick: "..f.reads(at))
+            check(f.count(at,"raycast")==1 and f.count(at,"set")==8,"Mount "..n.." queries the floor and places in that tick")
+        end
+        -- The closed parked bike still draws nothing (its drawing is not part of this change).
+        check(f.parked:status().visible==false,"the closed parked bike draws nothing")
+        -- A level change as the game delivers it to a closed parked bike: level_unloading, so unload again.
+        f.parked:unload()
+        f.level="another level"
+        local _,fourth=f.mount()
+        check(f.reads(fourth)==FULL,"after the level's unloading the first Mount checks every part: "..f.reads(fourth))
+        local _,fifth=f.mount()
+        check(f.reads(fifth)==LATER,"and holds the set for the next: "..f.reads(fifth))
+    end)
+
+    case("after a level unload, a new level's changed box gets the whole check's verdict on the new boxes",function()
+        for _,kind in {"frame larger","front off its hub","part 7 invalid"} do
+            local f=launch({level="levels/Game/DingoLevel_Splash/DingoLevel_Splash"})
+            f.parked:unload()
+            f.level="the play level"
+            spawned(f.mount(),kind..": first")
+            local _,second=f.mount()
+            check(f.reads(second)==LATER,kind..": held before the change: "..f.reads(second))
+            f.parked:unload()
+            f.level="another level"
+            local b1,b4,b7=f.box[1],f.box[4],f.box[7]
+            if kind=="frame larger" then f.box[1]={b1[1]*2,b1[2]*2}
+            elseif kind=="front off its hub" then f.box[4]={b4[1]+vector.create(0,0,.1),b4[2]+vector.create(0,0,.1)}
+            else f.box[7]={b7[2],b7[1]} end
+            local s,third=f.mount()
+            if kind=="frame larger" then
+                spawned(s,kind..": the whole check passes the larger frame")
+                check(f.reads(third)==FULL,kind..": every part checked: "..f.reads(third))
+                local _,fourth=f.mount()
+                check(f.reads(fourth)==LATER,kind..": the new boxes are held: "..f.reads(fourth))
+                -- The old frame back: it differs from the held new one, so the set held is the new level's.
+                f.box[1]=b1
+                local s5,fifth=f.mount()
+                spawned(s5,kind..": the old frame passes the whole check again")
+                check(f.reads(fifth)=="1:1 "..string.gsub(FULL,"(%d+):",function(t) return (tonumber(t)+1)..":" end),
+                    kind..": the old frame differs from the held one: "..f.reads(fifth))
+            else
+                check(f.reads(third)==(kind=="front off its hub" and "1:1 2:2 3:3 4:4" or "1:1 2:2 3:3 4:4 5:5 6:6 7:7"),
+                    kind..": a part a tick up to the refused one: "..f.reads(third))
+                local want=kind=="front off its hub" and "is not centred on its hub" or "invalid loaded mesh bounds: "..G.blueprints[7]
+                check(s.phase=="closed" and string.find(s.detail,want,1,true)~=nil,kind..": today's refusal: "..tostring(s.detail))
+            end
+        end
     end)
 
     case("a first Mount stopped part-way holds no set",function()

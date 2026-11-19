@@ -24,11 +24,17 @@ end
 function P.new(R)
     local bounds,requested,accepted={},{},{}
     local current,closed,level=nil,false,nil
-    -- A complete set of the eight parts' boxes, each checked by one Spawn's whole check of the bike's model, held for
-    -- the level it was made on (held_level). Spawn asks for it (held_box) so that a later Mount of the same level
-    -- reads all eight boxes in one tick and compares them with these, instead of checking a part a tick, and it is
-    -- forgotten on any sign the model may have changed.
-    local held,held_level=false,nil
+    -- A complete set of the eight parts' boxes, each checked by one Spawn's whole check of the bike's model. Spawn asks
+    -- for it (held_box) so that a later Mount reads all eight boxes in one tick and compares them exactly with these,
+    -- instead of checking a part a tick. The whole check's verdict on a part depends only on the part's index, its two
+    -- box corners and constants (bike_spawn.lua Runtime:_assets), so eight boxes equal to eight that passed would pass
+    -- again; the set does not need this object to be open or to have read a level. It is forgotten by unload (main.lua
+    -- calls it on the SDK's level_unloading and on the plugin's unload), by a change of the level's name seen while
+    -- open, and by forget_bounds, Spawn's call on any sign the model may have changed. Trial t161 (2026-11-18,
+    -- TRIAL_HELD log lines) found why this matters: the SDK fires level_unloading for the Splash level about 3 s after
+    -- the plugin loads and over a minute before the first Mount, so this object is closed for the whole launch; while
+    -- a set was held only by an open object, no Mount of trials t158 to t161 took the one-tick check.
+    local held=false
     local generation,calling,removing=0,false,false
     local object={}
     -- Callback cancellation changes the generation. Reentrant callbacks may clean up,
@@ -45,20 +51,17 @@ function P.new(R)
     function object:set_bounds(part,low,high)
         bounds[part]={{low.x,low.y,low.z},{high.x,high.y,high.z}}
     end
-    -- Spawn's whole check passed all eight parts, each one's box given to set_bounds just now. Held for the level this
-    -- object last read, which is the level Core checks a Mount is on; with none read yet nothing is held.
+    -- Spawn's whole check passed all eight parts from part 1, each one's box given to set_bounds just now. Held whether
+    -- or not this object is open, until unload, a level change seen while open, or forget_bounds.
     function object:bounds_checked()
-        if closed or type(level)~="string" then return false end
         for part=1,#G.blueprints do if not bounds[part] then return false end end
-        held,held_level=true,level
+        held=true
         return true
     end
-    function object:forget_bounds() held,held_level=false,nil end
-    -- The held box of one part, as {{low},{high}}, while a checked set is held for the level last read; nil otherwise.
-    -- The level is the one step() last read, without a read of its own: main.lua's level_unloading unloads this object,
-    -- and Core refuses a Mount on a level other than the one it began on.
+    function object:forget_bounds() held=false end
+    -- The held box of one part, as {{low},{high}}, while a checked set is held; nil otherwise.
     function object:held_box(part)
-        if closed or not held or type(level)~="string" or held_level~=level then return nil end
+        if not held then return nil end
         return bounds[part]
     end
     local function remove()
@@ -85,7 +88,7 @@ function P.new(R)
         if type(name)~="string" or #name==0 then return nil end
         if name~=level then
             -- Another level's model may differ: its parts are checked again.
-            held,held_level=false,nil
+            held=false
             object:clear()
             if closed or generation~=version+1 then return nil end
             level=name
@@ -227,7 +230,8 @@ function P.new(R)
     end
     function object:unload()
         closed=true -- Fence late callbacks before the first cleanup call can reenter.
-        held,held_level=false,nil
+        -- The level is unloading: its model may differ from the next one's. A later whole check holds a set again.
+        held=false
         self:clear()
     end
     function object:status()

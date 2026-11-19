@@ -631,9 +631,17 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   pressed only A, B, full lock one way and the return. It is four rides and 80 s, on one PC on one evening. The mod as
   it stands has not been run on a ReSkate without `limits`.
 - After a crash (the bike going over, a hit at speed, or the rider being knocked off), press A to get up and
-  release the controls for the return to the skateboard. The bike stays at the last measured position, then rests
-  on its side along consistent ground, including banks up to 35 degrees. Missing, uneven or steeper ground keeps
-  the bike visible in its last measured pose while placement retries. It is a parked visual model; it does not
+  release the controls for the return to the skateboard. The bike stays at the last measured position, then is laid
+  on its side beside where the ride ended, along consistent ground, including banks up to 35 degrees: first to the
+  side it falls to on its own, its nearest part 0.30 m from the line the ride ended on; when the ground there is
+  missing, uneven or too steep, to the other side; and when neither side's ground passes, where it stood, as before.
+  The ground of each side is measured where the bike will lie. Missing, uneven or steeper ground in all three keeps
+  the bike visible in its last measured pose while placement retries. Laying it beside has run in tests only; it
+  has not yet been seen in the game. Known: the bike is laid down as the ride ends, before the Return places the
+  rider; where the ground round the rider is not level (beside a kerb, for one) the Return can put the rider at one of
+  eight places 1.05 m away round them, one straight to either side among them (bmx_playable_entry.lua, STAND), which
+  may be where the bike now lies. And only the ground under the five rays of a place is looked at, so a post or wall standing there
+  is not seen. It is a parked visual model; it does not
   roll or collide with the player. The bank placement has constructed tests and still needs a live fall trial.
   Mount again when ready, either there or wherever you have moved. There is only one bike: a successful mount
   replaces the parked model, and a refused mount restores it. Changing levels or unloading the mod removes it.
@@ -654,7 +662,8 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   tick as the ride's end; in t178, after a ride that was still moving, it stayed upright for 2.05 s, because two of the five
   ground rays met something 0.69 to 1.00 m above the ground (what they met is not known), and then lay down. What a
   player sees is wrong in one way: the game puts the rider on the skateboard where the bike stood, so the lying bike
-  was drawn through the rider's foot and board in every close screenshot between rides. One launch of those files
+  was drawn through the rider's foot and board in every close screenshot between rides (which is why the bike is now
+  laid beside where the ride ended, above). One launch of those files
   died: in trial t174, the first launch of the fix, the game ended during the play level's load (exit code
   0xc0000409, no dump, and Windows' error reporting recorded that it ended the process). The 29 launches that followed
   on the same files did not die (t176 to t178 and the launch checks t179 to t204), nor did about 120 earlier launches

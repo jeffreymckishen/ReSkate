@@ -9,6 +9,8 @@
 -- a constructed SDK. CONSTRUCTED: the SDK, the game and the play level's name.
 local Chain=require("./remount_chain_fixture")
 local Parked=require("./parked_bike")
+local M=require("./force_math")
+local G=require("./bike_geometry")
 local T={}
 -- The Splash level's name as the parked bike read it in trial t161 (its TRIAL_HELD "level name" line).
 local SPLASH="levels/Game/DingoLevel_Splash/DingoLevel_Splash"
@@ -38,11 +40,14 @@ local function game()
     -- g.method: the parked bike's outermost method in progress. g.parked: whether a bike is parked (shown, pending,
     -- settled or suspended by a Mount): from a leave that kept a candidate to the clear, unloading or unload after it.
     g.parked=false
+    -- g.drawn: the matrix each parked ID is drawn with now; g.left: the sample the last leave was given.
+    g.drawn={}
     for k,v in pairs(P) do
         if type(v)=="function" then
             P[k]=function(...)
                 g.depth+=1
                 local outer=g.method;g.method=g.method or k
+                if k=="leave" then g.left=select(2,...) end
                 local r=table.pack(pcall(v,...))
                 g.method=outer
                 g.depth-=1
@@ -62,11 +67,12 @@ local function game()
         if g.depth>0 then
             note("entities.set "..id.." "..tostring(blueprint).." solid="..tostring(type(options)=="table" and options.solid))
             g.parked_sets[id]=(g.parked_sets[id] or 0)+1
+            g.drawn[id]=table.clone(transform.matrix)
         end
         return set(id,blueprint,transform,a,b,options)
     end
     function R.entities.remove(id)
-        if g.depth>0 then note("entities.remove "..id);g.seq[#g.seq+1]="remove "..id end
+        if g.depth>0 then note("entities.remove "..id);g.seq[#g.seq+1]="remove "..id;g.drawn[id]=nil end
         return remove(id)
     end
     function R.level.current() note("level.current");return current() end
@@ -179,6 +185,81 @@ local function lone()
     end
     return f
 end
+-- The parked bike alone on ground y = b*dx + c*dz about root (4,0,6), unless f.ground(x,z,y,n) says otherwise (nil: a
+-- miss; n counts the rays of the current step). Every ray's x,z is kept in f.rays and each step's ray count in
+-- f.per_step; f.on_ray(n) runs inside the step's n-th ray. The eight parts' boxes are constructed, the bike stopped at
+-- root with yaw o.yaw. CONSTRUCTED: all of it.
+local function laid(o)
+    o=o or {}
+    local f={now=0,rays={},per_step={},sets={},set_calls=0,removes=0,world="flat level",b=o.b or 0,c=o.c or 0,yaw=o.yaw or 0,n=0}
+    f.root={4,0,6}
+    local api={level={},time={},entities={},world={}}
+    function api.level.current() return {name=f.world} end
+    function api.time.now() return f.now end
+    function api.world.raycast(from)
+        f.n+=1
+        f.rays[#f.rays+1]={from.x,from.z}
+        if f.on_ray then f.on_ray(f.n) end
+        local y=f.b*(from.x-f.root[1])+f.c*(from.z-f.root[3])
+        if f.ground then y=f.ground(from.x,from.z,y,f.n) end
+        if y==nil then return nil end
+        return vector.create(from.x,y,from.z)
+    end
+    function api.entities.set(id,_,transform)
+        f.set_calls+=1;f.sets[id]=table.clone(transform.matrix);return true
+    end
+    function api.entities.remove(id) f.removes+=1;f.sets[id]=nil end
+    f.owner=Parked.new(api)
+    f.low,f.high=o.low or {-.1,-.2,-.3},o.high or {.1,.2,.3}
+    for part=1,8 do f.owner:set_bounds(part,vector.create(unpack(f.low)),vector.create(unpack(f.high))) end
+    local q={0,math.sin(f.yaw/2),0,math.cos(f.yaw/2)}
+    local centre=M.add(f.root,M.turn(q,G.com))
+    f.sample={position=vector.create(centre[1],centre[2],centre[3]),rotation=q}
+    f.heading={math.sin(f.yaw),0,math.cos(f.yaw)}
+    -- The side the bike has always reclined to: its top falls along -(up x heading) (heading +z: towards -x).
+    f.side={-f.heading[3],0,f.heading[1]}
+    function f.leave() return f.owner:leave(f.sample,nil,f.world) end
+    function f.step() f.n=0;f.owner:step();f.per_step[#f.per_step+1]=f.n end
+    -- Whether the n-th ray of a step was cast at one of the in-place spots, the ride's end and 0.6 m along x and z.
+    function f.in_place(x,z)
+        for _,o in {{0,0},{.6,0},{-.6,0},{0,.6},{0,-.6}} do
+            if math.abs(x-f.root[1]-o[1])<1e-4 and math.abs(z-f.root[3]-o[2])<1e-4 then return true end
+        end
+        return false
+    end
+    function f.copy() local out={};for id=9,16 do out[id]=table.clone(f.sets[id]) end;return out end
+    return f
+end
+-- Every box corner of the eight parked parts drawn by sets (boxes low, high), as {x,y,z}.
+local function each_corner(sets,low,high,fn)
+    for id=9,16 do
+        local m=sets[id]
+        for _,x in {low[1],high[1]} do for _,y in {low[2],high[2]} do for _,z in {low[3],high[3]} do
+            fn({m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14],m[3]*x+m[7]*y+m[11]*z+m[15]})
+        end end end
+    end
+end
+-- The nearest and farthest corner from the upright plane through root along the heading, measured towards side, and
+-- the lowest corner's height over the plane y = b*dx + c*dz through root, along its normal.
+local function lying(sets,low,high,root,side,b,c)
+    local near,far,gap=math.huge,-math.huge,math.huge
+    local normal=M.unit({-(b or 0),1,-(c or 0)})
+    each_corner(sets,low,high,function(p)
+        local d=M.sub(p,root)
+        local t=d[1]*side[1]+d[3]*side[3]
+        near,far=math.min(near,t),math.max(far,t)
+        gap=math.min(gap,(d[2]-(b or 0)*d[1]-(c or 0)*d[3])*normal[2])
+    end)
+    return near,far,gap
+end
+-- The parked bike's settled matrices at commit 1 (the in-place settle the game ran in trials t176 to t178), for the
+-- laid fixture in four cases, each number in full: the in-place fallback must give these exactly.
+local GOLDEN={
+    ["flat"]={{0.25881904510252074,0.96592582628906831,0,0,-0.96592582628906831,0.25881904510252074,0,0,0,0,1,0,4,0.16335639386009349,5.9999998092651365,1},{0.25881904510252074,0.96592582628906831,0,0,-0.96592582628906831,0.25881904510252074,0,0,0,0,1,0,4,0.16335639386009349,5.9999998092651365,1},{0.25881904510252068,0.96592582628906831,0,0,-0.96592582628906842,0.25881904510252074,0,0,0,0,1,0,3.7459348727146229,0.23143293954112068,5.5342090406567745,1},{0.25881904510252068,0.96592582628906842,0,0,-0.96592582628906842,0.25881904510252074,0,0,0,0,1,0,3.7459348047786811,0.23143295774450137,6.4657905778734985,1},{0.25881904510252079,0.9659258262890682,0,0,-0.96592582628906842,0.25881904510252074,0,0,0,0,0.99999999999999989,0,3.7003531652983925,0.24364652123293126,5.8941712320861699,1},{0.25881904510252074,0.96592582628906831,0,0,-0.96592582628906831,0.25881904510252074,0,0,0,0,1,0,4,0.16335639386009349,5.9999998092651365,1},{0.25881904510252074,0.96592582628906831,0,0,-0.96592582628906831,0.25881904510252074,0,0,0,0,1,0,4,0.16335639386009349,5.9999998092651365,1},{0.25881904510252074,0.96592582628906831,0,0,-0.96592582628906831,0.25881904510252074,0,0,0,0,1,0,4,0.16335639386009349,5.9999998092651365,1}},
+    ["flat 127"]={{-0.1557611896205644,0.9659258262890682,-0.20670208009540497,0,0.5813086735113171,0.25881904510252074,0.7714226649462228,0,0.79863551004729283,-5.5511151231257827e-17,-0.60181502315204827,0,4.0000000013629604,0.16335639386009349,6.0000000577108059,1},{-0.1557611896205644,0.9659258262890682,-0.20670208009540497,0,0.5813086735113171,0.25881904510252074,0.7714226649462228,0,0.79863551004729283,-5.5511151231257827e-17,-0.60181502315204827,0,4.0000000013629604,0.16335639386009349,6.0000000577108059,1},{-0.15576118962056459,0.96592582628906831,-0.20670208009540492,0,0.58130867351131699,0.25881904510252085,0.77142266494622302,0,0.79863551004729272,-2.7755575615628914e-17,-0.60181502315204827,0,3.7809031637594779,0.23143293954112065,6.4832253724196454,1},{-0.15576118962056462,0.96592582628906842,-0.20670208009540492,0,0.58130867351131732,0.25881904510252074,0.77142266494622302,0,0.79863551004729261,0,-0.60181502315204871,0,4.5248973007700677,0.23143295774450134,5.922585662287597,1},{-0.15576118962056457,0.9659258262890682,-0.20670208009540497,0,0.58130867351131721,0.25881904510252052,0.7714226649462228,0,0.79863551004729261,-5.5511151231257827e-17,-0.60181502315204827,0,4.0958135084134426,0.24364652123293129,6.3029978880018893,1},{-0.1557611896205644,0.9659258262890682,-0.20670208009540497,0,0.5813086735113171,0.25881904510252074,0.7714226649462228,0,0.79863551004729283,-5.5511151231257827e-17,-0.60181502315204827,0,4.0000000013629604,0.16335639386009349,6.0000000577108059,1},{-0.1557611896205644,0.9659258262890682,-0.20670208009540497,0,0.5813086735113171,0.25881904510252074,0.7714226649462228,0,0.79863551004729283,-5.5511151231257827e-17,-0.60181502315204827,0,4.0000000013629604,0.16335639386009349,6.0000000577108059,1},{-0.1557611896205644,0.9659258262890682,-0.20670208009540497,0,0.5813086735113171,0.25881904510252074,0.7714226649462228,0,0.79863551004729283,-5.5511151231257827e-17,-0.60181502315204827,0,4.0000000013629604,0.16335639386009349,6.0000000577108059,1}},
+    ["bank"]={{-0.13966183874114524,0.97708404183631659,-0.16062797386585517,0,-0.80023927683731289,-0.015833801435438222,0.59947175958421761,0,0.5831909383781072,0.21226414186317616,0.78411240487110789,0,4.0000000574881049,0.17384026420418755,5.999999769276334,1},{-0.13966183874114524,0.97708404183631659,-0.16062797386585517,0,-0.80023927683731289,-0.015833801435438222,0.59947175958421761,0,0.5831909383781072,0.21226414186317616,0.78411240487110789,0,4.0000000574881049,0.17384026420418755,5.999999769276334,1},{-0.13966183874114529,0.9770840418363167,-0.1606279738658552,0,-0.80023927683731277,-0.015833801435438055,0.59947175958421761,0,0.58319093837810709,0.21226414186317616,0.78411240487110789,0,3.5178701060082442,0.070804860030252423,5.79244505247157,1},{-0.13966183874114524,0.97708404183631647,-0.1606279738658552,0,-0.800239276837313,-0.015833801435438,0.5994717595842175,0,0.5831909383781072,0.21226414186317616,0.784112404871108,0,4.0611599605905866,0.26854621448950872,6.5229097341144247,1},{-0.13966183874114518,0.9770840418363167,-0.16062797386585514,0,-0.800239276837313,-0.015833801435438388,0.59947175958421761,0,0.58319093837810709,0.21226414186317619,0.78411240487110789,0,3.6900337780566077,0.1464647340550754,6.1029847381427347,1},{-0.13966183874114524,0.97708404183631659,-0.16062797386585517,0,-0.80023927683731289,-0.015833801435438222,0.59947175958421761,0,0.5831909383781072,0.21226414186317616,0.78411240487110789,0,4.0000000574881049,0.17384026420418755,5.999999769276334,1},{-0.13966183874114524,0.97708404183631659,-0.16062797386585517,0,-0.80023927683731289,-0.015833801435438222,0.59947175958421761,0,0.5831909383781072,0.21226414186317616,0.78411240487110789,0,4.0000000574881049,0.17384026420418755,5.999999769276334,1},{-0.13966183874114524,0.97708404183631659,-0.16062797386585517,0,-0.80023927683731289,-0.015833801435438222,0.59947175958421761,0,0.5831909383781072,0.21226414186317616,0.78411240487110789,0,4.0000000574881049,0.17384026420418755,5.999999769276334,1}},
+    ["bank z"]={{-0.20753784841870604,0.85478137327093473,0.47568565816386543,0,0.77454179479213925,0.44060596643757099,-0.45381867575033324,0,-0.59750569000964882,0.27425387189366984,-0.75350631328305728,0,4.0000000722254168,0.17384029966305942,5.9999998486522497,1},{-0.20753784841870604,0.85478137327093473,0.47568565816386543,0,0.77454179479213925,0.44060596643757099,-0.45381867575033324,0,-0.59750569000964882,0.27425387189366984,-0.75350631328305728,0,4.0000000722254168,0.17384029966305942,5.9999998486522497,1},{-0.20753784841870615,0.85478137327093462,0.47568565816386527,0,0.77454179479213903,0.44060596643757094,-0.4538186757503333,0,-0.5975056900096487,0.27425387189366984,-0.75350631328305706,0,4.482038556495751,0.16198689656484044,6.2316093078988768,1},{-0.20753784841870598,0.85478137327093473,0.4756856581638656,0,0.77454179479213936,0.44060596643757099,-0.45381867575033324,0,-0.59750569000964893,0.2742538718936699,-0.75350631328305773,0,3.9254133417762538,0.41747677112008647,5.5296567063499547,1},{-0.20753784841870604,0.85478137327093484,0.47568565816386549,0,0.77454179479213947,0.44060596643757105,-0.45381867575033324,0,-0.5975056900096487,0.27425387189366984,-0.75350631328305728,0,4.3035094597438253,0.28149996526558474,5.9389599769410779,1},{-0.20753784841870604,0.85478137327093473,0.47568565816386543,0,0.77454179479213925,0.44060596643757099,-0.45381867575033324,0,-0.59750569000964882,0.27425387189366984,-0.75350631328305728,0,4.0000000722254168,0.17384029966305942,5.9999998486522497,1},{-0.20753784841870604,0.85478137327093473,0.47568565816386543,0,0.77454179479213925,0.44060596643757099,-0.45381867575033324,0,-0.59750569000964882,0.27425387189366984,-0.75350631328305728,0,4.0000000722254168,0.17384029966305942,5.9999998486522497,1},{-0.20753784841870604,0.85478137327093473,0.47568565816386543,0,0.77454179479213925,0.44060596643757099,-0.45381867575033324,0,-0.59750569000964882,0.27425387189366984,-0.75350631328305728,0,4.0000000722254168,0.17384029966305942,5.9999998486522497,1}},
+}
 -- The eight parked IDs each removed in seq from index a, before the first create after a.
 local function removed_before_create(seq,a)
     local seen={}
@@ -771,6 +852,191 @@ function T.run()
         f.on_level=function() f.owner:level_unloading() end
         check(f.owner:bounds_checked()==false and f.owner:held_box(3)==nil,"an unloading inside the read holds nothing")
         f.owner:unload()
+    end)
+
+    -- The lying bike beside where the ride ended (parked_bike.lua's settle): trials t176 to t178 (2026-11-19) showed it
+    -- drawn through the rider's foot and board, who stands where the bike stood.
+    local LAY_CLEAR_M=.30
+    case("on the real main.lua, a ride's end on flat ground lays the bike beside it on its reclining side, every corner 0.30 m clear",function()
+        for _,same_call in {false,true} do
+            local how=same_call and "unloading and loaded in one call" or "unloading, then loaded later"
+            local g=game()
+            local w,P=g.w,g.w.parked
+            g.start(same_call)
+            g.mount("Mount 1")
+            local at=#g.rows
+            g.ride_and_return()
+            check(P:status().settled and g.left,how..": settled after the ride's end")
+            local q=g.left.rotation
+            local root=M.sub({g.left.position.x,g.left.position.y,g.left.position.z},M.turn(q,G.com))
+            local forward=M.turn(q,{0,0,1})
+            local yaw=math.atan2(forward[1],forward[3])
+            local heading={math.sin(yaw),0,math.cos(yaw)}
+            local side={-heading[3],0,heading[1]}
+            -- The chain's model: every part's box the wheels' size about its origin (remount_chain_fixture.lua).
+            local r=G.wheel_radius
+            -- Across from the ride's end; up from the chain's ground, y=0 everywhere.
+            local near,far,gap=lying(g.drawn,{-.02,-r,-r},{.02,r,r},{root[1],0,root[3]},side)
+            check(near>=LAY_CLEAR_M-1e-6 and near<=LAY_CLEAR_M+1e-6,how..": the nearest corner is 0.30 m across, on the reclining side: "..near)
+            check(far>near,how..": the rest beyond it: "..far)
+            -- Lying on that ground with the clearance.
+            check(math.abs(gap-.015)<1e-6,how..": the lowest corner 15 mm over the ground: "..gap)
+            local m=g.drawn[9]
+            check(m[5]*side[1]+m[7]*side[3]>.9 and math.abs(m[6]-math.cos(math.rad(75)))<1e-6,how..": its top towards that side, reclined 75 degrees")
+            local per={}
+            for n=at+1,#g.rows do local row=g.rows[n];if row.call=="world.raycast" then per[row.tick]=(per[row.tick] or 0)+1 end end
+            for tick,n in per do check(n<=15,how..": at most 15 rays in tick "..tick..": "..n) end
+        end
+    end)
+
+    case("the other side is taken when the first side's ground is refused, a step, a miss or something high, and is its mirror image",function()
+        for _,yaw in {0,math.rad(127),math.rad(-145)} do
+            local first=laid({yaw=yaw})
+            check(first.leave(),"drawn upright")
+            first.now+=500;first.step()
+            check(first.owner:status().settled and first.per_step[#first.per_step]==5,"flat ground: the first side on five rays")
+            local m1=first.copy()
+            for _,kind in {"step","miss","high"} do
+                local f=laid({yaw=yaw})
+                f.ground=function(x,z,y,n)
+                    local t=(x-f.root[1])*f.side[1]+(z-f.root[3])*f.side[3]
+                    -- A 10 cm step under the far half of the first side; a miss at its third ray; something 0.5 m high
+                    -- under its first, the footprint's centre. Nothing on the other side.
+                    if kind=="step" and t>.8 then return y+.10 end
+                    if kind=="miss" and n==3 then return nil end
+                    if kind=="high" and n==1 then return y+.5 end
+                    return y
+                end
+                check(f.leave(),kind..": drawn upright")
+                f.now+=500;f.step()
+                check(f.owner:status().settled,kind..": settled")
+                local other={-f.side[1],0,-f.side[3]}
+                local near,_,gap=lying(f.sets,f.low,f.high,f.root,other)
+                check(math.abs(near-LAY_CLEAR_M)<1e-6 and math.abs(gap-.015)<1e-6,kind..": on the other side, 0.30 m across and 15 mm up: "..near.." "..gap)
+                -- The mirror image: the heading kept, the top on the other side at the same height.
+                local a,b=m1[9],f.sets[9]
+                check(math.abs(a[9]-b[9])<1e-9 and math.abs(a[10]-b[10])<1e-9 and math.abs(a[11]-b[11])<1e-9,kind..": the heading is kept")
+                local u1,u2={a[5],a[6],a[7]},{b[5],b[6],b[7]}
+                local s=f.side
+                local reflected=M.sub(u1,M.mul(s,2*M.dot(u1,s)))
+                check(M.length(M.sub(u2,reflected))<1e-9 and M.dot(u2,s)<-.9,kind..": the top is the mirror of the first side's")
+                check(f.per_step[#f.per_step]<=10,kind..": no in-place rays: "..f.per_step[#f.per_step])
+            end
+        end
+    end)
+
+    case("in place when both sides are refused, with exactly the matrices the in-place settle gave before",function()
+        for name,o in {["flat"]={yaw=0},["flat 127"]={yaw=math.rad(127)},["bank"]={b=math.tan(math.rad(20)),yaw=.7},
+            ["bank z"]={c=-math.tan(math.rad(20)),yaw=math.rad(-145)}} do
+            local f=laid(o)
+            f.ground=function(x,z,y) if f.in_place(x,z) then return y end;return nil end
+            check(f.leave(),name..": drawn upright")
+            f.now+=500;f.step()
+            check(f.owner:status().settled and f.per_step[#f.per_step]==7,name..": each side refused at its first ray, then five in place: "..f.per_step[#f.per_step])
+            local want=GOLDEN[name]
+            for i,id in {9,10,11,12,13,14,15,16} do
+                for k=1,16 do check(f.sets[id][k]==want[i][k],name..": part "..id.." entry "..k..": "..f.sets[id][k].." against "..want[i][k]) end
+            end
+        end
+    end)
+
+    case("nothing is settled when all three places are refused, and the next attempt comes RETRY_MS later",function()
+        local f=laid()
+        f.ground=function() return nil end
+        check(f.leave(),"drawn upright")
+        local upright=f.copy()
+        f.now+=500;f.step()
+        check(not f.owner:status().settled and f.owner:status().visible and f.per_step[#f.per_step]==3,"one ray each, none passes: "..f.per_step[#f.per_step])
+        for id=9,16 do for k=1,16 do check(f.sets[id][k]==upright[id][k],"the upright bike stays as it was") end end
+        local rays=#f.rays
+        for _=1,31 do f.now+=16;f.step() end
+        check(#f.rays==rays,"no ray inside the next 500 ms: "..(#f.rays-rays))
+        f.now+=4;f.step()
+        check(#f.rays==rays+3,"the next attempt 500 ms after the last: "..(#f.rays-rays))
+        f.ground=nil;f.now+=500;f.step()
+        check(f.owner:status().settled,"ground that comes back settles it")
+    end)
+
+    case("never more than 15 rays in a step: each place refused at its fifth ray",function()
+        for _,yaw in {0,1.1} do
+            local f=laid({yaw=yaw})
+            f.ground=function(_,_,y,n) if n%5==0 then return nil end;return y end
+            check(f.leave(),"drawn")
+            for _=1,4 do f.now+=500;f.step() end
+            for i,n in f.per_step do check(n==15,"step "..i..": 15 rays: "..n) end
+            check(not f.owner:status().settled,"nothing settled")
+        end
+    end)
+
+    case("a sloped plane on each side: the side place lies on it, reclined 75 degrees from its normal, 15 mm over it",function()
+        local k=math.tan(math.rad(20))
+        for _,o in {{b=k,yaw=.7},{c=-k,yaw=math.rad(-145)},{b=k*.7,c=k*.7,yaw=2.2}} do
+            for _,which in {"first","other"} do
+                local f=laid(o)
+                if which=="other" then f.ground=function(_,_,y,n) if n==1 then return nil end;return y end end
+                check(f.leave(),"drawn")
+                f.now+=500;f.step()
+                check(f.owner:status().settled and f.per_step[1]==(which=="first" and 5 or 6),which..": settled on its side: "..f.per_step[1])
+                local side=which=="first" and f.side or {-f.side[1],0,-f.side[3]}
+                local near,_,gap=lying(f.sets,f.low,f.high,f.root,side,f.b,f.c)
+                check(math.abs(gap-.015)<1e-6,which..": 15 mm over the slope: "..gap)
+                -- The plane is fitted where the bike lies; the bike tilts with the slope, so its nearest corner moves
+                -- off 0.30 m by what the tilt makes of the boxes' height across: 0.279 to 0.306 m in these six.
+                check(near>.27 and near<.32,which..": clear of the ride's end across: "..near)
+                local normal=M.unit({-f.b,1,-f.c})
+                local m=f.sets[9]
+                check(math.abs(M.dot({m[5],m[6],m[7]},normal)-math.cos(math.rad(75)))<1e-6,which..": reclined 75 degrees from the slope's normal")
+                local forward=M.unit(M.sub(f.heading,M.mul(normal,M.dot(f.heading,normal))))
+                check(M.length(M.sub({m[9],m[10],m[11]},forward))<1e-6,which..": the heading follows the slope")
+                check(M.dot({m[5],0,m[7]},side)>0,which..": its top towards its side")
+            end
+        end
+    end)
+
+    case("the level's unloading during either side's rays: nothing is settled or drawn, and no later ray",function()
+        for _,which in {"first","other"} do
+            local f=laid()
+            local at=which=="first" and 3 or 4
+            if which=="other" then f.ground=function(_,_,y,n) if n==1 then return nil end;return y end end
+            f.on_ray=function(n) if n==at then f.owner:level_unloading() end end
+            check(f.leave(),"drawn")
+            f.now+=500;f.step()
+            check(f.per_step[1]==at and next(f.sets)==nil and not f.owner:status().settled
+                and not f.owner:status().pending,which..": stopped at the unloading's ray: "..f.per_step[1])
+            f.on_ray=nil
+            for _=1,20 do f.now+=500;f.step() end
+            check(#f.rays==at and next(f.sets)==nil,which..": nothing later")
+            f.owner:unload()
+        end
+    end)
+
+    case("a refused Mount's resume restores the side place",function()
+        for _,which in {"first","other"} do
+            local f=laid({yaw=.4})
+            if which=="other" then f.ground=function(_,_,y,n) if n==1 then return nil end;return y end end
+            check(f.leave(),"drawn")
+            f.now+=500;f.step()
+            check(f.owner:status().settled,which..": settled")
+            local placed=f.copy()
+            f.owner:suspend()
+            check(next(f.sets)==nil,which..": the Mount removed it")
+            local rays=#f.rays
+            check(f.owner:resume() and f.owner:status().settled,which..": resumed")
+            for id=9,16 do for k=1,16 do check(f.sets[id][k]==placed[id][k],which..": the same side place") end end
+            check(#f.rays==rays,which..": with no ray")
+        end
+    end)
+
+    case("the mirrored recline: the bike's up axis on the other side, the heading kept",function()
+        for _,yaw in {0,.7,math.rad(-145)} do
+            local a,b=laid({yaw=yaw}),laid({yaw=yaw})
+            b.ground=function(_,_,y,n) if n==1 then return nil end;return y end
+            a.leave();b.leave();a.now+=500;b.now+=500;a.step();b.step()
+            local ma,mb=a.sets[9],b.sets[9]
+            check(M.dot({ma[5],ma[6],ma[7]},a.side)>.9 and M.dot({mb[5],mb[6],mb[7]},a.side)<-.9,"up axes on opposite sides")
+            check(math.abs(ma[6]-mb[6])<1e-12,"the same recline from vertical")
+            check(math.abs(ma[9]-mb[9])<1e-12 and math.abs(ma[10]-mb[10])<1e-12 and math.abs(ma[11]-mb[11])<1e-12,"the heading kept")
+        end
     end)
 
     case("the parked bike's SDK calls tick by tick through one cycle in the game's order, printed for the trial",function()

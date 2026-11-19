@@ -584,8 +584,9 @@ function Tests.run()
     for _=1,600 do now+=16;delayed:step() end
     check(delayed:status().visible and not delayed:status().settled,
         "more than 120 unavailable frames retain the measured bike")
-    check(queries>5 and queries<=5*(1+math.floor((now-began)/500)),
-        "even failures at the fifth ray use at most one bounded five-ray attempt per half second")
+    -- Each attempt tries the two side places and in place, five rays each, each refused at its fifth here.
+    check(queries>15 and queries<=15*(1+math.floor((now-began)/500)),
+        "even failures at the fifth ray use at most one bounded attempt of 15 rays per half second")
     missing_fifth=false;now+=500;delayed:step()
     check(delayed:status().settled and delayed:status().visible,"ground can settle the bike after a long streaming delay")
     local finished_queries=queries
@@ -639,7 +640,8 @@ function Tests.run()
                 if f.missing_fifth and f.queries%5==0 then return nil end
                 local dx,dz=from.x-f.root[1],from.z-f.root[3]
                 local y=f.b*dx+f.c*dz
-                if math.abs(dx)+math.abs(dz)<1e-6 then y+=f.center_bump end
+                -- The centre of every place: each place's first ray (two side places, then in place, five rays each).
+                if (f.queries-1)%5==0 then y+=f.center_bump end
                 if f.invalid_y then y=0/0 end
                 return vector.create(from.x,y,from.z)
             end
@@ -719,7 +721,7 @@ function Tests.run()
             check(f.owner:status().visible and not f.owner:status().settled and same_visible(f.sets,f.original),
                 "missing, conflicting, too-steep or non-finite floor retains the measured visual")
             local queries,calls=f.queries,f.set_calls
-            check(queries>=1 and queries<=5 and calls==8,"failed slope placement never partly replaces the retained bike")
+            check(queries>=1 and queries<=15 and calls==8,"failed slope placement never partly replaces the retained bike")
             for _=1,20 do f.owner:step() end
             f.now=499;f.owner:step()
             check(f.queries==queries and f.set_calls==calls,"invalid floor still respects the half-second retry bound")

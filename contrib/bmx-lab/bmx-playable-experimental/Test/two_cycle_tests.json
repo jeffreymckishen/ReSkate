@@ -4,8 +4,8 @@
   "flat_file_count": 121,
   "quota_file_count": 122,
   "expected_processes": 63,
-  "expected_cases": 1329,
-  "expected_assertions": 322314,
+  "expected_cases": 1338,
+  "expected_assertions": 323374,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -420,8 +420,8 @@
     {
       "source": "Test/playable_grade_spawn_tests.lua",
       "destination": "playable_grade_spawn_tests.lua",
-      "bytes": 77705,
-      "sha256": "FF5D58884792D8E10CC2D142CE7A5635D95F1C9489B982B1EE626F6FBC8FFFEB"
+      "bytes": 77925,
+      "sha256": "8553C12B9B70D568F540636769EF63FD93158F37B6D9EEC61E9B51D6063FE064"
     },
     {
       "source": "Test/core_session_renewable_tests.lua",
@@ -668,8 +668,8 @@
     {
       "source": "plugin/parked_bike.lua",
       "destination": "parked_bike.lua",
-      "bytes": 20767,
-      "sha256": "D609EA6FB3254484CA4935E88AB71B73C3AC15B1C1D3CEEC5D4F19283561614E"
+      "bytes": 25903,
+      "sha256": "9652A89CDEE65F2ACB2A3C891A4F503BB35B4C928109BF540BB68B1BA40F2ECC"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -752,8 +752,8 @@
     {
       "source": "Test/parked_level_tests.lua",
       "destination": "parked_level_tests.lua",
-      "bytes": 49235,
-      "sha256": "6C742A6FFA4EE6E2FB52B97DF575E4E5C62D98D5223D6BF63833D718AAB8AE04"
+      "bytes": 71912,
+      "sha256": "FEDF3F1B31852772F7F3510418387398DC932FD662E90D923920E9E0FB650883"
     }
   ],
   "runtime_files": [
@@ -909,8 +909,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 118699,
-      "sha256": "7F4D34B42C558462AC4F550A609886224E97180E94BE8629CFB3EB3F3D21E24C"
+      "bytes": 119661,
+      "sha256": "BC80A2B893934F7DAE6D2714B0DCC575AAEB9B8522382ED7B194372662B8AE2D"
     },
     {
       "source": "reskate-plugin.json",
@@ -954,8 +954,8 @@
     },
     {
       "source": "plugin/parked_bike.lua",
-      "bytes": 20767,
-      "sha256": "D609EA6FB3254484CA4935E88AB71B73C3AC15B1C1D3CEEC5D4F19283561614E"
+      "bytes": 25903,
+      "sha256": "9652A89CDEE65F2ACB2A3C891A4F503BB35B4C928109BF540BB68B1BA40F2ECC"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -1469,8 +1469,8 @@
       "suite": "parked_level_tests",
       "invoked": "parked_level_tests",
       "context": "flat",
-      "expected_cases": 18,
-      "expected_assertions": 6662
+      "expected_cases": 27,
+      "expected_assertions": 7722
     }
   ]
 }

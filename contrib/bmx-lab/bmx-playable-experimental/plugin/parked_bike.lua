@@ -8,7 +8,13 @@ local P={}
 local RETRY_MS=500
 local CLEARANCE_M,PLANE_RESIDUAL_M=.015,.003
 local MAX_SLOPE=math.tan(math.rad(35))
-local function resting_rotation(normal,forward)
+-- How far the lying bike's nearest mesh box corner is put from the upright plane through the ride's end along its
+-- heading: the game stands the rider on the skateboard there after a Return (below). The Return's own look takes a
+-- rider on a board as about 0.5 m wide (bmx_playable_entry.lua, round 6: 0.56 m across), 0.25 m either side, so the
+-- boxes stay clear of that; the boxes are larger than the mesh, so the mesh is at least this far.
+local LAY_CLEAR_M=.30
+-- side 1 reclines the bike as it always has; side -1 is its mirror image, the recline the other way about the heading.
+local function resting_rotation(normal,forward,side)
     local basis=M.basis(normal,forward)
     if not basis then return nil end
     -- Keep the stopped heading on the bank. Undo the up-to-normal tilt to
@@ -18,7 +24,7 @@ local function resting_rotation(normal,forward)
     local yaw=math.atan2(heading[1],heading[3])
     local sy,cy=math.sin(yaw/2),math.cos(yaw/2)
     local q={tilt[1]*cy-tilt[3]*sy,tilt[4]*sy,tilt[1]*sy+tilt[3]*cy,tilt[4]*cy}
-    local sr,cr=math.sin(math.rad(75)/2),math.cos(math.rad(75)/2)
+    local sr,cr=(side or 1)*math.sin(math.rad(75)/2),math.cos(math.rad(75)/2)
     return M.normalized({q[1]*cr+q[2]*sr,q[2]*cr-q[1]*sr,q[3]*cr+q[4]*sr,q[4]*cr-q[3]*sr})
 end
 function P.new(R)
@@ -264,47 +270,111 @@ function P.new(R)
             return
         end
         -- Streaming can take longer than a few frames. Retry at most once per half second.
+        -- The bike is laid down beside where the ride ended, clear of the rider. After a Return the game stands the
+        -- rider on the skateboard at the bike's own root (trial t176, 2026-11-19: the Return's look 4 cm from the
+        -- leave's root), so a bike laid where it stood was drawn through the rider's foot and board in every close
+        -- screenshot between rides of trials t176 to t178. Three places are tried in order, the first whose ground
+        -- passes taken: to the side the bike has always reclined to, to the other side with the recline mirrored, and
+        -- in place as before. Each side place is moved off the ride's end along the way the bike's own top points once
+        -- reclined on flat ground, until its nearest box corner is LAY_CLEAR_M from the upright plane through the
+        -- ride's end along the heading, and its ground is measured where it will lie. At most 15 rays an attempt,
+        -- under the SDK's 64 a tick for the plugin. None passing, the upright bike stays and the next attempt comes
+        -- RETRY_MS later, as before.
         local root=candidate.root
-        local points={}
-        for _,offset in ipairs({{0,0},{.6,0},{-.6,0},{0,.6},{0,-.6}}) do
-            local x,z=root[1]+offset[1],root[3]+offset[2]
-            local called,hit=invoke(R.world.raycast,vector.create(x,root[2]+1,z),vector.create(x,root[2]-20,z))
-            if not live(candidate,version) then return end
-            if not called or typeof(hit)~="vector" or not M.finite(hit.x) or not M.finite(hit.y) or not M.finite(hit.z)
-                or hit.y>root[2]+1 or hit.y<root[2]-20 or math.abs(hit.x-x)>.025 or math.abs(hit.z-z)>.025 then return end
-            points[#points+1]={dx=hit.x-root[1],dz=hit.z-root[3],y=hit.y}
+        -- Five rays straight down at spots, each from 1 m over the ride's end to 20 m under it, and the plane fitted
+        -- to the hits about (cx,cz). nil refuses this place only: a miss, a hit off its x,z or out of that reach, an
+        -- uneven plane or one too steep. The second result says the candidate went during a ray.
+        local function ground(cx,cz,spots)
+            local points={}
+            for _,spot in ipairs(spots) do
+                local x,z=spot[1],spot[2]
+                local called,hit=invoke(R.world.raycast,vector.create(x,root[2]+1,z),vector.create(x,root[2]-20,z))
+                if not live(candidate,version) then return nil,true end
+                if not called or typeof(hit)~="vector" or not M.finite(hit.x) or not M.finite(hit.y) or not M.finite(hit.z)
+                    or hit.y>root[2]+1 or hit.y<root[2]-20 or math.abs(hit.x-x)>.025 or math.abs(hit.z-z)>.025 then return nil end
+                points[#points+1]={dx=hit.x-cx,dz=hit.z-cz,y=hit.y}
+            end
+            local plane=Survey.survey_plane(points)
+            -- A high sample is not a horizontal platform. Wait for consistent
+            -- ground rather than moving the retained bike onto broken terrain.
+            -- The slope tolerance only covers vector rounding at the 35 degree edge.
+            if not plane or not M.finite(plane.a) or not M.finite(plane.b) or not M.finite(plane.c)
+                or not M.finite(plane.residual) or plane.residual>PLANE_RESIDUAL_M
+                or plane.b^2+plane.c^2>MAX_SLOPE^2+1e-7 then return nil end
+            return plane
         end
-        local plane=Survey.survey_plane(points)
-        -- A high sample is not a horizontal platform. Wait for consistent
-        -- ground rather than moving the retained bike onto broken terrain.
-        -- The slope tolerance only covers vector rounding at the 35 degree edge.
-        if not plane or not M.finite(plane.a) or not M.finite(plane.b) or not M.finite(plane.c)
-            or not M.finite(plane.residual) or plane.residual>PLANE_RESIDUAL_M
-            or plane.b^2+plane.c^2>MAX_SLOPE^2+1e-7 then return end
-        local normal=M.unit({-plane.b,1,-plane.c})
-        local rotation=resting_rotation(normal,candidate.forward)
-        if not rotation then return end
-        local matrices=Visual.matrices({root[1],plane.a,root[3]},rotation)
-        if not matrices then return end
-        local low=math.huge
-        for part,matrix in ipairs(matrices) do
-            local box=bounds[part]
-            if not box then return end
-            for _,x in ipairs({box[1][1],box[2][1]}) do
-                for _,y in ipairs({box[1][2],box[2][2]}) do
-                    for _,z in ipairs({box[1][3],box[2][3]}) do
-                        local dx=matrix[1]*x+matrix[5]*y+matrix[9]*z+matrix[13]-root[1]
-                        local dy=matrix[2]*x+matrix[6]*y+matrix[10]*z+matrix[14]-plane.a
-                        local dz=matrix[3]*x+matrix[7]*y+matrix[11]*z+matrix[15]-root[3]
-                        low=math.min(low,normal[1]*dx+normal[2]*dy+normal[3]*dz)
+        -- Each corner of the eight parts' boxes under matrices, less (ox,oy,oz); false when a part has no box.
+        local function corners(matrices,ox,oy,oz,each)
+            for part,matrix in ipairs(matrices) do
+                local box=bounds[part]
+                if not box then return false end
+                for _,x in ipairs({box[1][1],box[2][1]}) do
+                    for _,y in ipairs({box[1][2],box[2][2]}) do
+                        for _,z in ipairs({box[1][3],box[2][3]}) do
+                            each(matrix[1]*x+matrix[5]*y+matrix[9]*z+matrix[13]-ox,
+                                matrix[2]*x+matrix[6]*y+matrix[10]*z+matrix[14]-oy,
+                                matrix[3]*x+matrix[7]*y+matrix[11]*z+matrix[15]-oz)
+                        end
                     end
                 end
             end
+            return true
         end
-        -- Measure the gap along the support normal, but move only vertically
-        -- so settling does not slide the bike away from where it was left.
-        local shift=(CLEARANCE_M-low)/normal[2]
-        for _,matrix in ipairs(matrices) do matrix[14]+=shift end
+        -- The bike on the plane about (cx,cz) with that side's recline, its lowest box corner CLEARANCE_M over it.
+        local function rest(cx,cz,plane,side)
+            local normal=M.unit({-plane.b,1,-plane.c})
+            local rotation=resting_rotation(normal,candidate.forward,side)
+            if not rotation then return nil end
+            local matrices=Visual.matrices({cx,plane.a,cz},rotation)
+            if not matrices then return nil end
+            local low=math.huge
+            if not corners(matrices,cx,plane.a,cz,function(dx,dy,dz) low=math.min(low,normal[1]*dx+normal[2]*dy+normal[3]*dz) end) then
+                return nil
+            end
+            -- Measure the gap along the support normal, and move vertically to it: a side place has already been
+            -- moved clear of the rider, and the vertical move changes no distance from the ride's end across.
+            local shift=(CLEARANCE_M-low)/normal[2]
+            for _,matrix in ipairs(matrices) do matrix[14]+=shift end
+            return matrices
+        end
+        -- A side place, from the boxes on flat ground with that side's recline: the root moved along the horizontal
+        -- of the bike's own up axis until the nearest corner is LAY_CLEAR_M across, and five spots for the ground, the
+        -- centre and four corners of the lying bike's footprint (a rectangle along the heading). nil without boxes.
+        local function side_place(side)
+            local flat=resting_rotation({0,1,0},candidate.forward,side)
+            if not flat then return nil end
+            local up=M.turn(flat,{0,1,0})
+            local length=math.sqrt(up[1]^2+up[3]^2)
+            if not (length>.5) then return nil end
+            local across,along={up[1]/length,0,up[3]/length},candidate.forward
+            local matrices=Visual.matrices(root,flat)
+            if not matrices then return nil end
+            local t0,t1,a0,a1=math.huge,-math.huge,math.huge,-math.huge
+            if not corners(matrices,root[1],root[2],root[3],function(dx,_,dz)
+                local t,a=dx*across[1]+dz*across[3],dx*along[1]+dz*along[3]
+                t0,t1,a0,a1=math.min(t0,t),math.max(t1,t),math.min(a0,a),math.max(a1,a)
+            end) then return nil end
+            local offset=LAY_CLEAR_M-t0
+            local x,z=root[1]+across[1]*offset,root[3]+across[3]*offset
+            local function spot(t,a) return {x+across[1]*t+along[1]*a,z+across[3]*t+along[3]*a} end
+            return {x=x,z=z,spots={spot((t0+t1)/2,(a0+a1)/2),spot(t0,a0),spot(t1,a0),spot(t1,a1),spot(t0,a1)}}
+        end
+        for _,side in ipairs({1,-1}) do
+            local place=side_place(side)
+            if place then
+                local plane,gone=ground(place.x,place.z,place.spots)
+                if gone then return end
+                local matrices=plane and rest(place.x,place.z,plane,side)
+                if matrices then publish(candidate,version,matrices,true) return end
+            end
+        end
+        -- Neither side passed: in place, exactly as before, on the five world-axis rays round the ride's end.
+        local spots={}
+        for _,offset in ipairs({{0,0},{.6,0},{-.6,0},{0,.6},{0,-.6}}) do spots[#spots+1]={root[1]+offset[1],root[3]+offset[2]} end
+        local plane=ground(root[1],root[3],spots)
+        if not plane then return end
+        local matrices=rest(root[1],root[3],plane,1)
+        if not matrices then return end
         publish(candidate,version,matrices,true)
     end
     -- main.lua's handler for the SDK's level_unloading. Unlike unload it leaves this object open, so the next ride to

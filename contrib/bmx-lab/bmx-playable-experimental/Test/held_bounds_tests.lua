@@ -251,9 +251,9 @@ function T.run()
 
     case("the game's order: the parked bike is unloaded before play, and later Mounts still read all eight in their arm tick",function()
         -- Trial t161 (2026-11-18, TRIAL_HELD log lines): the plugin loads while the game loads its Splash level, the
-        -- parked bike reads the Splash name, and the SDK fires level_unloading 3 s after the load and 68 s before the
-        -- first Mount; main.lua then unloads the parked bike, which stays closed for the launch. Replayed here in that
-        -- order on the real parked bike and Spawn.
+        -- parked bike reads the Splash name, and the SDK fires level_unloading 3 s after the load and 67 s before the
+        -- first Mount begins; main.lua then unloads the parked bike, which stays closed for the launch. Replayed here
+        -- in that order on the real parked bike and Spawn.
         local f=launch({level="levels/Game/DingoLevel_Splash/DingoLevel_Splash"})
         f.step_parked()
         f.parked:unload() -- main.lua's level_unloading handler

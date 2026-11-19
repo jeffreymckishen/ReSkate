@@ -21,13 +21,17 @@ its frame texture's names, so with both on, one of them is drawn with the other'
 
 Put this folder in `Mods`, start the game and turn the plugin on when it asks. The bike's model loads with the
 game's data, so a mod turned on while the game runs needs APPLY TO LOAD in the modding menu, or a restart, before
-the bike can spawn; until then the mod says the bike's model is not loaded. The first Mount of a level checks the
-model's eight parts one a frame; a later Mount on that level reads all eight again in one frame and, if each is
-exactly what that check passed, places the bike in the same frame, and otherwise checks every part again one a frame.
-In trial t162 (2026-11-18, a trial copy whose held set worked as this mod's does and which otherwise differed only
-by log lines) the two later Mounts of a launch placed the bike in one frame where the whole check took eight: spawning
-took 18 and 20 ms, against 136 to 138 ms for later Mounts in t158 and t159, about 0.12 s sooner. The mod's own files
-as they are now have not run in the game yet.
+the bike can spawn; until then the mod says the bike's model is not loaded. The first Mount that gets as far as
+placing the bike checks the model's eight parts one a frame. Once that check has passed all eight, a later Mount
+reads all eight again in one frame and, if each is exactly what the check passed, places the bike in the same frame;
+otherwise it checks every part again one a frame. A level's unloading, or any sign that the model is not as it was
+checked, forgets what was checked, so the next Mount checks part by part again (tests only: no trial has changed
+level after a Mount). In six launches on 2026-11-18 (t163, t164, t167, t168, t170, t173; this plugin packaged as beta
+c10, whose main.lua has EXPERIMENTAL_ADMITTED and SESSION_RENEWABLE true and whose manifest also asks for
+world.physics.follow.session) the nine later Mounts each placed the bike in one frame, in 17 to 21 ms. Before this
+the whole check took a later Mount eight frames and 136 to 138 ms (nine Mounts: t158, t159, t166, t169, t171, t172),
+and the rider had to stay put 0.93 to 0.95 s where the nine one-frame Mounts needed 0.82 to 0.83 s. In t160 and t165
+the first Mount stopped before placing the bike and had checked nothing, so the second ran the whole check.
 
 Stand where you want to ride and face the direction the bike should point. On a long, narrow platform, face along
 its length and leave ground under both wheels. Hold LB, press A, then let go of the controls while the bike gets
@@ -368,15 +372,26 @@ survey's read of the rider to Spawn's last check of it (the rider must stay with
 and the same numbers for the Mount's ticks and for the returning and other ticks since the last Mount line. While
 riding nothing else is written, unless a 1 s window's mean is over 4.5 ms and the worst of that ride, at most once
 every 10 s: a plugin the SDK stops for its time runs no unload, so that ride would end with no line. On the
-developer's PC the trial profiler measured a riding tick of about 3.5 ms. On that PC on one evening (trials t158 to
-t160, 2026-11-18, six rides) the lines said: riding, a mean of 3.28 to 3.78 ms a tick, the longest tick 5.81 to
-6.59 ms and the worst 1 s 3.55 to 4.10 ms, nearly all of it the entry section; no early riding line was written. A
-launch's first Mount, on foot: preparing 100 to 101 ms, survey 99 to 100 ms, wait 34 to 35 ms, startup 450 ms, Core
-armed 615 to 633 ms, capturing 32 to 34 ms, spawning 152 to 153 ms; 1486 ms in all, and 1349 to 1350 ms from the
-survey's read of the rider to Spawn's last check of it. A later Mount, from the board: step-off 4468 to 4486 ms,
-preparing 13 to 15 ms, survey 100 ms, wait 36 to 38 ms, startup 31 to 33 ms, Core armed 614 to 631 ms, capturing 31
-to 34 ms, spawning 136 to 153 ms (eight or nine frames, the whole check); 933 to 950 ms from the survey's read to
-Spawn's last check. Idle ticks cost 0.23 to 0.32 ms.
+developer's PC the trial profiler measured a riding tick of about 3.5 ms. On that PC on one evening (2026-11-18,
+twelve rides: trials t158 to t160 on the plugin as it was before the checked set outlived the game's start, and
+t163 to t165 on this one, both packaged as said under Playing) the lines said: riding, a mean of 3.278 to 3.815 ms
+a tick, the longest tick 5.810 to 6.996 ms and the worst 1 s 3.549 to 4.098 ms, nearly all of it the entry section;
+no early riding line was written. A launch's first Mount, on foot, in the four launches where it rode: preparing
+100 to 118 ms, survey 99 to 100 ms, wait 34 to 35 ms, startup 450 to 451 ms, Core armed 615 to 616 ms, capturing 32
+to 34 ms, spawning 152 to 153 ms (nine frames, the whole check); 1486 to 1503 ms in all, and 1349 to 1350 ms from
+the survey's read of the rider to Spawn's last check of it. In the other two launches the trial moved the rider on
+purpose and the first Mount stopped before spawning, 1351 to 1352 ms from its first line. A later Mount, from the
+board: step-off 4468 to 4504 ms, preparing 13 to 15 ms, survey 100 ms, wait 35 to 38 ms, startup 31 to 33 ms, Core
+armed 614 to 633 ms, capturing 31 to 36 ms. Its spawning took 136 to 138 ms (eight frames, the whole check; t158,
+t159), 153 ms (nine frames, the whole check, where the first Mount had stopped and this was the launch's first to
+spawn; t160, t165) or 17 to 20 ms (one frame, the checked set held; t163, t164), and the time from the survey's
+read to Spawn's last check was 933 to 950 ms with the whole check and 817 to 833 ms with the one frame. Idle ticks
+cost 0.23 to 0.33 ms. Eight more launches that evening mixed the two (t166 to t173: before, this one, this one,
+before, this one, before, before, this one; ten rides each) and showed no difference in a riding tick larger than
+the spread from ride to ride: the rides' means averaged 3.56 ms before and 3.54 ms on this one, their longest ticks
+were 5.43 to 7.01 ms and 5.74 to 7.21 ms, and their worst 1 s 3.54 to 3.99 ms and 3.60 to 3.88 ms. Their Mount
+stages ran a little wider than those above: a first Mount took 1503 to 1538 ms in all and 1348 to 1383 ms from the
+survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and idle ticks up to 0.34 ms.
 
 ## What to expect
 

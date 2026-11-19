@@ -2096,6 +2096,78 @@ function T.run()
             "at rest at the second read, in place again: nothing published, nothing after: "..list(v.read_at).." "..list(v.ray_at))
     end)
 
+    case("the watch: the one more attempt never lays the bike in place over a rider at rest beside it when both sides are refused",function()
+        -- Found by the review of 3bb9bae7 in constructed worlds: ground 0.10 m lower beyond 0.70 m to the other side (a
+        -- kerb down) and 0.02 m higher beyond 1.60 m to the first side (a lip). On the line at the lay the bike lies to the
+        -- first side, 0.42 m out, clear of both; the rider then at rest d from its nearest corner is too near, and the
+        -- rule's two sides then reach the kerb and the lip and are refused by their planes. In place, on the five rays
+        -- within 0.6 m of the ride's end, passes, and lies on the first side's footprint at shift 0, over the rider.
+        for _,yaw in {WO.yaw,T361.yaw} do
+            local e=extents({yaw=yaw,boxes=SHIPPED})
+            local near=rule_shift(0,0,e[1])+e[1].t0
+            for _,d in {.05,.10,.20,.24} do
+                local w=watched({yaw=yaw,boxes=SHIPPED,skater=path({{0,0},{near-d,0}})},600,function(f)
+                    f.ground=function(x,z,y)
+                        local t=(x-f.root[1])*f.side[1]+(z-f.root[3])*f.side[3]
+                        if t<-.70 then return y-.10 elseif t>1.60 then return y+.02 end
+                        return y
+                    end
+                end)
+                local why=string.format("yaw %.3f, at rest %.2f m from the nearest corner",yaw,d)
+                check(laid_side({sets=w.laid,side=w.f.side},w.f.root)==1,why..": laid on the first side")
+                check(same(w.read_at,every(3)) and same(w.ray_at,{90}) and w.per[90].rays==19,
+                    why..": the one more attempt at the third read, both sides and in place tried: "..list(w.read_at).." "..list(w.ray_at).." "..(w.per[90] and w.per[90].rays or "-"))
+                check(#w.set_at==0 and drawn_as(w.f,w.laid) and w.f.owner:status().settled,
+                    why..": nothing published, the bike where it lies: "..list(w.set_at))
+            end
+        end
+    end)
+
+    case("the watch: rest is counted from the lay's own read, and REST_M's edge: 0.095 and 0.06 m a read are still, 0.105 m is not",function()
+        -- The lay read 0.9 m ahead on the line (as t359's was 0.89 m ahead, ReSkate.log line 646): the first read 0.095 m
+        -- from it is still, so the rider who comes 0.19 m to the first side is at rest at the second read, 0.23 m from the
+        -- nearest corner; a watch counted from the ride's end would see 0.9 m at the first read.
+        local w=watched(wo(path({{0,.9},{.095,.9},{.19,.9}})),600)
+        check(same(w.read_at,every(2)) and same(w.ray_at,{60}),"0.095 m a read: at rest at the second read: "..list(w.read_at).." "..list(w.ray_at))
+        -- t359's rider getting up moved about 0.06 m a half second (lines 658, 664): rest.
+        local v=watched(wo(path({{0,.9},{.06,.9},{.12,.9},{.18,.9}})),600)
+        check(same(v.read_at,every(3)) and same(v.ray_at,{90}),"0.06 m a read: at rest at the third read: "..list(v.read_at).." "..list(v.ray_at))
+        -- 0.105 m at every read inside the footprint: never at rest, nothing moves.
+        local moving={{0,0}}
+        for i=1,20 do moving[#moving+1]=i%2==1 and {.6,0} or {.705,0} end
+        local u=watched(wo(path(moving)),600)
+        check(same(u.read_at,every(WATCH_READS)) and #u.ray_at==0 and #u.set_at==0,"0.105 m a read: never at rest: "..list(u.ray_at))
+    end)
+
+    case("the watch: a bike laid in place counts as the first side at shift 0: at rest 1.1 m to that side is too near, to the other is not",function()
+        for _,s in {1,-1} do
+            local v=watched({yaw=WO.yaw,boxes=SHIPPED,skater=path({{0,0},{s*1.1,0}})},600,function(f)
+                f.ground=function(x,z,y) if f.in_place(x,z) then return y end;return nil end
+            end)
+            check(v.f.per_step[1]==7,"laid in place: "..v.f.per_step[1])
+            if s==1 then
+                check(same(v.read_at,every(3)) and same(v.ray_at,{90}) and #v.set_at==0 and drawn_as(v.f,v.laid),
+                    "the first side: too near at the third read, in place again, nothing published: "..list(v.read_at).." "..list(v.ray_at))
+            else
+                check(same(v.read_at,every(WATCH_READS)) and #v.ray_at==0 and #v.set_at==0,"the other side: clear, sixteen reads: "..list(v.ray_at))
+            end
+        end
+    end)
+
+    case("the watch: a bike first laid after a refused Mount's resume starts no watch",function()
+        local f=laid({yaw=WO.yaw,boxes=SHIPPED,skater=path({{0,0}})})
+        f.ground=function() return nil end
+        check(f.leave(),"drawn upright")
+        f.now+=500;f.step()
+        check(not f.owner:status().settled and f.rider_reads==1,"the first attempt finds no place")
+        f.owner:suspend()
+        check(f.owner:resume(),"a refused Mount restores it")
+        f.ground=nil;f.now+=500;f.step()
+        check(f.owner:status().settled and f.rider_reads==2,"laid by the next attempt")
+        for _=1,600 do f.now+=16;f.step() end
+        check(f.rider_reads==2,"no watch read: "..f.rider_reads)
+    end)
+
     case("the watch: an unreadable read ends it",function()
         for _,bad in {"nil","a throw","a metatable","no vector"} do
             local function skater(f)

@@ -19,11 +19,11 @@ local MAX_SLOPE=math.tan(math.rad(35))
 -- game moves the rider after the bike is laid: in all eight upright stops with the trial copy's log (trials t359,
 -- t360, t363 and t364, 2026-11-19, the plugin at 2442bdf1, TRIAL_PARK "rider later" lines) the rider was where the
 -- settle read them 60 ticks after the lay and 0.110 to 0.122 m to the second side's side 180 ticks after it (t359
--- line 746; t360 lines 662, 732, 796; t363 lines 656, 728; t364 lines 648, 723), as the game stood them on the board.
--- When the bike lay on that side (t363's second ride, beside a kerb: the first side refused by its plane, lines 710
--- and 711, the second taken, its origin 0.311 m across, lines 712 to 714), the step left the rider 0.118 m toward it
--- (line 728), 0.18 m from its nearest box corner. So the step's 0.12 m is added: 0.42 m. The same on both sides, as
--- whether a rider of the other stance is stepped the other way is not known.
+-- line 746; t360 lines 662, 732, 796; t363 lines 656, 728; t364 lines 648, 723); what moved them is not in the log.
+-- When the bike lay on that side (t363's second ride: the first side refused by its plane, lines 710 and 711, the
+-- second taken, its origin 0.311 m across, lines 712 to 714), the move left the rider 0.118 m toward it (line 728),
+-- 0.18 m from its nearest box corner. So the move's 0.12 m is added: 0.42 m. The same on both sides, as whether a
+-- rider of the other stance is moved the other way is not known.
 local LAY_CLEAR_M=.42
 -- Along the heading, a rider further than this beyond either end of the lying bike's boxes needs no shift: half the
 -- 0.84 m the Return's look covers along the board under a rider on it (bmx_playable_entry.lua, round 6: board_along
@@ -88,8 +88,9 @@ local REST_M=.10
 local WATCH_READS=16
 -- How near a rider at rest may be to where the bike lies before it is laid again, about half the 0.5 m a rider on a
 -- board is taken to be wide (LAY_CLEAR_M), so the boxes are then inside the rider's own outline. Less than LAY_CLEAR_M
--- on purpose: after the game's own step of 0.12 m toward a bike laid 0.42 m clear (trial t363's second ride, line 728)
--- the rider is 0.30 m from it, which must not move the bike.
+-- on purpose: after the game's own move of the rider 0.12 m toward a bike laid 0.42 m clear (trial t363's second ride,
+-- line 728) the rider is 0.30 m from it, which must not move the bike. The one more attempt's place is held to the same
+-- test (step's lay).
 local KEEP_CLEAR_M=.25
 -- side 1 reclines the bike as it always has; side -1 is its mirror image, the recline the other way about the heading.
 local function resting_rotation(normal,forward,side)
@@ -235,6 +236,14 @@ function P.new(R)
         end
         return false
     end
+    -- Whether a rider (x,z) from the ride's end is within KEEP_CLEAR_M of the boxes' footprint of a bike lying to a side
+    -- (frame, from step's side_frame) moved shift along its way: r_s along that way and r_a along the heading, the raw
+    -- read with no band.
+    local function too_near(frame,shift,x,z)
+        local r_s,r_a=x*frame.across[1]+z*frame.across[3],x*frame.along[1]+z*frame.along[3]
+        return r_a>=frame.a0-KEEP_CLEAR_M and r_a<=frame.a1+KEEP_CLEAR_M
+            and r_s>shift+frame.t0-KEEP_CLEAR_M and r_s<shift+frame.t1+KEEP_CLEAR_M
+    end
     local function publish(candidate,version,matrices,settled)
         candidate.pending={matrices=matrices,settled=settled}
         for part,matrix in ipairs(matrices) do
@@ -365,12 +374,12 @@ function P.new(R)
         if candidate.settled and not candidate.pending then
             -- The watch, from the attempt that laid the bike: a tick counted each step, one skater.get every WATCH_TICKS
             -- ticks and no other call, WATCH_READS reads at most, and nothing after it ends. A read the settle attempt
-            -- would not take ends it. A rider still at this read and the read before is at rest; a rider moving is never
-            -- acted on, also when they are crossing the bike. A rider at rest is checked against where the bike lies,
-            -- with KEEP_CLEAR_M: not too near, nothing happens and the watch goes on, as the game may yet move the rider
-            -- (it stands them on the board a second or two after a Return); too near, the watch ends and the attempt
-            -- below runs once more, on this tick, with this read. The lying bike keeps its matrices and stays settled
-            -- until new ones are published.
+            -- would not take ends it. A rider still at this read and the read before is at rest; a rider who moved more
+            -- than REST_M at either is not acted on, also when they are crossing the bike. A rider at rest is checked
+            -- against where the bike lies, with KEEP_CLEAR_M: not too near, nothing happens and the watch goes on, as the
+            -- game may yet move the rider (it did 1 to 5 s after the ride's end, WATCH_READS); too near, the watch ends
+            -- and the attempt below runs once more, on this tick, with this read. The lying bike keeps its matrices and
+            -- stays settled until new ones are published.
             local watch=candidate.watch
             if not watch then return end
             watch.ticks+=1
@@ -382,11 +391,7 @@ function P.new(R)
             local still=(x-watch.x)^2+(z-watch.z)^2<=REST_M^2
             local rest=still and watch.still
             watch.x,watch.z,watch.still=x,z,still
-            -- The rider in the lying bike's frame: r_s along its side's way, r_a along the heading, from the ride's end.
-            local frame=watch.frame
-            local r_s,r_a=x*frame.across[1]+z*frame.across[3],x*frame.along[1]+z*frame.along[3]
-            if not (rest and r_a>=frame.a0-KEEP_CLEAR_M and r_a<=frame.a1+KEEP_CLEAR_M
-                and r_s>watch.shift+frame.t0-KEEP_CLEAR_M and r_s<watch.shift+frame.t1+KEEP_CLEAR_M) then
+            if not (rest and too_near(watch.frame,watch.shift,x,z)) then
                 if watch.reads>=WATCH_READS then candidate.watch=nil end
                 return
             end
@@ -551,11 +556,16 @@ function P.new(R)
         -- Publish a place this attempt gives: side 1 or -1 (place) at its frame's shift, or in place (place 0, which the
         -- watch takes as side 1 at shift 0). A first attempt starts the watch from the rider it read (the ride's end when
         -- it read none), holding where the bike lies; the watch counts once the publication completes, by a later retry
-        -- when this one fails part-way. The one more attempt publishes nothing when it gives the place the bike lies in.
+        -- when this one fails part-way. The one more attempt publishes nothing when it gives the place the bike lies in,
+        -- or a place within KEEP_CLEAR_M of the rider it was made for (too_near): a side at the rule's shift is always
+        -- clear of them, but in place, taken when both sides are refused, lies on the first side's footprint at shift 0,
+        -- which is where a rider too near a bike lying on that side is. Found by review in constructed worlds (a kerb
+        -- under one side, a lip under the other), not in the game; without the test the bike was laid over the rider.
         local in_place=first
         local function lay(place,frame,matrices)
             local shift=place==0 and 0 or frame.shift
             if again and again.place==place and again.shift==shift then return end
+            if again and (not frame or too_near(frame,shift,again.x,again.z)) then return end
             if not again and not candidate.watched and frame then
                 candidate.watched=true
                 candidate.watch={x=rx,z=rz,still=false,ticks=0,reads=0,place=place,shift=shift,frame=frame}

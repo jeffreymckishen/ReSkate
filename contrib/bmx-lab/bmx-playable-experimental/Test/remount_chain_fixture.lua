@@ -617,7 +617,33 @@ function M.new(options)
         return Entry.new(R,Runtime,options.survey or Survey,o)
     end
     if options.storage then w.records=options.storage end
-    w.entry=w.make_entry()
+    if options.main then
+        -- options.main: the real main.lua (Test/playable_main_fixture.lua wraps it) is loaded on this SDK and makes the
+        -- Entry, the parked bike, the tick cost, the Y button and the score line itself, as the game loads the plugin.
+        -- The Entry it makes is given admitted and session_renewable true: the two lines of main.lua the beta's copy
+        -- ships changed (claude-chop/beta/20261118-c10/BMX/plugin/main.lua). w.tick then runs main's tick in place of
+        -- the Entry's step and w.after_entry; w.callbacks holds the events main subscribed to, w.parked its parked bike.
+        w.callbacks={}
+        function R.on(event,fn) assert(w.callbacks[event]==nil,"one callback per event");w.callbacks[event]=fn end
+        function R.input.bind() return true end
+        function R.menu.page(_,fn) w.menu=fn end
+        R.hud=R.hud or {}
+        function R.hud.score_line() return true end
+        if R.input.game_buttons==nil then function R.input.game_buttons() end end
+        if R.log==nil then R.log=function() end end
+        local BetaEntry={new=function(r,run,survey,o)
+            local beta=table.clone(o);beta.admitted=true;beta.session_renewable=true
+            w.parked=o.parked_bike
+            local made=table.pack(Entry.new(r,run,survey,beta))
+            w.entry=made[1]
+            return table.unpack(made,1,made.n)
+        end}
+        local modules={["./bike_runtime"]=Runtime,["./bmx_playable_entry"]=BetaEntry}
+        require("./playable_main_fixture")(R,function(name) return modules[name] or require(name) end)
+        assert(w.entry and w.parked and type(w.callbacks.tick)=="function","main made the Entry and the parked bike")
+    else
+        w.entry=w.make_entry()
+    end
 
     ---------------- One game tick ----------------
     local last_entry,last_core,last_eq
@@ -662,9 +688,12 @@ function M.new(options)
         for _=1,n or 1 do
             w.now+=16;w.tick_n+=1
             w.world_tick()
-            w.entry:step(16)
-            -- What main.lua's tick runs after the Entry's step (y_button.lua), in the same order.
-            if w.after_entry then w.after_entry() end
+            if w.callbacks then w.callbacks.tick(16)
+            else
+                w.entry:step(16)
+                -- What main.lua's tick runs after the Entry's step (y_button.lua), in the same order.
+                if w.after_entry then w.after_entry() end
+            end
             local s=w.entry:status()
             local core=w.manager and w.manager:status()
             local e=core and core.equipment

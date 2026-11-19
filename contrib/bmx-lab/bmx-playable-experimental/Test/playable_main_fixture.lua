@@ -141,9 +141,13 @@ reskate.menu.page("BMX",function(ui)
     ui:note(s.detail)
     ui:info("Mounts used",tostring(s.attempts_used)..(s.body_reuse==false and " of "..tostring(s.attempt_limit) or ""))
 end)
--- Rides do not carry across levels in this launch. Close parking on the explicit event too;
--- a same-named loaded event must not revive an old-world candidate.
-reskate.on("level_unloading",function() pcall(parked.unload,parked) end)
+-- A level's unloading removes the parked bike and forgets what it measured there, and leaves it open, so the next ride
+-- to end leaves its bike again (parked_bike.lua level_unloading). This handler used to close it for the launch;
+-- trial t161 (2026-11-18, TRIAL_HELD log lines) found that the SDK fires this event for the Splash level about 3 s
+-- after the plugin loads and over a minute before the first Mount, so the parked bike was closed before play began
+-- and was never drawn in the game. No level_loaded handler: the next level's name is read by the parked bike's own
+-- step, and a bike measured in the old world stays refused whether the next level has another name or the same.
+reskate.on("level_unloading",function() pcall(parked.level_unloading,parked) end)
 -- The tick cost's unload is last: a ride or a Mount the unload ended says so in its line.
 reskate.on("unload",function() unloaded=true;help_text=nil;pcall(parked.unload,parked);pcall(scoreline.unload,scoreline);ybutton:unload();bike:unload();pcall(cost.unload,cost) end)
 

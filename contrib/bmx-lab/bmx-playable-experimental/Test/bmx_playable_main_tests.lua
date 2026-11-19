@@ -539,7 +539,7 @@ function Tests.run()
         f.callbacks.tick(16)
         check(#f.score_lines==5,"and nothing is sent after it")
     end)
-    case("level unloading permanently closes parking without changing the bike controller",function()
+    case("level unloading removes parking and leaves it open, without changing the bike controller",function()
         local empty=setup()
         check(type(empty.callbacks.level_unloading)=="function" and empty.callbacks.level_loaded==nil,
             "main binds unloading only, without a same-name loaded rearm")
@@ -560,11 +560,15 @@ function Tests.run()
         f.callbacks.level_unloading("same world")
         check(next(sets)==nil and #removes==8 and not owner:status().visible,"explicit unloading removes the parked requests")
         local before=levels
-        -- The SDK may next announce the same name. Main has no loaded handler, and this owner stays closed.
+        -- The SDK may next announce the same name. Main has no loaded handler; the owner stays open, and refuses the
+        -- old world's ride (its Mount suspended the owner before the unloading) and resumes nothing.
         check(f.callbacks.level_loaded==nil and not owner:leave(sample,nil,"same world") and not owner:resume(),
             "a late old leave/resume cannot revive parking after a same-named reload")
         owner:step();f.callbacks.tick(16)
-        check(next(sets)==nil and queries==0 and levels==before,"the closed parked owner performs no late queries or publication")
+        check(next(sets)==nil and queries==0 and levels>before,"the open parked owner reads the level again but publishes and queries nothing old")
+        -- A Mount in the reloaded level (Spawn's suspend, then clear) and its ride's end park the bike again.
+        owner:suspend();owner:clear()
+        check(owner:leave(sample,nil,"same world") and owner:status().visible and next(sets)~=nil,"a later ride parks its bike again")
         check(f.unloads==0 and f.steps==1 and f.mounts==0 and f.returns==0 and f.recovers==0,
             "level event changes parking only, leaving Entry authority and actions untouched")
         f.callbacks.unload();check(f.unloads==1,"normal plugin unload still reaches the bike controller")

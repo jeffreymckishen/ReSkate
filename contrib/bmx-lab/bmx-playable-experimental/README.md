@@ -638,10 +638,15 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   Mount again when ready, either there or wherever you have moved. There is only one bike: a successful mount
   replaces the parked model, and a refused mount restores it. Changing levels or unloading the mod removes it.
   Temporary level-read or drawing failures retain the parked pose for retry; drawing waits for the same known
-  level and retries at most once per half second. A confirmed level unload retires the parked model for this launch.
-  Trial t161 (2026-11-18) found that in the game as it starts today the SDK reports a level unload about 3 s after
-  the mod loads, before play, which retires the parked model for the whole launch, so it is not drawn in the game.
-  This is not yet fixed.
+  level and retries at most once per half second. A level's unloading removes the parked model and leaves parking
+  open, so the next ride to end leaves the bike again; a bike from before the unloading is not shown again, even when
+  the next level has the same name. (After a ride, a Mount in a level of another name is still refused in this
+  launch, as before; in the tests a ride in a level reloaded under the same name parks its bike.) A removal that
+  fails is tried again at most once per half second. Only unloading the mod closes
+  the parked model for good. Before the fix of 2026-11-18 a level's unloading retired it for the whole launch: trial
+  t161 (2026-11-18) found that the SDK reports the Splash level's unloading about 3 s after the mod loads, before
+  play, so the parked model was never drawn in the game. Since the fix the parked model has run in tests only; it
+  has not yet been seen in the game.
   Banks and quarter pipes do not count as going over.
 - If something does not finish, the HUD says what to do next, usually "That didn't finish. Hold LB and press A to
   ride again." In bike mode it says "That didn't finish. Press Y to ride again." On the first ride

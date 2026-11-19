@@ -28,14 +28,23 @@ function P.new(R)
     -- for it (held_box) so that a later Mount reads all eight boxes in one tick and compares them exactly with these,
     -- instead of checking a part a tick. The whole check's verdict on a part depends only on the part's index, its two
     -- box corners and constants (bike_spawn.lua Runtime:_assets), so eight boxes equal to eight that passed would pass
-    -- again; the set does not need this object to be open or to have read a level. It is forgotten by unload (main.lua
-    -- calls it on the SDK's level_unloading and on the plugin's unload), by a change of the level's name seen while
-    -- open, and by forget_bounds, Spawn's call on any sign the model may have changed. Trial t161 (2026-11-18,
-    -- TRIAL_HELD log lines) found why this matters: the SDK fires level_unloading for the Splash level about 3 s after
-    -- the plugin loads and over a minute before the first Mount, so this object is closed for the whole launch; while
-    -- a set was held only by an open object, no Mount of trials t158 to t161 took the one-tick check.
+    -- again; the set does not need this object to be open or to have read a level. It is forgotten by level_unloading
+    -- (main.lua's handler for the SDK's event of that name), by unload (the plugin's unload), by a change of the
+    -- level's name seen while open, and by forget_bounds, Spawn's call on any sign the model may have changed. Trial
+    -- t161 (2026-11-18, TRIAL_HELD log lines) found why the set is held whether or not this object is open: the SDK
+    -- fires level_unloading for the Splash level about 3 s after the plugin loads and over a minute before the first
+    -- Mount, and main.lua then called unload, which closed this object for the whole launch; while a set was held only
+    -- by an open object, no Mount of trials t158 to t161 took the one-tick check. The same closing kept the parked
+    -- model from ever being drawn in the game. A level's unloading now leaves this object open (level_unloading below);
+    -- only the plugin's unload closes it.
     local held=false
     local generation,calling,removing=0,false,false
+    -- Level unloadings seen, and how many had been seen at the last suspend. Spawn suspends this object before it
+    -- creates a riding bike, so a ride whose Mount suspended before an unloading may have measured its bike in the
+    -- old world; its leave is refused even when the next level has the same name (see leave).
+    local unloadings,unloadings_at_suspend=0,0
+    -- When step may next retry removals still owed while no candidate is shown (see retry_owed).
+    local cleanup_at=nil
     local object={}
     -- Callback cancellation changes the generation. Reentrant callbacks may clean up,
     -- but cannot start a second publication while an API call is still returning.
@@ -137,6 +146,7 @@ function P.new(R)
     end
     function object:suspend()
         generation+=1
+        unloadings_at_suspend=unloadings
         if current then current.suspended=true end
         -- Spawn calls suspend before native create. A thrown removal must not let it create
         -- while an old visual request remains; Spawn's existing protected update stops it.
@@ -154,8 +164,10 @@ function P.new(R)
         return publish_now(candidate)
     end
     function object:leave(sample,pose,world)
+        -- Core passes the level it read when the Mount armed. A level that unloaded since this ride's Mount suspended
+        -- this object refuses the ride's bike, also when the next level reads the same name.
         if closed or calling or type(world)~="string" or #world==0 or level~=world
-            or current and current.suspended then return false end
+            or unloadings_at_suspend~=unloadings or current and current.suspended then return false end
         local version=generation
         local ok,matrices=pcall(Visual.from_sample,sample,pose)
         if not ok or not matrices or closed or generation~=version then return false end
@@ -171,7 +183,21 @@ function P.new(R)
         current=candidate
         return publish_now(candidate)
     end
+    -- Removals still owed while no candidate is shown: one whose call raised in level_unloading, clear or suspend.
+    -- Retried here, before the level is read, at most once a RETRY_MS by the game's clock (and at once when it went
+    -- back further than that), so an old level's parts are not left drawn in the next and no owed ID is forgotten.
+    local function retry_owed()
+        if next(requested)==nil or current and not current.suspended then return end
+        local version=generation
+        local called,now=invoke(type(R.time)=="table" and R.time.now)
+        if closed or generation~=version or not called or not M.finite(now) then return end
+        if cleanup_at and now<cleanup_at and now>=cleanup_at-RETRY_MS then return end
+        cleanup_at=now+RETRY_MS
+        remove()
+    end
     function object:step()
+        if closed or calling then return end
+        retry_owed()
         if closed or calling or not observe_level() then return end
         local candidate=current
         if not candidate or candidate.suspended or candidate.settled and not candidate.pending then return end
@@ -228,9 +254,25 @@ function P.new(R)
         for _,matrix in ipairs(matrices) do matrix[14]+=shift end
         publish(candidate,version,matrices,true)
     end
+    -- main.lua's handler for the SDK's level_unloading. Unlike unload it leaves this object open, so the next ride to
+    -- end leaves its bike again. In this order, each before the removal calls, which can reenter: the generation
+    -- fences every call in flight (a publish loop, a removal, a level, clock or ray read), whose result is then
+    -- dropped; the candidate measured in the old world is dropped; the held set is forgotten, as the next level's
+    -- model may differ; the level name is forgotten, so the next name read is a change even when it is the same name;
+    -- the count of unloadings refuses a leave by a ride whose Mount suspended before now. Then every requested ID is
+    -- asked to go; one whose removal raised stays owed and step retries it (retry_owed).
+    function object:level_unloading()
+        generation+=1;current=nil
+        held=false
+        level=nil
+        unloadings+=1
+        cleanup_at=nil
+        return remove()
+    end
+    -- The plugin's unload: closed for good.
     function object:unload()
         closed=true -- Fence late callbacks before the first cleanup call can reenter.
-        -- The level is unloading: its model may differ from the next one's. A later whole check holds a set again.
+        -- The plugin is unloading: the set is forgotten here too. A later whole check holds a set again.
         held=false
         self:clear()
     end

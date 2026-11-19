@@ -240,23 +240,28 @@ function T.run()
         f.level=name
         local _,fourth=f.mount()
         check(f.reads(fourth)==LATER,"an unread level keeps it: "..f.reads(fourth))
-        -- main.lua's level_unloading and unload both unload the parked bike.
-        f.parked:unload()
+        -- main.lua's level_unloading handler: the level's unloading, which leaves the parked bike open.
+        f.parked:level_unloading()
         local _,fifth=f.mount()
         check(f.reads(fifth)==FULL,"after unloading: "..f.reads(fifth))
         local _,sixth=f.mount()
-        -- A closed parked bike holds the set a later whole check passed (in the game it is closed before play, t161).
         check(f.reads(sixth)==LATER,"the whole check after unloading holds a set again: "..f.reads(sixth))
+        -- The plugin's unload closes the parked bike, which forgets the set and holds the one a later whole check passed.
+        f.parked:unload()
+        local _,seventh=f.mount()
+        check(f.reads(seventh)==FULL,"after unload: "..f.reads(seventh))
+        local _,eighth=f.mount()
+        check(f.reads(eighth)==LATER,"a closed parked bike holds the set a later whole check passed: "..f.reads(eighth))
     end)
 
-    case("the game's order: the parked bike is unloaded before play, and later Mounts still read all eight in their arm tick",function()
+    case("the game's order: a level unloads before play, and later Mounts still read all eight in their arm tick",function()
         -- Trial t161 (2026-11-18, TRIAL_HELD log lines): the plugin loads while the game loads its Splash level, the
         -- parked bike reads the Splash name, and the SDK fires level_unloading 3 s after the load and 67 s before the
-        -- first Mount begins; main.lua then unloads the parked bike, which stays closed for the launch. Replayed here
-        -- in that order on the real parked bike and Spawn.
+        -- first Mount begins; main.lua passes that to the parked bike. Replayed here in that order on the real parked
+        -- bike and Spawn.
         local f=launch({level="levels/Game/DingoLevel_Splash/DingoLevel_Splash"})
         f.step_parked()
-        f.parked:unload() -- main.lua's level_unloading handler
+        f.parked:level_unloading() -- main.lua's level_unloading handler
         f.level="the play level"
         for _=1,5 do f.tick+=1;f.now+=16;f.step_parked() end
         local s,first=f.mount()
@@ -268,10 +273,10 @@ function T.run()
             check(f.reads(at)==LATER,"Mount "..n.." reads all eight on its arm tick: "..f.reads(at))
             check(f.count(at,"raycast")==1 and f.count(at,"set")==8,"Mount "..n.." queries the floor and places in that tick")
         end
-        -- The closed parked bike still draws nothing (its drawing is not part of this change).
-        check(f.parked:status().visible==false,"the closed parked bike draws nothing")
-        -- A level change as the game delivers it to a closed parked bike: level_unloading, so unload again.
-        f.parked:unload()
+        -- No ride ends here (Spawn alone, no Core leaves the bike), so the parked bike draws nothing.
+        check(f.parked:status().visible==false,"the parked bike draws nothing")
+        -- A level change as the game delivers it: level_unloading, then the next level's name.
+        f.parked:level_unloading()
         f.level="another level"
         local _,fourth=f.mount()
         check(f.reads(fourth)==FULL,"after the level's unloading the first Mount checks every part: "..f.reads(fourth))
@@ -282,12 +287,12 @@ function T.run()
     case("after a level unload, a new level's changed box gets the whole check's verdict on the new boxes",function()
         for _,kind in {"frame larger","front off its hub","part 7 invalid"} do
             local f=launch({level="levels/Game/DingoLevel_Splash/DingoLevel_Splash"})
-            f.parked:unload()
+            f.parked:level_unloading()
             f.level="the play level"
             spawned(f.mount(),kind..": first")
             local _,second=f.mount()
             check(f.reads(second)==LATER,kind..": held before the change: "..f.reads(second))
-            f.parked:unload()
+            f.parked:level_unloading()
             f.level="another level"
             local b1,b4,b7=f.box[1],f.box[4],f.box[7]
             if kind=="frame larger" then f.box[1]={b1[1]*2,b1[2]*2}

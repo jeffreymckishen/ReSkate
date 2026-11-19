@@ -632,11 +632,17 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   it stands has not been run on a ReSkate without `limits`.
 - After a crash (the bike going over, a hit at speed, or the rider being knocked off), press A to get up and
   release the controls for the return to the skateboard. The bike stays at the last measured position, then is laid
-  on its side beside where the ride ended, along consistent ground, including banks up to 35 degrees: first to the
-  side it has always been laid on (the same side of its heading after every ride, whichever way the bike leaned),
-  its nearest part about 0.30 m from the line the ride ended on; when the ground
-  there is missing, uneven, too steep, or more than 0.20 m above or below where the ride ended (a ledge, stairs or a
-  raised top beside it), to the other side; and when neither side's ground passes, where it stood, as before. A ride
+  on its side beside where the ride ended, clear of the rider, along consistent ground, including banks up to 35
+  degrees. Where the rider is is read once, as the bike is laid; if it cannot be read, the rider is taken to be where
+  the ride ended. Each side is moved off the ride's end, across, until the bike's nearest part is about 0.30 m beyond
+  the rider; not at all when the rider is more than 0.42 m beyond either end of the bike, more than 0.30 m beyond its
+  far side, or already that far clear of it. A rider within 0.10 m of the line the ride ended on is taken to be on it,
+  as after an upright stop, so the bike then lies as it did before the rider was read, its nearest part about 0.30 m
+  from that line and so at least 0.20 m from the rider. The side it has always been laid on (the same side of its
+  heading after every ride, whichever way the bike leaned) is tried first, unless the other side, with the recline
+  mirrored, needs a move smaller by more than 0.05 m, as when the rider is thrown to the first side; when the first
+  one's ground is missing, uneven, too steep, or more than 0.20 m above or below where the ride ended (a ledge, stairs
+  or a raised top beside it), the other; and when neither side's ground passes, where it stood, as before. A ride
   that ends in the air, as a crash can, is not refused for that alone: when a side's ground is more than 0.20 m from
   where the ride ended, one more ray finds the ground under where it ended, and the side passes when its ground is
   within 0.20 m of that. The ground of each side is measured where the bike will lie, on seven rays: the centre and
@@ -658,11 +664,16 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   ride ended, inside the footprint of the lying bike's boxes: the screenshots show the sole of their shoe behind the
   spokes of the front wheel, and then the handlebar's stem and clamp drawn over their front ankle on the board. That
   trial's pad stopped early, so a Mount after a crash has not been seen with this plugin. The comparison with the
-  ground under where the ride ended came after these trials and has run in tests only. Not seen in the game: the
-  other side, the 0.20 m rule beside a real ledge, a bank. Known: the 0.30 m is worked out on flat ground; on a bank the tilt brings the nearest part closer: in
-  constructed runs with the shipped mesh's boxes, down to 0.26 m on a 20 degree bank and 0.20 m on a 34 degree one. The bike is laid down as the ride ends, before the
-  Return places the rider; where the ground round the rider is not level (beside a kerb, for one) the Return can put
-  the rider at one of eight places 1.05 m away round them, one straight to either side among them
+  ground under where the ride ended and the reading of where the rider is came after these trials and have run in
+  tests only: with t207's numbers the tests lay the bike to the other side, where the ride ended, about 0.86 m clear
+  of the rider, on the ground under it; that is covered in tests only until a game trial. Not seen in the game: the
+  other side, the 0.20 m rule beside a real ledge, a bank. Known: the 0.30 m is worked out on flat ground; on a bank
+  the tilt brings the nearest part closer: in constructed runs with the shipped mesh's boxes, down to 0.26 m on a 20
+  degree bank and 0.20 m on a 34 degree one. Where the rider is is read once, when the bike is laid, as the ride ends
+  and before the Return places the rider: a rider still moving then (thrown clear in a crash, for one) is not
+  followed, and what the game reads for the rider on that tick, while it may still draw them on the bike, is not
+  known from any trial. Where the ground round the rider is not level (beside a kerb, for one) the Return can put the
+  rider at one of eight places 1.05 m away round them, one straight to either side among them
   (bmx_playable_entry.lua, STAND), which may be where the bike now lies. Only the ground under a place's seven rays is
   looked at: something narrower than about 0.26 m across, or shorter than the bike along it, standing between the
   rays (a post, a railing, a row of kerb stones) is not seen, and what a ray reports that starts inside something

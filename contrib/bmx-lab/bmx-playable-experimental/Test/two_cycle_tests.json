@@ -4,8 +4,8 @@
   "flat_file_count": 121,
   "quota_file_count": 122,
   "expected_processes": 63,
-  "expected_cases": 1353,
-  "expected_assertions": 324366,
+  "expected_cases": 1361,
+  "expected_assertions": 343209,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -668,8 +668,8 @@
     {
       "source": "plugin/parked_bike.lua",
       "destination": "parked_bike.lua",
-      "bytes": 30628,
-      "sha256": "6C074A20D048DB8D8B194A31F679BF30162AD5715392CB67444CB086148A8C69"
+      "bytes": 34977,
+      "sha256": "185792CCAA1E329B081DDA448011E388B93BC8832092C7CB5F49C5CB4ABD3585"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -752,8 +752,8 @@
     {
       "source": "Test/parked_level_tests.lua",
       "destination": "parked_level_tests.lua",
-      "bytes": 92418,
-      "sha256": "645ABEA38DC5A14C96DD720C35D24BB26238591C62752700D60A6AD5A21E21F1"
+      "bytes": 110280,
+      "sha256": "21DD21A5CBD8278C21F6C8F55A54591D873A6E9BD645AA92537CC773001399DC"
     }
   ],
   "runtime_files": [
@@ -909,8 +909,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 123362,
-      "sha256": "EEEDF27978ED8B42A2E2CBC52807F7A032EF9F8992B2149F6A20B1B46D1D379F"
+      "bytes": 124577,
+      "sha256": "E7818848D520EBABEC43D62C2EA062C9D5141ED80FD7095095A246F7569BEC09"
     },
     {
       "source": "reskate-plugin.json",
@@ -954,8 +954,8 @@
     },
     {
       "source": "plugin/parked_bike.lua",
-      "bytes": 30628,
-      "sha256": "6C074A20D048DB8D8B194A31F679BF30162AD5715392CB67444CB086148A8C69"
+      "bytes": 34977,
+      "sha256": "185792CCAA1E329B081DDA448011E388B93BC8832092C7CB5F49C5CB4ABD3585"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -1469,8 +1469,8 @@
       "suite": "parked_level_tests",
       "invoked": "parked_level_tests",
       "context": "flat",
-      "expected_cases": 42,
-      "expected_assertions": 8714
+      "expected_cases": 50,
+      "expected_assertions": 27557
     }
   ]
 }

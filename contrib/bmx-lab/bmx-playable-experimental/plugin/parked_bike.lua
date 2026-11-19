@@ -8,11 +8,28 @@ local P={}
 local RETRY_MS=500
 local CLEARANCE_M,PLANE_RESIDUAL_M=.015,.003
 local MAX_SLOPE=math.tan(math.rad(35))
--- How far the lying bike's nearest mesh box corner is put from the upright plane through the ride's end along its
--- heading: the game stands the rider on the skateboard there after a Return (below). The Return's own look takes a
--- rider on a board as about 0.5 m wide (bmx_playable_entry.lua, round 6: 0.56 m across), 0.25 m either side, so the
--- boxes stay clear of that; the boxes are larger than the mesh, so the mesh is at least this far.
+-- How far the lying bike's nearest mesh box corner is put beyond the rider, across: measured from where the rider is
+-- when the bike is laid (skater.get), not from the ride's end. After a Return from an upright stop the game stands the
+-- rider on the skateboard at the ride's end (trials t205 and t208, 2026-11-19: the Return's look 0.000 m across), but
+-- after a crash the rider is elsewhere: in trial t207 the Return's look found them 0.869 m to the first side and
+-- 0.248 m ahead of the ride's end (ReSkate.log line 643), inside the footprint of the bike laid in place, and the
+-- screenshots show the bike drawn through their shoe and ankle. The Return's own look takes a rider on a board as
+-- about 0.5 m wide (bmx_playable_entry.lua, round 6: 0.56 m across), 0.25 m either side, so the boxes stay clear of
+-- that; the boxes are larger than the mesh, so the mesh is at least this far.
 local LAY_CLEAR_M=.30
+-- Along the heading, a rider further than this beyond either end of the lying bike's boxes needs no shift: half the
+-- 0.84 m the Return's look covers along the board under a rider on it (bmx_playable_entry.lua, round 6: board_along
+-- rays over 0.84 m, "a board about 0.8 m long"). The look's own figure, not a measurement of the game's board.
+local ALONG_CLEAR_M=.42
+-- A rider this near the upright plane through the ride's end along the heading is taken to be on it, so an upright
+-- stop gives the place it gave before the rider was read, whatever small offset the rider's position has on the tick
+-- the ride ends, while the game still draws them on the bike. That value is not known from any trial (the Return's
+-- look, 181 or 182 ms later in t205 and t208, read 0.000 m across); the trial copy logs it. Inside this band the
+-- nearest box corner can be as near the rider as LAY_CLEAR_M - RIDER_AT_END_M, 0.20 m.
+local RIDER_AT_END_M=.10
+-- The other side is tried first only when its shift is smaller than the first side's by more than this, so a rider
+-- on the line, or within a few centimetres of it, keeps the side the bike has always been laid on.
+local SIDE_PREFER_M=.05
 -- How far a side place's ground, its fitted plane carried back to the ride's end, may be above or below the ground
 -- under the ride's end: a kerb's height. A side place further down or up is over a ledge, stairs or a roof edge, or on
 -- a raised top beside the ride's end, and is refused (the in-place settle cannot be: one of its rays is at the ride's
@@ -290,21 +307,33 @@ function P.new(R)
             return
         end
         -- Streaming can take longer than a few frames. Retry at most once per half second.
-        -- The bike is laid down beside where the ride ended, clear of the rider. After a Return the game stands the
-        -- rider on the skateboard at the bike's own root (trial t176, 2026-11-19: the Return's look 4 cm from the
-        -- leave's root), so a bike laid where it stood was drawn through the rider's foot and board in every close
-        -- screenshot between rides of trials t176 to t178. Three places are tried in order, the first whose ground
-        -- passes taken: to the side the bike has always reclined to, to the other side with the recline mirrored, and
-        -- in place as before. Each side place is moved off the ride's end along the way the bike's own top points once
-        -- reclined on flat ground, until its nearest box corner is LAY_CLEAR_M from the upright plane through the
-        -- ride's end along the heading, and its ground is measured where it will lie, on seven rays; a side place
-        -- whose ground is more than SIDE_STEP_M above or below the ride's end, and as far from the ground under the
-        -- ride's end (one more ray, cast only then, once an attempt), is refused. At most 19 rays an attempt (7, 7
-        -- and 5, or 7, 1, 7 and 4: in place reuses the ray at the ride's end): with the Return's look's 45 on the same
-        -- tick, 64, the SDK's limit a tick for the plugin (plugin_api.cpp raycast refuses the ray after
-        -- raycasts_per_tick, 64 in plugin_vm.h). None passing, the upright bike stays and the next attempt comes
-        -- RETRY_MS later, as before.
+        -- The bike is laid down beside where the ride ended, clear of the rider. After a Return from an upright stop
+        -- the game stands the rider on the skateboard at the bike's own root (trial t176, 2026-11-19: the Return's look
+        -- 4 cm from the leave's root), so a bike laid where it stood was drawn through the rider's foot and board in
+        -- every close screenshot between rides of trials t176 to t178; after a crash the rider is somewhere else
+        -- (t207, LAY_CLEAR_M). So the rider's place is read once an attempt, here, and nowhere else (skater.get; not
+        -- available, the rider is taken to be at the ride's end, which gives the place of 194a94b4). Three places are
+        -- tried, the first whose ground passes taken: to the side the bike has always reclined to, to the other side
+        -- with the recline mirrored, in that order unless the other side's shift is smaller by more than
+        -- SIDE_PREFER_M, and then in place as before. Each side place is moved off the ride's end along the way the
+        -- bike's own top points once reclined on flat ground (shift), until its nearest box corner is LAY_CLEAR_M
+        -- beyond the rider, or not at all when the rider is beyond the bike's ends or its far side; and its ground is
+        -- measured where it will lie, on seven rays; a side place whose ground is more than SIDE_STEP_M above or below
+        -- the ride's end, and as far from the ground under the ride's end (one more ray, cast only then, once an
+        -- attempt), is refused. At most 19 rays an attempt (7, 7 and 5, or 7, 1, 7 and 4: in place reuses the ray at
+        -- the ride's end): with the Return's look's 45 on the same tick, 64, the SDK's limit a tick for the plugin
+        -- (plugin_api.cpp raycast refuses the ray after raycasts_per_tick, 64 in plugin_vm.h). None passing, the
+        -- upright bike stays and the next attempt comes RETRY_MS later, as before.
         local root=candidate.root
+        -- The rider from the ride's end, (rx,rz); (0,0) when the read gives no plain table with a finite vector position.
+        local rx,rz=0,0
+        local read,rider=invoke(type(R.skater)=="table" and R.skater.get)
+        if not live(candidate,version) then return end
+        local position=read and type(rider)=="table" and getmetatable(rider)==nil and rider.position
+        if typeof(position)=="vector" and M.finite(position.x) and M.finite(position.y) and M.finite(position.z) then
+            rx,rz=position.x-root[1],position.z-root[3]
+        end
+        local on_line=math.abs(rx*candidate.forward[3]-rz*candidate.forward[1])<=RIDER_AT_END_M
         -- A ray straight down at (x,z) from 1 m over the ride's end to 20 m under it. nil: a miss, a hit off its x,z
         -- or out of that reach; the second result says the candidate went during the ray.
         local function ray(x,z)
@@ -375,14 +404,16 @@ function P.new(R)
             for _,matrix in ipairs(matrices) do matrix[14]+=shift end
             return matrices
         end
-        -- A side place, from the boxes on flat ground with that side's recline: the root moved along the horizontal
-        -- of the bike's own up axis until the nearest corner is LAY_CLEAR_M across, and seven spots for the ground,
-        -- the centre and four corners of the lying bike's footprint (a rectangle along the heading) and two more
-        -- across its middle, a quarter of its width in from each long side. The corners alone leave the footprint's
-        -- middle unseen across about 0.52 m (the shipped boxes: 1.03 m wide): a bench or low wall along the heading
-        -- there was missed and the bike drawn through it. With the two more, no span across the middle is wider than a
-        -- quarter of the width, 0.26 m. nil without boxes.
-        local function side_place(side)
+        -- A side place, from the boxes on flat ground with that side's recline at the ride's end: u, the horizontal
+        -- of the bike's own up axis (the way that side lies), the corners' extent [t0,t1] along u and [a0,a1] along
+        -- the heading (shipped boxes: t0 about -0.010, t1 about 1.025, a0 and a1 about -0.729 and 0.729), and the
+        -- shift along u. With the rider r_s along u and r_a along the heading from the ride's end: none when the rider
+        -- is beyond the bike's ends, further than ALONG_CLEAR_M along, or beyond its far side, LAY_CLEAR_M past t1;
+        -- otherwise enough to put the nearest corner LAY_CLEAR_M beyond the rider, and none if it already is. A rider
+        -- on_line is taken to be on the plane (r_s = 0), as at an upright stop; then the shift is LAY_CLEAR_M - t0,
+        -- 0.310 m, exactly the offset of 194a94b4. The smaller of the two sides' shifts is never more than about 0.31 m
+        -- and the larger never more than t1 + 2*LAY_CLEAR_M - t0, about 1.64 m. nil without boxes.
+        local function side_frame(side)
             local flat=resting_rotation({0,1,0},candidate.forward,side)
             if not flat then return nil end
             local up=M.turn(flat,{0,1,0})
@@ -396,15 +427,33 @@ function P.new(R)
                 local t,a=dx*across[1]+dz*across[3],dx*along[1]+dz*along[3]
                 t0,t1,a0,a1=math.min(t0,t),math.max(t1,t),math.min(a0,a),math.max(a1,a)
             end) then return nil end
-            local offset=LAY_CLEAR_M-t0
-            local x,z=root[1]+across[1]*offset,root[3]+across[3]*offset
+            local r_s=on_line and 0 or rx*across[1]+rz*across[3]
+            local r_a=rx*along[1]+rz*along[3]
+            local shift=0
+            if r_a>=a0-ALONG_CLEAR_M and r_a<=a1+ALONG_CLEAR_M and r_s<t1+LAY_CLEAR_M then
+                shift=math.max(0,LAY_CLEAR_M+r_s-t0)
+            end
+            return {side=side,across=across,along=along,t0=t0,t1=t1,a0=a0,a1=a1,shift=shift}
+        end
+        -- The place of a side's frame: the root moved shift along u, and seven spots for the ground, the centre and four
+        -- corners of the lying bike's footprint (a rectangle along the heading) and two more across its middle, a
+        -- quarter of its width in from each long side. The corners alone leave the footprint's middle unseen across
+        -- about 0.52 m (the shipped boxes: 1.03 m wide): a bench or low wall along the heading there was missed and the
+        -- bike drawn through it. With the two more, no span across the middle is wider than a quarter of the width,
+        -- 0.26 m.
+        local function side_place(frame)
+            local across,along,t0,t1,a0,a1=frame.across,frame.along,frame.t0,frame.t1,frame.a0,frame.a1
+            local x,z=root[1]+across[1]*frame.shift,root[3]+across[3]*frame.shift
             local function spot(t,a) return {x+across[1]*t+along[1]*a,z+across[3]*t+along[3]*a} end
             local am=(a0+a1)/2
             return {x=x,z=z,spots={spot((t0+t1)/2,am),spot(t0,a0),spot(t1,a0),spot(t1,a1),spot(t0,a1),
                 spot(t0+(t1-t0)/4,am),spot(t0+3*(t1-t0)/4,am)}}
         end
-        for _,side in ipairs({1,-1}) do
-            local place=side_place(side)
+        local first,other=side_frame(1),side_frame(-1)
+        if first and other and other.shift<first.shift-SIDE_PREFER_M then first,other=other,first end
+        for _,frame in ipairs({first or false,other or false}) do
+            local side=frame and frame.side
+            local place=frame and side_place(frame)
             if place then
                 local plane,gone=ground(place.x,place.z,place.spots)
                 if gone then return end

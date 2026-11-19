@@ -205,8 +205,9 @@ local function grade_actor(self,actor)
     local now=grade_clock(self)
     if not now then return false,"measured grade expired" end
     if not actor or not vec(actor.position) or not M.finite(actor.heading) then return false,"rider unreadable" end
-    -- main.lua's tick cost dates this check by the clock just read (Core's reading of this tick), whatever it finds:
-    -- the last one before the floor query is the end of the window the rider must stay put in (tick_cost.lua).
+    -- main.lua's tick cost dates this check by the clock just read (Core's reading of this tick), whether it finds the
+    -- rider still or moved; a check that expired or could not read the rider returned above and is not dated. The
+    -- last one dated before the floor query is the end of the window the rider must stay put in (tick_cost.lua).
     if self.tick_cost then self.tick_cost:rider_checked(now) end
     local dx,dz=actor.position.x-g.actor_position[1],actor.position.z-g.actor_position[3]
     local turn=(actor.heading-g.heading+math.pi)%(2*math.pi)-math.pi
@@ -507,32 +508,39 @@ local function forget_bounds(self)
     local parked=self.parked_bike
     if parked and type(parked.forget_bounds)=="function" then parked:forget_bounds() end
 end
--- The wheel a later Mount re-reads: the front wheel, a part whose box the whole check also measures against the
--- mod's own wheel size.
-local HELD_PART=3
 function Runtime:_assets()
     -- Exact names avoid a cold walk of the complete native asset registry.
     -- One lookup per tick keeps the eight-part preflight inside one deadline.
     local part=self.asset_part
     if part>#G.blueprints then return true end
     local parked=self.parked_bike
-    -- A later Mount of the level: the parked bike holds the eight boxes an earlier Mount's whole check passed. One
-    -- wheel's box read again and found the same goes on in this tick; anything else forgets the set and checks every
-    -- part from the next tick, with the words and the 5 s bound of the whole check.
-    if part==1 and not self.assets_whole and parked and type(parked.held_box)=="function" then
-        local box=parked:held_box(HELD_PART)
-        if box then
-            local name=G.blueprints[HELD_PART]
-            local low,high=self.api.entities.bounds(name)
-            if vec(low) and vec(high) and low.x==box[1][1] and low.y==box[1][2] and low.z==box[1][3]
-                and high.x==box[2][1] and high.y==box[2][2] and high.z==box[2][3] then
-                self.asset_part=#G.blueprints+1
-                return true
+    -- A later Mount of the level: the parked bike holds the eight boxes an earlier Mount's whole check passed. All
+    -- eight are read again in this tick and each compared with its held box exactly; the same, the whole check would
+    -- pass them as it did, and the Mount goes on in this tick. The first that is missing or different forgets the set
+    -- and the whole check runs from part 1 on the next tick, with its words and the 5 s bound from the arm. Reading
+    -- one wheel alone (58d4df00) let a later Mount ride another part's changed box, the front wheel off its hub among
+    -- them, which the whole check refuses (review fixture verify-mesh, 'another part changed'). The eight reads in
+    -- one tick go against the line above: the SDK answers a name it found in the last 5 s from its cache, and searches
+    -- for it otherwise (world_entities.cpp blueprint_bounds), so a later Mount more than 5 s after the last check
+    -- can make eight searches in this tick. What that costs in the game has not been measured.
+    if part==1 and not self.assets_whole and parked and type(parked.held_box)=="function" and parked:held_box(1) then
+        for held_part,name in ipairs(G.blueprints) do
+            local box=parked:held_box(held_part)
+            local low,high
+            if box then low,high=self.api.entities.bounds(name) end
+            if not (box and vec(low) and vec(high) and low.x==box[1][1] and low.y==box[1][2] and low.z==box[1][3]
+                and high.x==box[2][1] and high.y==box[2][2] and high.z==box[2][3]) then
+                self.assets_whole=true
+                forget_bounds(self)
+                if box and low==nil and high==nil then
+                    self.asset_missing=name
+                    return false,"waiting for loaded mesh bounds: "..name
+                end
+                return false,"loaded mesh bounds differ from the last check: "..name
             end
-            self.assets_whole=true
-            forget_bounds(self)
-            return false,"loaded mesh bounds differ from the last check: "..name
         end
+        self.asset_part=#G.blueprints+1
+        return true
     end
     local name=G.blueprints[part]
     local low,high=self.api.entities.bounds(name)

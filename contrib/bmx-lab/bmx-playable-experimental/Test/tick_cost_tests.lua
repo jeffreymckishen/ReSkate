@@ -258,6 +258,58 @@ function T.run()
         check(string.find(h.lines[#h.lines],"riding 21 ticks (20 measured), mean 2.000 ms",1,true)~=nil,h.lines[#h.lines])
     end)
 
+    case("a clock that goes back or stands still between ticks leaves out what it spans, never a wrong number",function()
+        -- Back an hour between two ticks of Core's armed: that stage, the Mount's total and the survey-to-Spawn
+        -- window span the jump and are unmeasured; the stages after it are measured afresh.
+        local h=harness({start=1e7})
+        h.tick("preparing",LIGHT,{"preparing","done"})
+        h.tick("preparing",LIGHT,{"surveying","done"},function(x) x.tc:survey_read(x.now) end)
+        h.tick("surveying",LIGHT,{"awaiting_mount","done"})
+        h.tick("awaiting_mount",LIGHT,{"mounting","startup"})
+        h.tick("mounting",LIGHT,{"mounting","armed"})
+        for i=1,40 do h.tick("mounting",LIGHT);if i==20 then h.now-=3.6e6 end end
+        h.tick("mounting",LIGHT,{"mounting","capturing"})
+        h.tick("mounting",LIGHT,{"mounting","spawning"},function(x) x.tc:rider_checked(x.now) end)
+        h.ticks(6,"mounting",LIGHT)
+        h.tick("mounting",LIGHT,{"riding","following"})
+        local line=h.lines[1]
+        check(string.find(line,"startup 16/1, Core armed ?/41, capturing 16/1, spawning 112/7; total ?/53;",1,true)~=nil,line)
+        check(string.find(line,"last rider check unmeasured.",1,true)~=nil,line)
+        check(string.find(line,"mounting 54 ticks (53 measured)",1,true)~=nil,line)
+        check(string.find(line," %-%d")==nil,"no negative number: "..line)
+        -- Back an hour in a ride at riding tick 100: that tick is left out, the window it broke is not counted, and
+        -- windows close again after it. 99 ticks before it close one window; 500 after it close seven.
+        for i=1,600 do h.tick("riding",{2,0,0,0,0,0});if i==99 then h.now-=3.6e6 end end
+        h.tick("riding",{2,0,0,0,0,0},{"stopped","stopping"})
+        same(h.lines[2],"[BMX] Tick cost, ride 1 ended (entry=stopped; "..LEGEND.."): riding 601 ticks (600 measured), mean 2.000 ms,"
+            .." longest 2.000 ms, worst 1 s 2.000 ms of 8, sections 2.000/0.000/0.000/0.000/0.000/0.000 ms","riding line across the jump")
+        -- A clock that stands still for 1000 ticks: a tick that begins no later than the one before is unmeasured, so
+        -- only the first frozen tick (whose reads all agree: 0 ms) is counted, and no frozen tick dates a stage.
+        local frozen=nil
+        local f
+        f=harness({clock=function() return frozen or f.now end})
+        quick_mount(f)
+        for i=1,1100 do
+            if i==20 then frozen=f.now end
+            if i==1020 then frozen=nil end
+            f.tick("riding",{2,0,0,0,0,0})
+        end
+        f.tick("riding",{2,0,0,0,0,0},{"stopped","stopping"})
+        check(string.find(f.lines[2],"riding 1101 ticks (102 measured)",1,true)~=nil,f.lines[2])
+        local still=nil
+        local m
+        m=harness({clock=function() return still or m.now end})
+        m.tick("preparing",LIGHT,{"preparing","done"})
+        m.tick("preparing",LIGHT,{"mounting","armed"})
+        still=m.now
+        m.ticks(40,"mounting",LIGHT)
+        m.tick("mounting",LIGHT,{"mounting","capturing"})
+        still=nil
+        m.tick("mounting",LIGHT,{"mounting","spawning"})
+        m.tick("mounting",LIGHT,{"riding","following"})
+        check(string.find(m.lines[1],"Core armed ?/41, capturing ?/1, spawning 16/1; total ?/44;",1,true)~=nil,m.lines[1])
+    end)
+
     case("a long session: the sums stay finite and exact",function()
         -- A clock that has run for 30 years (about 9.5e11 ms) and 2,000,000 riding ticks of 2.75 ms. 2.75 and the 16 ms
         -- frames are whole multiples of 2^-2, so each difference and each sum is exact in a double while it stays under

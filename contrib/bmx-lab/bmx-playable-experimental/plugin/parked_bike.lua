@@ -26,7 +26,8 @@ function P.new(R)
     local current,closed,level=nil,false,nil
     -- A complete set of the eight parts' boxes, each checked by one Spawn's whole check of the bike's model, held for
     -- the level it was made on (held_level). Spawn asks for it (held_box) so that a later Mount of the same level
-    -- re-reads one wheel's box instead of all eight, and it is forgotten on any sign the model may have changed.
+    -- reads all eight boxes in one tick and compares them with these, instead of checking a part a tick, and it is
+    -- forgotten on any sign the model may have changed.
     local held,held_level=false,nil
     local generation,calling,removing=0,false,false
     local object={}

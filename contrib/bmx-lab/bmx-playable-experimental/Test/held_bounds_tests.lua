@@ -1,6 +1,6 @@
 -- The bike's model checked once a level (plugin/parked_bike.lua's held set, plugin/bike_spawn.lua's _assets): the
--- first Mount of a level checks the eight parts one a tick, as before; a later Mount re-reads one wheel's box on its
--- arm tick and, the same, goes on in that tick to the floor query and placement. REAL: Spawn and the parked bike.
+-- first Mount of a level checks the eight parts one a tick, as before; a later Mount re-reads all eight boxes on its
+-- arm tick and, each the same, goes on in that tick to the floor query and placement. REAL: Spawn and the parked bike.
 -- CONSTRUCTED: the SDK (flat ground, every part loaded and ready unless a case says otherwise), and the ticks.
 local Spawn=require("./bike_spawn")
 local Parked=require("./parked_bike")
@@ -90,13 +90,15 @@ local function launch(options)
     return f
 end
 local FULL="1:1 2:2 3:3 4:4 5:5 6:6 7:7 8:8"
+-- A later Mount holding the set: all eight boxes on its arm tick.
+local LATER="1:1 1:2 1:3 1:4 1:5 1:6 1:7 1:8"
 function T.run()
     local cases,assertions=0,0
     local function check(ok,why) assertions+=1;assert(ok,why) end
     local function case(name,fn) cases+=1;local ok,why=pcall(fn);assert(ok,name..": "..tostring(why)) end
     local function spawned(s,why) check(s.phase=="spawned",why..": "..tostring(s.phase).." "..tostring(s.detail)) end
 
-    case("the first Mount of a level checks a part a tick; a later one reads one wheel and places in its arm tick",function()
+    case("the first Mount of a level checks a part a tick; a later one reads all eight and places in its arm tick",function()
         local f=launch()
         local s,first=f.mount()
         spawned(s,"the first Mount")
@@ -104,13 +106,13 @@ function T.run()
         check(f.count(first+7,"raycast")==1 and f.count(first+7,"set")==8,"the floor query and placement on the eighth")
         local s2,second=f.mount()
         spawned(s2,"the second Mount")
-        check(f.reads(second)=="1:"..WHEEL,"one wheel's box read, on the arm tick: "..f.reads(second))
+        check(f.reads(second)==LATER,"all eight boxes read, on the arm tick: "..f.reads(second))
         check(f.count(second,"skater")==1 and f.count(second,"raycast")==1 and f.count(second,"set")==8,
             "the arm, the floor query and the placement in that same tick")
         check(f.count(second+1,"status")==8 and f.count(second+1,"create")==1,"the next tick checks the parts drawn and creates")
         local s3,third=f.mount()
         spawned(s3,"the third Mount")
-        check(f.reads(third)=="1:"..WHEEL,"and the next: "..f.reads(third))
+        check(f.reads(third)==LATER,"and the next: "..f.reads(third))
     end)
 
     case("a wheel's box that is missing, invalid or different: the set is forgotten and the whole check runs from part 1",function()
@@ -135,18 +137,52 @@ function T.run()
             local s,second=f.mount()
             if kind=="other wheel" then
                 check(s.phase=="closed" and string.find(s.detail,"wheel geometry mismatch",1,true)~=nil,kind..": today's refusal: "..s.detail)
-                check(f.reads(second)=="1:3 2:1 3:2 4:3","the wheel, then parts 1 to 3: "..f.reads(second))
+                check(f.reads(second)=="1:1 1:2 1:3 2:1 3:2 4:3","parts 1 to 3 on the arm tick, then 1 to 3 again: "..f.reads(second))
                 f.bounds=nil
                 local s3,third=f.mount()
                 spawned(s3,kind..": the Mount after the refusal")
                 check(f.reads(third)==FULL,kind..": the refusal held no set: "..f.reads(third))
             else
                 spawned(s,kind..": the second Mount still rides")
-                check(f.reads(second)=="1:3 "..string.gsub(FULL,"(%d+):",function(t) return (tonumber(t)+1)..":" end),
-                    kind..": the wheel on the arm tick, then every part from the next: "..f.reads(second))
+                check(f.reads(second)=="1:1 1:2 1:3 "..string.gsub(FULL,"(%d+):",function(t) return (tonumber(t)+1)..":" end),
+                    kind..": parts 1 to 3 on the arm tick, then every part from the next: "..f.reads(second))
                 local s3,third=f.mount()
                 spawned(s3,kind..": third")
-                check(f.reads(third)=="1:"..WHEEL,kind..": the whole check held a set again: "..f.reads(third))
+                check(f.reads(third)==LATER,kind..": the whole check held a set again: "..f.reads(third))
+            end
+        end
+    end)
+
+    case("any part changed after the set is held: the whole check runs and refuses what it refused before",function()
+        -- The review's fixture (verify-mesh, 'another part changed'): with a set held, the front wheel moved off its
+        -- hub or made larger, or another part's box made invalid or larger. Each is read on the arm tick, found
+        -- different, and the whole check from part 1 then gives today's words; the larger frame passes it and rides.
+        for _,kind in {"front off its hub","front larger","part 7 invalid","frame larger"} do
+            local f=launch()
+            spawned(f.mount(),kind..": first")
+            local b4,b7,b1=f.box[4],f.box[7],f.box[1]
+            if kind=="front off its hub" then f.box[4]={b4[1]+vector.create(0,0,.1),b4[2]+vector.create(0,0,.1)}
+            elseif kind=="front larger" then f.box[4]={vector.create(-.02,-.4,-.4),vector.create(.02,.4,.4)}
+            elseif kind=="part 7 invalid" then f.box[7]={b7[2],b7[1]}
+            else f.box[1]={b1[1]*2,b1[2]*2} end
+            local s,second=f.mount()
+            local part=kind=="part 7 invalid" and 7 or kind=="frame larger" and 1 or 4
+            local quick={}
+            for p=1,part do quick[#quick+1]="1:"..p end
+            check(string.sub(f.reads(second),1,#table.concat(quick," ")+1)==table.concat(quick," ").." ",
+                kind..": the arm tick reads the parts up to the changed one: "..f.reads(second))
+            if kind=="front off its hub" then
+                check(s.phase=="closed" and string.find(s.detail,"is not centred on its hub",1,true)~=nil,kind..": "..tostring(s.detail))
+            elseif kind=="front larger" then
+                check(s.phase=="closed" and string.find(s.detail,"wheel geometry mismatch "..G.blueprints[4],1,true)~=nil,kind..": "..tostring(s.detail))
+            elseif kind=="part 7 invalid" then
+                check(s.phase=="closed" and s.detail=="invalid loaded mesh bounds: "..G.blueprints[7],kind..": "..tostring(s.detail))
+            else
+                spawned(s,kind..": a larger frame passes the whole check, as before")
+                check(string.find(f.reads(second),"9:8",1,true)~=nil,kind..": every part checked from the next tick: "..f.reads(second))
+                local s3,third=f.mount()
+                spawned(s3,kind..": third")
+                check(f.reads(third)==LATER,kind..": the new boxes are held: "..f.reads(third))
             end
         end
     end)
@@ -163,7 +199,7 @@ function T.run()
         -- The wheel differs on the arm tick; the whole check then reads parts 1 to 3 and the menu opens.
         local s,second=f.mount(nil,function(x,i) if i==5 then x.focused=false end end)
         check(s.phase=="closed" and s.detail=="focus/menu/gameplay changed","stopped: "..tostring(s.detail))
-        check(f.reads(second)=="1:3 2:1 3:2 4:3","the wheel, then three parts: "..f.reads(second))
+        check(f.reads(second)=="1:1 1:2 1:3 2:1 3:2 4:3","parts 1 to 3 on the arm tick, then three parts: "..f.reads(second))
         f.focused=true;f.bounds=nil
         local _,third=f.mount()
         check(f.reads(third)==FULL,"the next Mount checks every part: "..f.reads(third))
@@ -195,14 +231,14 @@ function T.run()
         local _,second=f.mount()
         check(f.reads(second)==FULL,"a new level checks every part: "..f.reads(second))
         local _,third=f.mount()
-        check(f.reads(third)=="1:"..WHEEL,"then holds the set for that level: "..f.reads(third))
+        check(f.reads(third)==LATER,"then holds the set for that level: "..f.reads(third))
         -- An unavailable level name is not a change: the set is kept.
         local name=f.level
         f.level=""
         f.step_parked()
         f.level=name
         local _,fourth=f.mount()
-        check(f.reads(fourth)=="1:"..WHEEL,"an unread level keeps it: "..f.reads(fourth))
+        check(f.reads(fourth)==LATER,"an unread level keeps it: "..f.reads(fourth))
         -- main.lua's level_unloading and unload both unload the parked bike.
         f.parked:unload()
         local _,fifth=f.mount()
@@ -248,7 +284,7 @@ function T.run()
         -- Spawn clears the parked bike as it spawns (above); a clear on its own keeps the set too.
         f.parked:clear()
         local _,third=f.mount()
-        check(f.reads(third)=="1:"..WHEEL,"clear keeps the set: "..f.reads(third))
+        check(f.reads(third)==LATER,"clear keeps the set: "..f.reads(third))
     end)
 
     case("with no parked bike every Mount checks every part, as before",function()
@@ -364,7 +400,7 @@ function T.run()
             for _,u in ipairs(second) do if u.phase=="armed" and #u.calls>0 then arm=arm or u end end
             local ha,hn=summary(heaviest)
             local aa,an=summary(arm)
-            check(an.bounds==1 and (an.set or 0)==8 and (hn.bounds or 0)==1,"the arm tick reads one box and places: "..aa.." | heaviest "..ha)
+            check(an.bounds==8 and (an.set or 0)==8 and (hn.bounds or 0)==1,"the arm tick reads eight boxes and places: "..aa.." | heaviest "..ha)
             heavy_calls+=#heaviest.calls;heavy_us+=heaviest.us;arm_calls+=#arm.calls;arm_us+=arm.us
             heavy_what,arm_what=ha,aa
         end

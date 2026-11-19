@@ -9,7 +9,12 @@
 -- that runs main.lua fakes reskate.time.now and none fakes os.clock: with os.clock the numbers there, and whether the
 -- early riding line below is written, would depend on how fast the PC running the suites is. A clock that is
 -- missing, raises, goes backwards or is not finite costs only the numbers: that tick counts as unmeasured, and a
--- stage with no measured tick says so. Nothing here raises into the tick.
+-- stage with no measured tick says so. A tick whose first read is no later than the last tick's first read is
+-- unmeasured too (the clock went back or stood still between ticks, which a steady clock read a frame apart does
+-- not do), and a stage time, a Mount's total or the survey-to-Spawn window that spans such a tick, or a tick with no
+-- first read, is unmeasured rather than a difference of two readings either side of the fault. A jump back shorter
+-- than the time between two ticks' first reads cannot be told from a tick, and is not caught. Nothing here raises
+-- into the tick.
 --
 -- A riding tick allocates nothing here: the numbers live in tables made once in new(), sections are numbers and not
 -- names, and a stage is found from the Entry's phase through a table made once. Strings are built only for a line.
@@ -30,7 +35,8 @@
 -- holds only the tick handler's time between begin() and finish(), not the SDK's own work round the call nor the
 -- draw, action and menu callbacks the SDK also counts; that each stage has its own windows, begun afresh each time the
 -- stage is entered, so a window holds only that stage's ticks, and a part window at a stage's end is not counted; and
--- that an unmeasured tick adds nothing to it. The SDK's limit is a time budget the plugin cannot read, so nothing here
+-- that an unmeasured tick adds nothing to it, and one with no usable first read ends the window it falls in uncounted
+-- (a window across a clock fault would hold more or less than 1 s). The SDK's limit is a time budget the plugin cannot read, so nothing here
 -- names one or compares a number with it (README.md, "What the mod's ticks cost").
 --
 -- Lines, each one line of at most MAX_LINE characters with its "[BMX] " (cut there if ever longer), through the same reskate.log the Entry's trace uses:
@@ -108,10 +114,13 @@ function TickCost.new(R,clock)
     -- A change of the Entry's or Core's phase logged in this tick's Entry step, dated at lap 1.
     local pending_part,pending_end=nil,nil
     -- The Mount under way: open, its current stage, when and at which tick that began, each stage's ms and ticks.
-    local mount={open=false,part=nil,part_at=nil,part_tick=nil,start_at=nil,start_tick=nil,
+    local mount={open=false,part=nil,part_at=nil,part_tick=nil,part_faults=0,start_at=nil,start_tick=nil,start_faults=0,
         ms=table.create(PARTS,0),ticks=table.create(PARTS,0),seen=table.create(PARTS,false),
         unknown=table.create(PARTS,false),total_ms=nil,total_ticks=nil,outcome=nil}
-    local survey_at,checked_at=nil,nil
+    local survey_at,checked_at,survey_faults=nil,nil,0
+    -- The last tick's first read, and how many ticks had no first read or one no later than that (faults): a date
+    -- taken before a fault and one after it are not compared.
+    local prev_begin,faults=nil,0
     local rides,mounts=0,0
     local riding_open=false
     local early_at=nil
@@ -139,7 +148,8 @@ function TickCost.new(R,clock)
             for i=1,SECTIONS do s.sections[i]+=section[i] end
         end
         s.last_window=-1
-        if t0==nil then return end
+        -- A tick with no first read breaks the window it falls in: that part window is not counted.
+        if t0==nil then s.wstart,s.wsum,s.wmeasured=nil,0,0 return end
         if own then s.wsum+=own;s.wmeasured+=1 end
         if s.wstart==nil then s.wstart=t0
         elseif t0-s.wstart>=WINDOW_MS then
@@ -154,7 +164,7 @@ function TickCost.new(R,clock)
     local function part_close(at)
         local p=mount.part
         if not p then return end
-        if at and mount.part_at then
+        if at and mount.part_at and at>=mount.part_at and faults==mount.part_faults then
             mount.ms[p]+=at-mount.part_at
         else mount.unknown[p]=true end
         mount.ticks[p]+=tick_n-mount.part_tick
@@ -162,7 +172,7 @@ function TickCost.new(R,clock)
     local function part_enter(p,at)
         if mount.part==p then return end
         part_close(at)
-        mount.part,mount.part_at,mount.part_tick=p,at,tick_n
+        mount.part,mount.part_at,mount.part_tick,mount.part_faults=p,at,tick_n,faults
         mount.seen[p]=true
     end
     local function mount_reset()
@@ -176,21 +186,24 @@ function TickCost.new(R,clock)
         pending_part,pending_end=nil,nil
         if p then
             if not mount.open then
-                mount_reset();mount.open=true;mount.start_at,mount.start_tick=at,tick_n
+                mount_reset();mount.open=true;mount.start_at,mount.start_tick,mount.start_faults=at,tick_n,faults
             end
             part_enter(p,at)
         end
         if ending and mount.open then
             part_close(at)
             mount.part=nil
-            mount.total_ms=at and mount.start_at and at-mount.start_at or nil
+            mount.total_ms=at and mount.start_at and at>=mount.start_at and faults==mount.start_faults
+                and at-mount.start_at or nil
             mount.total_ticks=tick_n-mount.start_tick
             mount.outcome=ending
             mount_ended=ending
         end
     end
     local function window_ms()
-        if survey_at and checked_at then return checked_at>=survey_at and num(checked_at-survey_at,0).." ms" or "unmeasured" end
+        if survey_at and checked_at then
+            return checked_at>=survey_at and faults==survey_faults and num(checked_at-survey_at,0).." ms" or "unmeasured"
+        end
         if survey_at then return "no Spawn check" end
         if checked_at then return "no survey read" end
         return "not reached"
@@ -222,7 +235,14 @@ function TickCost.new(R,clock)
         tick_n+=1
         open=true;given=nil;lap1=nil
         for i=1,SECTIONS do section[i]=0 end
-        t0=read();last=t0;valid=t0~=nil
+        t0=read()
+        if t0~=nil then
+            local before=prev_begin
+            prev_begin=t0
+            if before~=nil and t0<=before then t0=nil end
+        end
+        if t0==nil then faults+=1 end
+        last=t0;valid=t0~=nil
     end
     function object:lap(i)
         if not open then return end
@@ -258,7 +278,7 @@ function TickCost.new(R,clock)
     end
     -- The Entry's clock when the survey read the rider (start_survey), and Spawn's clock when it last compared the
     -- rider with that read (bike_spawn.lua grade_actor). Both are reskate.time.now readings.
-    function object:survey_read(at) if finite(at) then survey_at,checked_at=at,nil end end
+    function object:survey_read(at) if finite(at) then survey_at,checked_at,survey_faults=at,nil,faults end end
     function object:rider_checked(at) if finite(at) then checked_at=at end end
     function object:finish()
         if not open then return end
@@ -278,7 +298,7 @@ function TickCost.new(R,clock)
         if stage==RIDING and riding_open then
             local s=stats[RIDING]
             if s.last_window>TickCost.EARLY_MS and s.last_window>=s.worst and t0
-                and (early_at==nil or t0-early_at>=TickCost.EARLY_GAP_MS) then
+                and (early_at==nil or t0<early_at or t0-early_at>=TickCost.EARLY_GAP_MS) then
                 early_at=t0
                 write(string.format("Tick cost, ride %d so far: a 1 s window's mean %s ms is the worst of this ride and"
                     .." over %s ms (%s): riding %s",rides,num(s.last_window,3),num(TickCost.EARLY_MS,1),SECTION_LEGEND,stats_text(s)))

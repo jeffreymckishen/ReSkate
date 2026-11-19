@@ -24,7 +24,7 @@ local ALONG_CLEAR_M=.42
 -- A rider this near the upright plane through the ride's end along the heading is taken to be on it, so an upright
 -- stop gives the place it gave before the rider was read, whatever small offset the rider's position has on the tick
 -- the ride ends, while the game still draws them on the bike. That value is not known from any trial (the Return's
--- look, 181 or 182 ms later in t205 and t208, read 0.000 m across); the trial copy logs it. Inside this band the
+-- look, 181 or 182 ms later in t205 and t208, read 0.000 m across); the trial copy is to log it. Inside this band the
 -- nearest box corner can be as near the rider as LAY_CLEAR_M - RIDER_AT_END_M, 0.20 m.
 local RIDER_AT_END_M=.10
 -- The other side is tried first only when its shift is smaller than the first side's by more than this, so a rider
@@ -39,9 +39,12 @@ local SIDE_PREFER_M=.05
 -- line 634) the leave's root was 0.598 m over level ground (line 642), every one of the nineteen rays met that ground,
 -- the one at the root's own x,z among them, on a plane of residual 0.0000 (lines 645, 648, 651), and comparing with
 -- the root refused both sides (lines 646, 649), so the bike was laid in place (lines 652, 653), where the rider was.
--- So the plane is first compared with the root's height, as before, which takes every ride that ends on its ground
--- with no further ray; only when that fails is one ray cast straight down at the root's own x,z (ground_at_end), and
--- the side passes when its plane is within this of the ground found there.
+-- So the plane is first compared with the root's height, as before: a side that passes that test costs no further
+-- ray. Only when it fails is one ray cast straight down at the root's own x,z (at_end in step), and the side passes
+-- when its plane is within this of the ground found there; so a side refused beside a ride that ended on its ground
+-- (over a ledge, for one) now costs that one ray more than before, at most once an attempt. Because the first test is
+-- kept, a ride that ends in the air within this of the height of a raised top beside it (a bench, a wall's or a
+-- ledge's top) has its bike laid on that top, not on the ground under the ride's end.
 local SIDE_STEP_M=.20
 -- side 1 reclines the bike as it always has; side -1 is its mirror image, the recline the other way about the heading.
 local function resting_rotation(normal,forward,side)

@@ -225,8 +225,11 @@ local function laid(o)
         -- f.off(n): how far off its x the n-th ray's hit is reported.
         return vector.create(from.x+(f.off and f.off(f.n) or 0),y,from.z)
     end
+    -- f.refuse_set: an ID whose set gives false.
     function api.entities.set(id,_,transform)
-        f.set_calls+=1;f.sets[id]=table.clone(transform.matrix);return true
+        f.set_calls+=1
+        if f.refuse_set==id then return false end
+        f.sets[id]=table.clone(transform.matrix);return true
     end
     function api.entities.remove(id) f.removes+=1;f.sets[id]=nil end
     f.owner=Parked.new(api)
@@ -1258,9 +1261,9 @@ function T.run()
 
     case("a side place lower or higher than the ride's end, a ledge, stairs or a raised top, is refused; a kerb's height is not",function()
         for _,o in {{yaw=0},{yaw=.7},{b=math.tan(math.rad(15)),yaw=-1.2}} do
-            -- 0.25 m either way is refused and 0.19 m is not, so SIDE_STEP_M is pinned between them (a review of
-            -- 194a94b4 found SIDE_STEP_M = 0.35 passed every suite).
-            for _,drop in {-.5,-3,-15,.6,.95,-.15,.15,-.25,.25,-.19,.19} do
+            -- 0.21 and 0.25 m either way are refused and 0.19 m is not, so SIDE_STEP_M is pinned between 0.19 and
+            -- 0.21 (a review of 194a94b4 found SIDE_STEP_M = 0.35 passed every suite, one of d5fa4602 found 0.22).
+            for _,drop in {-.5,-3,-15,.6,.95,-.15,.15,-.25,.25,-.19,.19,-.21,.21} do
                 local f=laid(o)
                 -- The ground more than 0.25 m to the first side is drop higher; flat elsewhere.
                 f.ground=function(x,z,y)
@@ -1604,6 +1607,103 @@ function T.run()
             for i,id in {9,10,11,12,13,14,15,16} do
                 for k=1,16 do check(f.sets[id][k]==want[i][k],name..": part "..id.." entry "..k..": "..f.sets[id][k].." against "..want[i][k]) end
             end
+        end
+    end)
+
+    case("the rider 0.01 m inside and beyond either end of the bike and its far side: moved, and not moved",function()
+        -- A review of b6126ee9 found ALONG_CLEAR_M at 0.38 or 0.45, the far-side test 0.05 m wider and the sign of r_a
+        -- flipped each passed every suite. So each side is taken at its own shift for a rider just either side of each
+        -- edge of the rule, with the shipped boxes and with boxes reaching further ahead than behind (a0 not -a1). The
+        -- side the rule tries first is refused at its first ray when it is not the side under test.
+        for name,o in {["shipped"]={yaw=.7,boxes=SHIPPED},["ahead"]={yaw=-.4,low={-.1,-.2,-.05},high={.1,.2,.55}}} do
+            local e=extents(o)
+            check(name=="shipped" or math.abs(e[1].a0+e[1].a1)>.1,name..": the boxes reach further one way along: "..e[1].a0.." "..e[1].a1)
+            for _,s in {1,-1} do
+                local ex=e[s]
+                local probes={}
+                for _,d in {-.01,.01} do
+                    probes[#probes+1]={r=.5,a=ex.a1+ALONG_CLEAR_M+d,moved=d<0,edge="ahead"}
+                    probes[#probes+1]={r=.5,a=ex.a0-ALONG_CLEAR_M-d,moved=d<0,edge="behind"}
+                    probes[#probes+1]={r=ex.t1+LAY_CLEAR_M+d,a=0,moved=d<0,edge="the far side"}
+                end
+                for _,p in probes do
+                    o.skater=rider_at(s*p.r,p.a)
+                    local f=laid(o)
+                    local rx,rz,root,h,on_line=as_read(f,rider_at(s*p.r,p.a)(f).position)
+                    local r1,along=rx*f.side[1]+rz*f.side[3],rx*h[1]+rz*h[3]
+                    local s1=rule_shift(on_line and 0 or r1,along,e[1])
+                    local s2=rule_shift(on_line and 0 or -r1,along,e[-1])
+                    local first=s2<s1-SIDE_PREFER_M and -1 or 1
+                    if first~=s then f.ground=function(_,_,y,n) if n==1 then return nil end;return y end end
+                    f.leave();f.now+=500;f.step()
+                    local why=string.format("%s side %d, the rider %.3f along it and %.3f along, %s",name,s,p.r,p.a,p.edge)
+                    local got,shift=laid_side(f,root)
+                    local want=s==1 and s1 or s2
+                    check(f.owner:status().settled and got==s,why..": that side: "..got)
+                    check(math.abs(shift-want)<1e-5 and (p.moved and shift>.5 or not p.moved and shift<1e-5),
+                        why..": "..(p.moved and "moved" or "not moved")..": "..shift.." against "..want)
+                end
+            end
+        end
+    end)
+
+    case("a publish that fails stays pending: its retries publish again and read no rider",function()
+        -- A review of b6126ee9 found a rider read added on step's retry of a pending publish passed every suite.
+        local f=laid({skater=rider_at(.5,0)})
+        f.refuse_set=12
+        check(f.leave()==false and f.owner:status().pending,"the upright bike's publish fails: pending")
+        for _=1,5 do f.now+=500;f.step() end
+        check(f.rider_reads==0 and #f.rays==0 and f.owner:status().pending,"the upright bike pending: retried with no rider read or ray")
+        f.refuse_set=nil;f.now+=500;f.step()
+        check(f.rider_reads==0 and not f.owner:status().pending and not f.owner:status().settled,"the upright bike published, no read")
+        f.refuse_set=12;f.now+=500;f.step()
+        check(f.rider_reads==1 and #f.rays==7 and f.owner:status().pending,"the settle attempt reads once and its publish fails: "..f.rider_reads.." "..#f.rays)
+        for _=1,5 do f.now+=500;f.step() end
+        check(f.rider_reads==1 and #f.rays==7 and f.owner:status().pending,"the settled bike pending: retried with no rider read or ray: "..f.rider_reads)
+        f.refuse_set=nil;f.now+=500;f.step()
+        check(f.rider_reads==1 and f.owner:status().settled and not f.owner:status().pending,"settled")
+        for _=1,5 do f.now+=500;f.step() end
+        check(f.rider_reads==1 and #f.rays==7,"settled: no read")
+    end)
+
+    case("a ride that ends in the air level with a raised top beside it: the bike is laid on that top, on seven rays",function()
+        -- 0.30 m over its ground; beyond 0.25 m to the first side a top 0.25 m high, 0.05 m under the ride's end. The
+        -- first test, kept from 194a94b4, takes that side with no ray at the ride's end (found by a review of b6126ee9;
+        -- the README says so).
+        for _,yaw in {0,.7} do
+            local f=laid({yaw=yaw})
+            f.ground=function(x,z,y)
+                local t=(x-f.root[1])*f.side[1]+(z-f.root[3])*f.side[3]
+                if t>.25 then return y-.05 end
+                return y-.30
+            end
+            check(f.leave(),"drawn")
+            f.now+=500;f.step()
+            local near,_,gap=lying(f.sets,f.low,f.high,f.root,f.side)
+            check(f.owner:status().settled and f.per_step[1]==7 and root_rays(f)==0,yaw..": the first side on seven rays: "..f.per_step[1])
+            check(math.abs(near-LAY_CLEAR_M)<1e-6 and math.abs(gap-(.015-.05))<1e-6,yaw..": on the top, 15 mm over it: "..near.." "..gap)
+        end
+    end)
+
+    case("on a bank the nearest corner comes nearer the line than 0.30 m, least where it falls diagonally to the heading",function()
+        -- The README's figures: the shipped boxes, the rider unread, the bank falling in 16 directions about the heading.
+        for _,o in {{deg=20,least={.245,.25},axes={.285,.29}},{deg=34,least={.16,.165},axes={.28,.285}}} do
+            local least,at,axes=math.huge,nil,math.huge
+            for d=0,15 do
+                local th=d*math.pi/8
+                local g=math.tan(math.rad(o.deg))
+                local f=laid({yaw=0,boxes=SHIPPED,b=g*math.cos(th),c=g*math.sin(th)})
+                f.leave();f.now+=500;f.step()
+                check(f.owner:status().settled,o.deg..", "..d..": settled")
+                local s=laid_side(f,f.root)
+                local u=s==1 and f.side or {-f.side[1],0,-f.side[3]}
+                local near=math.huge
+                each_box_corner(f.sets,SHIPPED,function(p) near=math.min(near,(p[1]-f.root[1])*u[1]+(p[3]-f.root[3])*u[3]) end)
+                if near<least then least,at=near,d end
+                if d%4==0 then axes=math.min(axes,near) end
+            end
+            check(least>=o.least[1] and least<o.least[2] and at%4==2,o.deg..": least "..least.." at "..at.."/16")
+            check(axes>=o.axes[1] and axes<o.axes[2],o.deg..": along or across the heading "..axes)
         end
     end)
 

@@ -645,7 +645,8 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   or a raised top beside it), the other; and when neither side's ground passes, where it stood, as before. A ride
   that ends in the air, as a crash can, is not refused for that alone: when a side's ground is more than 0.20 m from
   where the ride ended, one more ray finds the ground under where it ended, and the side passes when its ground is
-  within 0.20 m of that. The ground of each side is measured where the bike will lie, on seven rays: the centre and
+  within 0.20 m of that; so a ride that ends in the air within 0.20 m of the height of a raised top beside it (a
+  bench, a wall's or a ledge's top) can have the bike laid on that top. The ground of each side is measured where the bike will lie, on seven rays: the centre and
   corners of where it will lie and two more across its middle. Missing, uneven or steeper ground in all three keeps
   the bike visible in its last measured pose while placement retries. In the game (trials t205, t206 and t208,
   2026-11-19, the plugin at 194a94b4): after each of the seven Returns on about level ground (three each in t205 and
@@ -668,8 +669,9 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   tests only: with t207's numbers the tests lay the bike to the other side, where the ride ended, about 0.86 m clear
   of the rider, on the ground under it; that is covered in tests only until a game trial. Not seen in the game: the
   other side, the 0.20 m rule beside a real ledge, a bank. Known: the 0.30 m is worked out on flat ground; on a bank
-  the tilt brings the nearest part closer: in constructed runs with the shipped mesh's boxes, down to 0.26 m on a 20
-  degree bank and 0.20 m on a 34 degree one. Where the rider is is read once, when the bike is laid, as the ride ends
+  the tilt brings the nearest part closer: in constructed runs with the shipped mesh's boxes and the bank falling in
+  16 directions, down to 0.25 m on a 20 degree bank and 0.16 m on a 34 degree one, least where it falls diagonally to
+  the heading (0.29 and 0.28 m where it falls along or across it). Where the rider is is read once, when the bike is laid, as the ride ends
   and before the Return places the rider: a rider still moving then (thrown clear in a crash, for one) is not
   followed, and what the game reads for the rider on that tick, while it may still draw them on the bike, is not
   known from any trial. Where the ground round the rider is not level (beside a kerb, for one) the Return can put the

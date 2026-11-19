@@ -645,11 +645,27 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   fails is tried again at most once per half second. Only unloading the mod closes
   the parked model for good. Before the fix of 2026-11-18 a level's unloading retired it for the whole launch: trial
   t161 (2026-11-18) found that the SDK reports the Splash level's unloading about 3 s after the mod loads, before
-  play, so the parked model was never drawn in the game's trials on record. Since the fix the parked model has run in
-  tests only; it has not yet been seen in the game. Its parts are set as solid objects: as far as the trials show they
-  have no physics bodies of their own, so the bike still collides with nothing, and the SDK does not search a solid object for bodies to make
-  not solid. For the riding bike's parts, which are set not solid, that search found and ghosted a body that was not
-  theirs (trial t161, 2026-11-18).
+  play, so the parked model was not drawn in the game's trials on record before the fix. With the fix (the plugin at
+  bd622e22) the game showed it in trials t176, t177 and t178 (2026-11-19): after each of the seven Returns (three each
+  in t176 and t177, one in t178) the parked bike was drawn lying on its side on the ground where the ride ended, all
+  eight parts; in t176 and t177 it was still there when the next Mount began. The next Mount took it away and placed
+  the riding bike in one frame: spawning took 18 to 20 ms in 1 tick at the four later Mounts of t176 and t177, as on
+  the beta before the fix. No screenshot shows two bikes or a part left behind. In t176 the bike lay down in the same
+  tick as the ride's end; in t178, after a ride that was still moving, it stayed upright for 2.05 s, because two of the five
+  ground rays met something 0.69 to 1.00 m above the ground (what they met is not known), and then lay down. What a
+  player sees is wrong in one way: the game puts the rider on the skateboard where the bike stood, so the lying bike
+  was drawn through the rider's foot and board in every close screenshot between rides. One launch of those files
+  died: in trial t174, the first launch of the fix, the game ended during the play level's load (exit code
+  0xc0000409, no dump, and Windows' error reporting recorded that it ended the process). The 29 launches that followed
+  on the same files did not die (t176 to t178 and the launch checks t179 to t204), nor did about 120 earlier launches
+  on the same ReSkate. Two readings of the SDK's source found no way for the parked bike to end the game, and the
+  cause is not known. In that window the only thing the fix did that the beta before it did not was read the level's
+  name on every tick. Since 2026-11-19 the parked bike makes no SDK call while no bike is parked: it reads the level's
+  name only when a ride ends, when a Mount's model check holds its boxes or uses them, and while a bike is parked.
+  That part has run in tests only. Its parts are set as solid objects: as far as the trials show they
+  have no physics bodies of their own, so the bike still collides with nothing, and the SDK does not search a solid
+  object for bodies to make not solid (the parked parts made no such line in t176 to t178). For the riding bike's
+  parts, which are set not solid, that search found and ghosted a body that was not theirs (trial t161, 2026-11-18).
   Banks and quarter pipes do not count as going over.
 - If something does not finish, the HUD says what to do next, usually "That didn't finish. Hold LB and press A to
   ride again." In bike mode it says "That didn't finish. Press Y to ride again." On the first ride

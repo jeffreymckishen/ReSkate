@@ -28,15 +28,16 @@ function P.new(R)
     -- for it (held_box) so that a later Mount reads all eight boxes in one tick and compares them exactly with these,
     -- instead of checking a part a tick. The whole check's verdict on a part depends only on the part's index, its two
     -- box corners and constants (bike_spawn.lua Runtime:_assets), so eight boxes equal to eight that passed would pass
-    -- again; the set does not need this object to be open or to have read a level. It is forgotten by level_unloading
-    -- (main.lua's handler for the SDK's event of that name), by unload (the plugin's unload), by a change of the
-    -- level's name seen while open, and by forget_bounds, Spawn's call on any sign the model may have changed. Trial
-    -- t161 (2026-11-18, TRIAL_HELD log lines) found why the set is held whether or not this object is open: the SDK
-    -- fires level_unloading for the Splash level about 3 s after the plugin loads and over a minute before the first
-    -- Mount, and main.lua then called unload, which closed this object for the whole launch; while a set was held only
-    -- by an open object, no Mount of trials t158 to t161 took the one-tick check. The same closing kept the parked
-    -- model from ever being drawn in the game. A level's unloading now leaves this object open (level_unloading below);
-    -- only the plugin's unload closes it.
+    -- again; the set does not need this object to be open. It is forgotten by level_unloading (main.lua's handler for
+    -- the SDK's event of that name), by unload (the plugin's unload), by a change of the level's name read while open
+    -- (by bounds_checked, held_box, leave or step), and by forget_bounds, Spawn's call on any sign the model may have
+    -- changed. Trial t161 (2026-11-18, TRIAL_HELD log lines) found why the set is held whether or not this object is
+    -- open: the SDK fires level_unloading for the Splash level about 3 s after the plugin loads and over a minute
+    -- before the first Mount, and main.lua then called unload, which closed this object for the whole launch; while a
+    -- set was held only by an open object, no Mount of trials t158 to t161 took the one-tick check. The same closing
+    -- is why the parked model was not drawn in the trials on record before the fix. A level's unloading now leaves
+    -- this object open (level_unloading below); only the plugin's unload closes it. It was first drawn in trials t176
+    -- to t178 (2026-11-19, the plugin at bd622e22): after each Return, lying on its side where the ride ended.
     local held=false
     local generation,calling,removing=0,false,false
     -- Level unloadings seen, and how many had been seen at the last suspend. Spawn suspends this object before it
@@ -60,19 +61,7 @@ function P.new(R)
     function object:set_bounds(part,low,high)
         bounds[part]={{low.x,low.y,low.z},{high.x,high.y,high.z}}
     end
-    -- Spawn's whole check passed all eight parts from part 1, each one's box given to set_bounds just now. Held whether
-    -- or not this object is open, until level_unloading, unload, a level change seen while open, or forget_bounds.
-    function object:bounds_checked()
-        for part=1,#G.blueprints do if not bounds[part] then return false end end
-        held=true
-        return true
-    end
     function object:forget_bounds() held=false end
-    -- The held box of one part, as {{low},{high}}, while a checked set is held; nil otherwise.
-    function object:held_box(part)
-        if not held then return nil end
-        return bounds[part]
-    end
     local function remove()
         if removing then return next(requested)==nil end
         removing=true
@@ -104,6 +93,38 @@ function P.new(R)
         end
         return name
     end
+    -- Spawn's whole check passed all eight parts from part 1, each one's box given to set_bounds just now. Held whether
+    -- or not this object is open, until level_unloading, unload, a change of the level's name read here, by held_box,
+    -- leave or step, or forget_bounds. The name is read here, before the set is held, so the set is held under the
+    -- level it was checked in: step reads no level while nothing is parked. A name that cannot be read now is not
+    -- evidence of travel, so the set is held under the last name read, as it was when step read the level every tick;
+    -- when no name has been read since the last unloading, the first name read later is a change and forgets the set,
+    -- so a set held under no name is used only while the name stays unreadable, the level events still forgetting it.
+    -- Closed, or inside one of this object's own SDK calls, it reads nothing, as before.
+    function object:bounds_checked()
+        for part=1,#G.blueprints do if not bounds[part] then return false end end
+        if not closed and not calling then
+            local seen=unloadings
+            observe_level()
+            -- An unloading inside the read forgot the set and the name; this check was made in the old world.
+            if unloadings~=seen then return false end
+        end
+        held=true
+        return true
+    end
+    -- The held box of one part, as {{low},{high}}, while a checked set is held; nil otherwise. Spawn's one-tick check
+    -- asks for part 1 first, as its gate, and then for parts 1 to 8 (bike_spawn.lua Runtime:_assets), so a Mount with
+    -- a set held reads the level twice in its arm tick and not again; without a set held, part 1 reads nothing. The
+    -- name is read for part 1 so that a set checked under one level's name is forgotten before it is used under
+    -- another, with or without a level event. A name that cannot be read is not evidence of travel: the set is used.
+    function object:held_box(part)
+        if not held then return nil end
+        if part==1 and not closed and not calling then
+            observe_level()
+            if not held then return nil end
+        end
+        return bounds[part]
+    end
     local function clock(candidate,version)
         local called,now=invoke(type(R.time)=="table" and R.time.now)
         if not live(candidate,version) or not called or not M.finite(now) or now<0
@@ -117,10 +138,13 @@ function P.new(R)
             if not live(candidate,version) then return false end
             local id=part+8
             requested[id]=true
-            -- solid=true, not solid=false. As far as the trials show the parts have no physics bodies of their own (in
+            -- solid=true, not solid=false. As far as the trials show the parts have no physics bodies of their own: in
             -- the 2026-11-18 logs, t158 to t173, the SDK's "World objects: BMX reskate/bmx/<part> has N physics bodies"
-            -- line says 0 for each part of the riding bike but where it found a body shared with other parts), so the
-            -- bike collides with nothing either way. But an object made not solid is searched for bodies for 5 s and
+            -- line for the riding bike's parts says 0 for most creations; where bodies were found, the same part said 0
+            -- at other Mounts (t162 rear_wheel, 3 bodies; t164 cranks, 3 bodies), and in t161 three parts each
+            -- reported one body, 535, the same one (below). So the bike collides with nothing either way. With
+            -- solid=true the parked parts made no such line in trials t176 to t178 (2026-11-19).
+            -- But an object made not solid is searched for bodies for 5 s and
             -- every body found is ghosted, for good (world_entities.cpp bodies_for, lines 470-510, in the SDK at
             -- 5fa1e060); the search walks the new object's memory and accepts any bodies of one owner (find_bodies,
             -- lines 87-120). For the riding bike's parts, which are set solid=false, it found bodies that are not
@@ -142,8 +166,9 @@ function P.new(R)
         candidate.matrices=matrices;candidate.settled=settled;candidate.pending=nil
         return true
     end
-    local function publish_now(candidate)
-        local observed=observe_level()
+    -- observed: the name leave read just now (false when that read gave none), so a leave reads the level once.
+    local function publish_now(candidate,observed)
+        if observed==nil then observed=observe_level() end
         if not observed or observed~=candidate.world or current~=candidate or closed then return false end
         local version=generation
         local now=clock(candidate,version)
@@ -177,8 +202,13 @@ function P.new(R)
     function object:leave(sample,pose,world)
         -- Core passes the level it read when the Mount armed. A level that unloaded since this ride's Mount suspended
         -- this object refuses the ride's bike, also when the next level reads the same name.
-        if closed or calling or type(world)~="string" or #world==0 or level~=world
+        if closed or calling or type(world)~="string" or #world==0
             or unloadings_at_suspend~=unloadings or current and current.suspended then return false end
+        -- The level is read here, as step no longer reads it while nothing is parked. A name that cannot be read
+        -- leaves the last one read, so the comparison below is with that.
+        local seen=unloadings
+        local observed=observe_level()
+        if closed or calling or unloadings~=seen or level~=world or current and current.suspended then return false end
         local version=generation
         local ok,matrices=pcall(Visual.from_sample,sample,pose)
         if not ok or not matrices or closed or generation~=version then return false end
@@ -192,7 +222,7 @@ function P.new(R)
         local candidate={root=root,forward=heading,world=world,matrices=matrices,
             pending={matrices=matrices,settled=false}}
         current=candidate
-        return publish_now(candidate)
+        return publish_now(candidate,observed or false)
     end
     -- Removals still owed while no candidate is shown: one whose call raised in level_unloading, clear or suspend.
     -- Retried here, before the level is read, at most once a RETRY_MS by the game's clock (and at once when it went
@@ -208,6 +238,18 @@ function P.new(R)
     end
     function object:step()
         if closed or calling then return end
+        -- Nothing parked, pending, settled or suspended: no SDK call and nothing allocated (invoke packs a table), from
+        -- the plugin's load to the first ride's end, while riding and through a level's loading. In trial t174
+        -- (2026-11-19) the game died during the play level's load (exit 0xc0000409, no dump; 29 later launches of the
+        -- same files did not), when this step read the level every tick. Two readings of the SDK's source found no way
+        -- for that read to end the game and the cause is not known; but nothing needs the read while nothing is
+        -- parked, and it cost every tick (the tick cost's parked section 0.004 to 0.009 ms in t176 to t178, against
+        -- 0.001 to 0.002 ms in t175 on 20281f90). The level is read where it is needed: leave, bounds_checked and held_box. Removals still owed
+        -- are retried as before, without the read.
+        if not current then
+            if next(requested)~=nil then retry_owed() end
+            return
+        end
         retry_owed()
         if closed or calling or not observe_level() then return end
         local candidate=current

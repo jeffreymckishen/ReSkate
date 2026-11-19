@@ -537,7 +537,10 @@ function Tests.run()
     end
     local parked=Parked.new(R)
     local sample={position=vector.create(4,1,6),rotation={0,0,0,1}}
-    check(not parked:leave(sample,nil,world),"no parked publication before a known world")
+    -- leave reads the level itself (step reads none while nothing is parked): a name it cannot read is no known world.
+    world=nil
+    check(not parked:leave(sample,nil,"test world"),"no parked publication before a known world")
+    world="test world"
     parked:step()
     check(queries==0 and next(sets)==nil,"inert parked owner does no ground or entity work")
     for part=1,8 do parked:set_bounds(part,vector.create(-.1,-.2,-.3),vector.create(.1,.2,.3)) end
@@ -810,7 +813,8 @@ function Tests.run()
                 f.owner:unload()
             end
         end
-        local unknown=persistent_fixture();unknown.level_mode="nil"
+        -- The level known before the leave, as a Mount's model check reads it (step reads none while nothing is parked).
+        local unknown=persistent_fixture();unknown.owner:bounds_checked();unknown.level_mode="nil"
         check(not unknown.leave() and unknown.owner:status().pending and unknown.set_calls==0 and unknown.clock_reads==0,
             "a one-shot leave during unknown identity retains its complete initial candidate without publication")
         unknown.level_mode=nil;unknown.now=500;unknown.owner:step()

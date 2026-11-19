@@ -1,7 +1,8 @@
 -- The parked bike (plugin/parked_bike.lua) across a level's unloading. Trial t161 (2026-11-18, TRIAL_HELD log lines)
 -- found that the SDK fires level_unloading for the Splash level about 3 s after the plugin loads and over a minute
 -- before the first Mount; main.lua's handler then closed the parked bike for the launch, so the bike a ride leaves
--- behind was never drawn in the game. The first cases replay that order on the real main.lua, Entry, facade, Core,
+-- behind was not drawn in the trials on record; once the handler left it open it was first drawn in trials t176 to
+-- t178 (2026-11-19, the plugin at bd622e22). The first cases replay that order on the real main.lua, Entry, facade, Core,
 -- Spawn and parked bike (remount_chain_fixture.lua with options.main, for the SDK and the game); the level events are
 -- fired as the SDK's Plugin::level_changed fires them: level_unloading with the previous name when it was not empty,
 -- then, in the same call, level_loaded with the new name when that is not empty. The rest are the parked bike alone on
@@ -34,18 +35,28 @@ local function game()
     end
     R.skater.get=function() return {airborne=w.airborne,position=vector.create(0,.5,0),heading=0} end
     local P=w.parked
+    -- g.method: the parked bike's outermost method in progress. g.parked: whether a bike is parked (shown, pending,
+    -- settled or suspended by a Mount): from a leave that kept a candidate to the clear, unloading or unload after it.
+    g.parked=false
     for k,v in pairs(P) do
         if type(v)=="function" then
             P[k]=function(...)
                 g.depth+=1
+                local outer=g.method;g.method=g.method or k
                 local r=table.pack(pcall(v,...))
+                g.method=outer
                 g.depth-=1
                 if not r[1] then error(r[2],0) end
+                -- A clear inside another method (a name change read by step) ends the parked bike too.
+                if k=="leave" then local st=P.status(P);if st.visible or st.pending then g.parked=true end
+                elseif k=="clear" or k=="level_unloading" or k=="unload" then g.parked=false end
                 return table.unpack(r,2,r.n)
             end
         end
     end
-    local function note(text) if g.depth>0 then g.rows[#g.rows+1]={tick=w.tick_n,call=text} end end
+    local function note(text)
+        if g.depth>0 then g.rows[#g.rows+1]={tick=w.tick_n,call=text,method=g.method,parked=g.parked} end
+    end
     local set,remove,current,now,raycast,create=R.entities.set,R.entities.remove,R.level.current,R.time.now,R.world.raycast,R.world.physics.create
     function R.entities.set(id,blueprint,transform,a,b,options)
         if g.depth>0 then
@@ -62,7 +73,22 @@ local function game()
     function R.time.now() note("time.now");return now() end
     function R.world.raycast(...) note("world.raycast");return raycast(...) end
     function R.world.physics.create(...) g.creates+=1;g.seq[#g.seq+1]="create";return create(...) end
-    -- Plugin::level_changed (plugin_vm.cpp).
+    -- Spawn's reads of the bike's model boxes, by tick: a Mount's whole check reads a part a tick, its one-tick check
+    -- all eight in one tick (bike_spawn.lua Runtime:_assets).
+    local bounds=R.entities.bounds
+    g.bounds={}
+    function R.entities.bounds(...) g.bounds[#g.bounds+1]=w.tick_n;return bounds(...) end
+    -- The kind of check made by the reads a+1 to b.
+    function g.check_kind(a,b)
+        local ticks,n={},0
+        for i=a+1,b do if not ticks[g.bounds[i]] then ticks[g.bounds[i]]=true;n+=1 end end
+        local count=b-a
+        if count==8 and n==1 then return "one tick" end
+        if count==8 and n==8 then return "whole" end
+        return count.." reads on "..n.." ticks"
+    end
+    -- Plugin::level_changed (plugin_vm.cpp). Host::set_level has already exchanged the level's name when it calls this
+    -- (plugin_host.cpp), so level.current reads the new name inside both events: callers set w.level first.
     function g.level_changed(previous,current_name)
         if previous~="" and w.callbacks.level_unloading then w.callbacks.level_unloading(previous) end
         if current_name~="" and w.callbacks.level_loaded then w.callbacks.level_loaded(current_name) end
@@ -98,9 +124,9 @@ local function game()
         w.level=SPLASH
         w.tick(186)
         if same_call then
-            g.level_changed(SPLASH,PLAY);w.level=PLAY
+            w.level=PLAY;g.level_changed(SPLASH,PLAY)
         else
-            g.level_changed(SPLASH,"");w.level=nil
+            w.level=nil;g.level_changed(SPLASH,"")
             w.tick(3)
             w.level=PLAY;g.level_changed("",PLAY)
         end
@@ -126,6 +152,7 @@ local function lone()
         assert(id>=9 and id<=16 and type(options)=="table" and options.solid==true,"the parked IDs, published solid=true")
         f.set_calls+=1
         if id==(f.hook_id or 12) then hook("on_set") end
+        if f.refuse_set==id then return false end
         f.sets[id]=copy(transform.matrix)
         return true
     end
@@ -208,9 +235,9 @@ function T.run()
             local function unloads(previous,next_name)
                 local at=#g.rows
                 if same_call then
-                    g.level_changed(previous,next_name);w.level=next_name
+                    w.level=next_name;g.level_changed(previous,next_name)
                 else
-                    g.level_changed(previous,"");w.level=nil;w.tick(3);w.level=next_name;g.level_changed("",next_name)
+                    w.level=nil;g.level_changed(previous,"");w.tick(3);w.level=next_name;g.level_changed("",next_name)
                 end
                 check(not P:status().visible and not P:status().cleanup_pending,how..": the level's unloading removes the parked bike")
                 local removed={}
@@ -275,13 +302,20 @@ function T.run()
             f.world="level "..(level+1);f.owner:step()
             check(f.owner:held_box(3)==nil,"level "..level..": the next level holds none")
         end
-        -- A whole check that ends after the unloading and before the next name is read, which is the same name: the
-        -- unloading forgot the name, so that read is a change and forgets the set too.
+        -- A whole check that ends after the unloading: it reads the level's name itself before it holds the set, so
+        -- the set is held under the name it was checked under (the unloading forgot the old one). A step with nothing
+        -- parked reads nothing and keeps it, and the one-tick check's read of the same name keeps it.
         f.owner:level_unloading()
         f.boxes()
-        check(f.owner:bounds_checked() and f.owner:held_box(3)~=nil,"a whole check between the unloading and the next read holds a set")
+        local reads=f.level_reads
+        check(f.owner:bounds_checked() and f.owner:held_box(3)~=nil,"a whole check after the unloading holds a set")
+        check(f.level_reads==reads+1,"the whole check read the level once: "..(f.level_reads-reads))
         f.owner:step()
-        check(f.owner:held_box(3)==nil,"the next read of the same name forgets it")
+        check(f.level_reads==reads+1 and f.owner:held_box(3)~=nil,"a step with nothing parked reads no level and keeps it")
+        check(f.owner:held_box(1)~=nil and f.owner:held_box(3)~=nil,"the same name read for part 1 keeps it")
+        -- Another name with no level event: part 1's read forgets the set before a Mount uses it.
+        f.world="a level with no event"
+        check(f.owner:held_box(1)==nil and f.owner:held_box(3)==nil,"another name read for part 1 forgets it")
         f.owner:unload()
     end)
 
@@ -488,6 +522,254 @@ function T.run()
         check(not seen.leave and not seen.resume,"a leave or resume from inside a removal is refused")
         f.world="next level";f.owner:step()
         f.quiet("nothing old later")
+        f.owner:unload()
+    end)
+
+    -- The game's order from the plugin's load on the real main.lua: the Splash level and its unloading, 4188 idle ticks,
+    -- Mount 1, a ride and its end, idle, Mount 2, a ride and its end, a refused Mount, the play level's unloading with a
+    -- bike parked and its loading under the same name, then Mount 3, a ride and its end, and Mount 4 (Core refuses a
+    -- Mount after another name; see the first case). Each span keeps the parked bike's SDK calls and Spawn's box reads.
+    local function full_order(same_call)
+        local g=game()
+        local w=g.w
+        local spans,by={},{}
+        local function span(label,fn)
+            local s={label=label,from=#g.rows,bounds=#g.bounds,tick=w.tick_n}
+            fn()
+            s.to,s.bounds_to,s.tick_to=#g.rows,#g.bounds,w.tick_n
+            spans[#spans+1]=s;by[label]=s
+        end
+        local function back() for _=1,4000 do w.tick();if w.entry:status().phase=="skateboard" then return end end;error("no Return") end
+        local function ride(n)
+            span("ride "..n,function() w.ride_ms(500) end)
+            span("ride "..n.."'s end",function() w.callbacks.action("bmx_return");back() end)
+        end
+        span("load to Mount 1",function() g.start(same_call) end)
+        span("Mount 1",function() g.mount("Mount 1") end)
+        ride(1)
+        span("idle 1",function() w.tick(400) end)
+        span("Mount 2",function() g.mount("Mount 2") end)
+        ride(2)
+        span("idle 2",function() w.tick(70) end)
+        span("refused Mount",function()
+            w.refuse_create=true
+            local creates=g.creates
+            w.callbacks.action("bmx_mount_pad")
+            for _=1,600 do w.tick();if g.creates>creates and w.parked:status().visible then break end end
+            w.refuse_create=false
+        end)
+        span("idle 3",function() w.tick(200) end)
+        span("the level's unloading",function()
+            if same_call then w.level=PLAY;g.level_changed(PLAY,PLAY)
+            else w.level=nil;g.level_changed(PLAY,"");w.tick(3);w.level=PLAY;g.level_changed("",PLAY) end
+        end)
+        span("idle in the next level",function() w.tick(4188) end)
+        span("Mount 3",function() g.mount("Mount 3") end)
+        ride(3)
+        span("idle 4",function() w.tick(70) end)
+        span("Mount 4",function() g.mount("Mount 4") end)
+        return g,spans,by
+    end
+    local function rows_of(g,s) local out={};for n=s.from+1,s.to do out[#out+1]=g.rows[n] end;return out end
+    -- "method: call" counts of a span's rows, in first-seen order.
+    local function tally(rows)
+        local n,order={},{}
+        for _,r in rows do
+            local key=r.method..": "..string.gsub(string.gsub(r.call,"^entities%.set (%d+) .*$","entities.set"),"^entities%.remove (%d+)$","entities.remove")
+            if not n[key] then n[key]=0;order[#order+1]=key end
+            n[key]+=1
+        end
+        local parts={}
+        for _,k in order do parts[#parts+1]=n[k].."x "..k end
+        return table.concat(parts,", "),n
+    end
+
+    case("P1 quiet: in the game's order the parked bike makes no SDK call while no bike is parked, but its model check's and leave's reads",function()
+        for _,same_call in {false,true} do
+            local how=same_call and "unloading and loaded in one call" or "unloading, then loaded later"
+            local g,spans,by=full_order(same_call)
+            local trace={}
+            for _,s in spans do
+                local rows=rows_of(g,s)
+                -- Ticks of the same calls in a row are printed once, relative to the span's first tick.
+                local ticks,list={},{}
+                for _,r in rows do if not ticks[r.tick] then ticks[r.tick]={};list[#list+1]=r.tick end;table.insert(ticks[r.tick],r) end
+                local lines,prev,from_t,to_t={},nil,nil,nil
+                local function flush() if prev then lines[#lines+1]="    +"..(from_t-s.tick)..(to_t~=from_t and "..+"..(to_t-s.tick) or "")..": "..prev end end
+                for _,t in list do
+                    local text=tally(ticks[t])
+                    if text==prev and t==to_t+1 then to_t=t else flush();prev,from_t,to_t=text,t,t end
+                end
+                flush()
+                trace[#trace+1]="  "..s.label.." (ticks "..(s.tick+1).." to "..s.tick_to.."): "..(#rows==0 and "none" or #rows.." calls\n"..table.concat(lines,"\n"))
+            end
+            print("parked_level_tests game order ("..how.."):\n"..table.concat(trace,"\n"))
+            -- No call at all from the load to Mount 1's model check, while riding, and from the unloading's own
+            -- removals to the next Mount's model check.
+            for _,label in {"load to Mount 1","ride 1","ride 2","ride 3","idle in the next level"} do
+                check(by[label].to==by[label].from,how..": "..label..": no SDK call: "..tally(rows_of(g,by[label])))
+            end
+            local unloading=tally(rows_of(g,by["the level's unloading"]))
+            check(unloading=="8x level_unloading: entities.remove",how..": the unloading's own removals only: "..unloading)
+            -- A Mount with no set held: its whole check's one level read, nothing else.
+            for _,label in {"Mount 1","Mount 3"} do
+                local text=tally(rows_of(g,by[label]))
+                check(text=="1x bounds_checked: level.current",how..": "..label..": "..text)
+            end
+            -- A Mount with a bike parked and a set held: the one-tick check's two reads in one tick, the suspend's eight
+            -- removals, and the parked bike's step reading the level each tick until Spawn's clear.
+            for _,label in {"Mount 2","Mount 4"} do
+                local rows=rows_of(g,by[label])
+                local text,n=tally(rows)
+                local held_ticks={}
+                for _,r in rows do if r.method=="held_box" then held_ticks[r.tick]=true end end
+                local count=0;for _ in held_ticks do count+=1 end
+                check(n["held_box: level.current"]==2 and count==1 and n["suspend: entities.remove"]==8 and n["bounds_checked: level.current"]==nil,
+                    how..": "..label..": "..text)
+                for _,r in rows do check(r.method~="step" or r.parked,how..": "..label..": step calls only while parked") end
+            end
+            local refused=tally(rows_of(g,by["refused Mount"]))
+            local _,rn=tally(rows_of(g,by["refused Mount"]))
+            check(rn["held_box: level.current"]==2 and rn["suspend: entities.remove"]==8 and rn["resume: level.current"]==1
+                and rn["resume: time.now"]==1 and rn["resume: entities.set"]==8,how..": the refused Mount: "..refused)
+            -- A ride's end: leave's one read, one clock read and eight sets, then step's settle in the same tick.
+            for n=1,3 do
+                local rows=rows_of(g,by["ride "..n.."'s end"])
+                local _,c=tally(rows)
+                check(c["leave: level.current"]==1 and c["leave: time.now"]==1 and c["leave: entities.set"]==8
+                    and c["step: world.raycast"]==5,how..": ride "..n.."'s end: "..tally(rows))
+            end
+            -- Over the whole order: step calls only while a bike is parked, and the only level reads without one are
+            -- the model check's and leave's.
+            local reads={}
+            for _,r in g.rows do
+                check(r.method~="step" or r.parked,how..": a step call with no bike parked: "..r.call.." at tick "..r.tick)
+                if r.call=="level.current" and not r.parked then
+                    reads[r.method]=(reads[r.method] or 0)+1
+                    check(r.method=="bounds_checked" or r.method=="held_box" or r.method=="leave",
+                        how..": a level read with no bike parked by "..r.method)
+                end
+            end
+            check(reads.bounds_checked==2 and reads.leave==3 and (reads.held_box or 0)==0,
+                how..": level reads with no bike parked: bounds_checked "..tostring(reads.bounds_checked).." leave "..tostring(reads.leave)
+                .." held_box "..tostring(reads.held_box))
+        end
+    end)
+
+    case("P2 the held set in the game's order: the whole check and the one-tick check per Mount, as at bd622e22",function()
+        for _,same_call in {false,true} do
+            local how=same_call and "unloading and loaded in one call" or "unloading, then loaded later"
+            local g,spans,by=full_order(same_call)
+            local kinds={}
+            for _,label in {"Mount 1","Mount 2","refused Mount","Mount 3","Mount 4"} do
+                local s=by[label]
+                kinds[#kinds+1]=label.." "..g.check_kind(s.bounds,s.bounds_to)
+            end
+            local text=table.concat(kinds,", ")
+            -- The first leave, after Mount 1's whole check, keeps the set: Mount 2 takes the one-tick check, as in trial
+            -- t176 (2026-11-19: spawning 19 ms in 1 tick). The unloading forgets it: Mount 3 checks every part.
+            check(text=="Mount 1 whole, Mount 2 one tick, refused Mount one tick, Mount 3 whole, Mount 4 one tick",how..": "..text)
+        end
+    end)
+
+    case("P4 a parked bike, pending or settled, in a level whose name changes with no event is removed",function()
+        for _,state in {"pending","settled"} do
+            local f=lone()
+            -- Pending: the set of part 12 refused, so 9 to 11 are drawn and 9 to 12 asked for.
+            if state=="pending" then f.refuse_set=12 end
+            f.leave()
+            if state=="settled" then f.now+=500;f.owner:step();check(f.owner:status().settled,"settled") end
+            check(state=="settled" or f.owner:status().pending and f.drawn(),state..": pending")
+            local removes=f.remove_calls
+            f.world="a level with no event"
+            f.now+=500;f.owner:step()
+            f.refuse_set=nil
+            local want=state=="pending" and 4 or 8
+            check(f.remove_calls-removes==want and not f.drawn() and not f.owner:status().visible and not f.owner:status().pending
+                and not f.owner:status().cleanup_pending,state..": the step's read of another name removes it: "..(f.remove_calls-removes))
+            f.quiet(state..": nothing comes back")
+            f.owner:unload()
+        end
+    end)
+
+    case("with nothing parked or owed step makes no SDK call; with removals owed it retries them and reads no level",function()
+        local f=lone()
+        local function counts() return f.level_reads+f.clock_reads+f.queries+f.set_calls+f.remove_calls end
+        local before=counts()
+        for _=1,50 do f.now+=16;f.owner:step() end
+        check(counts()==before,"a new parked bike: no call in 50 steps")
+        check(f.leave(),"drawn")
+        f.mount()
+        before=counts()
+        for _=1,50 do f.now+=16;f.owner:step() end
+        check(counts()==before,"after a Mount's clear: no call in 50 steps")
+        check(f.leave(),"drawn again")
+        f.owner:level_unloading()
+        before=counts()
+        for _=1,50 do f.now+=16;f.owner:step() end
+        check(counts()==before,"after an unloading: no call in 50 steps")
+        -- Owed: only the retry's clock read and removal, no level read.
+        check(f.leave()==false,"the unloading refuses the ride from before")
+        f.mount()
+        check(f.leave(),"drawn in the next level")
+        f.remove_error=12
+        f.owner:level_unloading()
+        local reads,clocks,tries=f.level_reads,f.clock_reads,f.removed[12]
+        f.now+=16;f.owner:step()
+        check(f.level_reads==reads and f.clock_reads==clocks+1 and f.removed[12]==tries+1,"the owed removal retried, no level read")
+        f.remove_error=nil;f.now+=500;f.owner:step()
+        check(not f.owner:status().cleanup_pending,"discharged")
+        before=counts()
+        for _=1,50 do f.now+=16;f.owner:step() end
+        check(counts()==before and f.level_reads==reads,"then no call again")
+        f.owner:unload()
+    end)
+
+    case("the level is read where it is needed: leave, bounds_checked and held_box for part 1",function()
+        local f=lone()
+        local reads=f.level_reads
+        check(reads==0,"making the parked bike and its first step read no level: "..reads)
+        -- held_box with no set held reads nothing; with one held, part 1 reads and the others do not.
+        check(f.owner:held_box(1)==nil and f.level_reads==0,"no set held: no read")
+        check(f.owner:bounds_checked() and f.level_reads==1,"the whole check reads once")
+        for part=2,8 do f.owner:held_box(part) end
+        check(f.level_reads==1,"parts 2 to 8 read nothing")
+        check(f.owner:held_box(1)~=nil and f.level_reads==2,"part 1 reads once")
+        -- A leave reads once, before it compares Core's level with its own; one refused for another reason reads nothing.
+        check(not f.owner:leave(f.sample,nil,"") and f.level_reads==2,"a leave with no level from Core reads nothing")
+        check(f.leave() and f.level_reads==3,"a leave reads once: "..(f.level_reads-2))
+        check(not f.leave("another level"),"Core's level differs from the one read: refused")
+        -- An unloading inside the leave's read refuses the leave.
+        f.mount()
+        f.on_level=function() f.owner:level_unloading() end
+        check(not f.leave() and not f.drawn(),"an unloading inside leave's read refuses it")
+        -- Closed, nothing reads the level.
+        f.owner:unload()
+        reads=f.level_reads
+        f.boxes()
+        check(f.owner:bounds_checked() and f.owner:held_box(1)~=nil and f.level_reads==reads,"a closed parked bike holds the set and reads no level")
+    end)
+
+    case("a set held while the name cannot be read is held under the last name read, and the first name read decides",function()
+        -- No name read yet: held under none, so the first readable name forgets it (as when step read the level each tick).
+        local f=lone()
+        f.world=nil
+        check(f.owner:bounds_checked() and f.owner:held_box(1)~=nil and f.owner:held_box(3)~=nil,"held; part 1's unreadable name keeps it")
+        f.world="first level"
+        check(f.owner:held_box(1)==nil,"the first name read forgets a set held under none")
+        -- A name read, then an unreadable one at the whole check: held under the name read.
+        check(f.owner:bounds_checked() and f.owner:held_box(1)~=nil,"held under first level")
+        f.world=nil
+        f.boxes()
+        check(f.owner:bounds_checked() and f.owner:held_box(1)~=nil,"an unreadable name at the whole check holds it under the last name")
+        f.world="first level"
+        check(f.owner:held_box(1)~=nil,"the same name later keeps it")
+        f.world="another level"
+        check(f.owner:held_box(1)==nil,"another name forgets it")
+        -- An unloading inside the whole check's read: the check was made in the old world, nothing is held.
+        f.boxes()
+        f.on_level=function() f.owner:level_unloading() end
+        check(f.owner:bounds_checked()==false and f.owner:held_box(3)==nil,"an unloading inside the read holds nothing")
         f.owner:unload()
     end)
 

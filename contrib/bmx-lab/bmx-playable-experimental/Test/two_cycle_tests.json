@@ -4,8 +4,8 @@
   "flat_file_count": 121,
   "quota_file_count": 122,
   "expected_processes": 63,
-  "expected_cases": 1323,
-  "expected_assertions": 315897,
+  "expected_cases": 1329,
+  "expected_assertions": 322314,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -113,8 +113,8 @@
     {
       "source": "Test/bmx_playable_main_tests.lua",
       "destination": "bmx_playable_main_tests.lua",
-      "bytes": 43752,
-      "sha256": "65E34407B7E912A707BB447DF1CAA27364B05061FB0026031B9D99D4CC692E22"
+      "bytes": 43882,
+      "sha256": "3693BBA33B13EA3EE837F4ACF4BA8E823C7A7A5F3EA7001E6A5C9B8412C804FA"
     },
     {
       "source": "Test/source_cleanup_reconcile_tests.lua",
@@ -161,8 +161,8 @@
     {
       "source": "Test/playable_main_fixture.lua",
       "destination": "playable_main_fixture.lua",
-      "bytes": 10240,
-      "sha256": "CC1451A74E3569212A832848F277C3C8E373C68F0F2640598D51F50D5326540F"
+      "bytes": 10394,
+      "sha256": "DD4769F0E449A6CC44100354DA34638C7831E863632E1F50490D3D2075778BEB"
     },
     {
       "source": "plugin/lease_source.lua",
@@ -420,8 +420,8 @@
     {
       "source": "Test/playable_grade_spawn_tests.lua",
       "destination": "playable_grade_spawn_tests.lua",
-      "bytes": 77388,
-      "sha256": "F79C496F0FCB5743202EFEF5EFD855D413A45D87DDE7BA920A7901BF12D06B0D"
+      "bytes": 77705,
+      "sha256": "FF5D58884792D8E10CC2D142CE7A5635D95F1C9489B982B1EE626F6FBC8FFFEB"
     },
     {
       "source": "Test/core_session_renewable_tests.lua",
@@ -668,8 +668,8 @@
     {
       "source": "plugin/parked_bike.lua",
       "destination": "parked_bike.lua",
-      "bytes": 17164,
-      "sha256": "2244B0F5F0774BF766B8736B70285AACE810D321A626C6A90FEE3F3970DE9BA3"
+      "bytes": 20767,
+      "sha256": "D609EA6FB3254484CA4935E88AB71B73C3AC15B1C1D3CEEC5D4F19283561614E"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -752,8 +752,8 @@
     {
       "source": "Test/parked_level_tests.lua",
       "destination": "parked_level_tests.lua",
-      "bytes": 31751,
-      "sha256": "EDA0CAECC070C838652A71BAFD606AC39DD821851FDC666C6E81CD68DA3A78AE"
+      "bytes": 49235,
+      "sha256": "6C742A6FFA4EE6E2FB52B97DF575E4E5C62D98D5223D6BF63833D718AAB8AE04"
     }
   ],
   "runtime_files": [
@@ -869,8 +869,8 @@
     },
     {
       "source": "plugin/main.lua",
-      "bytes": 10201,
-      "sha256": "41C8FB33C8C61658D30855B0C123D003B517779C86EDF06DE9511EB3AEC9B022"
+      "bytes": 10355,
+      "sha256": "D1EB2F34EC226FF55F7243BE58CE8E72FF0E5973F4D10595603DFD14DD6F6D24"
     },
     {
       "source": "plugin/mounted_pose.lua",
@@ -909,8 +909,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 116795,
-      "sha256": "634DE622EBEC228B582E4C9F439B167F62B3737DCD4A9FDFA99BC8D37A4EF7A0"
+      "bytes": 118699,
+      "sha256": "7F4D34B42C558462AC4F550A609886224E97180E94BE8629CFB3EB3F3D21E24C"
     },
     {
       "source": "reskate-plugin.json",
@@ -954,8 +954,8 @@
     },
     {
       "source": "plugin/parked_bike.lua",
-      "bytes": 17164,
-      "sha256": "2244B0F5F0774BF766B8736B70285AACE810D321A626C6A90FEE3F3970DE9BA3"
+      "bytes": 20767,
+      "sha256": "D609EA6FB3254484CA4935E88AB71B73C3AC15B1C1D3CEEC5D4F19283561614E"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -987,8 +987,8 @@
     {
       "source": "plugin/main.lua",
       "fixture": "Test/playable_main_fixture.lua",
-      "source_sha256": "41C8FB33C8C61658D30855B0C123D003B517779C86EDF06DE9511EB3AEC9B022",
-      "fixture_sha256": "CC1451A74E3569212A832848F277C3C8E373C68F0F2640598D51F50D5326540F",
+      "source_sha256": "D1EB2F34EC226FF55F7243BE58CE8E72FF0E5973F4D10595603DFD14DD6F6D24",
+      "fixture_sha256": "DD4769F0E449A6CC44100354DA34638C7831E863632E1F50490D3D2075778BEB",
       "prefix": "return function(reskate, require)\n",
       "suffix": "\nend\n"
     },
@@ -1469,8 +1469,8 @@
       "suite": "parked_level_tests",
       "invoked": "parked_level_tests",
       "context": "flat",
-      "expected_cases": 12,
-      "expected_assertions": 245
+      "expected_cases": 18,
+      "expected_assertions": 6662
     }
   ]
 }

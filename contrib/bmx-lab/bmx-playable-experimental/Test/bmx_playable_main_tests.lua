@@ -565,7 +565,8 @@ function Tests.run()
         check(f.callbacks.level_loaded==nil and not owner:leave(sample,nil,"same world") and not owner:resume(),
             "a late old leave/resume cannot revive parking after a same-named reload")
         owner:step();f.callbacks.tick(16)
-        check(next(sets)==nil and queries==0 and levels>before,"the open parked owner reads the level again but publishes and queries nothing old")
+        -- With nothing parked its step makes no SDK call, the level read among them; the next leave reads it.
+        check(next(sets)==nil and queries==0 and levels==before,"the open parked owner reads no level while nothing is parked, and publishes and queries nothing old")
         -- A Mount in the reloaded level (Spawn's suspend, then clear) and its ride's end park the bike again.
         owner:suspend();owner:clear()
         check(owner:leave(sample,nil,"same world") and owner:status().visible and next(sets)~=nil,"a later ride parks its bike again")

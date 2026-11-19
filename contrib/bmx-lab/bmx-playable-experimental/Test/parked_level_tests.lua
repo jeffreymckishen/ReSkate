@@ -331,8 +331,24 @@ end
 -- settle, the one at the root among them, met level ground 0.598 m under the root (lines 645, 648, 651); the Return's
 -- look found the rider at 621.092,199.586,1075.014 (line 643).
 local T207={root={620.931,199.342,1074.125},yaw=1.472,floor=199.342-.598,rider={621.092,199.586,1075.014}}
+-- Trial t361 (2026-11-19, the plugin at 2442bdf1 with the trial copy's log lines, ReSkate.log): "Ride ended: rider was
+-- knocked down" (line 635); the leave's root 611.119,198.797,1102.947, yaw -0.232 (line 643); the seven rays met flat
+-- ground 0.054 m under the root (line 647); the rider read at the lay at 611.018,199.633,1103.108 (line 645), and 60
+-- ticks later at 610.148,198.852,1102.653 (line 651), lying on the ground to the first side.
+local T361={root={611.119,198.797,1102.947},yaw=-.232,floor=198.797-.054,rider={611.018,199.633,1103.108},
+    later={610.148,198.852,1102.653}}
+-- Trial t359 (2026-11-19, the same plugin): "Ride ended: hit something at 4.6 m/s" (line 635); the leave's root
+-- 621.822,199.377,1076.194, yaw -0.286 (line 643); level ground 0.634 m under it (lines 648, 649); the rider read at the
+-- lay at 621.494,199.620,1077.027 (line 646).
+local T359={root={621.822,199.377,1076.194},yaw=-.286,floor=199.377-.634,rider={621.494,199.620,1077.027}}
+-- Trial t363's second ride (2026-11-19, the same plugin): the leave's root 623.362,198.739,1069.480, yaw 2.898 (line
+-- 706); the rider read at the lay at 623.346,199.694,1069.544, on the line (line 708); the first side's ray at its far
+-- front corner met a top 0.205 m over the root and its six others 0.005 m (line 710), so its plane was not taken
+-- (residual 0.0770, line 711); the other side's seven met 0.005 m (line 712). 180 ticks after the lay the rider was
+-- 0.118 m to the other side's side (line 728).
+local T363={root={623.362,198.739,1069.480},yaw=2.898,floor=198.739+.005,rider={623.346,199.694,1069.544},step=.118}
 -- parked_bike.lua's constants for where the bike is laid from the rider (LAY_CLEAR_M is set further down).
-local ALONG_CLEAR_M,RIDER_AT_END_M,SIDE_PREFER_M=.42,.10,.05
+local ALONG_CLEAR_M,RIDER_AT_END_M,SIDE_PREFER_M=.42,.02,.05
 -- A skater.get that reads a plain rider r_s towards the first side and r_a along the heading from the ride's end.
 local function rider_at(r_s,r_a)
     return function(f)
@@ -978,8 +994,8 @@ function T.run()
 
     -- The lying bike beside where the ride ended (parked_bike.lua's settle): trials t176 to t178 (2026-11-19) showed it
     -- drawn through the rider's foot and board, who stands where the bike stood.
-    local LAY_CLEAR_M=.30
-    case("on the real main.lua, a ride's end on flat ground lays the bike beside it on its reclining side, every corner 0.30 m clear",function()
+    local LAY_CLEAR_M=.42
+    case("on the real main.lua, a ride's end on flat ground lays the bike beside it on its reclining side, every corner 0.42 m clear",function()
         for _,same_call in {false,true} do
             local how=same_call and "unloading and loaded in one call" or "unloading, then loaded later"
             local g=game()
@@ -999,7 +1015,7 @@ function T.run()
             local r=G.wheel_radius
             -- Across from the ride's end; up from the chain's ground, y=0 everywhere.
             local near,far,gap=lying(g.drawn,{-.02,-r,-r},{.02,r,r},{root[1],0,root[3]},side)
-            check(near>=LAY_CLEAR_M-1e-6 and near<=LAY_CLEAR_M+1e-6,how..": the nearest corner is 0.30 m across, on the reclining side: "..near)
+            check(near>=LAY_CLEAR_M-1e-6 and near<=LAY_CLEAR_M+1e-6,how..": the nearest corner is 0.42 m across, on the reclining side: "..near)
             check(far>near,how..": the rest beyond it: "..far)
             -- Lying on that ground with the clearance.
             check(math.abs(gap-.015)<1e-6,how..": the lowest corner 15 mm over the ground: "..gap)
@@ -1034,7 +1050,7 @@ function T.run()
                 check(f.owner:status().settled,kind..": settled")
                 local other={-f.side[1],0,-f.side[3]}
                 local near,_,gap=lying(f.sets,f.low,f.high,f.root,other)
-                check(math.abs(near-LAY_CLEAR_M)<1e-6 and math.abs(gap-.015)<1e-6,kind..": on the other side, 0.30 m across and 15 mm up: "..near.." "..gap)
+                check(math.abs(near-LAY_CLEAR_M)<1e-6 and math.abs(gap-.015)<1e-6,kind..": on the other side, 0.42 m across and 15 mm up: "..near.." "..gap)
                 -- The mirror image: the heading kept, the top on the other side at the same height.
                 local a,b=m1[9],f.sets[9]
                 check(math.abs(a[9]-b[9])<1e-9 and math.abs(a[10]-b[10])<1e-9 and math.abs(a[11]-b[11])<1e-9,kind..": the heading is kept")
@@ -1103,8 +1119,9 @@ function T.run()
                 local near,_,gap=lying(f.sets,f.low,f.high,f.root,side,f.b,f.c)
                 check(math.abs(gap-.015)<1e-6,which..": 15 mm over the slope: "..gap)
                 -- The plane is fitted where the bike lies; the bike tilts with the slope, so its nearest corner moves
-                -- off 0.30 m by what the tilt makes of the boxes' height across: 0.279 to 0.306 m in these six.
-                check(near>.27 and near<.32,which..": clear of the ride's end across: "..near)
+                -- off 0.42 m by what the tilt makes of the boxes' height across: 0.399 to 0.426 m in these six (0.279
+                -- to 0.306 m while LAY_CLEAR_M was 0.30 m: the side is moved 0.12 m further, the tilt is the same).
+                check(near>.39 and near<.44,which..": clear of the ride's end across: "..near)
                 local normal=M.unit({-f.b,1,-f.c})
                 local m=f.sets[9]
                 check(math.abs(M.dot({m[5],m[6],m[7]},normal)-math.cos(math.rad(75)))<1e-6,which..": reclined 75 degrees from the slope's normal")
@@ -1237,7 +1254,7 @@ function T.run()
                 local t,a=d[1]*f.side[1]+d[3]*f.side[3],d[1]*f.heading[1]+d[3]*f.heading[3]
                 t0,t1,a0,a1=math.min(t0,t),math.max(t1,t),math.min(a0,a),math.max(a1,a)
             end)
-            check(math.abs(t0-LAY_CLEAR_M)<1e-6,"its near edge 0.30 m across: "..t0)
+            check(math.abs(t0-LAY_CLEAR_M)<1e-6,"its near edge 0.42 m across: "..t0)
             local tm,am=(t0+t1)/2,(a0+a1)/2
             local want={{tm,am},{t0,a0},{t1,a0},{t1,a1},{t0,a1},{t0+(t1-t0)/4,am},{t0+3*(t1-t0)/4,am}}
             for i,s in want do
@@ -1277,7 +1294,7 @@ function T.run()
                 local kerb=math.abs(drop)<=.2
                 local side=kerb and f.side or {-f.side[1],0,-f.side[3]}
                 local near=lying(f.sets,f.low,f.high,f.root,side,f.b,f.c)
-                check(near>.27 and near<.32,drop..": "..(kerb and "the first side, a kerb's step" or "refused, the other side taken")..": "..near)
+                check(near>.39 and near<.44,drop..": "..(kerb and "the first side, a kerb's step" or "refused, the other side taken")..": "..near)
                 -- Refused after its seven rays and the ray at the ride's end, which finds the ground there at the ride's
                 -- end's own height, or at a ray that meets ground over 1 m above the ride's end (on the bank); a kerb's
                 -- step casts no ray at the ride's end.
@@ -1304,7 +1321,7 @@ function T.run()
         check(n==1 and first==8,"the eighth ray, and only it, at the ride's end's own x,z: "..n.." "..tostring(first))
         local floor=vector.create(0,T207.floor,0).y
         local near,_,_,_,low=lying_on(f.sets,SHIPPED,f.root,f.side,f.heading,floor)
-        check(math.abs(near-LAY_CLEAR_M)<1e-4,"on the first side, its nearest corner 0.30 m across: "..near)
+        check(math.abs(near-LAY_CLEAR_M)<1e-4,"on the first side, its nearest corner 0.42 m across: "..near)
         check(math.abs(low-.015)<1e-4,"its lowest corner 15 mm over the ground, not over the ride's end: "..low)
     end)
 
@@ -1402,7 +1419,7 @@ function T.run()
             check(f.owner:status().settled and f.per_step[1]==want and root_rays(f)==(want-7),
                 o.lift..": the first side on "..want.." rays: "..f.per_step[1])
             local near,_,gap=lying(f.sets,f.low,f.high,f.root,f.side,f.b,f.c)
-            check(near>.27 and near<.32 and math.abs(gap+o.lift-.015)<1e-6,o.lift..": laid 15 mm over its ground: "..near.." "..gap)
+            check(near>.39 and near<.44 and math.abs(gap+o.lift-.015)<1e-6,o.lift..": laid 15 mm over its ground: "..near.." "..gap)
         end
     end)
 
@@ -1457,13 +1474,13 @@ function T.run()
         local floor=vector.create(0,T207.floor,0).y
         local near,far,_,_,low=lying_on(f.sets,SHIPPED,root,u,h,floor)
         local r=rx*u[1]+rz*u[3]
-        check(near-r>=LAY_CLEAR_M and near-r>.85 and near-r<.87,"every corner 0.30 m or more beyond the rider along the other side's way, about 0.86 m: "..(near-r))
+        check(near-r>=LAY_CLEAR_M and near-r>.85 and near-r<.87,"every corner 0.42 m or more beyond the rider along the other side's way, about 0.86 m: "..(near-r))
         local near1,far1=lying_on(f.sets,SHIPPED,root,f.side,h,floor)
         check((rx*f.side[1]+rz*f.side[3])-far1>=LAY_CLEAR_M,"and as measured towards the first side: "..far1.." "..near1)
         check(math.abs(low-.015)<1e-4,"its lowest corner 15 mm over the ground 0.598 m below the ride's end: "..low)
-        -- The first side would have needed the rider's 0.869 m and 0.30 m and its t0.
+        -- The first side would have needed the rider's 0.869 m and 0.42 m and its t0 (1.179 m with 0.30 m).
         local e=extents({yaw=T207.yaw,boxes=SHIPPED})
-        check(math.abs(rule_shift(.869,.248,e[1])-1.179)<.002 and rule_shift(-.869,.248,e[-1])==0,"side 1 needs 1.179 m, the other none")
+        check(math.abs(rule_shift(.869,.248,e[1])-1.299)<.002 and rule_shift(-.869,.248,e[-1])==0,"side 1 needs 1.299 m, the other none")
     end)
 
     case("the rider at the ride's end, unread, or within RIDER_AT_END_M of its line: commit 1's place, and one skater.get",function()
@@ -1475,9 +1492,9 @@ function T.run()
             {"a non-finite position",function(f) return {position=vector.create(0/0,f.root[2],f.root[3])} end},
             {"an infinite position",function(f) return {position=vector.create(f.root[1]+.6,math.huge,f.root[3])} end},
             {"a position that is no vector",function(f) return {position={f.root[1]+.6,f.root[2],f.root[3]+.6}} end},
-            {"0.09 m to the first side",rider_at(.09,.05)},
-            {"0.09 m to the other side, 0.40 m behind",rider_at(-.09,-.40)},
-            {"0.099 m to the first side, 0.6 m ahead",rider_at(.099,.6)},
+            {"0.019 m to the first side",rider_at(.019,.05)},
+            {"0.019 m to the other side, 0.40 m behind",rider_at(-.019,-.40)},
+            {"0.0195 m to the first side, 0.6 m ahead",rider_at(.0195,.6)},
         }
         for i,o in {{yaw=.7,boxes=SHIPPED},{yaw=0},{b=math.tan(math.rad(20)),yaw=.7},
             {yaw=T207.yaw,root=T207.root,boxes=SHIPPED,floor=T207.floor}} do
@@ -1498,6 +1515,105 @@ function T.run()
                 for id=9,16 do for k=1,16 do check(f.sets[id][k]==base.sets[id][k],why..": part "..id.." entry "..k) end end
             end
         end
+    end)
+
+    case("a rider read 0.03 m off the line, either way: no longer on it, the side and shift the rule gives",function()
+        -- Trials t359 and t360 (2026-11-19) read the rider 0.000 m across at four upright stops, so the band is 0.02 m; a
+        -- read just outside it is taken as it is.
+        for i,o in {{yaw=.7,boxes=SHIPPED},{yaw=0},{yaw=T207.yaw,root=T207.root,boxes=SHIPPED,floor=T207.floor}} do
+            local e=extents({yaw=o.yaw,boxes=o.boxes})
+            local on=rule_shift(0,0,e[1])
+            for _,r_s in {.03,-.03,.021,-.021} do
+                for _,r_a in {0,.3,-.5} do
+                    local f=laid({yaw=o.yaw,root=o.root,boxes=o.boxes,skater=rider_at(r_s,r_a)})
+                    local floor=o.floor
+                    if floor then f.ground=function() return floor end end
+                    local rx,rz,root,h,on_line=as_read(f,rider_at(r_s,r_a)(f).position)
+                    local r1,along=rx*f.side[1]+rz*f.side[3],rx*h[1]+rz*h[3]
+                    local s1,s2=rule_shift(r1,along,e[1]),rule_shift(-r1,along,e[-1])
+                    local want=s2<s1-SIDE_PREFER_M and -1 or 1
+                    f.leave();f.now+=500;f.step()
+                    local why=string.format("%d, the rider %.3f to the first side, %.1f along",i,r_s,r_a)
+                    check(not on_line and f.owner:status().settled and f.rider_reads==1,why..": off the line, settled")
+                    local s,shift=laid_side(f,root)
+                    check(s==want and math.abs(shift-(want==1 and s1 or s2))<1e-5,why..": side "..s.." shift "..shift.." against "..want.." "..s1.." "..s2)
+                    -- Towards the first side the other side's shift is smaller by about 2*r_s, so it is taken first from
+                    -- about 0.025 m; the other way the first side is kept and moved less than for a rider on the line.
+                    if r_s>=.03 then check(want==-1,why..": the other side first") end
+                    if r_s>0 and r_s<.025 then check(want==1 and shift>on+.015,why..": the first side, moved further: "..shift) end
+                    if r_s<0 then check(want==1 and shift<on-.015,why..": the first side, moved less: "..shift.." against "..on) end
+                end
+            end
+        end
+    end)
+
+    case("t361: a knock-down read 0.062 m to the first side lays the bike to the other side, clear of where the rider then lay",function()
+        local f=laid({root=T361.root,yaw=T361.yaw,boxes=SHIPPED,skater=function() return {position=vector.create(unpack(T361.rider)),heading=0} end})
+        f.ground=function() return T361.floor end
+        check(f.leave(),"drawn upright")
+        f.now+=500;f.step()
+        check(f.owner:status().settled and f.per_step[1]==7 and f.rider_reads==1 and root_rays(f)==0,
+            "settled on seven rays, the rider read once: "..f.per_step[1].." "..f.rider_reads)
+        local rx,rz,root,h,on_line=as_read(f,vector.create(unpack(T361.rider)))
+        local r1,along=rx*f.side[1]+rz*f.side[3],rx*h[1]+rz*h[3]
+        check(not on_line and math.abs(r1-.062)<.002 and math.abs(along-.180)<.002,"the rider where the log puts them: "..r1.." "..along)
+        local e=extents({yaw=T361.yaw,boxes=SHIPPED})
+        local s1,s2=rule_shift(r1,along,e[1]),rule_shift(-r1,along,e[-1])
+        check(math.abs(s1-.492)<.002 and math.abs(s2-.369)<.002 and s2<s1-SIDE_PREFER_M,"the rule: side 1 "..s1.." side -1 "..s2)
+        local s,shift,u=laid_side(f,root)
+        check(s==-1 and math.abs(shift-s2)<1e-5,"the other side first and taken, at its shift: "..s.." "..shift)
+        local floor=vector.create(0,T361.floor,0).y
+        local near,_,_,_,low=lying_on(f.sets,SHIPPED,root,u,h,floor)
+        check(near>=.35 and near<.37,"every corner on the other side of the line, the nearest "..near.." m from it")
+        check(math.abs(low-.015)<1e-4,"its lowest corner 15 mm over the ground: "..low)
+        -- Where the rider lay 60 ticks later (line 651): 1.013 m to the first side.
+        local lx,lz=as_read(f,vector.create(unpack(T361.later)))
+        local l=lx*u[1]+lz*u[3]
+        check(math.abs(l+1.013)<.002 and near-l>1,"every corner more than 1 m from where the rider then lay, across: "..(near-l))
+    end)
+
+    case("t359: a crash read 0.080 m to the first side, 0.634 m over level ground: the other side, on eight rays",function()
+        local f=laid({root=T359.root,yaw=T359.yaw,boxes=SHIPPED,skater=function() return {position=vector.create(unpack(T359.rider)),heading=0} end})
+        f.ground=function() return T359.floor end
+        check(f.leave(),"drawn upright")
+        f.now+=500;f.step()
+        local n,first=root_rays(f)
+        check(f.owner:status().settled and f.per_step[1]==8 and n==1 and first==8,
+            "seven rays and the ray at the ride's end, the eighth: "..f.per_step[1].." "..n.." "..tostring(first))
+        local rx,rz,root,h,on_line=as_read(f,vector.create(unpack(T359.rider)))
+        local r1,along=rx*f.side[1]+rz*f.side[3],rx*h[1]+rz*h[3]
+        check(not on_line and math.abs(r1-.080)<.002 and math.abs(along-.892)<.002,"the rider where the log puts them: "..r1.." "..along)
+        local e=extents({yaw=T359.yaw,boxes=SHIPPED})
+        local s1,s2=rule_shift(r1,along,e[1]),rule_shift(-r1,along,e[-1])
+        check(math.abs(s1-.510)<.002 and math.abs(s2-.351)<.002 and s2<s1-SIDE_PREFER_M,"the rule: side 1 "..s1.." side -1 "..s2)
+        local s,shift,u=laid_side(f,root)
+        check(s==-1 and math.abs(shift-s2)<1e-5,"the other side, at its shift: "..s.." "..shift)
+        local near,_,_,_,low=lying_on(f.sets,SHIPPED,root,u,h,vector.create(0,T359.floor,0).y)
+        check(math.abs(near-(LAY_CLEAR_M-r1))<1e-4 and math.abs(low-.015)<1e-4,"0.42 m beyond the rider, 15 mm over the ground: "..near.." "..low)
+    end)
+
+    case("t363's second ride: the first side refused by a top under its far front corner, the other taken, clear of the game's step",function()
+        local f=laid({root=T363.root,yaw=T363.yaw,boxes=SHIPPED,skater=function() return {position=vector.create(unpack(T363.rider)),heading=0} end})
+        -- Flat ground 0.005 m over the root, and a top 0.20 m higher under the first side's far front corner only.
+        local e=extents({yaw=T363.yaw,boxes=SHIPPED})
+        local corner=rule_shift(0,0,e[1])+e[1].t1
+        f.ground=function(x,z)
+            local dx,dz=x-f.root[1],z-f.root[3]
+            local t,a=dx*f.side[1]+dz*f.side[3],dx*f.heading[1]+dz*f.heading[3]
+            if t>corner-.1 and a>e[1].a1-.1 then return T363.floor+.20 end
+            return T363.floor
+        end
+        check(f.leave(),"drawn upright")
+        f.now+=500;f.step()
+        local rx,rz,root,h,on_line=as_read(f,vector.create(unpack(T363.rider)))
+        check(on_line,"the rider read on the line")
+        check(f.owner:status().settled and f.per_step[1]==14 and root_rays(f)==0,"seven rays a side, no ray at the ride's end: "..f.per_step[1])
+        local s,shift,u=laid_side(f,root)
+        check(s==-1 and math.abs(shift-rule_shift(0,0,e[-1]))<1e-5 and math.abs(shift-.431)<.001,"the other side at the rule's shift: "..s.." "..shift)
+        local near=lying_on(f.sets,SHIPPED,root,u,h,vector.create(0,T363.floor,0).y)
+        -- 180 ticks later the game had stepped the rider 0.118 m toward that side (line 728).
+        local r=rx*u[1]+rz*u[3]+T363.step
+        check(near-r>=.30 and near-r<.31,"every corner at least 0.30 m beyond the stepped rider: "..(near-r))
     end)
 
     case("a sweep of rider places, 1.8 m round the ride's end: the side, its shift and the clearance by the rule, on flat ground",function()
@@ -1569,7 +1685,8 @@ function T.run()
 
     case("the first side refused by its ground: the other at its own shift; beyond the far side, none",function()
         -- r_s along the first side; the side taken first by the rule is refused at its first ray.
-        for _,o in {{r=.5,first=-1},{r=-.5,first=1},{r=1.4,first=1},{r=-1.4,first=1}} do
+        -- 1.52 m: beyond either side's far corner by more than LAY_CLEAR_M (1.4 m while it was 0.30 m), both shifts 0.
+        for _,o in {{r=.5,first=-1},{r=-.5,first=1},{r=1.52,first=1},{r=-1.52,first=1}} do
             local f=laid({yaw=.4,boxes=SHIPPED,skater=rider_at(o.r,.1)})
             f.ground=function(_,_,y,n) if n==1 then return nil end;return y end
             local e=extents({yaw=.4,boxes=SHIPPED})
@@ -1586,8 +1703,9 @@ function T.run()
             local r=rx*u[1]+rz*u[3]
             check(near-r>=LAY_CLEAR_M-1e-6 or r-far>=LAY_CLEAR_M-1e-6,o.r..": clear of the rider: "..(near-r).." "..(r-far))
         end
-        -- 1.4 m beyond the first side's far corner: the first side, at the ride's end, the rider 0.375 m past its far corner.
-        local f=laid({yaw=.4,boxes=SHIPPED,skater=rider_at(1.4,0)})
+        -- 1.52 m to the first side: the first side, at the ride's end, the rider 0.495 m past its far corner (1.4 m and
+        -- 0.375 m while LAY_CLEAR_M was 0.30 m).
+        local f=laid({yaw=.4,boxes=SHIPPED,skater=rider_at(1.52,0)})
         f.ground=function(x,z,y) local t=(x-f.root[1])*f.side[1]+(z-f.root[3])*f.side[3];if t<-.2 then return nil end;return y end
         f.leave();f.now+=500;f.step()
         local s,shift=laid_side(f,{f.root[1],0,f.root[3]})
@@ -1685,9 +1803,11 @@ function T.run()
         end
     end)
 
-    case("on a bank the nearest corner comes nearer the line than 0.30 m, least where it falls diagonally to the heading",function()
+    case("on a bank the nearest corner comes nearer the line than 0.42 m, least where it falls diagonally to the heading",function()
         -- The README's figures: the shipped boxes, the rider unread, the bank falling in 16 directions about the heading.
-        for _,o in {{deg=20,least={.245,.25},axes={.285,.29}},{deg=34,least={.16,.165},axes={.28,.285}}} do
+        -- Measured again with LAY_CLEAR_M 0.42 m (with 0.30 m: 0.245 to 0.25 and 0.285 to 0.29 m on 20 degrees, 0.16 to
+        -- 0.165 and 0.28 to 0.285 m on 34).
+        for _,o in {{deg=20,least={.365,.37},axes={.405,.41}},{deg=34,least={.295,.30},axes={.40,.405}}} do
             local least,at,axes=math.huge,nil,math.huge
             for d=0,15 do
                 local th=d*math.pi/8

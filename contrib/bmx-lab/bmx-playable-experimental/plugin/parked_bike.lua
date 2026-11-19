@@ -15,18 +15,39 @@ local MAX_SLOPE=math.tan(math.rad(35))
 -- 0.248 m ahead of the ride's end (ReSkate.log line 643), inside the footprint of the bike laid in place, and the
 -- screenshots show the bike drawn through their shoe and ankle. The Return's own look takes a rider on a board as
 -- about 0.5 m wide (bmx_playable_entry.lua, round 6: 0.56 m across), 0.25 m either side, so the boxes stay clear of
--- that; the boxes are larger than the mesh, so the mesh is at least this far.
-local LAY_CLEAR_M=.30
+-- that; the boxes are larger than the mesh, so the mesh is at least this far. It was 0.30 m, that much alone. But the
+-- game moves the rider after the bike is laid: in all eight upright stops with the trial copy's log (trials t359,
+-- t360, t363 and t364, 2026-11-19, the plugin at 2442bdf1, TRIAL_PARK "rider later" lines) the rider was where the
+-- settle read them 60 ticks after the lay and 0.110 to 0.122 m to the second side's side 180 ticks after it (t359
+-- line 746; t360 lines 662, 732, 796; t363 lines 656, 728; t364 lines 648, 723), as the game stood them on the board.
+-- When the bike lay on that side (t363's second ride, beside a kerb: the first side refused by its plane, lines 710
+-- and 711, the second taken, its origin 0.311 m across, lines 712 to 714), the step left the rider 0.118 m toward it
+-- (line 728), 0.18 m from its nearest box corner. So the step's 0.12 m is added: 0.42 m. The same on both sides, as
+-- whether a rider of the other stance is stepped the other way is not known.
+local LAY_CLEAR_M=.42
 -- Along the heading, a rider further than this beyond either end of the lying bike's boxes needs no shift: half the
 -- 0.84 m the Return's look covers along the board under a rider on it (bmx_playable_entry.lua, round 6: board_along
 -- rays over 0.84 m, "a board about 0.8 m long"). The look's own figure, not a measurement of the game's board.
 local ALONG_CLEAR_M=.42
 -- A rider this near the upright plane through the ride's end along the heading is taken to be on it, so an upright
--- stop gives the place it gave before the rider was read, whatever small offset the rider's position has on the tick
--- the ride ends, while the game still draws them on the bike. That value is not known from any trial (the Return's
--- look, 181 or 182 ms later in t205 and t208, read 0.000 m across); the trial copy is to log it. Inside this band the
--- nearest box corner can be as near the rider as LAY_CLEAR_M - RIDER_AT_END_M, 0.20 m.
-local RIDER_AT_END_M=.10
+-- stop gives the place it gave before the rider was read. It was 0.10 m while the read on the tick a ride ends was not
+-- known; trials t359 to t361 (2026-11-19, the plugin at 2442bdf1, the trial copy's TRIAL_PARK lines in ReSkate.log)
+-- logged it. On that tick skater.get's position is a point about 0.95 m up the riding bike's own up axis from its
+-- root, so it follows the bike's lean at the ride's end; it does not say where the rider will come to rest. At the
+-- four upright stops (t360 lines 643, 714, 778; t359 line 728) it read 0.000 m across, 0.037 to 0.083 m behind and
+-- 0.954 to 0.956 m over the ride's end, the bike's up axis upright (t360 lines 641, 712, 776; t359 line 726), and the
+-- Return's look about 0.2 s later found the rider there within 0.001 m (t360 lines 648, 719, 783; t359 line 733).
+-- After a knock-down (t361, "rider was knocked down", line 635; the bike's up axis y 0.978, line 643) it read 0.062 m
+-- to the first side (line 645), inside the old band, so the bike was laid to that side (lines 646 to 649); 60 and 180
+-- ticks later the rider was 1.013 and 1.017 m to that side and 0.055 and 0.048 m over the ride's end (lines 651, 654),
+-- inside the lying bike's boxes' footprint, 0.300 to 1.335 m to that side. After a crash (t359, "hit something at
+-- 4.6 m/s", line 635) it read 0.080 m to the first side (line 646). Outside this band the rule takes the raw read:
+-- 0.062 m to the first side asks 0.492 m of that side and 0.369 m of the other, so the other is tried first, the side
+-- away from where the rider then lay; 0.080 m gives the other side too, at 0.351 m. That the rider ends on the side
+-- the read points to rests on two rides, t207 (round two: 0.869 m to the first side at the Return's look, ReSkate.log
+-- line 643) and t361; it is not known to hold. Inside this band the nearest box corner can be as near the rider as
+-- LAY_CLEAR_M - RIDER_AT_END_M, 0.40 m.
+local RIDER_AT_END_M=.02
 -- The other side is tried first only when its shift is smaller than the first side's by more than this, so a rider
 -- on the line, or within a few centimetres of it, keeps the side the bike has always been laid on.
 local SIDE_PREFER_M=.05
@@ -414,8 +435,9 @@ function P.new(R)
         -- is beyond the bike's ends, further than ALONG_CLEAR_M along, or beyond its far side, LAY_CLEAR_M past t1;
         -- otherwise enough to put the nearest corner LAY_CLEAR_M beyond the rider, and none if it already is. A rider
         -- on_line is taken to be on the plane (r_s = 0), as at an upright stop; then the shift is LAY_CLEAR_M - t0,
-        -- 0.310 m, exactly the offset of 194a94b4. The smaller of the two sides' shifts is never more than about 0.31 m
-        -- and the larger never more than t1 + 2*LAY_CLEAR_M - t0, about 1.64 m. nil without boxes.
+        -- 0.430 m (0.310 m, the offset of 194a94b4, while LAY_CLEAR_M was 0.30 m). The smaller of the two sides' shifts
+        -- is never more than about 0.43 m and the larger never more than t1 + 2*LAY_CLEAR_M - t0, about 1.88 m. nil
+        -- without boxes.
         local function side_frame(side)
             local flat=resting_rotation({0,1,0},candidate.forward,side)
             if not flat then return nil end

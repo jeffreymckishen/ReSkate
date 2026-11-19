@@ -647,7 +647,19 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   that ends in the air, as a crash can, is not refused for that alone: when a side's ground is more than 0.20 m from
   where the ride ended, one more ray finds the ground under where it ended, and the side passes when its ground is
   within 0.20 m of that; so a ride that ends in the air within 0.20 m of the height of a raised top beside it (a
-  bench, a wall's or a ledge's top) can have the bike laid on that top. The ground of each side is measured where the bike will lie, on seven rays: the centre and
+  bench, a wall's or a ledge's top) can have the bike laid on that top. Ground more than 0.20 m above where the ride
+  ended is refused, for a side (with no ray under where it ended) and for where it stood alike: it is not ground the
+  bike rode on but something standing or passing over that spot. In trial t374 (2026-11-19, the plugin at 5d05c995
+  with the trial copy's log lines; ReSkate.log line numbers) the rider was knocked down (line 634) and a box truck
+  stood in front of them (screenshot chop-fall-05-020s); at the second attempt one side's seven rays and the ray
+  under where the ride ended met something 1.000 m over it, the height the rays start at, and the bike was laid there,
+  its origin 1.147 m up (lines 656 to 659). In t369, another knock-down (line 638) with the rider under a bus's front
+  (screenshot chop-fall-05-019s), five of one side's rays met 1.000 m (line 650) and that side was refused for its
+  uneven ground. Now, while something stands there, the bike stays drawn as the ride left it and is laid at an attempt
+  after it has gone; this has run in tests only. Known: where everything the rays meet stays more than 0.20 m over
+  where the ride ended (the bike left under a low top, or where the ride ended left under the ground, which no trial
+  has shown deeper than 0.023 m: t369 line 652), the bike stays drawn as the ride left it until the next Mount, a
+  level's unloading or the unload. The ground of each side is measured where the bike will lie, on seven rays: the centre and
   corners of where it will lie and two more across its middle. Missing, uneven or steeper ground in all three keeps
   the bike visible in its last measured pose while placement retries. Once the bike is laid the rider is read again
   every half second (30 ticks), sixteen times, about eight seconds, and then not again. A rider who moved no more

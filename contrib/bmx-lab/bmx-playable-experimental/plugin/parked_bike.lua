@@ -23,7 +23,11 @@ local MAX_SLOPE=math.tan(math.rad(35))
 -- When the bike lay on that side (t363's second ride: the first side refused by its plane, lines 710 and 711, the
 -- second taken, its origin 0.311 m across, lines 712 to 714), the move left the rider 0.118 m toward it (line 728),
 -- 0.18 m from its nearest box corner. So the move's 0.12 m is added: 0.42 m. The same on both sides, as whether a
--- rider of the other stance is moved the other way is not known.
+-- rider of the other stance is moved the other way is not known. The move does not last: at the five upright stops of
+-- trials t367 and t368 (the plugin at 5d05c995, TRIAL_PARK "watch read" lines) the rider was on the line at the watch's
+-- reads 1 to 3, 0.111 to 0.125 m to the second side's side at reads 4 to 8 (t367) or 4 to 9 (t368), and within 0.006 m
+-- of the line again from read 9 or 10 to read 16 (t367 lines 648 to 678, 734 to 763, 808 to 837; t368 lines 652 to
+-- 682, 738 to 767), so for two to three seconds.
 local LAY_CLEAR_M=.42
 -- Along the heading, a rider further than this beyond either end of the lying bike's boxes needs no shift: half the
 -- 0.84 m the Return's look covers along the board under a rider on it (bmx_playable_entry.lua, round 6: board_along
@@ -43,9 +47,12 @@ local ALONG_CLEAR_M=.42
 -- inside the lying bike's boxes' footprint, 0.300 to 1.335 m to that side. After a crash (t359, "hit something at
 -- 4.6 m/s", line 635) it read 0.080 m to the first side (line 646). Outside this band the rule takes the raw read:
 -- 0.062 m to the first side asks 0.492 m of that side and 0.369 m of the other, so the other is tried first, the side
--- away from where the rider then lay; 0.080 m gives the other side too, at 0.351 m. That the rider ends on the side
--- the read points to rests on two rides, t207 (round two: 0.869 m to the first side at the Return's look, ReSkate.log
--- line 643) and t361; it is not known to hold. Inside this band the nearest box corner can be as near the rider as
+-- away from where the rider then lay; 0.080 m gives the other side too, at 0.351 m. The rider ended on the side the
+-- read points to in three rides of four: t207 (round two: 0.869 m to the first side at the Return's look, ReSkate.log
+-- line 643), t361, and t369 (the plugin at 5d05c995: read 0.351 m to the second side, line 648, and carried about
+-- 10.6 m that way, lines 655 to 675). In t370 it read 0.209 m to the second side (line 643), the bike was laid to the
+-- first, and the rider came to rest 0.640 m to the first side, inside its footprint (lines 663, 664); the one more lay
+-- moved it to the second (lines 665 to 672). Inside this band the nearest box corner can be as near the rider as
 -- LAY_CLEAR_M - RIDER_AT_END_M, 0.40 m.
 local RIDER_AT_END_M=.02
 -- The other side is tried first only when its shift is smaller than the first side's by more than this, so a rider
@@ -53,19 +60,30 @@ local RIDER_AT_END_M=.02
 local SIDE_PREFER_M=.05
 -- How far a side place's ground, its fitted plane carried back to the ride's end, may be above or below the ground
 -- under the ride's end: a kerb's height. A side place further down or up is over a ledge, stairs or a roof edge, or on
--- a raised top beside the ride's end, and is refused (the in-place settle cannot be: one of its rays is at the ride's
--- end). The ride's end is not always on the ground. After upright stops it was: in trials t176 and t178 (2026-11-19,
--- TRIAL_PARK "settle rays" lines) the in-place ray there met the ground 0.001 to 0.005 m above it at every settle
--- attempt. After a crash it was not: in trial t207 (2026-11-19, "Ride ended: hit something at 5.9 m/s", ReSkate.log
--- line 634) the leave's root was 0.598 m over level ground (line 642), every one of the nineteen rays met that ground,
--- the one at the root's own x,z among them, on a plane of residual 0.0000 (lines 645, 648, 651), and comparing with
--- the root refused both sides (lines 646, 649), so the bike was laid in place (lines 652, 653), where the rider was.
+-- a raised top beside the ride's end, and is refused (in place is refused only over the ride's end, not under it: it
+-- is then the ground under a ride that ended in the air). The ride's end is not always on the ground. After upright
+-- stops it was: in trials t176 and t178 (2026-11-19, TRIAL_PARK "settle rays" lines) the in-place ray there met the
+-- ground 0.001 to 0.005 m above it at every settle attempt. After a crash it was not: in trial t207 (2026-11-19,
+-- "Ride ended: hit something at 5.9 m/s", ReSkate.log line 634) the leave's root was 0.598 m over level ground (line
+-- 642), every one of the nineteen rays met that ground, the one at the root's own x,z among them, on a plane of
+-- residual 0.0000 (lines 645, 648, 651), and comparing with the root refused both sides (lines 646, 649), so the
+-- bike was laid in place (lines 652, 653), where the rider was.
 -- So the plane is first compared with the root's height, as before: a side that passes that test costs no further
 -- ray. Only when it fails is one ray cast straight down at the root's own x,z (at_end in step), and the side passes
 -- when its plane is within this of the ground found there; so a side refused beside a ride that ended on its ground
 -- (over a ledge, for one) now costs that one ray more than before, at most once an attempt. Because the first test is
 -- kept, a ride that ends in the air within this of the height of a raised top beside it (a bench, a wall's or a
--- ledge's top) has its bike laid on that top, not on the ground under the ride's end.
+-- ledge's top) has its bike laid on that top, not on the ground under the ride's end. But the ground under the ride's
+-- end rescues only a place below it: a place more than this over the ride's end, in place too, is refused with no more
+-- rays, as it is not ground the bike rode on but something standing or passing over where the ride ended. In trial
+-- t374 (2026-11-19, the plugin at 5d05c995, "rider was knocked down", line 634; a white box truck in front of the
+-- rider in screenshot chop-fall-05-020s) the second attempt's other side met 1.000 m, the height the rays start at,
+-- on all seven rays and on the ray at the ride's end, so it passed on the ground under the ride's end and the bike was
+-- laid with its origin 1.147 m over the ride's end (lines 656 to 659); in t369 (a knock-down, line 638; the rider
+-- under a bus's front in chop-fall-05-019s) five of the first side's rays met 1.000 m (line 650). While something
+-- stands there the bike stays drawn as the ride left it, and it is laid at an attempt after it has gone. Real ground
+-- more than this over the ride's end (a root left under it, not seen deeper than 0.023 m: t369 line 652) is refused
+-- too, and the bike then stays drawn as the ride left it until the next Mount, a level's unloading or the unload.
 local SIDE_STEP_M=.20
 -- Once the bike is laid the rider is watched for a while, as the read made then follows the riding bike, not where the
 -- rider comes to rest (RIDER_AT_END_M): in trial t361 the rider lay inside the lying bike's boxes a second after it was
@@ -417,12 +435,13 @@ function P.new(R)
         -- the one more attempt after the watch takes the watch's read and reads nothing itself. Three places are
         -- tried, the first whose ground passes taken: to the side the bike has always reclined to, to the other side
         -- with the recline mirrored, in that order unless the other side's shift is smaller by more than
-        -- SIDE_PREFER_M, and then in place as before. Each side place is moved off the ride's end along the way the
-        -- bike's own top points once reclined on flat ground (shift), until its nearest box corner is LAY_CLEAR_M
-        -- beyond the rider, or not at all when the rider is beyond the bike's ends or its far side; and its ground is
-        -- measured where it will lie, on seven rays; a side place whose ground is more than SIDE_STEP_M above or below
-        -- the ride's end, and as far from the ground under the ride's end (one more ray, cast only then, once an
-        -- attempt), is refused. At most 19 rays an attempt (7, 7 and 5, or 7, 1, 7 and 4: in place reuses the ray at
+        -- SIDE_PREFER_M, and then in place as before, refused when its ground is more than SIDE_STEP_M over the ride's
+        -- end. Each side place is moved off the ride's end along the way the bike's own top points once reclined on
+        -- flat ground (shift), until its nearest box corner is LAY_CLEAR_M beyond the rider, or not at all when the
+        -- rider is beyond the bike's ends or its far side; and its ground is measured where it will lie, on seven rays;
+        -- a side place whose ground is more than SIDE_STEP_M over the ride's end is refused, and one more than
+        -- SIDE_STEP_M under it when it is as far from the ground under the ride's end (one more ray, cast only then,
+        -- once an attempt). At most 19 rays an attempt (7, 7 and 5, or 7, 1, 7 and 4: in place reuses the ray at
         -- the ride's end): with the Return's look's 45 on the same tick, 64, the SDK's limit a tick for the plugin
         -- (plugin_api.cpp raycast refuses the ray after raycasts_per_tick, 64 in plugin_vm.h). None passing, the
         -- upright bike stays and the next attempt comes RETRY_MS later, as before.
@@ -579,10 +598,13 @@ function P.new(R)
             if place then
                 local plane,gone=ground(place.x,place.z,place.spots)
                 if gone then return end
-                -- The plane carried back to the ride's end: further than a kerb from it, and from the ground under it,
-                -- is another level of ground. The ride's end in the air (t207) is over its ground, not on it.
+                -- The plane carried back to the ride's end: more than a kerb over it is not ground the bike rode on but
+                -- something standing over the ride's end (SIDE_STEP_M), refused with no more rays; more than a kerb
+                -- under it, and as far from the ground under it, is another level of ground. The ride's end in the air
+                -- (t207) is over its ground, not on it.
                 local back=plane and plane.a+plane.b*(root[1]-place.x)+plane.c*(root[3]-place.z)
-                if plane and math.abs(back-root[2])>SIDE_STEP_M then
+                if plane and back-root[2]>SIDE_STEP_M then plane=nil
+                elseif plane and root[2]-back>SIDE_STEP_M then
                     if at_end==nil then
                         local hit
                         hit,gone=ray(root[1],root[3])
@@ -595,12 +617,13 @@ function P.new(R)
                 if matrices then lay(side,frame,matrices) return end
             end
         end
-        -- Neither side passed: in place, exactly as before, on the five world-axis rays round the ride's end; the first
-        -- is at the ride's end itself, so a ray cast there for a side in this attempt is used again, not cast twice.
+        -- Neither side passed: in place, as before, on the five world-axis rays round the ride's end; the first is at
+        -- the ride's end itself, so a ray cast there for a side in this attempt is used again, not cast twice. Its plane
+        -- more than a kerb over the ride's end is refused as a side's is (SIDE_STEP_M); under it, as before, it is not.
         local spots={}
         for _,offset in ipairs({{0,0},{.6,0},{-.6,0},{0,.6},{0,-.6}}) do spots[#spots+1]={root[1]+offset[1],root[3]+offset[2]} end
         local plane=ground(root[1],root[3],spots,true)
-        if not plane then return end
+        if not plane or plane.a-root[2]>SIDE_STEP_M then return end
         local matrices=rest(root[1],root[3],plane,1)
         if not matrices then return end
         lay(0,in_place,matrices)

@@ -4,8 +4,8 @@
   "flat_file_count": 121,
   "quota_file_count": 122,
   "expected_processes": 63,
-  "expected_cases": 1393,
-  "expected_assertions": 388151,
+  "expected_cases": 1394,
+  "expected_assertions": 388282,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -752,8 +752,8 @@
     {
       "source": "Test/parked_level_tests.lua",
       "destination": "parked_level_tests.lua",
-      "bytes": 166322,
-      "sha256": "CD992EB2E88552770EAC6D498153A3326C41DACE031A3DC51F69D54F2B6F6DE0"
+      "bytes": 168254,
+      "sha256": "02905834E491F1543C7A537D2FB6C2FE1366A1ECA8477FF4C58E56703900147F"
     }
   ],
   "runtime_files": [
@@ -909,8 +909,8 @@
     },
     {
       "source": "README.md",
-      "bytes": 133714,
-      "sha256": "903A3BE08BBFB31DDD22897B91D949CCF228E48D6AAA1478AEDCD60B8A6D130E"
+      "bytes": 147971,
+      "sha256": "FDCC739F0B9EFA6131C45A349530A76EDB7E136491EFC8C3A71C52620F6BDCA3"
     },
     {
       "source": "reskate-plugin.json",
@@ -1469,8 +1469,8 @@
       "suite": "parked_level_tests",
       "invoked": "parked_level_tests",
       "context": "flat",
-      "expected_cases": 82,
-      "expected_assertions": 72499
+      "expected_cases": 83,
+      "expected_assertions": 72630
     }
   ]
 }

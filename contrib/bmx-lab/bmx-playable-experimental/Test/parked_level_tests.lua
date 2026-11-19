@@ -352,8 +352,8 @@ local T363={root={623.362,198.739,1069.480},yaw=2.898,floor=198.739+.005,rider={
 -- the rider on the line (line 644); each place's rays met the road 0.029 to 0.093 m under the ride's end but one or two
 -- at 1.000 m, the height the rays start at (lines 646, 648, 650). The second, 0.5 s later, read the rider 0.052 m to
 -- the first side and 2.422 m behind (line 653); every ray met 1.000 m but the first side's 1.02 m out and 0.73 m back,
--- 0.087 m under the ride's end (lines 655, 656). The screenshot chop-fall-05-020s shows a white box truck over where
--- the ride ended and the rider lying on the road in front of it.
+-- 0.087 m under the ride's end (lines 655, 656). The screenshot chop-fall-05-020s shows a white box truck and the
+-- rider lying on the road in front of it; that something was over the ride's end is from the rays, not the picture.
 -- The 1.000 m the log gives, here 0.1 mm under where the rays start: step's ray takes no hit over its start, so a hit
 -- the game reported there was at or under it.
 local START=.9999
@@ -1779,6 +1779,31 @@ function T.run()
                 check(f.owner:status().settled and math.abs(gap-(h+.015))<1e-6,h..": laid in place, 15 mm over its ground: "..gap)
             end
         end
+    end)
+
+    case("a ride that ended in the air under a top: the ray at the ride's end, cast for a side under it, meets the top; nothing is laid on it",function()
+        local f=laid({yaw=.7,boxes=SHIPPED})
+        -- Level ground 0.60 m under the ride's end, and a top 0.50 m over it within 0.62 m of the ride's end and over
+        -- the other side. The first side's seven rays meet the ground, so the ray at the ride's end is cast, and meets
+        -- the top: the ground under the ride's end does not pass that side. The other side's seven and in place's five
+        -- (the ray at the ride's end used again) meet the top, a flat plane 0.50 m over the ride's end, level with what
+        -- the ray at the ride's end met: refused for being over the ride's end, whatever that ray met. Not seen in a
+        -- trial; added after review, because two wrong versions of the rule passed every other case: one letting a
+        -- side over the ride's end through when a ray at the ride's end, already cast, met ground level with it, and
+        -- one measuring in place from what that ray met and not from the ride's end.
+        f.ground=function(x,z)
+            local t,a=t_a(f,x,z)
+            if t<-.3 or t*t+a*a<=.62^2 then return f.root[2]+.50 end
+            return f.root[2]-.60
+        end
+        check(f.leave(),"drawn upright")
+        local upright=f.copy()
+        f.now+=500;f.step()
+        local n,first=root_rays(f)
+        check(not f.owner:status().settled and not f.owner:status().pending and f.owner:status().visible,"nothing laid, the bike drawn")
+        for id=9,16 do for k=1,16 do check(f.sets[id][k]==upright[id][k],"part "..id.." still where the ride left it") end end
+        check(f.per_step[1]==19 and n==1 and first==8,
+            "7 rays and the one at the ride's end, 7, and in place's 4 more: "..f.per_step[1].." "..n.." "..tostring(first))
     end)
 
     case("a sweep of rider places, 1.8 m round the ride's end: the side, its shift and the clearance by the rule, on flat ground",function()

@@ -525,7 +525,7 @@ function Tests.run()
     function R.time.now() if clock_error then error("clock unavailable") end;return now end
     function R.level.current() return {name=world} end
     function R.entities.set(id,asset,transform,_,_,options)
-        check(id>=9 and id<=16 and options.solid==false,"parked visuals never take riding IDs or solid collision")
+        check(id>=9 and id<=16 and options.solid==true,"parked visuals never take riding IDs, and are set solid=true so the SDK ghosts nothing for them")
         sets[id]=copy(transform.matrix)
         return not (refuse and id==12)
     end
@@ -641,7 +641,7 @@ function Tests.run()
                 return vector.create(from.x,y,from.z)
             end
             function api.entities.set(id,_,transform,_,_,options)
-                check(id>=9 and id<=16 and options.solid==false,"slope placement remains a non-solid prop on its own IDs")
+                check(id>=9 and id<=16 and options.solid==true,"slope placement remains a prop set solid=true on its own IDs")
                 f.set_calls+=1;f.sets[id]=copy(transform.matrix);return true
             end
             function api.entities.remove(id) f.sets[id]=nil end
@@ -749,7 +749,7 @@ function Tests.run()
             end
             function api.time.now() f.clock_reads+=1;hook("on_time");return f.now end
             function api.entities.set(id,_,transform,_,_,options)
-                check(id>=9 and id<=16 and options.solid==false,"persistent publication keeps separate non-solid IDs")
+                check(id>=9 and id<=16 and options.solid==true,"persistent publication keeps separate IDs, set solid=true")
                 f.set_calls+=1
                 if id==(f.hook_id or 12) then hook("on_set") end
                 if f.refuse_id==id then return false,"constructed refusal" end

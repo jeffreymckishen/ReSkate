@@ -68,12 +68,13 @@ local function game()
         if current_name~="" and w.callbacks.level_loaded then w.callbacks.level_loaded(current_name) end
     end
     function g.sets() local n=0;for id=9,16 do n+=g.parked_sets[id] or 0 end;return n end
-    -- Each of the eight parked IDs set, non-solid, by the parked bike since row i.
+    -- Each of the eight parked IDs set by the parked bike since row i, solid=true: the SDK then does not search the new
+    -- object's memory for physics bodies to ghost (world_entities.cpp bodies_for; see parked_bike.lua publish).
     function g.all_set(i)
         local seen={}
         for n=i+1,#g.rows do
             local id,solid=string.match(g.rows[n].call,"^entities.set (%d+) .* solid=(%a+)$")
-            if id and solid=="false" then seen[tonumber(id)]=true end
+            if id and solid=="true" then seen[tonumber(id)]=true end
         end
         for id=9,16 do if not seen[id] then return false end end
         return true
@@ -122,7 +123,7 @@ local function lone()
     function api.level.current() f.level_reads+=1;hook("on_level");return {name=f.world} end
     function api.time.now() f.clock_reads+=1;hook("on_time");return f.now end
     function api.entities.set(id,_,transform,_,_,options)
-        assert(id>=9 and id<=16 and options.solid==false,"the parked IDs, not solid")
+        assert(id>=9 and id<=16 and type(options)=="table" and options.solid==true,"the parked IDs, published solid=true")
         f.set_calls+=1
         if id==(f.hook_id or 12) then hook("on_set") end
         f.sets[id]=copy(transform.matrix)
@@ -415,9 +416,9 @@ function T.run()
         check(g.leave(),"drawn")
         g.remove_error=12;g.owner:unload()
         check(g.owner:status().cleanup_pending,"owed after unload")
-        local tries=g.removed[12]
+        local tries,clocks_at=g.removed[12],g.clock_reads
         g.owner:step()
-        check(g.removed[12]==tries,"a closed parked bike's step retries nothing")
+        check(g.removed[12]==tries and g.clock_reads==clocks_at,"a closed parked bike's step retries nothing and reads no clock")
         g.owner:level_unloading()
         check(g.removed[12]==tries+1 and g.sets[12]~=nil and g.owner:status().cleanup_pending,
             "an unloading after unload asks for the owed removal again, which raised, and leaves it closed")
@@ -426,6 +427,68 @@ function T.run()
         check(g.removed[12]==tries+1 and g.sets[12]~=nil and g.owner:status().cleanup_pending,"steps of a closed object still retry nothing")
         g.owner:unload()
         check(not g.owner:status().cleanup_pending and g.sets[12]==nil,"the next unload discharges it")
+    end)
+
+    case("owed removals: retried while a Mount's suspend left the candidate suspended, fenced by an unload in the retry's clock read, and retried at once after an unloading",function()
+        -- A suspend whose removal raised leaves the candidate suspended and an ID owed; step retries it.
+        local f=lone()
+        check(f.leave() and f.drawn(),"drawn")
+        f.remove_error=12
+        check(not pcall(f.owner.suspend,f.owner),"the suspend raises while part 12 is owed")
+        check(f.owner:status().cleanup_pending,"owed while suspended")
+        local tries=f.removed[12]
+        f.now+=16;f.owner:step()
+        check(f.removed[12]==tries+1,"step retries the owed removal while the candidate is suspended")
+        f.remove_error=nil;f.now+=500;f.owner:step()
+        check(f.sets[12]==nil and not f.owner:status().cleanup_pending,"and the retry that works discharges it")
+        f.owner:unload()
+        -- The plugin's unload inside the retry's clock read: the retry makes no removal of its own after it.
+        local g=lone()
+        check(g.leave(),"drawn")
+        g.remove_error=12
+        g.owner:level_unloading()
+        tries=g.removed[12]
+        g.on_time=function() g.owner:unload() end
+        g.now+=16;g.owner:step()
+        check(g.removed[12]==tries+1,"only the unload's own removal of part 12, none from the fenced retry: "..(g.removed[12]-tries))
+        -- An unloading while a retry window is open, and then no level name for a while (as between the Splash level's
+        -- unloading and the play level): with no name read there is no clear, so only retry_owed retries, and the
+        -- step after the unloading retries at once, not 500 ms after the earlier retry.
+        local h=lone()
+        check(h.leave(),"drawn")
+        h.remove_error=12
+        h.owner:level_unloading()
+        h.world=nil
+        h.now+=16;h.owner:step()
+        tries=h.removed[12]
+        h.now+=100
+        h.owner:level_unloading()
+        check(h.removed[12]==tries+1,"the second unloading asks again")
+        h.owner:step()
+        check(h.removed[12]==tries+2,"the step after it retries at once: "..(h.removed[12]-tries))
+        h.now+=16;h.owner:step()
+        check(h.removed[12]==tries+2,"and then waits its 500 ms again")
+        h.owner:unload()
+    end)
+
+    case("inside the unloading's removals the old candidate and the held set are already gone",function()
+        local f=lone()
+        check(f.owner:bounds_checked(),"a set is held")
+        check(f.leave() and f.drawn(),"drawn")
+        local seen
+        f.on_remove=function()
+            local st=f.owner:status()
+            seen={cleanup_pending=st.cleanup_pending,pending=st.pending,settled=st.settled,held=f.owner:held_box(3)~=nil,
+                leave=f.leave(),resume=f.owner:resume()}
+        end
+        f.owner:level_unloading()
+        check(seen~=nil,"the hook ran inside a removal")
+        check(seen.cleanup_pending and not seen.pending and not seen.settled,"no candidate is current while the removals run")
+        check(not seen.held,"the held set is forgotten before the removals")
+        check(not seen.leave and not seen.resume,"a leave or resume from inside a removal is refused")
+        f.world="next level";f.owner:step()
+        f.quiet("nothing old later")
+        f.owner:unload()
     end)
 
     case("the parked bike's SDK calls tick by tick through one cycle in the game's order, printed for the trial",function()

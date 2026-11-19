@@ -645,8 +645,11 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   fails is tried again at most once per half second. Only unloading the mod closes
   the parked model for good. Before the fix of 2026-11-18 a level's unloading retired it for the whole launch: trial
   t161 (2026-11-18) found that the SDK reports the Splash level's unloading about 3 s after the mod loads, before
-  play, so the parked model was never drawn in the game. Since the fix the parked model has run in tests only; it
-  has not yet been seen in the game.
+  play, so the parked model was never drawn in the game's trials on record. Since the fix the parked model has run in
+  tests only; it has not yet been seen in the game. Its parts are set as solid objects: as far as the trials show they
+  have no physics bodies of their own, so the bike still collides with nothing, and the SDK does not search a solid object for bodies to make
+  not solid. For the riding bike's parts, which are set not solid, that search found and ghosted a body that was not
+  theirs (trial t161, 2026-11-18).
   Banks and quarter pipes do not count as going over.
 - If something does not finish, the HUD says what to do next, usually "That didn't finish. Hold LB and press A to
   ride again." In bike mode it says "That didn't finish. Press Y to ride again." On the first ride

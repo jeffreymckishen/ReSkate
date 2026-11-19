@@ -551,7 +551,7 @@ function Tests.run()
         f.R.time={now=function()return 0 end}
         f.R.world={raycast=function()queries+=1;return nil end}
         f.R.entities={set=function(id,_,transform,_,_,options)
-            check(id>=9 and id<=16 and options.solid==false,"main's parked object keeps its non-solid ID range")
+            check(id>=9 and id<=16 and options.solid==true,"main's parked object keeps its ID range, set solid=true")
             sets[id]=transform;return true
         end,remove=function(id)removes[#removes+1]=id;sets[id]=nil end}
         owner:step()

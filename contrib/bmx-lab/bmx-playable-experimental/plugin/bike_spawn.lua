@@ -524,7 +524,7 @@ function Runtime:_assets()
     -- one tick go against the line above: the SDK answers a name it found in the last 5 s from its cache, and searches
     -- for it otherwise (world_entities.cpp blueprint_bounds), so a later Mount more than 5 s after the last check
     -- can make eight searches in this tick. Trial t162 (2026-11-18, a trial copy whose parked bike held the set while
-    -- closed, as it now does) took this path on two later Mounts, 27 s and 30 s after the last check: all eight boxes
+    -- closed; it now holds it whether or not it is open) took this path on two later Mounts, 27 s and 30 s after the last check: all eight boxes
     -- read equal, spawning took 18 and 20 ms in one tick where the whole check took eight, and the longest mounting
     -- tick was 4.2 and 4.5 ms, against 4.0 to 4.7 ms for later Mounts without it (t158 to t160).
     -- The verdict below on each part depends only on its index, its two corners and constants: so eight boxes equal to

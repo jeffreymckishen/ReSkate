@@ -61,7 +61,7 @@ function P.new(R)
         bounds[part]={{low.x,low.y,low.z},{high.x,high.y,high.z}}
     end
     -- Spawn's whole check passed all eight parts from part 1, each one's box given to set_bounds just now. Held whether
-    -- or not this object is open, until unload, a level change seen while open, or forget_bounds.
+    -- or not this object is open, until level_unloading, unload, a level change seen while open, or forget_bounds.
     function object:bounds_checked()
         for part=1,#G.blueprints do if not bounds[part] then return false end end
         held=true
@@ -117,8 +117,19 @@ function P.new(R)
             if not live(candidate,version) then return false end
             local id=part+8
             requested[id]=true
+            -- solid=true, not solid=false. As far as the trials show the parts have no physics bodies of their own (in
+            -- the 2026-11-18 logs, t158 to t173, the SDK's "World objects: BMX reskate/bmx/<part> has N physics bodies"
+            -- line says 0 for each part of the riding bike but where it found a body shared with other parts), so the
+            -- bike collides with nothing either way. But an object made not solid is searched for bodies for 5 s and
+            -- every body found is ghosted, for good (world_entities.cpp bodies_for, lines 470-510, in the SDK at
+            -- 5fa1e060); the search walks the new object's memory and accepts any bodies of one owner (find_bodies,
+            -- lines 87-120). For the riding bike's parts, which are set solid=false, it found bodies that are not
+            -- theirs: in trial t161 (2026-11-18, ReSkate.log lines 623 to 632) front_wheel, cranks and handlebars each
+            -- reported "1 physics body", the same body 535, ghosted. Solid with no attachment, bodies_for returns
+            -- before any search (line 474); such an object moves at most once every 16 ms (world_entities_contract.h
+            -- movement_due), which a settle does not notice.
             local ok,yes=invoke(type(R.entities)=="table" and R.entities.set,
-                id,G.blueprints[part],{matrix=matrix},false,nil,{solid=false})
+                id,G.blueprints[part],{matrix=matrix},false,nil,{solid=true})
             if ok and yes==true then accepted[id]=true end
             if not live(candidate,version) then
                 -- A cancelled in-flight setter can return after cleanup. Keep its ID owed
@@ -255,12 +266,13 @@ function P.new(R)
         publish(candidate,version,matrices,true)
     end
     -- main.lua's handler for the SDK's level_unloading. Unlike unload it leaves this object open, so the next ride to
-    -- end leaves its bike again. In this order, each before the removal calls, which can reenter: the generation
-    -- fences every call in flight (a publish loop, a removal, a level, clock or ray read), whose result is then
-    -- dropped; the candidate measured in the old world is dropped; the held set is forgotten, as the next level's
-    -- model may differ; the level name is forgotten, so the next name read is a change even when it is the same name;
-    -- the count of unloadings refuses a leave by a ride whose Mount suspended before now. Then every requested ID is
-    -- asked to go; one whose removal raised stays owed and step retries it (retry_owed).
+    -- end leaves its bike again. In this order, each before the removal calls, which can reenter: the generation fences
+    -- every call in flight (a publish loop, a removal, a level, clock or ray read), whose result is then dropped; the
+    -- candidate measured in the old world is dropped (live needs both, so either alone already stops a publish loop or
+    -- a settle in flight); the held set is forgotten, as the next level's model may differ; the level name is
+    -- forgotten, so the next name read is a change even when it is the same name; the count of unloadings refuses a
+    -- leave by a ride whose Mount suspended before now. Then every requested ID is asked to go; one whose removal
+    -- raised stays owed and step retries it (retry_owed).
     function object:level_unloading()
         generation+=1;current=nil
         held=false

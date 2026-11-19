@@ -13,11 +13,18 @@ local MAX_SLOPE=math.tan(math.rad(35))
 -- rider on a board as about 0.5 m wide (bmx_playable_entry.lua, round 6: 0.56 m across), 0.25 m either side, so the
 -- boxes stay clear of that; the boxes are larger than the mesh, so the mesh is at least this far.
 local LAY_CLEAR_M=.30
--- How far a side place's ground, its fitted plane carried back to the ride's end, may be above or below the ride's end:
--- a kerb's height. A side place further down or up is over a ledge, stairs or a roof edge, or on a raised top beside
--- the ride's end, and is refused (the in-place settle cannot be: one of its rays is at the ride's end). The ride's end
--- is on the ground: in trials t176 and t178 (2026-11-19, TRIAL_PARK "settle rays" lines) the in-place ray there met
--- the ground 0.001 to 0.005 m above it at every settle attempt.
+-- How far a side place's ground, its fitted plane carried back to the ride's end, may be above or below the ground
+-- under the ride's end: a kerb's height. A side place further down or up is over a ledge, stairs or a roof edge, or on
+-- a raised top beside the ride's end, and is refused (the in-place settle cannot be: one of its rays is at the ride's
+-- end). The ride's end is not always on the ground. After upright stops it was: in trials t176 and t178 (2026-11-19,
+-- TRIAL_PARK "settle rays" lines) the in-place ray there met the ground 0.001 to 0.005 m above it at every settle
+-- attempt. After a crash it was not: in trial t207 (2026-11-19, "Ride ended: hit something at 5.9 m/s", ReSkate.log
+-- line 634) the leave's root was 0.598 m over level ground (line 642), every one of the nineteen rays met that ground,
+-- the one at the root's own x,z among them, on a plane of residual 0.0000 (lines 645, 648, 651), and comparing with
+-- the root refused both sides (lines 646, 649), so the bike was laid in place (lines 652, 653), where the rider was.
+-- So the plane is first compared with the root's height, as before, which takes every ride that ends on its ground
+-- with no further ray; only when that fails is one ray cast straight down at the root's own x,z (ground_at_end), and
+-- the side passes when its plane is within this of the ground found there.
 local SIDE_STEP_M=.20
 -- side 1 reclines the bike as it always has; side -1 is its mirror image, the recline the other way about the heading.
 local function resting_rotation(normal,forward,side)
@@ -291,22 +298,38 @@ function P.new(R)
         -- in place as before. Each side place is moved off the ride's end along the way the bike's own top points once
         -- reclined on flat ground, until its nearest box corner is LAY_CLEAR_M from the upright plane through the
         -- ride's end along the heading, and its ground is measured where it will lie, on seven rays; a side place
-        -- whose ground is more than SIDE_STEP_M above or below the ride's end is refused. At most 19 rays an attempt
-        -- (7, 7 and 5): with the Return's look's 45 on the same tick, 64, the SDK's limit a tick for the plugin
-        -- (plugin_api.cpp raycast refuses the ray after raycasts_per_tick, 64 in plugin_vm.h). None passing, the
-        -- upright bike stays and the next attempt comes RETRY_MS later, as before.
+        -- whose ground is more than SIDE_STEP_M above or below the ride's end, and as far from the ground under the
+        -- ride's end (one more ray, cast only then, once an attempt), is refused. At most 19 rays an attempt (7, 7
+        -- and 5, or 7, 1, 7 and 4: in place reuses the ray at the ride's end): with the Return's look's 45 on the same
+        -- tick, 64, the SDK's limit a tick for the plugin (plugin_api.cpp raycast refuses the ray after
+        -- raycasts_per_tick, 64 in plugin_vm.h). None passing, the upright bike stays and the next attempt comes
+        -- RETRY_MS later, as before.
         local root=candidate.root
-        -- A ray straight down at each spot, each from 1 m over the ride's end to 20 m under it, and the plane fitted
-        -- to the hits about (cx,cz). nil refuses this place only: a miss, a hit off its x,z or out of that reach, an
-        -- uneven plane or one too steep. The second result says the candidate went during a ray.
-        local function ground(cx,cz,spots)
+        -- A ray straight down at (x,z) from 1 m over the ride's end to 20 m under it. nil: a miss, a hit off its x,z
+        -- or out of that reach; the second result says the candidate went during the ray.
+        local function ray(x,z)
+            local called,hit=invoke(R.world.raycast,vector.create(x,root[2]+1,z),vector.create(x,root[2]-20,z))
+            if not live(candidate,version) then return nil,true end
+            if not called or typeof(hit)~="vector" or not M.finite(hit.x) or not M.finite(hit.y) or not M.finite(hit.z)
+                or hit.y>root[2]+1 or hit.y<root[2]-20 or math.abs(hit.x-x)>.025 or math.abs(hit.z-z)>.025 then return nil end
+            return hit
+        end
+        -- The ray at the ride's end's own x,z, once cast in this attempt: its hit, or false for none.
+        local at_end=nil
+        -- A ray at each spot and the plane fitted to the hits about (cx,cz). nil refuses this place only: a ray with
+        -- no hit, an uneven plane or one too steep. The second result says the candidate went during a ray. reuse:
+        -- the first spot is the ride's end's own x,z, and at_end is taken for its ray when it was cast.
+        local function ground(cx,cz,spots,reuse)
             local points={}
-            for _,spot in ipairs(spots) do
-                local x,z=spot[1],spot[2]
-                local called,hit=invoke(R.world.raycast,vector.create(x,root[2]+1,z),vector.create(x,root[2]-20,z))
-                if not live(candidate,version) then return nil,true end
-                if not called or typeof(hit)~="vector" or not M.finite(hit.x) or not M.finite(hit.y) or not M.finite(hit.z)
-                    or hit.y>root[2]+1 or hit.y<root[2]-20 or math.abs(hit.x-x)>.025 or math.abs(hit.z-z)>.025 then return nil end
+            for i,spot in ipairs(spots) do
+                local hit
+                if i==1 and reuse and at_end~=nil then hit=at_end or nil
+                else
+                    local gone
+                    hit,gone=ray(spot[1],spot[2])
+                    if gone then return nil,true end
+                end
+                if not hit then return nil end
                 points[#points+1]={dx=hit.x-cx,dz=hit.z-cz,y=hit.y}
             end
             local plane=Survey.survey_plane(points)
@@ -385,18 +408,27 @@ function P.new(R)
             if place then
                 local plane,gone=ground(place.x,place.z,place.spots)
                 if gone then return end
-                -- The plane carried back to the ride's end: further than a kerb from it is another level of ground.
-                if plane and math.abs(plane.a+plane.b*(root[1]-place.x)+plane.c*(root[3]-place.z)-root[2])>SIDE_STEP_M then
-                    plane=nil
+                -- The plane carried back to the ride's end: further than a kerb from it, and from the ground under it,
+                -- is another level of ground. The ride's end in the air (t207) is over its ground, not on it.
+                local back=plane and plane.a+plane.b*(root[1]-place.x)+plane.c*(root[3]-place.z)
+                if plane and math.abs(back-root[2])>SIDE_STEP_M then
+                    if at_end==nil then
+                        local hit
+                        hit,gone=ray(root[1],root[3])
+                        if gone then return end
+                        at_end=hit or false
+                    end
+                    if not at_end or math.abs(back-at_end.y)>SIDE_STEP_M then plane=nil end
                 end
                 local matrices=plane and rest(place.x,place.z,plane,side)
                 if matrices then publish(candidate,version,matrices,true) return end
             end
         end
-        -- Neither side passed: in place, exactly as before, on the five world-axis rays round the ride's end.
+        -- Neither side passed: in place, exactly as before, on the five world-axis rays round the ride's end; the first
+        -- is at the ride's end itself, so a ray cast there for a side in this attempt is used again, not cast twice.
         local spots={}
         for _,offset in ipairs({{0,0},{.6,0},{-.6,0},{0,.6},{0,-.6}}) do spots[#spots+1]={root[1]+offset[1],root[3]+offset[2]} end
-        local plane=ground(root[1],root[3],spots)
+        local plane=ground(root[1],root[3],spots,true)
         if not plane then return end
         local matrices=rest(root[1],root[3],plane,1)
         if not matrices then return end

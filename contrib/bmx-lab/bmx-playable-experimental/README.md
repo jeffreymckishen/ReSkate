@@ -636,11 +636,30 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   side it has always been laid on (the same side of its heading after every ride, whichever way the bike leaned),
   its nearest part about 0.30 m from the line the ride ended on; when the ground
   there is missing, uneven, too steep, or more than 0.20 m above or below where the ride ended (a ledge, stairs or a
-  raised top beside it), to the other side; and when neither side's ground passes, where it stood, as before. The
-  ground of each side is measured where the bike will lie, on seven rays: the centre and corners of where it will lie
-  and two more across its middle. Missing, uneven or steeper ground in all three keeps the bike visible in its last
-  measured pose while placement retries. Laying it beside has run in tests only; it has not yet been seen in the
-  game. Known: the 0.30 m is worked out on flat ground; on a bank the tilt brings the nearest part closer: in
+  raised top beside it), to the other side; and when neither side's ground passes, where it stood, as before. A ride
+  that ends in the air, as a crash can, is not refused for that alone: when a side's ground is more than 0.20 m from
+  where the ride ended, one more ray finds the ground under where it ended, and the side passes when its ground is
+  within 0.20 m of that. The ground of each side is measured where the bike will lie, on seven rays: the centre and
+  corners of where it will lie and two more across its middle. Missing, uneven or steeper ground in all three keeps
+  the bike visible in its last measured pose while placement retries. In the game (trials t205, t206 and t208,
+  2026-11-19, the plugin at 194a94b4): after each of the seven Returns on about level ground (three each in t205 and
+  t206, one in t208) the parked bike was drawn on its side to the rider's right as seen from behind them, with a strip
+  of ground between the rider's nearest shoe or the board and the near tyre, and no part of the rider or the board
+  seen passing through it in the full-size crops; at the same spot in t176 to t178 a foot and the board were through
+  the near wheel. In the side views with the rider on the board, their back leg is drawn in front of the bike's far
+  wheel on screen; how far apart the two are in depth is not known. The trial copy's log gives the place for four of
+  the seven (t205's three and t208's one; t206 ran the plain copy, which does not log it): the first side at the first
+  attempt, on seven rays, 2 to 3 ms after the ride's end, its origin 0.310 m across; the Return's look, 181 or 182 ms
+  later, found the rider 0.000 m across and 0.04 to 0.07 m behind the ride's end. The Mounts after those Returns still
+  spawned in 1 tick (19 or 20 ms, the four later Mounts of t205 and t206). After a crash it went wrong, in trial t207:
+  the ride ended with the bike 0.598 m over level ground, and all nineteen rays met that ground, the one under where
+  the ride ended among them; both sides were refused, as their ground was compared with where the ride ended, and the
+  bike was laid in place. The Return's look found the rider 0.87 m to the first side and 0.25 m ahead of where the
+  ride ended, inside the footprint of the lying bike's boxes: the screenshots show the sole of their shoe behind the
+  spokes of the front wheel, and then the handlebar's stem and clamp drawn over their front ankle on the board. That
+  trial's pad stopped early, so a Mount after a crash has not been seen with this plugin. The comparison with the
+  ground under where the ride ended came after these trials and has run in tests only. Not seen in the game: the
+  other side, the 0.20 m rule beside a real ledge, a bank. Known: the 0.30 m is worked out on flat ground; on a bank the tilt brings the nearest part closer: in
   constructed runs with the shipped mesh's boxes, down to 0.26 m on a 20 degree bank and 0.20 m on a 34 degree one. The bike is laid down as the ride ends, before the
   Return places the rider; where the ground round the rider is not level (beside a kerb, for one) the Return can put
   the rider at one of eight places 1.05 m away round them, one straight to either side among them
@@ -672,13 +691,18 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   laid beside where the ride ended, above). One launch of those files
   died: in trial t174, the first launch of the fix, the game ended during the play level's load (exit code
   0xc0000409, no dump; a Windows error-reporting entry names WerSvcKernelMsgDone as what ended the process). The 29
-  launches that followed on the same files did not die (t176 to t178 and the launch checks t179 to t204), nor, by the
+  launches that followed on the same plugin, with and without the trial copy's log lines (trial sets c11 and
+  c11-diag), did not die (t176 to t178 and the launch checks t179 to t204), nor, by the
   trial notes' count, did about 120 earlier launches on the same ReSkate. Two readings of the SDK's source found no way
   for the parked bike to end the game, and the cause is not known. In that window the only thing the fix did that the
   beta before it did not was read the level's name on every tick. Since 2026-11-19 the parked bike makes no SDK call
   while no bike is parked: it reads the level's name only when a ride ends, when a Mount's model check holds its boxes
-  or uses them, and while a bike is parked. That part has run in tests only, and it is not known to have anything to
-  do with the t174 death. Its parts are set as solid objects: as far as the trials show they
+  or uses them, and while a bike is parked. In trials t205, t207 and t208 (2026-11-19; the trial copy counts the
+  parked bike's own SDK calls) it made one call from the mod's load to the first ride's end (by the code, the Mount's
+  model check reading the level's name), none while riding, and about one a tick while a bike lay there (its level
+  read). The parked section of the tick cost was 0.002 to 0.003 ms while nothing was parked and while riding in t205
+  to t208 (0.001 to 0.002 ms on the beta before the fix, t175; 0.004 to 0.006 ms at bd622e22, t176 and t177), and
+  0.005 or 0.006 ms while a bike lay there. This does not show what the t174 death was. Its parts are set as solid objects: as far as the trials show they
   have no physics bodies of their own, so the bike still collides with nothing, and the SDK does not search a solid
   object for bodies to make not solid (the parked parts made no such line in t176 to t178). For the riding bike's
   parts, which are set not solid, that search found and ghosted a body that was not theirs (trial t161, 2026-11-18).

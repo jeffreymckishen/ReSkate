@@ -634,9 +634,20 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   release the controls for the return to the skateboard. The bike stays at the last measured position until a
   place's ground passes (in most trials on the tick the ride ended), and is then laid
   on its side beside where the ride ended, clear of where the rider is read (when both sides are refused it is laid
-  where it stood, which can be where the rider is: t390, below), along consistent ground, including banks up to 35
-  degrees. When six attempts, about 2.5 s, find no place, the bike is removed and that ride's end leaves no bike
-  (six rides' ends of t399 to t422, below); before that change it stayed drawn until a place passed: in t394 for
+  where it stood, which can be where the rider is: t390, below; in t443, below, the rider was read 0.042 m from it),
+  along consistent ground, including banks up
+  to 35
+  degrees. When no place passes where the ride ended (as after a slow stop with the front wheel against a concrete
+  block: t438, below), the two sides are tried again on the next tick half a bike's length (0.73 m) back along the
+  way the bike was heading, and, if neither passes there, on the tick after that a whole length (1.46 m) back; the
+  bike is laid at the first of these that passes (half a length in t439, t440 and t459, a whole length in t441 and
+  t447, below; the plain copy's t446 shows it lying where t439's lay, by its screenshots only). When six tries (each a
+  first attempt and, when it finds no place, its two more behind), about 2.6 s, find no place, the bike is removed and
+  that ride's end leaves no bike
+  (t462 and t471, below; six rides' ends of t399 to t422 and t438, below, before the two more behind were tried);
+  before
+  that change it stayed
+  drawn until a place passed: in t394 for
   69.5 s, and in six trials to the trial's end. Where the rider is is read as the bike is laid, and then for a few
   seconds after (below); if it cannot be
   read as the bike is laid, the rider is taken to be where the ride ended. Each side is moved off the ride's end,
@@ -663,12 +674,17 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   can end that far under the ground it was on. A side 0.20 to 0.32 m above casts the ray under where the ride ended
   and passes when its ground is within 0.20 m of the ground that ray finds (a ride that ended under the road, which
   that ray then finds too); where it stood is refused for its height only beyond 0.32 m. In the game the ray for a
-  side 0.20 to 0.32 m above has been cast once, in t421 (below), and that side was refused on it; a lay on such
-  ground has run in tests only. The 0.32 m refusal ran in the game in t401 and t415 (below), on readings of 1.000 m.
+  side 0.20 to 0.32 m above has been cast twice: in t421 (below) that side was refused on it, and in t484 (2026-11-20,
+  the trial copy of 52f04a8e, lines 737 to 742) a side 0.205 m above, 0.200 m from the ground that ray found, passed
+  and the bike was laid on it. Where it stood was laid on such ground once in the game, t463 (below). The
+  0.32 m refusal ran in the game in t401 and t415 (below), on readings of 1.000 m.
   Where it stood is on the first side's footprint, where the rider can be, and the one more
   lay below cannot move it from there: on ground 0.003 to 0.010 m uneven, or 0.20 to 0.32 m above where the ride
   ended, it is taken only when the rider read is more than 0.25 m from that footprint, and is otherwise no place
-  (found by review replaying t395's readings, not in the game; tests only). In trial
+  (found by review replaying t395's readings). In the game it was refused with the rider read too near in t438,
+  t439 and t440 (0.0031 m uneven, the rider read 0.009 m inside the footprint: t438 line 650, t439 line 661, t440
+  line 648) and at the first attempts of t463's third and fourth tries (lines 693, 717), and taken with the rider
+  read 0.660 m clear at its fifth's (line 731; all below). In trial
   t374 (2026-11-19, the plugin at 5d05c995 with the trial copy's log lines; ReSkate.log line numbers) the rider was
   knocked down (line 634) and a box truck stood in front of them (screenshot chop-fall-05-020s); at the second
   attempt one side's seven rays and the ray under where the ride ended met something 1.000 m over it, the height the
@@ -677,12 +693,18 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   those rays met is not known (a screenshot 7.5 s after that ride's end, 05-019s, shows the rider lying at a bus's
   front, by then about 10.7 m from where the ride ended, line 675). While such a reading lasts the bike stays drawn
   as the ride left it; the plugin of t394 (below) laid it at a later attempt, the 137th, in the game. Now it is laid
-  only if a place passes within six attempts, and otherwise removed: both ran in the game in t399 to t422 (below).
+  only if a place passes within six tries (from a27ccf6a a try is an attempt with its two more behind, below), and
+  otherwise removed: both ran in the game in t399 to t422, and with the two more behind in t462, t463 and t471
+  (below).
   Known: where everything the rays meet stays more than 0.32 m over where the ride ended, or more than 0.20 m over
   the ground under it (the bike left under a low top, or where the ride ended left deeper under the ground), no
-  place passes, and the bike is removed at the sixth attempt (tests only). The rays cannot tell a flat top 0.20 to
+  place passes, and the bike is removed at the sixth try (tests only). The rays cannot tell a flat top 0.20 to
   0.32 m above where the ride ended that covers that spot and a side's place (or where it stood) from such ground,
-  and the bike is laid on it (found by review in constructed worlds, not in the game). Ground the rays cannot read
+  and the bike is laid on it (found by review in constructed worlds). In t463 (below) where it stood was laid on a
+  plane 0.314 m over where the ride ended (its rays 0.207 to 0.423 m over it) at a spot the first attempt had read
+  0.574 m under it, and the bike was then drawn lying over (or at) a car's bonnet in the picture; what those rays met
+  is not in the log. Ground the
+  rays cannot read
   for about 2.5 s after the ride's end, as while a level streams in, now gets no bike (a level streaming in:
   tests only; in the game t409's rays gave no usable reading at a ray of each place and its bike was removed,
   below).
@@ -695,10 +717,17 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   corners of where it will lie and two more across its middle. Its ground is uneven when a ray is more than 0.010 m
   off the plane fitted to the place's rays (0.003 m before; t395, below, was refused at 0.0036 m). Missing, uneven,
   steeper or raised ground in all three keeps the bike drawn as the ride left it while placement retries, every
-  half second with up to nineteen rays: in t395 (below) to the trial's end. Now, after six attempts with no place
-  (about 2.5 s after the ride's end), the bike's parts are removed and nothing more is done for that ride's end; the
+  half second with up to nineteen rays: in t395 (below) to the trial's end. From 52f04a8e, after six attempts with no
+  place (about 2.5 s after the ride's end), the bike's parts are removed and nothing more is done for that ride's end;
+  the
   next ride's end parks a bike as usual (in the game: six removals, and a Mount and a ride after two of them, t399
-  to t422, below). An attempt that stops because the bike was cleared meanwhile,
+  to t422, below). From a27ccf6a an attempt that finds no place is followed, on the next two ticks, by the two
+  sides tried half and then, if neither passes, a whole bike's length back along the heading (below; up to fifteen
+  rays each; where it stood is not tried at these two), and counts as one of the six only when those find none
+  either, so the removal comes two ticks later than in those trials (in the game in t462 and t471, below). An attempt
+  that
+  stops because the bike was
+  cleared meanwhile,
   and a retried publication of a found place, are not counted, and the one more lay below never counts. Once the
   bike is laid the rider is read again
   every half second (30 ticks), sixteen times, about eight seconds, and then not again. A rider who moved no more
@@ -708,14 +737,19 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   across or beyond either end) has it laid once more, by the same rule from where they are now: it moves when that
   gives another place, and stays where it lies when it gives none, the same one, or one within 0.25 m of the rider
   (where it stood, when both sides are refused, is on the first side's footprint, where such a rider can be); either
-  way it is not laid again for that ride's end. A rider at rest further than that leaves it where it is and the reads
+  way it is not laid again for that ride's end. After a lay half or a whole length back (below) the one more lay
+  tries only the two sides at that same distance back, never where it stood (tests only). A rider at rest further than
+  that leaves it where it is and the reads
   go on. The margin is less than the 0.42 m the bike is laid with, so the game's own move of the rider, 0.11 to
   0.135 m, toward a bike laid 0.42 m clear (0.30 m left, as in t363 below) does not move it. The next Mount, a level's
   unloading or
   unloading the mod ends the reads; a Mount pressed within about eight seconds of the ride's end does not stop them
   until it removes the lying bike, so the bike can be laid once more while the Mount gets ready (tests only: no trial
   has pressed Mount that soon). The reads have run in the game wherever a bike was laid from t367 on, and the one
-  more lay in t370, t371, t378 and t421 (below). In the game (trials t205, t206 and t208,
+  more lay in t370, t371, t378, t421 and t443 (below; in t443 it gave the place the bike already lay in, so nothing
+  moved), and in the comparison launches of 2026-11-20 in t467, t475 and t491 (the trial copy of 96a2cdde: in t467 it
+  gave no other place, t475 lines 757 to 763 and t491 lines 751 to 756 moved the bike to 0.420 m clear of the rider
+  read). In the game (trials t205, t206 and t208,
   2026-11-19, the plugin at 194a94b4): after each of the seven Returns on about level ground (three each in t205 and
   t206, one in t208) the parked bike was drawn on its side to the rider's right as seen from behind them, with a strip
   of ground between the rider's nearest shoe or the board and the near tyre, and no part of the rider or the board
@@ -968,9 +1002,130 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   time: the side tried first read 0.576 m on five of its rays and was refused as uneven, and the bike was laid to
   the other side on fourteen rays (t428 lines 648 to 656, t429 lines 649 to 657, t430 lines 639 to 647); a
   screenshot of t428 (11-033s) shows it lying beside the rider. A hit like t424's was not got again with the trial
-  copy's lines. Known, from t424 and the code, not confirmed by a log: a ride that ends against something raised
-  can find no place and so leave no bike, as each side's place is 1.46 m long along the heading and centred on
-  where the ride ended, so half of it can reach onto what was hit. Known: the
+  copy's lines, there or in t432 to t437 (2026-11-20, the same trial copy and square; t431 had read the square's
+  heights on 97 by 97 rays straight down, 0.25 m apart). Four rides straight at a concrete block's long face ended
+  with a hit at 4.6 to 5.9 m/s (t432 line 626, t433 line 634, t436 line 631, t437 line 633), the bike left nose
+  down with its root 0.65 to 0.68 m over the paving, and it was laid at the first attempt on eight rays (t432 lines
+  634 to 643, t433 lines 641 to 650, t436 lines 639 to 648, t437 lines 641 to 650). Two more ended with a hit at
+  4.9 and 4.5 m/s before the block's end, where the screenshots show a bike rack, and were laid at the first
+  attempt too, on ground 0.0092 and 0.0096 m uneven (t434 lines 639 to 656, t435 lines 631 to 648): the first lays
+  the trial copy has logged on ground 0.003 to 0.010 m uneven. What left no bike in t424 is still not known. A ride's
+  end that
+  leaves no bike was got in t438: the bike rolled up to the block's long face and stopped upright with its front
+  wheel at it (screenshots 07-027s, 08-031s), and the Return ended the ride (line 637). At the first attempt both
+  sides' two rays 0.73 m ahead read 0.713 m up, the height of the block's top in t431's readings, and the sides
+  were refused as uneven (0.2006 and 0.2226 m off their planes, lines 645 and 647); where it stood read 0.0031 m
+  uneven, beyond its limits of before, and was refused with the rider read inside its footprint (lines 649, 650).
+  The five attempts after found no place either, and the bike was removed (lines 652 to 682); no screenshot from
+  09-035s to 20-080s shows a bike. So a side's place, 1.46 m long along the heading and centred on where the ride
+  ended, reached onto what the bike had stopped against. From a27ccf6a an attempt that finds no place where the
+  ride ended is followed on the next tick by the two sides tried with the whole place half its length (0.729 m)
+  back against the heading, and, when neither passes there, on the tick after that a whole length (1.458 m) back.
+  Each is tried as a side at
+  the ride's end is: the rider is read again, the place is moved across from them by the same rule, its ground is
+  measured on seven rays where the bike will lie, with the same limits, and its plane is carried to where the ride
+  ended for the 0.20 and 0.32 m rules; where it stood is not tried at these two (it is again at the next try's
+  first attempt, half a second later, as in t463, below). Back, not elsewhere, as the ground the bike rode over a
+  moment before is behind it when its heading at the ride's end is the way it travelled (below for when it is
+  not). In t439 and t440 (the trial copy at 96a2cdde, t438's start) the ride ended
+  where t438's did (the same root in the log's three decimals: t438 line 641, t439 line 652, t440 line 639), the
+  first attempt found no place on the same readings (t439 lines 654 to 663, t440 lines 641 to 650), and the
+  attempt on the next tick (the trial copy counts the plugin's ticks: 5817 and 5818, 5853 and 5854) laid the bike
+  half a length back on the first side: seven rays 0.016 to 0.026 m over where the ride ended, 0.0000 m off their
+  plane, its nearest part 0.421 m from the rider read (t439 lines 664 to 668, t440 lines 651 to 655). In their
+  screenshot 11-032s the bike is still drawn upright at the block, the rider on foot beside it holding the board;
+  from 12-035s to the last (26-076s) it is drawn lying on its side on the paving beside the rider in the picture, its
+  front wheel at the dark strip along the block's base and no part of it drawn on the block's top, the rider at the
+  block on the board in most and on foot holding it in t439's 16-047s and 17-050s and t440's 17-050s. The plain
+  copy at that start (t446, which logs no line of the parked bike) shows the bike lying there from 11-032s to
+  27-079s, the rider on foot from 16-047s. In t441 and t447 (another start, toward the block's other long face;
+  screenshots 09-027s and 10-030s of t441 show the rider seated on the upright bike, its front wheel at the face)
+  the first attempt found no place: both of the first side's rays 0.73 m ahead and one of the other side's read
+  0.782 m up (the other side's ray beside where the ride ended read 0.453 m), and where it stood read 0.0105 m
+  uneven, too uneven for a plane (t441 lines 652 to 661). Half a length back both sides were refused as uneven (0.0177
+  and 0.1557 m, lines 662 to 668),
+  and a whole length back the first side passed, its seven rays 0.026 to 0.037 m over where the ride ended and
+  0.0005 m off their plane, and the bike was laid there on the third tick running (5685 to 5687; t447 5665 to
+  5667), straight behind where the ride ended with no move across, as the rider read was more than 0.42 m beyond
+  its front end, its nearest part 0.730 m from them (t441 lines 669 to 673; t447 lines 649 to 670). The screenshots of
+  t441 show the move: in 10-030s the rider is seated on the upright bike at the block, and in 11-033s, the same
+  view, the bike lies on its side on the paving back from the block and the rider stands at the block holding the
+  board; it lies there in every screenshot to 26-077s (from 19-056s the rider has skated away along a bench). The
+  hits of t432 and t434 again, t444
+  (5.9 m/s) and t445 (4.9 m/s), were laid at the first attempt on eight rays as before (t444 lines 624 to 640, t445
+  lines 631 to 647); in t442 (another start) the ride ended upright at the block's end beside the bike rack
+  (screenshots 08-023s to 11-032s) and the bike was laid at the first attempt, to the first side, on ground 0.0087
+  m uneven (lines 642 to 648). In the logs of t439 to t465 an attempt behind runs
+  only after an attempt that found no place. In t443 the ride ended upright at the bike rack: one side had a ray
+  read 1.000 m and the other was uneven, and where it stood passed within its limits of before and was taken at
+  the first attempt with the rider read 0.042 m from its footprint (lines 645 to 656); the read 1 s later found the
+  rider at rest there and the one more lay gave the same place, so nothing moved (lines 664 to 667). Screenshot
+  12-036s shows the lying bike drawn at the rider's board, and a bicycle standing in the rack drawn over (or at)
+  it in the picture. The places
+  behind are tried only when an attempt finds no place, and where it stood was a place here: known, as t390. On the
+  street (t448 to t455 and t458 to t465, the trial copy; t456 and t457 the plain copy) twenty of the trial copy's
+  23 rides' ends were laid at the first attempt. In t459 the rider was knocked down (line 639; screenshot 06-017s
+  shows them drawn lying across a car's bonnet in the picture, the bike at its front): at the first attempt rays
+  ahead read 0.46 to 0.56 m up and every place was uneven (lines 649 to 658), and on the next tick the other side
+  half a length back passed, its seven rays 0.282 to 0.363 m under where the ride ended and 0.0034 m off their
+  plane, the ray under where the ride ended 0.278 m under it, and the bike was laid there (lines 659 to 666).
+  That place is in a traffic lane, as where the ride ended was: screenshots 08-023s to 16-047s show the bike
+  lying on the road and the rider lying on the road nearer the camera, a box truck is drawn at it in 19-056s,
+  and from 24-070s to 30-088s a pickup is drawn over (or at) that place in the picture and the bike is not visible; no
+  later screenshot (to 35-103s) shows it. In t462 the
+  ride ended when the input source went away (line 648, "source_unavailable"), at about the time the pad's 100 s
+  scenario ended, with the bike still ridden. Every attempt the log shows found no place, each place it prints too
+  uneven (part of the second try is not in it: line 698, the logger's limit of 50 lines a second), and
+  of the rays 0.73 m or more behind where the ride ended all but two read 0.34 to 0.90 m over it, those two within
+  0.04 m of it (the first try: lines 663 to 686); the tries' first attempts came about half a second apart, and the
+  eighteenth attempt and the
+  removal are on one tick, 2.597 s after the ride's end was left (lines 657, 739, 740). What those rays met is not
+  in the log, and the log ends with the removal. The last screenshot (35-103s), saved before the removal, shows
+  the bike upright as the ride left it with the rider standing at it; none was saved after it. In t463 ("following
+  body observation unavailable", line 641)
+  the first attempt's ray at where the ride ended read ground 0.574 m under it (line 658); four tries found no
+  place; at the fifth try's first attempt, 2.065 s after the ride's end was left, where it stood read 0.207 to
+  0.423 m over where the ride ended (its plane 0.314 m over it and 0.0014 m uneven), inside the 0.32 m allowed, with
+  the rider read 0.660 m from its footprint, and the bike was laid there (lines 649, 726 to 733), 0.89 m over the
+  ground the first attempt had read at that spot. Screenshots 13-038s to 16-047s show the bike drawn lying over (or
+  at) a teal car's bonnet in the picture, the camera low beside it; 17-050s shows that bonnet beside
+  the lying rider and no bike, and none after it to 35-103s shows the bike. The log records no removal (the watch
+  made all sixteen reads, lines 734 to 760, and reads only the rider); where the bike was drawn after 16-047s is
+  not known. This is the first lay in the game where it stood
+  beyond its limits of before, and the first on ground 0.20 to 0.32 m above where the ride ended; known from it:
+  ground read over where the ride ended by a later attempt, within 0.32 m of the height it ended at, is taken as
+  ground, as the rays cannot tell what it is (above), and what an earlier attempt read under that spot is not used. A
+  second removal with the two more behind came in t471 (the comparison launches of 2026-11-20, this code's trial
+  copy): the eighteenth attempt and the removal are on one tick, 2.581 s after its second ride's end was left (lines
+  728, 816, 817). At the block the
+  second Mount was stopped before the bike was made in t439 to t441, t444 and t447 (the mod's "The ground changed
+  while mounting. Try again.": t439 line 727; the HUD in t439's 17-050s reads "The ride stopped. Going back to the
+  skateboard."), and refused before that in t442, t445 and t446 (t442 line 703; the HUD in t442's 17-050s and
+  t446's 18-053s reads "Something is too close to the bike. Step away from it and try again."); the lying bike
+  stayed where it was in the screenshots after. These are the Mount's own checks, not looked into here. For t454
+  and t465 (the trial copy, the street) the trial batch's log has "crash capture: Captured unhandled exception."
+  (batch.log lines 311 and 328). Each crash report's attached log ends in the game's level shutdown ("Native level
+  exit requested: 13 -> 24", "Shutting down [24]", then the release of player binding 4), about 10.5 s after the
+  watch's last read, with both of that launch's rides' ends laid at the first attempt, so no attempt behind had
+  run there; the report gives a crash site in Skate.exe, and what caused it is not known. At the watch's last read
+  in both, the rider was 7.4 and 9.1 m from where the second ride had ended and had moved 1.96 and 2.17 m in the
+  half second before (t454 line 772, t465 line 773). Six more launches that day ended their second ride within
+  about 5 m of that spot with the rider moving so (1.85 to 2.21 m at the last read) and have no capture: four with
+  this code (t455, t485, t487, t489) and two with the trial copy of 52f04a8e (t466, t488). Three more launches have a
+  batch.log line of another kind, "crash capture: Game process ... exited (0x00000000); no native dump matched this
+  process and start time": t436 (line 277), and t469 and t477 (lines 341 and 353, this code's trial copy, their logs
+  ending in a shutdown before any Mount); what ended them is not known. Offline,
+  not the game: the place tests of 52f04a8e replayed on t431's readings (heights between its rays taken
+  bilinearly), for upright stops with the rider on the line 0.06 m behind the stop, every 0.25 m and 16 headings,
+  wherever the 2.2 m behind, 0.3 m to each side, lie within 0.12 m of the ground under the stop, left 4567 of 61731
+  stops with no place; half a length back gave a place for 3212 of them, and a whole length back for 817 more. Known:
+  behind is the way the bike came
+  only when it was heading the way it travelled; the rays see tops only, so a rail or post between them is not
+  seen, behind as at the ride's end; after a ride that ended in the air, a top behind within 0.20 m of the height
+  it ended at, as a ledge the bike came off, can take the bike a whole length back on it, and where the ground
+  behind rises by more than about 25 degrees no whole-length place passes, as the rays start 1 m over the ride's
+  end (both offline, not in the game: the ledge in a review's constructed run, the slope in a test at 29 degrees).
+  Known: the
   0.42 m is
   worked out on flat ground; on a bank the tilt brings the nearest part closer: in constructed runs with the shipped
   mesh's boxes and the bank falling in 16 directions, down to 0.37 m on a 20 degree bank and 0.30 m on a 34 degree
@@ -989,13 +1144,16 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   another place after the last read), and after the one more lay the bike does not move again. The 0.42 m is from
   the point the rider is read at, not from their board: a rider on a board pointing at the bike can be drawn at it
   in the picture (t378 above; how far apart in depth is not known). A bike that finds no place stays drawn as the
-  ride left it, where the rider may be, for six attempts, about 2.5 s, and is then removed (in the game at six
-  rides' ends of t399 to t422, above; before, it
+  ride left it, where the rider may be, for six tries (from a27ccf6a a try is an attempt with its two more behind),
+  about 2.6 s, and is then removed (in the game at six rides' ends of t399 to t422 and in t438, before the two more
+  behind were tried, and in t462 and t471 with them, above; before, it
   stayed until an attempt found a place, the next Mount, a level's unloading or the unload): in the last
   screenshots of t373, t383 and t387 the upright bike is drawn
   over the rider's lower leg and board, and through t395 the bike is drawn on end at the rider, as the ride left it
   (its root 0.883 m over the ground by the log), for the rest of the trial: no place's rays came within 0.003 m of
-  a plane (the nearest 0.0036 m, line 684), within the 0.010 m now allowed (tests only, above). Along the
+  a plane (the nearest 0.0036 m, line 684), within the 0.010 m now allowed (t395's readings under that limit:
+  tests only; the limit itself has laid bikes in the game on ground 0.0034 to 0.0096 m uneven: t434, t435, t442, t445
+  and t459, above). Along the
   heading the 0.25 m margin is less than half the 0.84 m the Return's look takes a
   board to be, so a rider at rest on a board 0.25 to 0.42 m beyond either end of the lying bike does not move it,
   though the board may reach it (constructed runs; not seen in the game). Where the ground round the rider is not
@@ -1003,8 +1161,8 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   rider at one of eight places 1.05 m away round them, one straight to either side among them
   (bmx_playable_entry.lua, STAND), which may be where the bike now lies. Only the ground under a place's seven rays is
   looked at: something narrower than about 0.26 m across, or shorter than the bike along it, standing between the
-  rays (a post, a railing, a row of kerb stones) is not seen. In t374, t369, t394, t398, t401, t409 and t415 (above)
-  some rays read
+  rays (a post, a railing, a row of kerb stones) is not seen. In t374, t369, t394, t398, t401, t409, t415, t443
+  (above) and t465 (line 726, at its second ride's end) some rays read
   1.000 m, the height they start at; that is taken to be what a ray reports when it starts inside something taller
   (what they met is not known), and a place read so on every ray is now refused; whether a wall or a parked car
   reads so is not known. It is a parked visual model with no physics bodies of its own: in t384 (30-088s) a flatbed

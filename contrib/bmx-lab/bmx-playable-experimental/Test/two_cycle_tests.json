@@ -4,8 +4,8 @@
   "flat_file_count": 121,
   "quota_file_count": 122,
   "expected_processes": 63,
-  "expected_cases": 1407,
-  "expected_assertions": 390126,
+  "expected_cases": 1420,
+  "expected_assertions": 395129,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -420,8 +420,8 @@
     {
       "source": "Test/playable_grade_spawn_tests.lua",
       "destination": "playable_grade_spawn_tests.lua",
-      "bytes": 78529,
-      "sha256": "E2A9A6E7BAEEA6E73C248F9DBC25A34B204E49682808377674D3887507133FC7"
+      "bytes": 79716,
+      "sha256": "5F7AC3A08D3D40B8771B87B1445BFFBCD231056B656AB0A06930E5F3C4321C7B"
     },
     {
       "source": "Test/core_session_renewable_tests.lua",
@@ -668,8 +668,8 @@
     {
       "source": "plugin/parked_bike.lua",
       "destination": "parked_bike.lua",
-      "bytes": 53901,
-      "sha256": "469761759AB51E70B7BA296CDFB1627467C4313DA456CA4C15C6F2FDC50D824C"
+      "bytes": 60630,
+      "sha256": "2A62582C16A2691F99DB8588E0555CB308314AE4DDD9A7EEF1DF91C7075DD970"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -752,8 +752,8 @@
     {
       "source": "Test/parked_level_tests.lua",
       "destination": "parked_level_tests.lua",
-      "bytes": 203578,
-      "sha256": "63CD853702731B4BA5928DDE3E95DF7C0DD4FFA4D65A6F75577CF01CD66C8C55"
+      "bytes": 250728,
+      "sha256": "AB5FD3AE692EB49E6C06BF86D89883F398ADBD96FE9175BC2320137DC837718C"
     }
   ],
   "runtime_files": [
@@ -954,8 +954,8 @@
     },
     {
       "source": "plugin/parked_bike.lua",
-      "bytes": 53901,
-      "sha256": "469761759AB51E70B7BA296CDFB1627467C4313DA456CA4C15C6F2FDC50D824C"
+      "bytes": 60630,
+      "sha256": "2A62582C16A2691F99DB8588E0555CB308314AE4DDD9A7EEF1DF91C7075DD970"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -1239,7 +1239,7 @@
       "invoked": "playable_grade_spawn_tests",
       "context": "flat",
       "expected_cases": 39,
-      "expected_assertions": 2543
+      "expected_assertions": 2548
     },
     {
       "suite": "core_session_renewable_tests",
@@ -1469,8 +1469,8 @@
       "suite": "parked_level_tests",
       "invoked": "parked_level_tests",
       "context": "flat",
-      "expected_cases": 96,
-      "expected_assertions": 74464
+      "expected_cases": 109,
+      "expected_assertions": 79462
     }
   ]
 }

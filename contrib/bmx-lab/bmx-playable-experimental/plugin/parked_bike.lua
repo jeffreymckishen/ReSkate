@@ -137,7 +137,10 @@ local IN_PLACE_NEAR_RESIDUAL_M=.003
 -- second for as long as nothing passes. Attempts that end because the candidate went, or that
 -- retry a pending publication, are not counted and do not move a round on; the count, and which attempt of its round
 -- is next, stay with the ride's end through a Mount's suspend and a refused Mount's resume; the watch's one more
--- attempt is not a first attempt and never counts.
+-- attempt is not a first attempt and never counts. The resume's publication clears the retry time, as at 52f04a8e, so
+-- after a resume between a round's ticks the next round's first attempt, or the retry of a moved-back lay whose
+-- publication failed part-way, comes on the next tick that reaches it rather than RETRY_MS after the last first
+-- attempt; still one attempt a tick.
 local GIVE_UP_ATTEMPTS=6
 -- How far a moved-back attempt moves the whole place back against the heading, as shares of the lying bike's extent
 -- along the heading (a1 - a0 of the side's frame, 1.458 m with the shipped boxes), in the order tried, one attempt a
@@ -147,14 +150,21 @@ local GIVE_UP_ATTEMPTS=6
 -- were refused by their planes (lines 645, 647), and in place on the paving was refused with the rider too near (lines
 -- 649, 650), at all six attempts, and the bike was removed (lines 652 to 682). The same line ridden faster into the
 -- block ended "hit something" and the bike was laid at the first attempt (t432, t433, t436 and t437: line 643, 650,
--- 648 and 650 of each log), so only the slow stop left none. Back, not elsewhere, because the bike rode over that
--- ground a moment before. Offline, not in the game: 52f04a8e's place tests replayed on trial t431's survey of that
--- square (97 by 97 rays straight down, 0.25 m apart), on ride ends with the 2.2 m behind them within 0.12 m of the
--- ground under them, left 4567 of 61731 with no place; half a length back gave one for 3212 of them and a whole length
--- back 817 more; tried alone, half and a whole length ahead gave 1443 and 1780, and the sides 0.5 and 1.0 m further out
--- 1658 and 2375 (sim7.py and sweep7.py beside t431's survey). A moved-back place is on the line the bike came along
--- only when its heading at the ride's end is the way it travelled; and the rays see tops only, so a thin thing between
--- them (a rail) is not seen there, as for the places at the ride's end.
+-- 648 and 650 of each log), so of t432 to t438 only the slow stop left none (no later screenshot of t424, the plain
+-- play copy, "hit something" on this square, shows a bike either, for a cause not known). Back, not elsewhere, because
+-- the bike rode over that ground a moment before. Offline, not in the game: 52f04a8e's place tests replayed on trial
+-- t431's survey of that square (97 by 97 rays straight down, 0.25 m apart), on ride ends with the 2.2 m behind them
+-- within 0.12 m of the ground under them, as upright stops with the rider on the line, left 4567 of 61731 with no
+-- place; half a length back gave one for 3212 of them and a whole length back 817 more (3256 and 854 more with a
+-- crash's root 0.66 m up and the rider 0.88 m ahead); tried alone, half and a whole length ahead gave 1443 and 1780,
+-- and the sides 0.5 and 1.0 m further out 1658 and 2375 (sim7.py and sweep7.py beside t431's survey). A moved-back
+-- place is on the line the bike came along only when its heading at the ride's end is the way it travelled; and the
+-- rays see tops only, so a thin thing between them (a rail) is not seen there, as for the places at the ride's end.
+-- Its plane is compared with the root's height first, as any side's: after a ride that ended in the air, a top behind
+-- within SIDE_STEP_M of the root's height, as a ledge the bike came off, takes the bike a whole length back on it
+-- (constructed worlds, night 14's review, not the game). Ground behind more than 1 m over the ride's end, where the
+-- rays start, is no ground, so on ground rising behind by more than about 0.46 (25 degrees) the whole length back is
+-- never laid.
 local BEHIND={.5,1}
 -- Once the bike is laid the rider is watched for a while, as the read made then follows the riding bike, not where the
 -- rider comes to rest (RIDER_AT_END_M): in trial t361 the rider lay inside the lying bike's boxes a second after it was
@@ -613,7 +623,10 @@ function P.new(R)
         -- A side place, from the boxes on flat ground with that side's recline at the ride's end: u, the horizontal
         -- of the bike's own up axis (the way that side lies), the corners' extent [t0,t1] along u and [a0,a1] along
         -- the heading (shipped boxes: t0 about -0.010, t1 about 1.025, a0 and a1 about -0.729 and 0.729; at a
-        -- moved-back attempt both less behind, 0.729 or 1.458 m), and the shift along u. With the rider r_s along u
+        -- moved-back attempt both less behind, 0.729 or 1.458 m), and the shift along u. The extents are of the bike
+        -- reclined on flat ground; on a sloped plane it rests reclined on that plane, so its corners can lie a little
+        -- beyond them (a half-back lay's front-most corner up to 8 mm ahead of the ride's end on the constructed planes to
+        -- 35 degrees tried in night 14, 3.4 mm on t438's paving in its case). With the rider r_s along u
         -- and r_a along the heading from the ride's end: none when the rider is beyond the bike's ends, further than
         -- ALONG_CLEAR_M along, or beyond its far side, LAY_CLEAR_M past t1;
         -- otherwise enough to put the nearest corner LAY_CLEAR_M beyond the rider, and none if it already is. A rider

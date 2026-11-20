@@ -3167,7 +3167,7 @@ function T.run()
         local _,_,_,front=lying_on(f.sets,SHIPPED,f.root,f.side,f.heading,0)
         -- On flat ground the front-most corner would be at the ride's end; the paving's tilt reclines the bike a little
         -- differently and puts it 3.4 mm ahead. The block's face is 0.56 m or more ahead.
-        check(front<=.005 and front<T438.face,"every box corner behind the ride's end along the heading, to 5 mm, short of the block's face: "..front)
+        check(front<=.005 and front<T438.face,"no box corner more than 5 mm ahead of the ride's end along the heading, short of the block's face: "..front)
         -- The watch starts at this lay, from this attempt's read.
         for _=1,29 do f.now+=16;f.step() end
         check(f.rider_reads==2,"no read for 29 ticks")
@@ -3446,6 +3446,212 @@ function T.run()
         local m1,m2=stepped(l),stepped(l)
         check(m1.clock==1 and m1.rays==19 and m2.clock==0 and m2.rays==7 and l.owner:status().settled,"second leave: a first attempt, then its own half-extent attempt: "..m1.rays.." "..m2.rays)
         budget(l,"second leave")
+    end)
+
+    -- Night 14's review of a27ccf6a: each case below fails with one change to parked_bike.lua that every case above
+    -- let through (named in each).
+    case("round seven: laid by the sixth round's whole-extent attempt after five misses, the watch's one more attempt there finds no place: no miss is counted and the bike stays",function()
+        -- Five rounds with no ground; then the sixth round's half places refused by a top under their front corners and
+        -- the whole-extent place taken; the rider at rest from the watch's second read, inside the moved footprint
+        -- (0.8 m to the first side, 1.5 m behind), and no ground for the one more attempt. A one more attempt never
+        -- counts: counted, it would be the sixth miss and remove the bike lying there (the stage block's own "if again
+        -- then return end" taken out).
+        local places={}
+        for k=1,3*GIVE_UP_ATTEMPTS do places[k]={0,0} end
+        places[#places+1]={.8,-1.5}
+        local f=laid(wb(path(places)))
+        f.ground=function() return nil end
+        check(f.leave(),"drawn")
+        for _=1,GIVE_UP_ATTEMPTS-1 do round(f) end
+        check(f.removes==0 and f.owner:status().visible and f.rider_reads==3*(GIVE_UP_ATTEMPTS-1),"five misses, still drawn, three reads a round")
+        f.ground=function(x,z) local _,a=t_a(f,x,z);if a>-.30 then return f.root[2]+.50 end;return f.root[2] end
+        local a,b,c=stepped(f,500),stepped(f),stepped(f)
+        local s,_,along=placed(f)
+        check(f.owner:status().settled and a.rays==19 and b.rays==14 and c.rays==7 and s==1 and math.abs(along+1.4576)<2e-4,
+            "laid by the sixth round's whole-extent attempt, the first side 1.458 m back: "..a.rays.." "..b.rays.." "..c.rays.." "..along)
+        local lay=f.copy()
+        f.ground=function() return nil end
+        local per={}
+        for t=1,700 do per[t]=stepped(f) end
+        local at={}
+        for t,p in per do if p.rays>0 then at[#at+1]=t end end
+        check(same(at,{90}) and per[90].rays==2 and per[90].in_place==0 and per[90].reads==1,
+            "the one more attempt at the third read, each side refused at its first ray, no in place: "..list(at))
+        check(f.removes==0 and drawn_as(f,lay) and f.owner:status().settled and f.owner:status().visible,"nothing published, nothing removed: removes "..f.removes)
+        budget(f,"the last round")
+    end)
+
+    case("round seven: the level's name between the ticks of a round: a change drops the round with the candidate, a name that cannot be read holds it",function()
+        -- A change read at the half-extent tick, or at the whole-extent tick after a refused half: the candidate is
+        -- cleared there, before any rider read, ray or clock read, and no SDK call follows. Fails when a moved-back tick
+        -- skips the level read (the old level's candidate then searched in the new level).
+        for _,at in {1,2} do
+            local f=laid(wb(rider_at(0,0)))
+            f.ground=function(x,z) local _,a=t_a(f,x,z);if a>-.30 then return f.root[2]+.50 end;return f.root[2] end
+            check(f.leave(),at..": drawn")
+            local a=stepped(f,500)
+            check(a.rays==19 and not f.owner:status().settled,at..": the first attempt lays nothing")
+            if at==2 then local b=stepped(f);check(b.rays==14 and not f.owner:status().settled,at..": the half refused: "..b.rays) end
+            f.world="another level"
+            local c=stepped(f)
+            check(c.rays==0 and c.reads==0 and c.clock==0 and gone(f),at..": the name change drops the round: "..c.rays.." "..c.reads)
+            local before=calls(f)
+            ticks(f,100)
+            check(calls(f)==before,at..": no SDK call after: "..before.." against "..calls(f))
+        end
+        -- A name that cannot be read at the half-extent tick is not evidence of travel: nothing is read or cast, and the
+        -- half-extent attempt runs at the next tick that reads the name, with no clock read, alone on it.
+        local f=laid(wb(rider_at(0,0)))
+        blocked(f)
+        check(f.leave(),"unreadable: drawn")
+        stepped(f,500)
+        f.world=""
+        local b=stepped(f)
+        check(b.rays==0 and b.reads==0 and b.clock==0 and not f.owner:status().settled and f.owner:status().visible,"unreadable: no read and no ray")
+        f.world="flat level"
+        local c=stepped(f)
+        local _,_,along=placed(f)
+        check(f.owner:status().settled and c.rays==7 and c.clock==0 and c.reads==1 and math.abs(along+.7288)<2e-4,"unreadable: then the half-extent attempt: "..c.rays)
+        budget(f,"unreadable")
+    end)
+
+    case("round seven: the candidate going inside the whole-extent attempt neither counts nor moves the round on: given up at the sixth whole round",function()
+        -- As the nothing-passes case: 19, 15 and 15 rays a round. Four misses; round five's whole-extent attempt is cut by
+        -- a Mount's suspend at its third ray; after the refused Mount's resume the whole-extent attempt runs again (15
+        -- rays, no clock read) and is round five's miss. The resume cleared the retry time (as at 52f04a8e), so round
+        -- six's first attempt follows on the next tick; it is given up at its whole-extent attempt. Fails when a
+        -- candidate gone in a whole-extent ray counts a miss (given up a round early).
+        local f=laid(wb(rider_at(0,0)))
+        f.ground=function(x,z,y,n) if n==19 then return nil end;if f.in_place(x,z) then return y end;return y-.30 end
+        check(f.leave(),"drawn")
+        for _=1,4 do round(f) end
+        check(f.removes==0 and f.owner:status().visible,"four misses, drawn")
+        stepped(f,500);stepped(f)
+        f.on_ray=function(n) if n==3 then f.on_ray=nil;f.owner:suspend() end end
+        local w=stepped(f)
+        check(w.rays==3 and f.removes==8 and not f.owner:status().settled,"suspended inside the whole-extent attempt: "..w.rays)
+        check(f.owner:resume(),"resumed")
+        local again=stepped(f)
+        check(again.rays==15 and again.clock==0 and again.in_place==0 and again.reads==1,"the whole-extent attempt again: "..again.rays.." "..again.clock)
+        check(f.owner:status().visible and not f.owner:status().settled,"five misses: still drawn")
+        local removes=f.removes
+        local r1,r2=stepped(f),stepped(f)
+        check(r1.rays==19 and r1.clock==1 and r2.rays==15 and f.removes==removes and f.owner:status().visible,"round six's first and half-extent attempts: "..r1.rays.." "..r2.rays)
+        local r3=stepped(f)
+        check(r3.rays==15 and f.removes==removes+8 and gone(f),"given up at round six's whole-extent attempt: "..r3.rays)
+        budget(f,"gone in the whole")
+    end)
+
+    case("round seven: a moved-back place on ground sloping along the heading: its plane carried back to the ride's end's own x,z",function()
+        -- Ground rising 0.55 along the heading (29 degrees) through the ride's end, the bike upright on it; every ray of
+        -- the first attempt (and, for the whole extent, of the half-extent attempt) misses. Carried back to the ride's
+        -- end the moved place's plane is the ride's end's ground: laid on seven rays, none at the ride's end. Carried
+        -- from the unmoved place, or not carried, it is 0.40 m (half) or 0.80 m (whole) off it, the ray at the ride's
+        -- end finds the ride's end's ground and the place is refused. Downhill (ground rising 0.55 behind) the half
+        -- place is laid the same way; the whole place's back corners would be 1.20 m over the ride's end, above where the
+        -- rays start (1 m up), so it has no ground and is refused at each side's second ray.
+        for _,o in {{sa=.55,k=1},{sa=.55,k=2},{sa=-.55,k=1},{sa=-.55,k=2,refused=true}} do
+            local why=o.sa.." "..o.k
+            local h={math.sin(.7),0,math.cos(.7)}
+            local f=laid({yaw=.7,boxes=SHIPPED,skater=rider_at(0,0),b=o.sa*h[1],c=o.sa*h[3]})
+            f.ground=function(_,_,y) if #f.per_step<o.k then return nil end;return y end
+            check(f.leave(),why..": drawn")
+            stepped(f,500)
+            for _=2,o.k do stepped(f) end
+            local last=stepped(f)
+            if o.refused then
+                check(not f.owner:status().settled and last.rays==4 and last.at_end==0,why..": no ground over the rays' start: "..last.rays)
+            else
+                check(f.owner:status().settled and last.rays==7 and last.at_end==0 and last.in_place==0,why..": laid on seven rays, none at the ride's end: "..last.rays.." "..last.at_end)
+                local s,_,along=placed(f)
+                check(s==1 and math.abs(along+.7288*o.k)<2e-3,why..": the first side, moved back by the stage: "..along)
+                check(math.abs(low_over(f,SHIPPED,{a=0,b=f.b,c=f.c})-.015)<1e-4,why..": its lowest box corner 15 mm over the slope")
+            end
+            budget(f,why)
+        end
+        -- A bike ridden up a slope to a block: a top 0.90 m up from 0.30 m behind the ride's end on, and behind it ground
+        -- rising 0.25 m a metre to the ride's end's height (review of a27ccf6a). The first attempt and the half places
+        -- meet the top; the whole-extent place lies on the slope and is laid there.
+        local f=laid(wb(rider_at(0,0)))
+        f.ground=function(x,z) local _,a=t_a(f,x,z);if a>-.30 then return f.root[2]+.90 end;return f.root[2]+.25*a end
+        check(f.leave(),"up to a block: drawn")
+        local a,b,c=stepped(f,500),stepped(f),stepped(f)
+        local _,_,along=placed(f)
+        check(f.owner:status().settled and c.rays==7 and c.at_end==0 and math.abs(along+1.4576)<2e-3,
+            "up to a block: laid by the whole-extent attempt on seven rays, 1.458 m back: "..a.rays.." "..b.rays.." "..c.rays)
+        budget(f,"up to a block")
+    end)
+
+    case("round seven: a moved-back place's rays and the bike's origin move back by the same share of the frame's own extent, with the shipped boxes and with longer ones",function()
+        -- The rider at the ride's end; every ray of the attempts before the stage misses. At stage k the seven rays are at
+        -- the seven spots of the side frame's footprint moved back by BEHIND[k] of its own extent along the heading (the
+        -- centre, the four corners, two across the middle), shifted by the rule from the moved footprint, and part 1's
+        -- origin is moved back by the same; at the half extent on flat ground the front-most box corner is at the ride's
+        -- end. The longer boxes (every part 1.2 m long) give the frame an extent other than the shipped 1.458 m. Fails
+        -- when the footprint moves back by less than the origin, and when the offset is a fixed length.
+        for _,boxes in {SHIPPED,same_boxes({-.1,0,-.6},{.1,.4,.6})} do
+            local e=extents({yaw=.7,boxes=boxes})[1]
+            local long=boxes~=SHIPPED
+            if long then check(math.abs((e.a1-e.a0)-1.4576)>.5,"the longer boxes' extent: "..(e.a1-e.a0)) end
+            for _,k in {1,2} do
+                local why=(long and "longer " or "shipped ")..k
+                local f=laid({yaw=.7,boxes=boxes,skater=rider_at(0,0)})
+                f.ground=function(_,_,y) if #f.per_step<k then return nil end;return y end
+                check(f.leave(),why..": drawn")
+                stepped(f,500)
+                for _=2,k do stepped(f) end
+                local from=#f.rays
+                local last=stepped(f)
+                check(f.owner:status().settled and last.rays==7,why..": laid on seven rays: "..last.rays)
+                local m=moved(e,k)
+                local shift=rule_shift(0,0,m)
+                local am=(m.a0+m.a1)/2
+                local want={{(m.t0+m.t1)/2,am},{m.t0,m.a0},{m.t1,m.a0},{m.t1,m.a1},{m.t0,m.a1},{m.t0+(m.t1-m.t0)/4,am},{m.t0+3*(m.t1-m.t0)/4,am}}
+                for i,spot in want do
+                    local t,a=t_a(f,f.rays[from+i][1],f.rays[from+i][2])
+                    check(math.abs(t-shift-spot[1])<1e-5 and math.abs(a-spot[2])<1e-5,why..": ray "..i.." at its spot of the moved footprint: "..(t-shift).." "..a.." against "..spot[1].." "..spot[2])
+                end
+                local s,got,along=placed(f)
+                check(s==1 and math.abs(got-shift)<1e-5 and math.abs(along+BEHIND[k]*(e.a1-e.a0))<1e-5,why..": the origin back by "..BEHIND[k].." of "..(e.a1-e.a0)..": "..along)
+                -- The drawn boxes' ends along the heading are the moved footprint's; both sets of boxes are as long ahead of
+                -- the root as behind it, so at the half extent the front end is at the ride's end.
+                local _,_,back,front=lying_on(f.sets,boxes,f.root,f.side,f.heading,f.root[2])
+                check(math.abs(back-m.a0)<1e-5 and math.abs(front-m.a1)<1e-5,why..": the drawn boxes' ends are the moved footprint's: "..back.." "..front)
+                if k==1 then check(math.abs(front)<1e-5,why..": the front-most box corner at the ride's end: "..front) end
+                budget(f,why)
+            end
+        end
+    end)
+
+    case("round seven: the rider against the moved footprint's far side and on the line",function()
+        -- The block ahead refuses the first attempt. A rider 1.6 m to the first side and 1.0 m behind is beside the
+        -- half-moved footprint along the heading but beyond its far side by more than LAY_CLEAR_M: neither side is
+        -- moved, and the first side is laid half back at shift 0 (fails when the far-side test is left out at a
+        -- moved-back attempt: the first side's shift is then 2.03 m, so the other side is tried first and laid). A
+        -- rider 0.015 m across is on the line (RIDER_AT_END_M): the shift is LAY_CLEAR_M - t0, as at an upright stop
+        -- (fails when on_line is taken at first attempts only: 0.445 m).
+        local e=extents({yaw=.7,boxes=SHIPPED})
+        local f=laid(wb(rider_at(1.6,-1.0)))
+        blocked(f)
+        check(f.leave(),"far side: drawn")
+        stepped(f,500)
+        local b=stepped(f)
+        local m=moved(e[1],1)
+        check(-1.0>m.a0-ALONG_CLEAR_M and -1.0<m.a1+ALONG_CLEAR_M and 1.6>=m.t1+LAY_CLEAR_M and rule_shift(1.6,-1.0,m)==0 and rule_shift(-1.6,-1.0,moved(e[-1],1))==0,
+            "far side: the rule moves neither side")
+        local s,shift,along=placed(f)
+        check(f.owner:status().settled and b.rays==7 and s==1 and math.abs(shift)<1e-6 and math.abs(along+.7288)<2e-4,
+            "far side: the first side at shift 0, half back: "..s.." "..shift.." "..along)
+        budget(f,"far side")
+        local g=laid(wb(rider_at(.015,-.043)))
+        blocked(g)
+        check(g.leave(),"on the line: drawn")
+        stepped(g,500)
+        local c=stepped(g)
+        local s2,shift2,along2=placed(g)
+        check(g.owner:status().settled and c.rays==7 and s2==1 and math.abs(shift2-(LAY_CLEAR_M-e[1].t0))<1e-6 and math.abs(along2+.7288)<2e-4,
+            "on the line: the first side at LAY_CLEAR_M - t0, half back: "..s2.." "..shift2.." "..along2)
+        budget(g,"on the line")
     end)
 
     case("the parked bike's SDK calls tick by tick through one cycle in the game's order, printed for the trial",function()

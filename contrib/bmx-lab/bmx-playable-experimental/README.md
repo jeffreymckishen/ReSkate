@@ -956,7 +956,21 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   t375 to t398 in parked_bike.lua only. Not seen in the game in these trials: a place 0.003 to 0.010 m uneven (the
   most uneven a bike was laid on read 0.0015 m: t416 line 732, t419 line 647), a lay on ground 0.20 to 0.32 m above
   where the ride ended, where it stood beyond its limits of before, and a refused Mount after a removal that got as
-  far as making the bike. Known: the
+  far as making the bike. In t423 and t424 (2026-11-19, the plain copy at fd221d64, the play set c18) the bike lies
+  beside the rider after t423's upright stop (screenshots 05-025s, 06-030s). In t424 the ride ended with a hit at
+  4.0 m/s (line 631) at a concrete block on a paved square, where the rider then stood 2.3 m from where t395's rider
+  stood (the Return's looks: t424 line 638, t395 line 658): one screenshot (06-018s) shows the bike drawn on end at
+  the block's side behind the standing rider, and
+  none of the twenty after it (07-021s to 26-078s) shows a bike. The plain copy logs no line of the parked bike, so
+  which places were refused, and that it was the removal, is not logged; the parked bike's share of a tick through
+  the next Mount was 0.002 ms (line 676), as with nothing parked. In t428 to t430 (2026-11-20, the trial copy with
+  the rider moved onto that square before the pad played) the ride ended upright at one spot beside a block each
+  time: the side tried first read 0.576 m on five of its rays and was refused as uneven, and the bike was laid to
+  the other side on fourteen rays (t428 lines 648 to 656, t429 lines 649 to 657, t430 lines 639 to 647); a
+  screenshot of t428 (11-033s) shows it lying beside the rider. A hit like t424's was not got again with the trial
+  copy's lines. Known, from t424 and the code, not confirmed by a log: a ride that ends against something raised
+  can find no place and so leave no bike, as each side's place is 1.46 m long along the heading and centred on
+  where the ride ended, so half of it can reach onto what was hit. Known: the
   0.42 m is
   worked out on flat ground; on a bank the tilt brings the nearest part closer: in constructed runs with the shipped
   mesh's boxes and the bank falling in 16 directions, down to 0.37 m on a 20 degree bank and 0.30 m on a 34 degree

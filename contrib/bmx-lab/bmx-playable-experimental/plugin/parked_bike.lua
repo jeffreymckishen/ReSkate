@@ -120,7 +120,10 @@ local SINK_M=.32
 -- 653 to 656, 676 to 679: both sides refused, in place at residual 0.0055 as line 647), not in the game: in place was
 -- laid over the rider's read, for good.
 local IN_PLACE_NEAR_RESIDUAL_M=.003
--- First attempts for one ride's end that find no place before the bike is no longer drawn: about 2.5 s, RETRY_MS apart.
+-- Rounds for one ride's end that find no place before the bike is no longer drawn: about 2.5 s, their first attempts
+-- RETRY_MS apart. A miss is a round: a first attempt with no place, then its moved-back attempts (BEHIND) on the next
+-- ticks with none either, so the bike is removed on the tick of the last round's last attempt, two ticks later than
+-- when a miss was one first attempt (52f04a8e).
 -- Then its parts are removed and nothing more is tried or read for that ride's end; the next ride's end leaves and
 -- lays its bike as before. A bike drawn as the ride left it, for as long as the player stays, is worse than none: no
 -- parked bike was drawn before trials t176 to t178 (held, above), and the next Mount makes the bike wherever the rider
@@ -132,9 +135,27 @@ local IN_PLACE_NEAR_RESIDUAL_M=.003
 -- long wait, as in t394 (136 attempts of 19 rays refused, the 137th laying it 69.5 s after the first, lines 646 and
 -- 1147 to 1151) and t386 (laid 7.2 s after the ride's end, lines 628 and 723), and the cost of an attempt every half
 -- second for as long as nothing passes. Attempts that end because the candidate went, or that
--- retry a pending publication, are not counted; the count stays with the ride's end through a Mount's suspend and a
--- refused Mount's resume; the watch's one more attempt is not a first attempt and never counts.
+-- retry a pending publication, are not counted and do not move a round on; the count, and which attempt of its round
+-- is next, stay with the ride's end through a Mount's suspend and a refused Mount's resume; the watch's one more
+-- attempt is not a first attempt and never counts.
 local GIVE_UP_ATTEMPTS=6
+-- How far a moved-back attempt moves the whole place back against the heading, as shares of the lying bike's extent
+-- along the heading (a1 - a0 of the side's frame, 1.458 m with the shipped boxes), in the order tried, one attempt a
+-- tick after a first attempt that finds no place. In trial t438 (2026-11-20, the plugin at 52f04a8e with the trial
+-- copy's log lines, ReSkate.log) the bike was ridden slowly up to a concrete block and stopped upright against it, the
+-- ride ended by the Return (line 637): both sides' two rays 0.73 m ahead met the block's top 0.713 m up and the sides
+-- were refused by their planes (lines 645, 647), and in place on the paving was refused with the rider too near (lines
+-- 649, 650), at all six attempts, and the bike was removed (lines 652 to 682). The same line ridden faster into the
+-- block ended "hit something" and the bike was laid at the first attempt (t432, t433, t436 and t437: line 643, 650,
+-- 648 and 650 of each log), so only the slow stop left none. Back, not elsewhere, because the bike rode over that
+-- ground a moment before. Offline, not in the game: 52f04a8e's place tests replayed on trial t431's survey of that
+-- square (97 by 97 rays straight down, 0.25 m apart), on ride ends with the 2.2 m behind them within 0.12 m of the
+-- ground under them, left 4567 of 61731 with no place; half a length back gave one for 3212 of them and a whole length
+-- back 817 more; tried alone, half and a whole length ahead gave 1443 and 1780, and the sides 0.5 and 1.0 m further out
+-- 1658 and 2375 (sim7.py and sweep7.py beside t431's survey). A moved-back place is on the line the bike came along
+-- only when its heading at the ride's end is the way it travelled; and the rays see tops only, so a thin thing between
+-- them (a rail) is not seen there, as for the places at the ride's end.
+local BEHIND={.5,1}
 -- Once the bike is laid the rider is watched for a while, as the read made then follows the riding bike, not where the
 -- rider comes to rest (RIDER_AT_END_M): in trial t361 the rider lay inside the lying bike's boxes a second after it was
 -- laid. One read every this many ticks of step, which runs once a tick, so no clock is read: about half a second, as
@@ -440,14 +461,15 @@ function P.new(R)
         -- attempt, with that read.
         local again=nil
         if candidate.settled and not candidate.pending then
-            -- The watch, from the attempt that laid the bike: a tick counted each step, one skater.get every WATCH_TICKS
-            -- ticks and no other call, WATCH_READS reads at most, and nothing after it ends. A read the settle attempt
-            -- would not take ends it. A rider still at this read and the read before is at rest; a rider who moved more
-            -- than REST_M at either is not acted on, also when they are crossing the bike. A rider at rest is checked
-            -- against where the bike lies, with KEEP_CLEAR_M: not too near, nothing happens and the watch goes on, as the
-            -- game may yet move the rider (it did 1 to 5 s after the ride's end, WATCH_READS); too near, the watch ends
-            -- and the attempt below runs once more, on this tick, with this read. The lying bike keeps its matrices and
-            -- stays settled until new ones are published.
+            -- The watch, from the attempt that laid the bike: a tick counted each step, one skater.get every
+            -- WATCH_TICKS ticks and no other call, WATCH_READS reads at most, and nothing after it ends. A read the
+            -- settle attempt would not take ends it. A rider still at this read and the read before is at rest; a rider
+            -- who moved more than REST_M at either is not acted on, also when they are crossing the bike. A rider at
+            -- rest is checked against where the bike lies, with KEEP_CLEAR_M: not too near, nothing happens and the
+            -- watch goes on, as the game may yet move the rider (it did 1 to 5 s after the ride's end, WATCH_READS);
+            -- too near, the watch ends and the attempt below runs once more, on this tick, with this read, at the
+            -- offset back the bike was laid at (BEHIND; none, as before, for a first attempt's lay). The lying bike
+            -- keeps its matrices and stays settled until new ones are published.
             local watch=candidate.watch
             if not watch then return end
             watch.ticks+=1
@@ -464,8 +486,10 @@ function P.new(R)
                 return
             end
             candidate.watch=nil
-            again={x=x,z=z,place=watch.place,shift=watch.shift}
-        else
+            again={x=x,z=z,place=watch.place,shift=watch.shift,behind=watch.behind}
+        elseif candidate.pending or not candidate.behind then
+            -- A first attempt, or a pending publication's retry, which comes before any moved-back attempt; a
+            -- moved-back attempt reads no clock and waits for none: it runs on the tick after the attempt before it.
             local now=clock(candidate,version)
             if not now or candidate.retry_at and now<candidate.retry_at then return end
             candidate.retry_at=now+RETRY_MS
@@ -475,27 +499,37 @@ function P.new(R)
                 return
             end
         end
+        -- Which moved-back attempt this is (an index of BEHIND), or nil for a first attempt; the one more attempt takes
+        -- the stage the bike was laid at.
+        local stage
+        if again then stage=again.behind else stage=candidate.behind end
         -- Streaming can take longer than a few frames. Retry at most once per half second.
         -- The bike is laid down beside where the ride ended, clear of the rider. After a Return from an upright stop
         -- the game stands the rider on the skateboard at the bike's own root (trial t176, 2026-11-19: the Return's look
         -- 4 cm from the leave's root), so a bike laid where it stood was drawn through the rider's foot and board in
         -- every close screenshot between rides of trials t176 to t178; after a crash the rider is somewhere else
-        -- (t207, LAY_CLEAR_M). So the rider's place is read once a first attempt, here, and then by the watch above
-        -- (skater.get; not available, the rider is taken to be at the ride's end, which gives the place of 194a94b4);
-        -- the one more attempt after the watch takes the watch's read and reads nothing itself. Three places are
-        -- tried, the first whose ground passes taken: to the side the bike has always reclined to, to the other side
-        -- with the recline mirrored, in that order unless the other side's shift is smaller by more than
-        -- SIDE_PREFER_M, and then in place as before, refused when its ground is more than SINK_M over the ride's end,
-        -- or beyond the limits of before (IN_PLACE_NEAR_RESIDUAL_M) within KEEP_CLEAR_M of the rider read.
+        -- (t207, LAY_CLEAR_M). So the rider's place is read once an attempt, here, first and moved-back alike, and
+        -- then by the watch above (skater.get; not available, the rider is taken to be at the ride's end, which gives
+        -- the place of 194a94b4); the one more attempt after the watch takes the watch's read and reads nothing itself.
+        -- A first attempt tries three places, the first whose ground passes taken: to the side the bike has always
+        -- reclined to, to the other side with the recline mirrored, in that order unless the other side's shift is
+        -- smaller by more than SIDE_PREFER_M, and then in place as before, refused when its ground is more than SINK_M
+        -- over the ride's end, or beyond the limits of before (IN_PLACE_NEAR_RESIDUAL_M) within KEEP_CLEAR_M of the
+        -- rider read. A moved-back attempt (stage) tries the two sides only, by the same rules, with the whole
+        -- footprint moved back against the heading by BEHIND[stage] of its extent along the heading before the shift
+        -- is found, so the shift, the order of the sides, the rays and the watch's too_near all take the moved
+        -- footprint; the plane is still carried back to the ride's end's own x,z.
         -- Each side place is moved off the ride's end along the way the bike's own top points once reclined on
         -- flat ground (shift), until its nearest box corner is LAY_CLEAR_M beyond the rider, or not at all when the
         -- rider is beyond the bike's ends or its far side; and its ground is measured where it will lie, on seven rays;
         -- a side place whose ground is more than SINK_M over the ride's end is refused, and one more than SIDE_STEP_M
         -- over or under it when it is as far from the ground found under the ride's end (one more ray, cast only then,
-        -- once an attempt). At most 19 rays an attempt (7, 7 and 5, or 7, 1, 7 and 4: in place reuses the ray at
-        -- the ride's end): with the Return's look's 45 on the same tick, 64, the SDK's limit a tick for the plugin
-        -- (plugin_api.cpp raycast refuses the ray after raycasts_per_tick, 64 in plugin_vm.h). None passing, the
-        -- bike stays as the ride left it and the next attempt comes RETRY_MS later, as before, until GIVE_UP_ATTEMPTS.
+        -- once an attempt). At most 19 rays a first attempt (7, 7 and 5, or 7, 1, 7 and 4: in place reuses the ray at
+        -- the ride's end) and 15 a moved-back one (7, 1 and 7), and never two attempts on one tick: with the Return's
+        -- look's 45 on the same tick, 64 at most, the SDK's limit a tick for the plugin (plugin_api.cpp raycast refuses
+        -- the ray after raycasts_per_tick, 64 in plugin_vm.h). None passing at a first attempt, the bike stays as the
+        -- ride left it and the round's moved-back attempts run on the next ticks; none passing at the last of them, the
+        -- next round's first attempt comes RETRY_MS after this round's, as before, until GIVE_UP_ATTEMPTS.
         local root=candidate.root
         -- The rider from the ride's end, (rx,rz); (0,0) when the read gives no plain table with a finite vector position.
         local rx,rz=0,0
@@ -578,9 +612,10 @@ function P.new(R)
         end
         -- A side place, from the boxes on flat ground with that side's recline at the ride's end: u, the horizontal
         -- of the bike's own up axis (the way that side lies), the corners' extent [t0,t1] along u and [a0,a1] along
-        -- the heading (shipped boxes: t0 about -0.010, t1 about 1.025, a0 and a1 about -0.729 and 0.729), and the
-        -- shift along u. With the rider r_s along u and r_a along the heading from the ride's end: none when the rider
-        -- is beyond the bike's ends, further than ALONG_CLEAR_M along, or beyond its far side, LAY_CLEAR_M past t1;
+        -- the heading (shipped boxes: t0 about -0.010, t1 about 1.025, a0 and a1 about -0.729 and 0.729; at a
+        -- moved-back attempt both less behind, 0.729 or 1.458 m), and the shift along u. With the rider r_s along u
+        -- and r_a along the heading from the ride's end: none when the rider is beyond the bike's ends, further than
+        -- ALONG_CLEAR_M along, or beyond its far side, LAY_CLEAR_M past t1;
         -- otherwise enough to put the nearest corner LAY_CLEAR_M beyond the rider, and none if it already is. A rider
         -- on_line is taken to be on the plane (r_s = 0), as at an upright stop; then the shift is LAY_CLEAR_M - t0,
         -- 0.430 m (0.310 m, the offset of 194a94b4, while LAY_CLEAR_M was 0.30 m). The smaller of the two sides' shifts
@@ -600,45 +635,57 @@ function P.new(R)
                 local t,a=dx*across[1]+dz*across[3],dx*along[1]+dz*along[3]
                 t0,t1,a0,a1=math.min(t0,t),math.max(t1,t),math.min(a0,a),math.max(a1,a)
             end) then return nil end
+            -- A moved-back attempt moves the whole footprint back against the heading by its stage's share of the
+            -- footprint's own length, before the shift is found, so the shift, the rays and too_near all take the
+            -- moved footprint.
+            local behind=0
+            if stage then behind=BEHIND[stage]*(a1-a0);a0,a1=a0-behind,a1-behind end
             local r_s=on_line and 0 or rx*across[1]+rz*across[3]
             local r_a=rx*along[1]+rz*along[3]
             local shift=0
             if r_a>=a0-ALONG_CLEAR_M and r_a<=a1+ALONG_CLEAR_M and r_s<t1+LAY_CLEAR_M then
                 shift=math.max(0,LAY_CLEAR_M+r_s-t0)
             end
-            return {side=side,across=across,along=along,t0=t0,t1=t1,a0=a0,a1=a1,shift=shift}
+            return {side=side,across=across,along=along,t0=t0,t1=t1,a0=a0,a1=a1,shift=shift,behind=behind}
         end
-        -- The place of a side's frame: the root moved shift along u, and seven spots for the ground, the centre and four
-        -- corners of the lying bike's footprint (a rectangle along the heading) and two more across its middle, a
-        -- quarter of its width in from each long side. The corners alone leave the footprint's middle unseen across
-        -- about 0.52 m (the shipped boxes: 1.03 m wide): a bench or low wall along the heading there was missed and the
-        -- bike drawn through it. With the two more, no span across the middle is wider than a quarter of the width,
-        -- 0.26 m.
+        -- The place of a side's frame: the root moved shift along u and behind back against the heading, and seven
+        -- spots for the ground, the centre and four corners of the lying bike's footprint (a rectangle along the
+        -- heading) and two more across its middle, a quarter of its width in from each long side. The corners alone
+        -- leave the footprint's middle unseen across about 0.52 m (the shipped boxes: 1.03 m wide): a bench or low wall
+        -- along the heading there was missed and the bike drawn through it. With the two more, no span across the
+        -- middle is wider than a quarter of the width, 0.26 m.
         local function side_place(frame)
             local across,along,t0,t1,a0,a1=frame.across,frame.along,frame.t0,frame.t1,frame.a0,frame.a1
             local x,z=root[1]+across[1]*frame.shift,root[3]+across[3]*frame.shift
             local function spot(t,a) return {x+across[1]*t+along[1]*a,z+across[3]*t+along[3]*a} end
             local am=(a0+a1)/2
-            return {x=x,z=z,spots={spot((t0+t1)/2,am),spot(t0,a0),spot(t1,a0),spot(t1,a1),spot(t0,a1),
-                spot(t0+(t1-t0)/4,am),spot(t0+3*(t1-t0)/4,am)}}
+            local spots={spot((t0+t1)/2,am),spot(t0,a0),spot(t1,a0),spot(t1,a1),spot(t0,a1),
+                spot(t0+(t1-t0)/4,am),spot(t0+3*(t1-t0)/4,am)}
+            -- The spots moved with a0 and a1; the bike's origin, about which the plane is fitted and the bike rests,
+            -- moves back with them.
+            if frame.behind>0 then x,z=x-along[1]*frame.behind,z-along[3]*frame.behind end
+            return {x=x,z=z,spots=spots}
         end
         local first,other=side_frame(1),side_frame(-1)
-        -- Publish a place this attempt gives: side 1 or -1 (place) at its frame's shift, or in place (place 0, which the
-        -- watch takes as side 1 at shift 0). A first attempt starts the watch from the rider it read (the ride's end when
-        -- it read none), holding where the bike lies; the watch counts once the publication completes, by a later retry
-        -- when this one fails part-way. The one more attempt publishes nothing when it gives the place the bike lies in,
-        -- or a place within KEEP_CLEAR_M of the rider it was made for (too_near): a side at the rule's shift is always
-        -- clear of them, but in place, taken when both sides are refused, lies on the first side's footprint at shift 0,
-        -- which is where a rider too near a bike lying on that side is. Found by review in constructed worlds (a kerb
-        -- under one side, a lip under the other), not in the game; without the test the bike was laid over the rider.
+        -- Publish a place this attempt gives: side 1 or -1 (place) at its frame's shift, or in place (place 0, which
+        -- the watch takes as side 1 at shift 0). A first or moved-back attempt starts the watch from the rider it read
+        -- (the ride's end when it read none), holding where the bike lies, its moved frame and the stage it was laid
+        -- at; the watch counts once the publication completes, by a later retry when this one fails part-way. The one
+        -- more attempt publishes nothing when it gives the place the bike lies in, or a place within KEEP_CLEAR_M of
+        -- the rider it was made for (too_near): a side at the rule's shift is always clear of them, but in place, taken
+        -- when both sides are refused, lies on the first side's footprint at shift 0, which is where a rider too near a
+        -- bike lying on that side is. Found by review in constructed worlds (a kerb under one side, a lip under the
+        -- other), not in the game; without the test the bike was laid over the rider.
         local in_place=first
         local function lay(place,frame,matrices)
             local shift=place==0 and 0 or frame.shift
             if again and again.place==place and again.shift==shift then return end
             if again and (not frame or too_near(frame,shift,again.x,again.z)) then return end
+            -- Laying the bike ends the round; the watch keeps the stage it was laid at for its one more attempt.
+            if not again then candidate.behind=nil end
             if not again and not candidate.watched and frame then
                 candidate.watched=true
-                candidate.watch={x=rx,z=rz,still=false,ticks=0,reads=0,place=place,shift=shift,frame=frame}
+                candidate.watch={x=rx,z=rz,still=false,ticks=0,reads=0,place=place,shift=shift,frame=frame,behind=stage}
             end
             publish(candidate,version,matrices,true)
         end
@@ -668,6 +715,16 @@ function P.new(R)
                 if matrices then lay(side,frame,matrices) return end
             end
         end
+        if stage then
+            -- A moved-back attempt tries the two sides only: in place at the ride's end is what the first attempt
+            -- refused. None passing, the next stage comes on the next tick; after the last, the round is one miss.
+            if again then return end
+            if stage<#BEHIND then candidate.behind=stage+1;return end
+            candidate.behind=nil
+            candidate.misses=(candidate.misses or 0)+1
+            if candidate.misses>=GIVE_UP_ATTEMPTS then object:clear() end
+            return
+        end
         -- Neither side passed: in place, as before, on the five world-axis rays round the ride's end; the first is at
         -- the ride's end itself, so a ray cast there for a side in this attempt is used again, not cast twice. Its plane
         -- more than SINK_M over the ride's end is refused as a side's is; under it, as before, it is not. Beyond the
@@ -681,12 +738,13 @@ function P.new(R)
                 or in_place and not too_near(in_place,0,rx,rz))
             and rest(root[1],root[3],plane,1)
         if matrices then lay(0,in_place,matrices) return end
-        -- No place. A first attempt counts it, and the GIVE_UP_ATTEMPTS-th for this ride's end removes the bike: clear
-        -- drops the candidate, so step makes no call after it but retry_owed's for a removal that raised. The held set
-        -- and the level's name are kept. The one more attempt is not counted: the bike lies where it lies.
+        -- No place. At a first attempt it is not yet a miss: the round's first moved-back attempt runs at the next step
+        -- that reaches the search, with no clock read. The round's miss is counted at its last moved-back attempt (above),
+        -- and the GIVE_UP_ATTEMPTS-th for this ride's end removes the bike: clear drops the candidate, so step makes no
+        -- call after it but retry_owed's for a removal that raised. The held set and the level's name are kept. The one
+        -- more attempt is not counted and starts no moved-back attempt: the bike lies where it lies.
         if again then return end
-        candidate.misses=(candidate.misses or 0)+1
-        if candidate.misses>=GIVE_UP_ATTEMPTS then object:clear() end
+        candidate.behind=1
     end
     -- main.lua's handler for the SDK's level_unloading. Unlike unload it leaves this object open, so the next ride to
     -- end leaves its bike again. In this order, each before the removal calls, which can reenter: the generation fences

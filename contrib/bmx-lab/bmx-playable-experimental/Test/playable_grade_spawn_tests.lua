@@ -586,9 +586,11 @@ function Tests.run()
     for _=1,150 do now+=16;delayed:step() end
     check(delayed:status().visible and not delayed:status().settled,
         "more than 120 unavailable frames retain the measured bike")
-    -- Each attempt tries the two side places (seven rays each) and in place (five), each refused at its fifth here.
-    check(queries>15 and queries<=15*(1+math.floor((now-began)/500)),
-        "even failures at the fifth ray use at most one bounded attempt of 15 rays per half second")
+    -- Each round's first attempt tries the two side places (seven rays each) and in place (five), each refused at its
+    -- fifth here, 15 rays; its two moved-back attempts on the next two ticks (parked_bike.lua, round seven) the two
+    -- sides only, 10 each.
+    check(queries>35 and queries<=35*(1+math.floor((now-began)/500)),
+        "even failures at the fifth ray use at most one bounded round of 15, 10 and 10 rays per half second")
     missing_fifth=false;now+=500;delayed:step()
     check(delayed:status().settled and delayed:status().visible,"ground can settle the bike after a long streaming delay")
     local finished_queries=queries
@@ -599,13 +601,17 @@ function Tests.run()
     local given=waiting_bike()
     local removed=#removes
     for _=1,600 do now+=16;given:step() end
-    check(not given:status().visible and not given:status().settled and #removes==removed+8 and queries==90,
-        "600 unavailable frames give up at the sixth attempt: the eight parts removed, 15 rays each, then no query")
+    check(not given:status().visible and not given:status().settled and #removes==removed+8 and queries==6*35,
+        "600 unavailable frames give up at the sixth round: the eight parts removed, 15, 10 and 10 rays each, then no query")
     missing_fifth=false;given:unload()
 
     unavailable=true
     local waiting=waiting_bike()
     waiting:step()
+    -- The round's two moved-back attempts on the next two steps read no clock: one ray a side each, the first refused.
+    local first_queries=queries
+    waiting:step();waiting:step()
+    check(queries==first_queries+4,"the round's two moved-back attempts follow on the next two steps, two rays each")
     local waiting_queries=queries
     for _=1,200 do waiting:step() end
     check(queries==waiting_queries,"a stalled clock cannot turn a failed attempt into per-frame queries")
@@ -649,8 +655,11 @@ function Tests.run()
                 if f.missing_fifth and f.queries%5==0 then return nil end
                 local dx,dz=from.x-f.root[1],from.z-f.root[3]
                 local y=f.b*dx+f.c*dz
-                -- The centre of every place: each place's first ray (two side places of seven rays, then in place).
-                if f.queries==1 or f.queries==8 or f.queries==15 then y+=f.center_bump end
+                -- The centre of every place: each place's first ray (two side places of seven rays, then in place), and
+                -- of the two side places of each of the round's two moved-back attempts after them (parked_bike.lua,
+                -- round seven), so the ground behind is refused too.
+                if f.queries==1 or f.queries==8 or f.queries==15 or f.queries==20 or f.queries==27 or f.queries==34
+                    or f.queries==41 then y+=f.center_bump end
                 if f.invalid_y then y=0/0 end
                 return vector.create(from.x,y,from.z)
             end
@@ -731,7 +740,13 @@ function Tests.run()
                 "missing, conflicting, too-steep or non-finite floor retains the measured visual")
             local queries,calls=f.queries,f.set_calls
             check(queries>=1 and queries<=19 and calls==8,"failed slope placement never partly replaces the retained bike")
-            for _=1,20 do f.owner:step() end
+            -- The round's two moved-back attempts run on the next two steps, reading no clock, and find no place
+            -- either.
+            f.owner:step();f.owner:step()
+            check(f.queries>queries and f.set_calls==calls and not f.owner:status().settled and same_visible(f.sets,f.original),
+                "the round's two moved-back attempts on the next two steps find no place either")
+            queries=f.queries
+            for _=1,18 do f.owner:step() end
             f.now=499;f.owner:step()
             check(f.queries==queries and f.set_calls==calls,"invalid floor still respects the half-second retry bound")
             f[bad.name]=bad.repair;f.now=500;f.owner:step()

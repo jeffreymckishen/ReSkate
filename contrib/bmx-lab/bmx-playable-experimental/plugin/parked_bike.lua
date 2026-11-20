@@ -108,8 +108,18 @@ local SIDE_STEP_M=.20
 -- frame's and the rider's solids, no wheel (bike_visual.lua definition: bike_geometry.lua G.capsules 3 to 8); resting
 -- on them its root is 0.255 m under the surface upright, 0.243 and 0.209 m rolled 15 and 30 degrees, 0.290 m pitched 20
 -- degrees nose down and at most 0.306 m pitched 17 degrees (night 13's sums over rolls to 90 and pitches to 45
--- degrees), so this is 0.306 m and a margin.
+-- degrees), so this is 0.306 m and a margin. The rays cannot tell a flat top 0.20 to 0.32 m over the ride's end that
+-- covers a side place and the ride's end (or in place's five) from such a road: the bike is laid on it. Found by review
+-- in constructed worlds (night 13), not in the game; t386's car body was refused for its residual (0.0208, line 653).
 local SINK_M=.32
+-- In place lies over the ride's end, on the first side's footprint, where the rider can be (t207, LAY_CLEAR_M), and
+-- the watch's one more attempt cannot move it there (step's lay). So on ground more than this off its plane, up to
+-- PLANE_RESIDUAL_M, or more than SIDE_STEP_M over the ride's end, up to SINK_M, it is taken only when the rider read is
+-- further than KEEP_CLEAR_M from its footprint (too_near), else it is no place: the limits it had at 9883be2a, which
+-- this leaves as they were. Found by review (night 13) replaying t395's attempts 2 and 5 as a first attempt (lines
+-- 653 to 656, 676 to 679: both sides refused, in place at residual 0.0055 as line 647), not in the game: in place was
+-- laid over the rider's read, for good.
+local IN_PLACE_NEAR_RESIDUAL_M=.003
 -- First attempts for one ride's end that find no place before the bike is no longer drawn: about 2.5 s, RETRY_MS apart.
 -- Then its parts are removed and nothing more is tried or read for that ride's end; the next ride's end leaves and
 -- lays its bike as before. A bike drawn as the ride left it, for as long as the player stays, is worse than none: no
@@ -475,7 +485,8 @@ function P.new(R)
         -- the one more attempt after the watch takes the watch's read and reads nothing itself. Three places are
         -- tried, the first whose ground passes taken: to the side the bike has always reclined to, to the other side
         -- with the recline mirrored, in that order unless the other side's shift is smaller by more than
-        -- SIDE_PREFER_M, and then in place as before, refused when its ground is more than SINK_M over the ride's end.
+        -- SIDE_PREFER_M, and then in place as before, refused when its ground is more than SINK_M over the ride's end,
+        -- or beyond the limits of before (IN_PLACE_NEAR_RESIDUAL_M) within KEEP_CLEAR_M of the rider read.
         -- Each side place is moved off the ride's end along the way the bike's own top points once reclined on
         -- flat ground (shift), until its nearest box corner is LAY_CLEAR_M beyond the rider, or not at all when the
         -- rider is beyond the bike's ends or its far side; and its ground is measured where it will lie, on seven rays;
@@ -659,12 +670,16 @@ function P.new(R)
         end
         -- Neither side passed: in place, as before, on the five world-axis rays round the ride's end; the first is at
         -- the ride's end itself, so a ray cast there for a side in this attempt is used again, not cast twice. Its plane
-        -- more than SINK_M over the ride's end is refused as a side's is; under it, as before, it is not.
+        -- more than SINK_M over the ride's end is refused as a side's is; under it, as before, it is not. Beyond the
+        -- limits of before (IN_PLACE_NEAR_RESIDUAL_M) it is taken only clear of the rider read.
         local spots={}
         for _,offset in ipairs({{0,0},{.6,0},{-.6,0},{0,.6},{0,-.6}}) do spots[#spots+1]={root[1]+offset[1],root[3]+offset[2]} end
         local plane,gone=ground(root[1],root[3],spots,true)
         if gone then return end
-        local matrices=plane and plane.a-root[2]<=SINK_M and rest(root[1],root[3],plane,1)
+        local matrices=plane and plane.a-root[2]<=SINK_M
+            and (plane.residual<=IN_PLACE_NEAR_RESIDUAL_M and plane.a-root[2]<=SIDE_STEP_M
+                or in_place and not too_near(in_place,0,rx,rz))
+            and rest(root[1],root[3],plane,1)
         if matrices then lay(0,in_place,matrices) return end
         -- No place. A first attempt counts it, and the GIVE_UP_ATTEMPTS-th for this ride's end removes the bike: clear
         -- drops the candidate, so step makes no call after it but retry_owed's for a removal that raised. The held set

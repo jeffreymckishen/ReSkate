@@ -660,7 +660,10 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   can end that far under the ground it was on. A side 0.20 to 0.32 m above casts the ray under where the ride ended
   and passes when its ground is within 0.20 m of the ground that ray finds (a ride that ended under the road, which
   that ray then finds too); where it stood is refused for its height only beyond 0.32 m. That band and the 0.32 m
-  have run in tests only. In trial
+  have run in tests only. Where it stood is on the first side's footprint, where the rider can be, and the one more
+  lay below cannot move it from there: on ground 0.003 to 0.010 m uneven, or 0.20 to 0.32 m above where the ride
+  ended, it is taken only when the rider read is more than 0.25 m from that footprint, and is otherwise no place
+  (found by review replaying t395's readings, not in the game; tests only). In trial
   t374 (2026-11-19, the plugin at 5d05c995 with the trial copy's log lines; ReSkate.log line numbers) the rider was
   knocked down (line 634) and a box truck stood in front of them (screenshot chop-fall-05-020s); at the second
   attempt one side's seven rays and the ray under where the ride ended met something 1.000 m over it, the height the
@@ -672,7 +675,11 @@ survey's read to Spawn's last check, a later Mount's step-off up to 4537 ms, and
   only if a place passes within six attempts, and otherwise removed (below; tests only).
   Known: where everything the rays meet stays more than 0.32 m over where the ride ended, or more than 0.20 m over
   the ground under it (the bike left under a low top, or where the ride ended left deeper under the ground), no
-  place passes, and the bike is removed at the sixth attempt (tests only). A ride's end left under the ground has
+  place passes, and the bike is removed at the sixth attempt (tests only). The rays cannot tell a flat top 0.20 to
+  0.32 m above where the ride ended that covers that spot and a side's place (or where it stood) from such ground,
+  and the bike is laid on it (found by review in constructed worlds, not in the game). Ground the rays cannot read
+  for about 2.5 s after the ride's end, as while a level streams in, now gets no bike (tests only).
+  A ride's end left under the ground has
   been logged, just inside the old limit:
   in t398 (below) a place's seven rays read level ground 0.198 m over where the ride ended, and the bike was laid on
   it; had it read more than 0.20 m, it would not have been. Now ground up to 0.32 m over it is laid on when the ray

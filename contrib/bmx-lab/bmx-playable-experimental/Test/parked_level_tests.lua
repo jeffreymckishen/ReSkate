@@ -1773,9 +1773,10 @@ function T.run()
     end)
 
     case("in place over the ride's end: 0.50 or 0.33 m up is not laid and is tried again RETRY_MS later; 0.30, 0.21 and 0.19 m up and 0.60 m down are laid",function()
-        -- Night 13: in place is refused only beyond SINK_M over the ride's end; 0.21 m was refused at 9883be2a.
+        -- Night 13: in place is refused only beyond SINK_M over the ride's end; 0.21 m was refused at 9883be2a. Over
+        -- SIDE_STEP_M it is taken only clear of the rider read: here 0.60 m to the other side (below, at the ride's end).
         for _,h in {.50,.33,.30,.21,.19,-.60} do
-            local f=laid()
+            local f=laid({skater=rider_at(-.60,0)})
             -- No ground under either side's first ray; in place's five on a top h over the ride's end.
             f.ground=function(x,z,y) if f.in_place(x,z) then return y+h end;return nil end
             check(f.leave(),h..": drawn upright")
@@ -1794,6 +1795,24 @@ function T.run()
             else
                 local _,_,gap=lying(f.sets,f.low,f.high,f.root,f.side)
                 check(f.owner:status().settled and math.abs(gap-(h+.015))<1e-6,h..": laid in place, 15 mm over its ground: "..gap)
+            end
+        end
+        -- The rider read at the ride's end, or none read (taken to be there): in place over SIDE_STEP_M would lie over
+        -- them, so it is no place; at its own level, 0.19 m up or under it, it is laid as at 9883be2a.
+        for _,skater in {rider_at(0,0),false} do
+            for _,h in {.30,.21,.19,-.60} do
+                local f=laid({skater=skater or nil})
+                f.ground=function(x,z,y) if f.in_place(x,z) then return y+h end;return nil end
+                check(f.leave(),h..": drawn upright")
+                local sets=f.set_calls
+                f.now+=500;f.step()
+                local why=h..(skater and ", the rider at the ride's end" or ", no rider read")
+                if h>SIDE_STEP_M then
+                    check(not f.owner:status().settled and f.owner:status().visible and f.set_calls==sets and f.per_step[1]==7,
+                        why..": not laid, the upright bike stays")
+                else
+                    check(f.owner:status().settled,why..": laid in place")
+                end
             end
         end
     end)
@@ -2648,8 +2667,10 @@ function T.run()
                 check(f.owner:status().settled and f.per_step[1]==14 and s==-1,r..": the first side refused, the other taken: "..f.per_step[1].." "..s)
             end
         end
+        -- In place over 0.003 m uneven is taken only clear of the rider read: here 0.60 m to the other side; the rider at
+        -- the ride's end it is not (IN_PLACE_NEAR_RESIDUAL_M, below: 0.0031 m), and 0.0029 m is laid wherever they are.
         for _,r in {.009,.011} do
-            local f=laid({yaw=.7,boxes=SHIPPED})
+            local f=laid({yaw=.7,boxes=SHIPPED,skater=rider_at(-.60,0)})
             local off={-r,r/4,r/4,r/4,r/4}
             -- No ground under either side's first ray; in place's five as above.
             f.ground=function(_,_,y,n) if n<=2 then return nil end;return y+off[n-2] end
@@ -2662,6 +2683,19 @@ function T.run()
                 check(f.owner:status().settled and laid_side(f,f.root)==1 and math.abs(low-.015)<1e-4,r..": laid in place, 15 mm over the plane: "..low)
             else
                 check(not f.owner:status().settled and drawn_as(f,upright),r..": not laid, drawn as the ride left it")
+            end
+        end
+        for _,r in {.0029,.0031,.009} do
+            local f=laid({yaw=.7,boxes=SHIPPED,skater=rider_at(0,0)})
+            local off={-r,r/4,r/4,r/4,r/4}
+            f.ground=function(_,_,y,n) if n<=2 then return nil end;return y+off[n-2] end
+            check(f.leave(),r..": drawn")
+            local upright=f.copy()
+            f.now+=500;f.step()
+            if r<=.003 then
+                check(f.owner:status().settled and laid_side(f,f.root)==1,r..", the rider at the ride's end: laid in place")
+            else
+                check(not f.owner:status().settled and drawn_as(f,upright),r..", the rider at the ride's end: not laid")
             end
         end
         -- A kerb 0.10 m high under the first side's far front corner, as t363's top (0.20 m, residual 0.0770 there).
@@ -2707,21 +2741,25 @@ function T.run()
                 check(s==-1 and math.abs(shift-.627)<.002 and math.abs(low-.015)<1e-3,d..": the other side at 0.627 m, 15 mm over the road: "..s.." "..shift.." "..low)
             end
         end
-        -- In place, both sides refused at their first rays, at the same depths.
-        for _,d in {.198,.25,.31,.33} do
-            local f=laid({root=T398.root,yaw=T398.yaw,boxes=SHIPPED,skater=rider_at(T398.rider[1],T398.rider[2])})
+        -- In place, both sides refused at their first rays, at the same depths: the rider read 0.60 m to the other side,
+        -- clear of in place; and t398's own read, 0.196 m to the other side, within KEEP_CLEAR_M of its footprint, so over
+        -- SIDE_STEP_M it is no place.
+        for _,read in {{-.60,.186},T398.rider} do for _,d in {.198,.25,.31,.33} do
+            local f=laid({root=T398.root,yaw=T398.yaw,boxes=SHIPPED,skater=rider_at(read[1],read[2])})
             f.ground=function(_,_,_,n) if n<=2 then return nil end;return f.root[2]+d end
             check(f.leave(),d..": drawn")
             local upright=f.copy()
             f.now+=500;f.step()
             check(f.per_step[1]==7,d..": in place: "..f.per_step[1])
-            if d<=SINK_M then
+            if read==T398.rider and d>SIDE_STEP_M then
+                check(not f.owner:status().settled and drawn_as(f,upright),d..": in place not laid over t398's rider read")
+            elseif d<=SINK_M then
                 local _,_,_,_,low=lying_on(f.sets,SHIPPED,f.root,f.side,f.heading,vector.create(0,f.root[2]+d,0).y)
                 check(f.owner:status().settled and math.abs(low-.015)<1e-3,d..": in place on the road, 15 mm over it: "..low)
             else
                 check(not f.owner:status().settled and drawn_as(f,upright),d..": in place not laid")
             end
-        end
+        end end
     end)
 
     case("t394's second attempt: 1.000 m over the ride's end refuses all three, no ray there for a side; a top 0.25 m up beside a ride that ended on its ground is refused",function()
@@ -2922,6 +2960,50 @@ function T.run()
         check(f.rider_reads==GIVE_UP_ATTEMPTS+3 and same(seen.rays,{90}) and #seen.sets==0 and #seen.removes==0,
             "the one more attempt at the third read, nothing published or removed: "..list(seen.rays).." "..list(seen.removes))
         check(f.owner:status().settled and f.owner:status().visible and drawn_as(f,lay),"the bike lies where it lay")
+    end)
+
+    case("t395's attempts 2 and 5 as a first attempt: both sides refused, in place 0.0055 m uneven over the rider's read is no place; given up at the sixth",function()
+        -- Found by the review of night 13's change (replays of the logged rays, not the game): the second and fifth
+        -- attempts of t395 (lines 653 to 656 and 676 to 679; in place as line 647, repeated at them, line 703) read the
+        -- rider 0.419 and 0.415 m to the first side, 0.613 and 0.653 m ahead; the other side 0.0232 m uneven, the first
+        -- with one ray 0.453 or 0.204 m under the ride's end among rays 0.88 m under it. In place passed at 0.010 m and
+        -- was laid over the rider's read, and the watch's one more attempt found it again, so it lay there for good.
+        local IN={-.883,-.862,-.882,-.889,-.871}
+        for _,c in {{rider={.419,.613},rays={-.868,-.867,-.838,-.799,-.891,-.881,-.846,-.881,-.885,-.878,-.890,-.891,-.453,-.881}},
+                {rider={.415,.653},rays={-.868,-.867,-.838,-.798,-.891,-.881,-.845,-.881,-.885,-.878,-.890,-.891,-.204,-.881}}} do
+            local f=laid({root=T395.root,yaw=T395.yaw,boxes=SHIPPED,skater=rider_at(c.rider[1],c.rider[2])})
+            f.ground=function(_,_,_,n) local k=(n-1)%19+1;return f.root[2]+(c.rays[k] or IN[k-14]) end
+            check(f.leave(),c.rider[1]..": drawn as the ride left it")
+            local upright=f.copy()
+            local seen=ticks(f,GIVE_UP_ATTEMPTS*32-31,function() if f.removes==0 then check(drawn_as(f,upright),"drawn as the ride left it") end;return false end)
+            for i,n in f.per_step do check(n==0 or n==19,c.rider[1]..": step "..i..": 19 rays or none: "..n) end
+            check(same(seen.rays,attempts(GIVE_UP_ATTEMPTS)) and #seen.sets==0 and same(seen.removes,{GIVE_UP_ATTEMPTS*32-31}) and gone(f),
+                c.rider[1]..": nothing laid at six attempts, then removed: "..list(seen.rays).." "..list(seen.sets).." "..list(seen.removes))
+        end
+    end)
+
+    case("giving up is for one ride's end: the next one's misses are its own, five then a place: laid at its sixth attempt and not removed",function()
+        local f=laid({yaw=.7,boxes=SHIPPED})
+        f.ground=function() return nil end
+        check(f.leave(),"drawn")
+        ticks(f,GIVE_UP_ATTEMPTS*32-31)
+        check(gone(f) and f.removes==8,"the first ride's end given up")
+        for k=1,GIVE_UP_ATTEMPTS-1 do
+            check(f.leave() and f.owner:status().visible,k..": the next ride's end drawn")
+            for _=1,k-1 do f.now+=500;f.step() end
+            check(f.removes==8 and f.owner:status().visible,k..": "..(k-1).." misses: still drawn")
+            f.ground=nil;f.now+=500;f.step()
+            check(f.owner:status().settled and f.removes==8,k..": laid at its attempt "..k)
+            ticks(f,600)
+            check(f.removes==8 and f.owner:status().settled and f.owner:status().visible,k..": and it stays")
+            f.ground=function() return nil end
+        end
+        -- Five misses and the sixth laying it.
+        check(f.leave(),"six: drawn")
+        for _=1,GIVE_UP_ATTEMPTS-1 do f.now+=500;f.step() end
+        check(f.removes==8 and f.owner:status().visible,"six: five misses, still drawn")
+        f.ground=nil;f.now+=500;f.step()
+        check(f.owner:status().settled and f.removes==8,"six: laid at its sixth attempt")
     end)
 
     case("the parked bike's SDK calls tick by tick through one cycle in the game's order, printed for the trial",function()

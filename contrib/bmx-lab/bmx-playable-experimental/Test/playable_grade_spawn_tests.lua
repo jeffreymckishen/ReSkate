@@ -581,7 +581,9 @@ function Tests.run()
     queries=0;missing_fifth=true
     local delayed=waiting_bike()
     local began=now
-    for _=1,600 do now+=16;delayed:step() end
+    -- 150 frames, 2.4 s: five attempts, one fewer than parked_bike's GIVE_UP_ATTEMPTS (it was 600 frames before
+    -- that limit; 600 frames now give up, below).
+    for _=1,150 do now+=16;delayed:step() end
     check(delayed:status().visible and not delayed:status().settled,
         "more than 120 unavailable frames retain the measured bike")
     -- Each attempt tries the two side places (seven rays each) and in place (five), each refused at its fifth here.
@@ -593,6 +595,13 @@ function Tests.run()
     now+=10000;delayed:step()
     check(queries==finished_queries,"settled bike needs no continued ground polling")
     delayed:unload()
+    queries=0;missing_fifth=true
+    local given=waiting_bike()
+    local removed=#removes
+    for _=1,600 do now+=16;given:step() end
+    check(not given:status().visible and not given:status().settled and #removes==removed+8 and queries==90,
+        "600 unavailable frames give up at the sixth attempt: the eight parts removed, 15 rays each, then no query")
+    missing_fifth=false;given:unload()
 
     unavailable=true
     local waiting=waiting_bike()

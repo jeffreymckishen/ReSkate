@@ -86,8 +86,10 @@ local SIDE_PREFER_M=.05
 -- when its plane is within this of the ground found there; so a side refused beside a ride that ended on its ground
 -- (over a ledge, for one) now costs that one ray more than before, at most once an attempt. Because the first test is
 -- kept, a ride that ends in the air within this of the height of a raised top beside it (a bench, a wall's or a
--- ledge's top) has its bike laid on that top, not on the ground under the ride's end. Over the ride's end the ray there
--- passes only a side whose ground it finds at that side's level, a ride's end left under the ground (SINK_M); a place
+-- ledge's top) has its bike laid on that top, not on the ground under the ride's end, while no ray at the ride's end
+-- has read that ground; once one has, the top is more than this over the floor and refused (step). Over the ride's
+-- end the ray there passes only a side whose ground it finds at that side's level, a ride's end left under the ground
+-- (SINK_M); a place
 -- more than SINK_M over the ride's end, in place too, is refused with no more rays, as it is not ground the bike rode
 -- on but something standing or passing over where the ride ended. In trial
 -- t374 (2026-11-19, the plugin at 5d05c995, "rider was knocked down", line 634; a white box truck in front of the
@@ -101,7 +103,8 @@ local SIDE_STEP_M=.20
 -- ride's end, is more than SIDE_STEP_M but at most this over it casts the ray at the ride's end and passes when the
 -- ground found there is within SIDE_STEP_M of its own, as the ground a ride ended under is at the side's level; beside
 -- a ride that ended on its ground that ray finds the ground there and the side is refused. In place is refused only
--- beyond this. In trial t398 (2026-11-19, the plugin at 9883be2a, "rider was knocked down", ReSkate.log line 629) the
+-- beyond this (and over the floor, step). In trial t398 (2026-11-19, the plugin at 9883be2a, "rider was knocked
+-- down", ReSkate.log line 629) the
 -- leave's root was 198.545 m up (line 637) and the other side's seven rays met a level plane 0.198 m over it (line
 -- 643), where the road reads 198.744 in the Return looks of t376, t384, t392 and t396: the ride ended 0.198 m under the
 -- road, and the bike was laid on it, 2 mm inside SIDE_STEP_M (lines 644, 645). The body Spawn creates keeps only the
@@ -118,12 +121,15 @@ local SINK_M=.32
 -- further than KEEP_CLEAR_M from its footprint (too_near), else it is no place: the limits it had at 9883be2a, which
 -- this leaves as they were. Found by review (night 13) replaying t395's attempts 2 and 5 as a first attempt (lines
 -- 653 to 656, 676 to 679: both sides refused, in place at residual 0.0055 as line 647), not in the game: in place was
--- laid over the rider's read, for good.
+-- laid over the rider's read, for good. Within these limits it was taken wherever the rider was, and was laid at the
+-- rider's feet in the game (t443, t450, t451, t458 and t467); now a first attempt with the rider read that near keeps
+-- it and tries the places behind first (step, the place kept).
 local IN_PLACE_NEAR_RESIDUAL_M=.003
 -- Rounds for one ride's end that find no place before the bike is no longer drawn: about 2.5 s, their first attempts
 -- RETRY_MS apart. A miss is a round: a first attempt with no place, then its moved-back attempts (BEHIND) on the next
 -- ticks with none either, so the bike is removed on the tick of the last round's last attempt, two ticks later than
--- when a miss was one first attempt (52f04a8e).
+-- when a miss was one first attempt (52f04a8e). A round whose first attempt kept in place at the rider's feet (step)
+-- is no miss: its last attempt lays that place when nothing behind passes.
 -- Then its parts are removed and nothing more is tried or read for that ride's end; the next ride's end leaves and
 -- lays its bike as before. A bike drawn as the ride left it, for as long as the player stays, is worse than none: no
 -- parked bike was drawn before trials t176 to t178 (held, above), and the next Mount makes the bike wherever the rider
@@ -161,8 +167,10 @@ local GIVE_UP_ATTEMPTS=6
 -- place is on the line the bike came along only when its heading at the ride's end is the way it travelled; and the
 -- rays see tops only, so a thin thing between them (a rail) is not seen there, as for the places at the ride's end.
 -- Its plane is compared with the root's height first, as any side's: after a ride that ended in the air, a top behind
--- within SIDE_STEP_M of the root's height, as a ledge the bike came off, takes the bike a whole length back on it
--- (constructed worlds, night 14's review, not the game). Ground behind more than 1 m over the ride's end, where the
+-- within SIDE_STEP_M of the root's height, as a ledge the bike came off, took the bike a whole length back on it
+-- (constructed worlds, night 14's review, not the game); now that is so only while the floor is unknown (step): once a
+-- ray at the ride's end has read the ground under it, such a top is more than SIDE_STEP_M over the floor and refused
+-- (tests only). Ground behind more than 1 m over the ride's end, where the
 -- rays start, is no ground, so on ground rising behind by more than about 0.46 (25 degrees) the whole length back is
 -- never laid.
 local BEHIND={.5,1}
@@ -478,8 +486,8 @@ function P.new(R)
             -- rest is checked against where the bike lies, with KEEP_CLEAR_M: not too near, nothing happens and the
             -- watch goes on, as the game may yet move the rider (it did 1 to 5 s after the ride's end, WATCH_READS);
             -- too near, the watch ends and the attempt below runs once more, on this tick, with this read, at the
-            -- offset back the bike was laid at (BEHIND; none, as before, for a first attempt's lay). The lying bike
-            -- keeps its matrices and stays settled until new ones are published.
+            -- offset back the bike was laid at (BEHIND; none, as before, for a lay in place, the kept one too). The
+            -- lying bike keeps its matrices and stays settled until new ones are published.
             local watch=candidate.watch
             if not watch then return end
             watch.ticks+=1
@@ -525,7 +533,9 @@ function P.new(R)
         -- reclined to, to the other side with the recline mirrored, in that order unless the other side's shift is
         -- smaller by more than SIDE_PREFER_M, and then in place as before, refused when its ground is more than SINK_M
         -- over the ride's end, or beyond the limits of before (IN_PLACE_NEAR_RESIDUAL_M) within KEEP_CLEAR_M of the
-        -- rider read. A moved-back attempt (stage) tries the two sides only, by the same rules, with the whole
+        -- rider read; within those limits but that near the rider, it is kept, not laid, and the round's moved-back
+        -- attempts are tried first (below). Every place more than SIDE_STEP_M over the floor (below) is refused.
+        -- A moved-back attempt (stage) tries the two sides only, by the same rules, with the whole
         -- footprint moved back against the heading by BEHIND[stage] of its extent along the heading before the shift
         -- is found, so the shift, the order of the sides, the rays and the watch's too_near all take the moved
         -- footprint; the plane is still carried back to the ride's end's own x,z.
@@ -537,9 +547,10 @@ function P.new(R)
         -- once an attempt). At most 19 rays a first attempt (7, 7 and 5, or 7, 1, 7 and 4: in place reuses the ray at
         -- the ride's end) and 15 a moved-back one (7, 1 and 7), and never two attempts on one tick: with the Return's
         -- look's 45 on the same tick, 64 at most, the SDK's limit a tick for the plugin (plugin_api.cpp raycast refuses
-        -- the ray after raycasts_per_tick, 64 in plugin_vm.h). None passing at a first attempt, the bike stays as the
-        -- ride left it and the round's moved-back attempts run on the next ticks; none passing at the last of them, the
-        -- next round's first attempt comes RETRY_MS after this round's, as before, until GIVE_UP_ATTEMPTS.
+        -- the ray after raycasts_per_tick, 64 in plugin_vm.h). The floor casts no ray of its own. None passing at a
+        -- first attempt, or in place kept, the bike stays as the ride left it and the round's moved-back attempts run on
+        -- the next ticks; none passing at the last of them, the kept place is laid on that tick, else the next round's
+        -- first attempt comes RETRY_MS after this round's, as before, until GIVE_UP_ATTEMPTS.
         local root=candidate.root
         -- The rider from the ride's end, (rx,rz); (0,0) when the read gives no plain table with a finite vector position.
         local rx,rz=0,0
@@ -561,6 +572,28 @@ function P.new(R)
         end
         -- The ray at the ride's end's own x,z, once cast in this attempt: its hit, or false for none.
         local at_end=nil
+        -- The floor: the lowest height a usable ray at the ride's end's own x,z has read for this ride's end, in any
+        -- attempt, first, moved-back or the one more (the ray of the SIDE_STEP_M rule, or in place's first, which is
+        -- the same ray when a side cast it); nil until one has. It stays with the candidate through suspend and resume
+        -- and goes with it: the next ride's end starts with none. A place whose ground, carried back to the ride's end's
+        -- own x,z, is more than SIDE_STEP_M over it is refused, after the tests there were before, with the floor as
+        -- it is by then (a ray at the ride's end cast earlier in the attempt counts); under it nothing changes, and no ray
+        -- is cast for it. In trial t463 (2026-11-20, the plugin at 96a2cdde with the trial copy's TRIAL_PARK lines,
+        -- ReSkate.log; "Ride ended: following body observation unavailable", line 641) the first attempt's ray at the
+        -- ride's end, in place's first, read ground 0.574 m under the ride's end (line 658), and nothing passed for four
+        -- tries; at the fifth try's first attempt, 2.065 s after the leave, in place's five rays read 0.207 to 0.423 m
+        -- over the ride's end, the one at its own x,z 0.313 m (line 730): its plane 0.314 m over the ride's end, 0.887 m
+        -- over what that ray had read there, inside SINK_M, the rider read 0.660 m from its footprint, so it was taken
+        -- (line 731) and the bike laid there (lines 732, 733). What those rays met is not in the log. Now it is refused
+        -- (tests only; the case replays the log's rays). Known: the floor is known only once such a ray has given a hit,
+        -- so something read over the ride's end at the very first one is not told from ground, as before; and a ray
+        -- there that reads far down (a gap, or the drop under a ride that ended in the air beyond an edge) makes a floor
+        -- that refuses the higher ground beside it from then on, where before a side or a moved-back side within
+        -- SIDE_STEP_M of the ride's end's height was taken (so the top the bike came off, BEHIND, is refused once the
+        -- floor is known; constructed worlds, tests only).
+        local function lower(hit)
+            if hit and (candidate.floor==nil or hit.y<candidate.floor) then candidate.floor=hit.y end
+        end
         -- A ray at each spot and the plane fitted to the hits about (cx,cz). nil refuses this place only: a ray with
         -- no hit, an uneven plane or one too steep. The second result says the candidate went during a ray. reuse:
         -- the first spot is the ride's end's own x,z, and at_end is taken for its ray when it was cast.
@@ -573,6 +606,7 @@ function P.new(R)
                     local gone
                     hit,gone=ray(spot[1],spot[2])
                     if gone then return nil,true end
+                    if i==1 and reuse then lower(hit) end
                 end
                 if not hit then return nil end
                 points[#points+1]={dx=hit.x-cx,dz=hit.z-cz,y=hit.y}
@@ -683,7 +717,9 @@ function P.new(R)
         -- Publish a place this attempt gives: side 1 or -1 (place) at its frame's shift, or in place (place 0, which
         -- the watch takes as side 1 at shift 0). A first or moved-back attempt starts the watch from the rider it read
         -- (the ride's end when it read none), holding where the bike lies, its moved frame and the stage it was laid
-        -- at; the watch counts once the publication completes, by a later retry when this one fails part-way. The one
+        -- at; the kept place, laid at the round's last moved-back attempt, starts it from that attempt's read as a lay
+        -- in place: the first side's unmoved frame at shift 0 and no stage. The watch counts once the publication
+        -- completes, by a later retry when this one fails part-way. The one
         -- more attempt publishes nothing when it gives the place the bike lies in, or a place within KEEP_CLEAR_M of
         -- the rider it was made for (too_near): a side at the rule's shift is always clear of them, but in place, taken
         -- when both sides are refused, lies on the first side's footprint at shift 0, which is where a rider too near a
@@ -694,11 +730,14 @@ function P.new(R)
             local shift=place==0 and 0 or frame.shift
             if again and again.place==place and again.shift==shift then return end
             if again and (not frame or too_near(frame,shift,again.x,again.z)) then return end
-            -- Laying the bike ends the round; the watch keeps the stage it was laid at for its one more attempt.
-            if not again then candidate.behind=nil end
+            -- Laying the bike ends the round and drops any place kept in place; the watch keeps the stage a side was
+            -- laid at for its one more attempt, and none for in place, also when it is the kept place laid at the
+            -- round's last moved-back attempt.
+            if not again then candidate.behind=nil;candidate.fallback=nil end
             if not again and not candidate.watched and frame then
                 candidate.watched=true
-                candidate.watch={x=rx,z=rz,still=false,ticks=0,reads=0,place=place,shift=shift,frame=frame,behind=stage}
+                candidate.watch={x=rx,z=rz,still=false,ticks=0,reads=0,place=place,shift=shift,frame=frame,
+                    behind=place~=0 and stage or nil}
             end
             publish(candidate,version,matrices,true)
         end
@@ -721,18 +760,26 @@ function P.new(R)
                         hit,gone=ray(root[1],root[3])
                         if gone then return end
                         at_end=hit or false
+                        lower(hit)
                     end
                     if not at_end or math.abs(back-at_end.y)>SIDE_STEP_M then plane=nil end
                 end
+                -- More than a kerb over the floor (lower, above) is not ground under this ride's end.
+                if plane and candidate.floor and back-candidate.floor>SIDE_STEP_M then plane=nil end
                 local matrices=plane and rest(place.x,place.z,plane,side)
                 if matrices then lay(side,frame,matrices) return end
             end
         end
         if stage then
             -- A moved-back attempt tries the two sides only: in place at the ride's end is what the first attempt
-            -- refused. None passing, the next stage comes on the next tick; after the last, the round is one miss.
+            -- refused or kept. None passing, the next stage comes on the next tick; after the last, the round is one
+            -- miss, unless a place was kept.
             if again then return end
             if stage<#BEHIND then candidate.behind=stage+1;return end
+            -- The round's first attempt kept in place at the rider's feet (below): laid there now, on this tick, from
+            -- the kept matrices, with no ray or rider read more; a lay in place in every respect, and not a miss.
+            local fallback=candidate.fallback
+            if fallback then lay(0,fallback.frame,fallback.matrices) return end
             candidate.behind=nil
             candidate.misses=(candidate.misses or 0)+1
             if candidate.misses>=GIVE_UP_ATTEMPTS then object:clear() end
@@ -740,23 +787,46 @@ function P.new(R)
         end
         -- Neither side passed: in place, as before, on the five world-axis rays round the ride's end; the first is at
         -- the ride's end itself, so a ray cast there for a side in this attempt is used again, not cast twice. Its plane
-        -- more than SINK_M over the ride's end is refused as a side's is; under it, as before, it is not. Beyond the
-        -- limits of before (IN_PLACE_NEAR_RESIDUAL_M) it is taken only clear of the rider read.
+        -- more than SINK_M over the ride's end, or more than SIDE_STEP_M over the floor, is refused as a side's is;
+        -- under them, as before, it is not. Beyond the limits of before (IN_PLACE_NEAR_RESIDUAL_M) it is taken only
+        -- clear of the rider read.
         local spots={}
         for _,offset in ipairs({{0,0},{.6,0},{-.6,0},{0,.6},{0,-.6}}) do spots[#spots+1]={root[1]+offset[1],root[3]+offset[2]} end
         local plane,gone=ground(root[1],root[3],spots,true)
         if gone then return end
-        local matrices=plane and plane.a-root[2]<=SINK_M
-            and (plane.residual<=IN_PLACE_NEAR_RESIDUAL_M and plane.a-root[2]<=SIDE_STEP_M
-                or in_place and not too_near(in_place,0,rx,rz))
+        -- Its own first ray has fed the floor by now, so it counts for this test.
+        if plane and (plane.a-root[2]>SINK_M or candidate.floor and plane.a-candidate.floor>SIDE_STEP_M) then
+            plane=nil
+        end
+        local near=in_place and too_near(in_place,0,rx,rz)
+        local matrices=plane
+            and (plane.residual<=IN_PLACE_NEAR_RESIDUAL_M and plane.a-root[2]<=SIDE_STEP_M or in_place and not near)
             and rest(root[1],root[3],plane,1)
-        if matrices then lay(0,in_place,matrices) return end
-        -- No place. At a first attempt it is not yet a miss: the round's first moved-back attempt runs at the next step
-        -- that reaches the search, with no clock read. The round's miss is counted at its last moved-back attempt (above),
-        -- and the GIVE_UP_ATTEMPTS-th for this ride's end removes the bike: clear drops the candidate, so step makes no
-        -- call after it but retry_owed's for a removal that raised. The held set and the level's name are kept. The one
-        -- more attempt is not counted and starts no moved-back attempt: the bike lies where it lies.
+        -- Within the limits of before but within KEEP_CLEAR_M of the rider read (too_near of the first side's frame at
+        -- shift 0; with no frame there is no such test), a first attempt lays nothing: the place (its matrices and that
+        -- frame) is kept with the ride's end, and the round's moved-back attempts run on the next two ticks; the first
+        -- side behind that passes takes the bike, and when neither does the kept place is laid at the last (above). In
+        -- the trials of 2026-11-20 (the plugin at 96a2cdde with the trial copy's TRIAL_PARK lines, ReSkate.log) such a
+        -- place was taken wherever the rider was: in t443 (the ride ended upright at a bike rack by the Return) both
+        -- sides were refused and it was laid with the rider read 0.042 m from its footprint (lines 654 to 656), the one
+        -- more attempt then giving the same place (lines 664 to 667); after crashes that left the ride's end 0.59 to
+        -- 0.64 m over the ground, with the rider read 0.073 and 0.163 m from it and 0.069 m inside it (t450 line 654,
+        -- t451 line 646, t458 line 658), and in t467 0.018 m inside it (line 648). In t459, the same kind of crash with
+        -- one of in place's rays reading 0.517 m over the ride's end (line 655), there was no place there, and the
+        -- half-length attempt laid the bike behind, 0.424 m clear of the rider (lines 659 to 666). Offline, not the game:
+        -- sim7.py on t431's survey of t443's square found its sides half a length back 0.2141 and 0.0119 m off their
+        -- planes and the first side a whole length back 0.0065 m (night 15's facts). Which way these go now is tests
+        -- only. The bike stays drawn as the ride left it two ticks longer when the places behind are tried before the
+        -- kept place is laid. The one more attempt keeps nothing: lay refuses such a place for it, as before.
+        if matrices and (again or not near) then lay(0,in_place,matrices) return end
+        -- No place, or one kept. At a first attempt it is not yet a miss: the round's first moved-back attempt runs at
+        -- the next step that reaches the search, with no clock read. The round's miss is counted at its last moved-back
+        -- attempt (above) when no place was kept, and the GIVE_UP_ATTEMPTS-th for this ride's end removes the bike: clear
+        -- drops the candidate, so step makes no call after it but retry_owed's for a removal that raised. The held set
+        -- and the level's name are kept. The one more attempt is not counted, keeps nothing and starts no moved-back
+        -- attempt: the bike lies where it lies.
         if again then return end
+        if matrices then candidate.fallback={matrices=matrices,frame=in_place} end
         candidate.behind=1
     end
     -- main.lua's handler for the SDK's level_unloading. Unlike unload it leaves this object open, so the next ride to

@@ -87,33 +87,33 @@ local SIDE_PREFER_M=.05
 -- (over a ledge, for one) now costs that one ray more than before, at most once an attempt. Because the first test is
 -- kept, a ride that ends in the air within this of the height of a raised top beside it (a bench, a wall's or a
 -- ledge's top) has its bike laid on that top, not on the ground under the ride's end, while no ray at the ride's end
--- has read that ground; once one has, the top is more than this over the floor and refused (step). Over the ride's
--- end the ray there passes only a side whose ground it finds at that side's level, a ride's end left under the ground
--- (SINK_M); a place
--- more than SINK_M over the ride's end, in place too, is refused with no more rays, as it is not ground the bike rode
--- on but something standing or passing over where the ride ended. In trial
--- t374 (2026-11-19, the plugin at 5d05c995, "rider was knocked down", line 634; a white box truck in front of the
--- rider in screenshot chop-fall-05-020s) the second attempt's other side met 1.000 m, the height the rays start at,
--- on all seven rays and on the ray at the ride's end, so it passed on the ground under the ride's end and the bike was
--- laid with its origin 1.147 m over the ride's end (lines 656 to 659); in t369 (a knock-down, line 638; the rider
--- under a bus's front in chop-fall-05-019s) five of the first side's rays met 1.000 m (line 650). While every place is
--- refused the bike stays drawn as the ride left it, until an attempt finds a place or GIVE_UP_ATTEMPTS removes it.
+-- has read that ground; once one has, a top more than this over the ground it read is refused (the floor, step), and
+-- one within this of that ground is still taken. Over the ride's end the ray there passes only a side whose ground it
+-- finds at that side's level, a ride's end left under the ground (SINK_M); a place more than SINK_M over the ride's
+-- end, in place too, is refused with no more rays, as it is not ground the bike rode on but something standing or
+-- passing over where the ride ended. In trial t374 (2026-11-19, the plugin at 5d05c995, "rider was knocked down",
+-- line 634; a white box truck in front of the rider in screenshot chop-fall-05-020s) the second attempt's other side
+-- met 1.000 m, the height the rays start at, on all seven rays and on the ray at the ride's end, so it passed on the
+-- ground under the ride's end and the bike was laid with its origin 1.147 m over the ride's end (lines 656 to 659); in
+-- t369 (a knock-down, line 638; the rider under a bus's front in chop-fall-05-019s) five of the first side's rays met
+-- 1.000 m (line 650). While every place is refused the bike stays drawn as the ride left it, until an attempt finds a
+-- place or GIVE_UP_ATTEMPTS removes it.
 local SIDE_STEP_M=.20
 -- How far under the ground the riding body's solids can leave the ride's end. A side whose plane, carried back to the
 -- ride's end, is more than SIDE_STEP_M but at most this over it casts the ray at the ride's end and passes when the
 -- ground found there is within SIDE_STEP_M of its own, as the ground a ride ended under is at the side's level; beside
 -- a ride that ended on its ground that ray finds the ground there and the side is refused. In place is refused only
 -- beyond this (and over the floor, step). In trial t398 (2026-11-19, the plugin at 9883be2a, "rider was knocked
--- down", ReSkate.log line 629) the
--- leave's root was 198.545 m up (line 637) and the other side's seven rays met a level plane 0.198 m over it (line
--- 643), where the road reads 198.744 in the Return looks of t376, t384, t392 and t396: the ride ended 0.198 m under the
--- road, and the bike was laid on it, 2 mm inside SIDE_STEP_M (lines 644, 645). The body Spawn creates keeps only the
--- frame's and the rider's solids, no wheel (bike_visual.lua definition: bike_geometry.lua G.capsules 3 to 8); resting
--- on them its root is 0.255 m under the surface upright, 0.243 and 0.209 m rolled 15 and 30 degrees, 0.290 m pitched 20
--- degrees nose down and at most 0.306 m pitched 17 degrees (night 13's sums over rolls to 90 and pitches to 45
--- degrees), so this is 0.306 m and a margin. The rays cannot tell a flat top 0.20 to 0.32 m over the ride's end that
--- covers a side place and the ride's end (or in place's five) from such a road: the bike is laid on it. Found by review
--- in constructed worlds (night 13), not in the game; t386's car body was refused for its residual (0.0208, line 653).
+-- down", ReSkate.log line 629) the leave's root was 198.545 m up (line 637) and the other side's seven rays met a
+-- level plane 0.198 m over it (line 643), where the road reads 198.744 in the Return looks of t376, t384, t392 and
+-- t396: the ride ended 0.198 m under the road, and the bike was laid on it, 2 mm inside SIDE_STEP_M (lines 644, 645).
+-- The body Spawn creates keeps only the frame's and the rider's solids, no wheel (bike_visual.lua definition:
+-- bike_geometry.lua G.capsules 3 to 8); resting on them its root is 0.255 m under the surface upright, 0.243 and 0.209
+-- m rolled 15 and 30 degrees, 0.290 m pitched 20 degrees nose down and at most 0.306 m pitched 17 degrees (night 13's
+-- sums over rolls to 90 and pitches to 45 degrees), so this is 0.306 m and a margin. The rays cannot tell a flat top
+-- 0.20 to 0.32 m over the ride's end that covers a side place and the ride's end (or in place's five) from such a road:
+-- the bike is laid on it. Found by review in constructed worlds (night 13), not in the game; t386's car body was
+-- refused for its residual (0.0208, line 653).
 local SINK_M=.32
 -- In place lies over the ride's end, on the first side's footprint, where the rider can be (t207, LAY_CLEAR_M), and
 -- the watch's one more attempt cannot move it there (step's lay). So on ground more than this off its plane, up to
@@ -143,10 +143,11 @@ local IN_PLACE_NEAR_RESIDUAL_M=.003
 -- second for as long as nothing passes. Attempts that end because the candidate went, or that
 -- retry a pending publication, are not counted and do not move a round on; the count, and which attempt of its round
 -- is next, stay with the ride's end through a Mount's suspend and a refused Mount's resume; the watch's one more
--- attempt is not a first attempt and never counts. The resume's publication clears the retry time, as at 52f04a8e, so
--- after a resume between a round's ticks the next round's first attempt, or the retry of a moved-back lay whose
--- publication failed part-way, comes on the next tick that reaches it rather than RETRY_MS after the last first
--- attempt; still one attempt a tick.
+-- attempt is not a first attempt and never counts. With no publication pending the resume's publication clears the
+-- retry time, as at 52f04a8e, so after a resume between a round's ticks the next round's first attempt comes on the
+-- next tick that reaches it rather than RETRY_MS after the last first attempt; a publication pending through the
+-- resume (a lay, moved-back or of the kept place, that failed part-way) keeps its retry time and is retried at it,
+-- RETRY_MS after the round's first attempt; still one attempt a tick.
 local GIVE_UP_ATTEMPTS=6
 -- How far a moved-back attempt moves the whole place back against the heading, as shares of the lying bike's extent
 -- along the heading (a1 - a0 of the side's frame, 1.458 m with the shipped boxes), in the order tried, one attempt a
@@ -168,11 +169,14 @@ local GIVE_UP_ATTEMPTS=6
 -- rays see tops only, so a thin thing between them (a rail) is not seen there, as for the places at the ride's end.
 -- Its plane is compared with the root's height first, as any side's: after a ride that ended in the air, a top behind
 -- within SIDE_STEP_M of the root's height, as a ledge the bike came off, took the bike a whole length back on it
--- (constructed worlds, night 14's review, not the game); now that is so only while the floor is unknown (step): once a
--- ray at the ride's end has read the ground under it, such a top is more than SIDE_STEP_M over the floor and refused
--- (tests only). Ground behind more than 1 m over the ride's end, where the
--- rays start, is no ground, so on ground rising behind by more than about 0.46 (25 degrees) the whole length back is
--- never laid.
+-- (constructed worlds, night 14's review, not the game); now, once a ray at the ride's end has read the ground under
+-- it (the floor, step), such a top more than SIDE_STEP_M over that ground is refused, and one within SIDE_STEP_M of it
+-- is still taken. So a ride that rolls off a top more than SIDE_STEP_M high and ends in the air beyond its edge, the
+-- places at the ride's end and half a length back lying across the edge, has its top refused at every round and its
+-- bike removed at GIVE_UP_ATTEMPTS, where 9ec90eef laid it a whole length back on the top on the third tick
+-- (constructed worlds, tests only). Ground behind more than 1 m over the
+-- ride's end, where the rays start, is no ground, so on ground rising behind by more than about 0.46 (25 degrees) the
+-- whole length back is never laid.
 local BEHIND={.5,1}
 -- Once the bike is laid the rider is watched for a while, as the read made then follows the riding bike, not where the
 -- rider comes to rest (RIDER_AT_END_M): in trial t361 the rider lay inside the lying bike's boxes a second after it was
@@ -582,15 +586,17 @@ function P.new(R)
         -- ReSkate.log; "Ride ended: following body observation unavailable", line 641) the first attempt's ray at the
         -- ride's end, in place's first, read ground 0.574 m under the ride's end (line 658), and nothing passed for four
         -- tries; at the fifth try's first attempt, 2.065 s after the leave, in place's five rays read 0.207 to 0.423 m
-        -- over the ride's end, the one at its own x,z 0.313 m (line 730): its plane 0.314 m over the ride's end, 0.887 m
-        -- over what that ray had read there, inside SINK_M, the rider read 0.660 m from its footprint, so it was taken
-        -- (line 731) and the bike laid there (lines 732, 733). What those rays met is not in the log. Now it is refused
-        -- (tests only; the case replays the log's rays). Known: the floor is known only once such a ray has given a hit,
-        -- so something read over the ride's end at the very first one is not told from ground, as before; and a ray
-        -- there that reads far down (a gap, or the drop under a ride that ended in the air beyond an edge) makes a floor
-        -- that refuses the higher ground beside it from then on, where before a side or a moved-back side within
-        -- SIDE_STEP_M of the ride's end's height was taken (so the top the bike came off, BEHIND, is refused once the
-        -- floor is known; constructed worlds, tests only).
+        -- over the ride's end, the one at its own x,z 0.313 m, 0.887 m over what the first attempt's ray had read there
+        -- (line 730): its plane 0.314 m over the ride's end, inside SINK_M, the rider read 0.660 m from its footprint,
+        -- so it was taken (line 731) and the bike laid there (lines 732, 733). What those rays met is not in the log.
+        -- Now it is refused (tests only; the case replays the log's rays). Known: the floor is known only once such a
+        -- ray has given a hit, so something read over the ride's end at the very first one is not told from ground, as
+        -- before; and a ray there that reads far down (a gap, or the drop under a ride that ended in the air beyond an
+        -- edge) makes a floor that refuses the ground beside it more than SIDE_STEP_M higher from then on, where before
+        -- a side or a moved-back side within SIDE_STEP_M of the ride's end's height was taken. So a top the bike came
+        -- off more than SIDE_STEP_M over the ground read under the ride's end is refused at every round once the floor
+        -- is known, and when nothing else passes the bike is removed at GIVE_UP_ATTEMPTS (BEHIND; constructed worlds,
+        -- tests only).
         local function lower(hit)
             if hit and (candidate.floor==nil or hit.y<candidate.floor) then candidate.floor=hit.y end
         end
@@ -809,11 +815,14 @@ function P.new(R)
         -- the trials of 2026-11-20 (the plugin at 96a2cdde with the trial copy's TRIAL_PARK lines, ReSkate.log) such a
         -- place was taken wherever the rider was: in t443 (the ride ended upright at a bike rack by the Return) both
         -- sides were refused and it was laid with the rider read 0.042 m from its footprint (lines 654 to 656), the one
-        -- more attempt then giving the same place (lines 664 to 667); after crashes that left the ride's end 0.59 to
-        -- 0.64 m over the ground, with the rider read 0.073 and 0.163 m from it and 0.069 m inside it (t450 line 654,
-        -- t451 line 646, t458 line 658), and in t467 0.018 m inside it (line 648). In t459, the same kind of crash with
-        -- one of in place's rays reading 0.517 m over the ride's end (line 655), there was no place there, and the
-        -- half-length attempt laid the bike behind, 0.424 m clear of the rider (lines 659 to 666). Offline, not the game:
+        -- more attempt then giving the same place (lines 664 to 667); in t450, t451 and t458 ("Ride ended: following
+        -- body observation unavailable", lines 638, 630 and 640), with where it stood's plane 0.591, 0.630 and 0.643 m
+        -- under the ride's end, it was laid with the rider read 0.073 and 0.163 m from its footprint and 0.069 m inside
+        -- it (t450 line 654, t451 line 646, t458 line 658); in t467 (ended "input source began cleanup ... menu_open",
+        -- line 630; where it stood's plane 0.307 m under the ride's end, line 647) 0.018 m inside it (line 648). In t459
+        -- (a knock-down, line 639; where it stood's ray at the ride's end 0.278 m under it), one of in place's rays read
+        -- 0.517 m over the ride's end (line 655), so there was no place there, and the half-length attempt laid the bike
+        -- behind, 0.424 m clear of the rider (lines 659 to 666). Offline, not the game:
         -- sim7.py on t431's survey of t443's square found its sides half a length back 0.2141 and 0.0119 m off their
         -- planes and the first side a whole length back 0.0065 m (night 15's facts). Which way these go now is tests
         -- only. The bike stays drawn as the ride left it two ticks longer when the places behind are tried before the

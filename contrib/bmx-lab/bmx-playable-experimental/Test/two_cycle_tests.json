@@ -4,8 +4,8 @@
   "flat_file_count": 121,
   "quota_file_count": 122,
   "expected_processes": 63,
-  "expected_cases": 1428,
-  "expected_assertions": 398218,
+  "expected_cases": 1432,
+  "expected_assertions": 400058,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -668,8 +668,8 @@
     {
       "source": "plugin/parked_bike.lua",
       "destination": "parked_bike.lua",
-      "bytes": 67570,
-      "sha256": "49FE57028362FA722AA5AF447AFF8A8118D756ADA881DFE8656AABF6EF82028D"
+      "bytes": 68692,
+      "sha256": "EDDE2DB83D3F08092116639026ADF74734F1BA7A94A94F34540FEACDDDED2F13"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -752,8 +752,8 @@
     {
       "source": "Test/parked_level_tests.lua",
       "destination": "parked_level_tests.lua",
-      "bytes": 299212,
-      "sha256": "69B49BC6B382DF04E8F1C7D7FE02CE7418AC48EB73F244987F2EE04CF80D502B"
+      "bytes": 310671,
+      "sha256": "F4D66EACE2D3AD9DBA85D50354CC9A9FD2EB6A7CD41881D0938B8F1AF440E3E2"
     }
   ],
   "runtime_files": [
@@ -954,8 +954,8 @@
     },
     {
       "source": "plugin/parked_bike.lua",
-      "bytes": 67570,
-      "sha256": "49FE57028362FA722AA5AF447AFF8A8118D756ADA881DFE8656AABF6EF82028D"
+      "bytes": 68692,
+      "sha256": "EDDE2DB83D3F08092116639026ADF74734F1BA7A94A94F34540FEACDDDED2F13"
     },
     {
       "source": "plugin/grind_contact.lua",
@@ -1469,8 +1469,8 @@
       "suite": "parked_level_tests",
       "invoked": "parked_level_tests",
       "context": "flat",
-      "expected_cases": 117,
-      "expected_assertions": 82551
+      "expected_cases": 121,
+      "expected_assertions": 84391
     }
   ]
 }

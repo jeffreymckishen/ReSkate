@@ -3883,6 +3883,16 @@ function T.run()
             local b=stepped(g,500)
             check(b.rays==7 and g.owner:status().settled==(over<SIDE_STEP_M),over..": "..(over<SIDE_STEP_M and "laid" or "not laid"))
         end
+        -- A reading only a little lower lowers the floor too: 0.600 then 0.605 m under the ride's end (both uneven), then
+        -- level ground 0.402 m under it, 0.198 m over the first reading and 0.203 m over the second, the reading there
+        -- come up as far: not laid at the third try. Fails when the floor takes only a reading lower by a centimetre
+        -- or more.
+        local k=in_place_tries(wb(CLEAR),{{-.60,-.60,u=true},{-.605,-.605,u=true},{-.402,-.402}})
+        check(k.leave(),"a little lower: drawn")
+        local as_left=k.copy()
+        try_of(k,"a little lower: try 1",7);try_of(k,"a little lower: try 2",7)
+        local c=stepped(k,500)
+        check(c.rays==7 and not k.owner:status().settled and drawn_as(k,as_left),"a little lower: try 3: ground 0.203 m over the lower reading: not laid")
         -- The next ride's end starts with no floor: after a first attempt that read 0.60 m under the ride's end, a second
         -- leave at the same place, with level ground at the ride's end's height, lays its bike at its first attempt.
         -- Fails when the floor is carried to the next ride's end.

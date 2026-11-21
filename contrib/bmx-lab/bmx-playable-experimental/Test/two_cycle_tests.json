@@ -5,7 +5,7 @@
   "quota_file_count": 122,
   "expected_processes": 63,
   "expected_cases": 1439,
-  "expected_assertions": 402001,
+  "expected_assertions": 402005,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -752,8 +752,8 @@
     {
       "source": "Test/parked_level_tests.lua",
       "destination": "parked_level_tests.lua",
-      "bytes": 339411,
-      "sha256": "EDAF3B171B3683FD50E222EC4A3577A28F094C58B71484856013589124E6E826"
+      "bytes": 340236,
+      "sha256": "796E23AF3F2795D77B856E07F470351F4596ABBA95673B8AA3367ED009AF5700"
     }
   ],
   "runtime_files": [
@@ -1470,7 +1470,7 @@
       "invoked": "parked_level_tests",
       "context": "flat",
       "expected_cases": 128,
-      "expected_assertions": 86334
+      "expected_assertions": 86338
     }
   ]
 }

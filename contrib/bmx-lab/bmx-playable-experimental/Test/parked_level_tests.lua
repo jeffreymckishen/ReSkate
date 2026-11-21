@@ -3759,9 +3759,10 @@ function T.run()
 
     case("round eight, t463: where it stood read 0.887 m over what its first ray there read at the first try is not laid on at the fifth; given up at the sixth",function()
         -- At 9ec90eef the fifth try's first attempt laid the bike there, as in the game (shown on a scratch copy of
-        -- 9ec90eef, not here). Now the floor, 0.574 m under the ride's end from the first try's ray there, refuses it: the
-        -- try goes on, and with those readings lasting the sixth try's last attempt removes the bike. Back on the first
-        -- try's ground from the fifth try on (every ray 0.574 m under the ride's end), it is laid there.
+        -- 9ec90eef, not here). Now the floor, 0.574 m under the ride's end from the first try's ray there, refuses it,
+        -- as the fifth try's own first ray there has come up 0.887 m over it (its plane 0.888 m): the try goes on, and
+        -- with those readings lasting the sixth try's last attempt removes the bike. Back on the first try's ground
+        -- from the fifth try on (every ray 0.574 m under the ride's end), it is laid there.
         for _,later in {false,true} do
             local why=later and "back on the ground" or "as logged"
             local f
@@ -3836,7 +3837,9 @@ function T.run()
 
     case("round eight: the floor is the lowest reading of where it stood's first ray: a place more than SIDE_STEP_M over it is refused, on lower ground laid",function()
         -- A low reading first, higher ground later: refused at every try, also after a Mount's suspend and a refused
-        -- Mount's resume between the ticks or the tries; ground within SIDE_STEP_M of the floor later is laid. Fails when
+        -- Mount's resume between the ticks or the tries; ground within SIDE_STEP_M of the floor later is laid. In every
+        -- world of this case where it stood's own first ray, at the ride's end, reads the ground it lies on, so a place
+        -- over the floor is one whose reading there has come up as far, and it is refused for that. Fails when
         -- where it stood's first ray does not feed the floor, when the floor is the highest reading, when the test is
         -- left out for where it stood, and when a suspend drops the floor.
         for _,mount in {"none","inside","between"} do
@@ -3870,8 +3873,9 @@ function T.run()
         local d=stepped(f,500)
         local _,_,_,_,low=lying_on(f.sets,SHIPPED,f.root,f.side,f.heading,vector.create(0,f.root[2]-.60,0).y)
         check(d.rays==7 and f.owner:status().settled and math.abs(low-.015)<1e-4,"high first: try 4: laid on the lower ground: "..low)
-        -- The edge: 0.199 and 0.1999 m over the floor laid, 0.2001 and 0.201 m not (the SDK's hits are vectors of 32-bit
-        -- floats, so the edge is pinned to a tenth of a millimetre, not exactly).
+        -- The edge: 0.199 and 0.1999 m over the floor laid, 0.2001 and 0.201 m not (the SDK's hits are vectors of
+        -- 32-bit floats, so the edge is pinned to a tenth of a millimetre, not exactly). The reading at the ride's end
+        -- comes up with the place, by as much; the two edges apart are in "the floor's two edges to 0.1 mm".
         for _,over in {.199,.1999,.2001,.201} do
             local g=in_place_tries(wb(CLEAR),{{-.60,0,u=true},{-.60+over,-.60+over}})
             check(g.leave(),over..": drawn")
@@ -3891,16 +3895,20 @@ function T.run()
         check(n.rays==7 and n.clock==1 and h.owner:status().settled,"next ride's end: laid at its first attempt: "..n.rays)
     end)
 
-    case("round eight: the floor fed by the ray at the ride's end of the SIDE_STEP_M rule, in a first, a moved-back and the one more attempt; sides and moved-back sides over it refused, no ray more",function()
-        -- A ride's end 0.60 m over level ground, the rider on the line (both sides moved 0.43 m): the first side's seven
-        -- rays on a top 0.35 m under the ride's end, the other side's on one 0.15 m under it, where it stood's four others
-        -- uneven. The first side casts the ray at the ride's end, which reads the ground, and is refused (0.25 m off it);
-        -- that ray makes the floor, so the other side, within SIDE_STEP_M of the ride's end's height, is refused too, 0.45
-        -- m over the floor. At 9ec90eef it was laid there on 15 rays. Fails when that ray does not feed the floor, when
-        -- the test is against the ride's end's height, and when it is left out for sides at the ride's end.
-        local function tops(f,first,other)
+    case("round eight: the floor fed by the ray at the ride's end of the SIDE_STEP_M rule, in a first and a moved-back attempt; sides and moved-back sides over it refused when the reading there has come up, the one more attempt too",function()
+        -- A ride's end 0.60 m over level ground, the rider on the line (both sides moved 0.43 m): at the first try the
+        -- first side's seven rays on a top 0.35 m under the ride's end, the other side's missing, where it stood's four
+        -- others uneven. The first side casts the ray at the ride's end, which reads the ground, and is refused (0.25 m
+        -- off it); that ray makes the floor. At the second try the other side's rays read a top 0.15 m under the ride's
+        -- end, within SIDE_STEP_M of its height, 0.45 m over the floor. Its first attempt's ray at the ride's end (cast
+        -- again for the first side) reads the ride's end's height, 0.60 m over the floor: the reading there has come
+        -- up, so the other side is refused, on 19 rays with one at the ride's end; at 9ec90eef it was laid there. With
+        -- that ray still reading the floor it is laid there on 15 rays, as at 9ec90eef (the first build of the floor
+        -- refused it whatever the reading). Fails when that ray does not feed the floor, when the test is against the
+        -- ride's end's height, and when it is left out for sides at the ride's end.
+        local function tops(f,first,other,at)
             return function(x,z)
-                if at_end_xz(f,x,z) then return f.root[2]-.60 end
+                if at_end_xz(f,x,z) then return f.root[2]+at end
                 if f.in_place(x,z) then return f.root[2]+(x>f.root[1]+.5 and 0 or -.60) end
                 local t=t_a(f,x,z)
                 if t>.2 then return first and f.root[2]+first end
@@ -3908,43 +3916,70 @@ function T.run()
                 return f.root[2]
             end
         end
-        local f=laid(wb(rider_at(0,0)))
-        local world=tops(f,-.35,-.15)
-        f.ground=function(x,z) if #f.per_step%3~=0 then return nil end;return world(x,z) end
-        check(f.leave(),"first attempt: drawn")
-        local upright=f.copy()
-        local a=stepped(f,500)
-        local _,first=root_rays(f)
-        check(not f.owner:status().settled and drawn_as(f,upright) and a.rays==19 and a.at_end==1 and first==8,
-            "first attempt: 7, the ride's end, 7 and in place's four, nothing laid or kept: "..a.rays.." "..tostring(first))
-        local b,c=stepped(f),stepped(f)
-        check(b.rays==2 and c.rays==2 and not f.owner:status().settled and drawn_as(f,upright),"first attempt: then the two moved-back attempts, no place")
-        budget(f,"first attempt")
-        -- In a moved-back attempt: the first attempt's rays all miss (no floor yet); at the half-length attempt the first
-        -- side's moved rays on the top 0.35 m under the ride's end cast the ray there, which reads the ground 0.60 m under
-        -- it, and the other side's on ground at the ride's end's height are refused for being 0.60 m over that floor; at
-        -- the whole-length attempt both sides' on that ground are refused with no ray at the ride's end (the floor kept).
-        -- At 9ec90eef the other side was laid half back on 15 rays. A moved-back side within SIDE_STEP_M of the ride's
-        -- end's height over a known floor (a top the bike came off, round seven's review): fails when the test is left out
-        -- for moved-back sides.
-        local g=laid(wb(rider_at(0,0)))
-        local behind=tops(g,-.35,0)
-        g.ground=function(x,z)
-            local s=#g.per_step
-            if s==0 then return nil end
-            if s==1 then return behind(x,z) end
-            if at_end_xz(g,x,z) then return g.root[2]-.60 end
-            return g.root[2]
+        for _,up in {true,false} do
+            local why=up and "first attempt, come up" or "first attempt, the floor again"
+            local f=laid(wb(rider_at(0,0)))
+            local try1,try2=tops(f,-.35,nil,-.60),tops(f,-.35,-.15,up and 0 or -.60)
+            f.ground=function(x,z)
+                local s=#f.per_step
+                if s==0 then return try1(x,z) elseif s<3 then return nil end
+                return try2(x,z)
+            end
+            check(f.leave(),why..": drawn")
+            local upright=f.copy()
+            local a,b,c=stepped(f,500),stepped(f),stepped(f)
+            local _,first=root_rays(f)
+            check(not f.owner:status().settled and drawn_as(f,upright) and a.rays==13 and a.at_end==1 and first==8 and b.rays==2 and c.rays==2,
+                why..": the first try: 7, the ride's end, 1 and in place's four, nothing laid or kept: "..a.rays.." "..tostring(first))
+            local d=stepped(f,500)
+            if up then
+                check(not f.owner:status().settled and drawn_as(f,upright) and d.rays==19 and d.at_end==1,
+                    why..": the second try: 7, the ride's end, 7 and in place's four, nothing laid: "..d.rays.." "..d.at_end)
+            else
+                local s,shift=laid_side(f,f.root)
+                check(f.owner:status().settled and d.rays==15 and d.at_end==1 and s==-1 and math.abs(shift-.431)<.002,
+                    why..": the second try: the other side laid on 15 rays: "..d.rays.." "..s.." "..shift)
+            end
+            budget(f,why)
         end
-        check(g.leave(),"moved back: drawn")
-        local upright2=g.copy()
-        local a2,b2,c2=stepped(g,500),stepped(g),stepped(g)
-        check(a2.rays==3 and b2.rays==15 and b2.at_end==1 and b2.clock==0 and c2.rays==14 and c2.at_end==0 and c2.clock==0,
-            "moved back: 3, then 7, the ride's end and 7, then 14 with none there: "..a2.rays.." "..b2.rays.." "..c2.rays)
-        check(not g.owner:status().settled and drawn_as(g,upright2) and g.removes==0,"moved back: nothing laid at either stage")
-        budget(g,"moved back")
-        -- The floor from the first attempt's ray at the ride's end (where it stood's first, 0.60 m under it), then both
-        -- moved-back attempts on ground at the ride's end's height, or a top 0.10 m over it: refused, 14 rays each.
+        -- In a moved-back attempt: the first attempt's rays all miss (no floor yet); at the half-length attempt the
+        -- first side's moved rays on the top 0.35 m under the ride's end cast the ray there, which reads the ground
+        -- 0.60 m under it, the floor, and the other side's miss; at the whole-length attempt both sides lie on ground
+        -- at the ride's end's height, 0.60 m over the floor, and the ray at the ride's end, cast for the first side's
+        -- test, reads that height too: come up, both refused, 15 rays with one there. With that ray reading the floor
+        -- the first side is laid a whole length back on 8 rays, not moved (the rider is beyond its front end), where
+        -- 9ec90eef laid it on 7. A moved-back side within SIDE_STEP_M of the ride's end's height over a known floor:
+        -- fails when the test is left out for moved-back sides.
+        for _,up in {true,false} do
+            local why=up and "moved back, come up" or "moved back, the floor again"
+            local g=laid(wb(rider_at(0,0)))
+            local behind=tops(g,-.35,nil,-.60)
+            g.ground=function(x,z)
+                local s=#g.per_step
+                if s==0 then return nil end
+                if s==1 then return behind(x,z) end
+                if at_end_xz(g,x,z) then return g.root[2]+(up and 0 or -.60) end
+                return g.root[2]
+            end
+            check(g.leave(),why..": drawn")
+            local upright2=g.copy()
+            local a2,b2,c2=stepped(g,500),stepped(g),stepped(g)
+            check(a2.rays==3 and b2.rays==9 and b2.at_end==1 and b2.clock==0 and c2.clock==0,
+                why..": 3, then 7, the ride's end and 1: "..a2.rays.." "..b2.rays)
+            if up then
+                check(c2.rays==15 and c2.at_end==1 and not g.owner:status().settled and drawn_as(g,upright2) and g.removes==0,
+                    why..": the whole-length attempt, 7, the ride's end and 7, nothing laid: "..c2.rays.." "..c2.at_end)
+            else
+                local s,shift,along=placed(g)
+                check(c2.rays==8 and c2.at_end==1 and g.owner:status().settled and s==1 and math.abs(shift)<1e-6 and math.abs(along+1.4576)<2e-3,
+                    why..": the first side laid a whole length back, 8 rays: "..c2.rays.." "..s.." "..shift.." "..along)
+            end
+            budget(g,why)
+        end
+        -- The floor from the first attempt's ray at the ride's end (where it stood's first, 0.60 m under it), then
+        -- everything at the ride's end's height, or 0.10 m over it, the ray there too: come up, 0.60 or 0.70 m over the
+        -- floor, so both moved-back attempts are refused, each casting the ray at the ride's end once for its first
+        -- side and reusing it for the other: 15 rays each (14, none there, when the first build refused them unread).
         for _,top in {0,.10} do
             local k=in_place_tries(wb(rider_at(0,0)),{{-.60,0,u=true}})
             local w=k.ground
@@ -3952,31 +3987,39 @@ function T.run()
             check(k.leave(),top..": drawn")
             local upright3=k.copy()
             local a3,b3,c3=stepped(k,500),stepped(k),stepped(k)
-            check(a3.rays==7 and b3.rays==14 and c3.rays==14 and b3.at_end==0 and c3.at_end==0 and not k.owner:status().settled
-                and drawn_as(k,upright3),top..": both moved-back attempts refused, 14 rays each: "..b3.rays.." "..c3.rays)
+            check(a3.rays==7 and b3.rays==15 and c3.rays==15 and b3.at_end==1 and c3.at_end==1 and not k.owner:status().settled
+                and drawn_as(k,upright3),top..": both moved-back attempts refused, 15 rays each: "..b3.rays.." "..c3.rays)
         end
-        -- The one more attempt: laid on the first side on level ground with no ray at the ride's end (no floor), the rider
-        -- then at rest in its footprint; for the one more attempt the other side (tried first, not moved) lies on a top
-        -- 0.35 m under the ride's end and casts the ray there, which reads 0.60 m under it, and the first side, moved, on
-        -- one 0.15 m under it is refused for the floor that ray made in this attempt; in place on the reused ray is
-        -- uneven. Nothing published, on 19 rays; at 9ec90eef the first side was laid there on 15.
-        local v=watched(wo(path({{0,3},{.5,0}})),0)
-        local vf=v.f
-        check(vf.per_step[1]==7 and root_rays(vf)==0,"one more: laid on seven rays, none at the ride's end")
-        local turned=tops(vf,-.15,-.35)
-        v.run(600,function(t) if t==1 then vf.ground=function(x,z)
-            if at_end_xz(vf,x,z) or vf.in_place(x,z) then return turned(x,z) end
-            local s=t_a(vf,x,z)
-            if s<.05 then return vf.root[2]-.35 end
-            if s>.5 then return vf.root[2]-.15 end
-            return vf.root[2]
-        end end end)
-        check(same(v.read_at,every(3)) and same(v.ray_at,{90}) and v.per[90].rays==19 and #v.set_at==0 and drawn_as(vf,v.laid),
-            "one more: at rest at the third read, 19 rays, nothing published: "..list(v.ray_at).." "..(v.per[90] and v.per[90].rays or "-").." "..list(v.set_at))
-        -- No usable ray at the ride's end: no floor, everything as at 9ec90eef. The first side on the top 0.35 m under the
-        -- ride's end is refused when the ray there misses; the other side on the one 0.15 m under it is laid, 15 rays.
+        -- The one more attempt: laid on the first side at the first attempt on the ground 0.30 m under the ride's end,
+        -- by the ray there, which makes the floor (8 rays); the rider read 3 m ahead, then at rest in its footprint 0.5
+        -- m to the first side. For the one more attempt the other side (tried first, not moved) and the first side
+        -- (moved) lie on ground 0.05 m under the ride's end, 0.25 m over the floor, and where it stood is uneven. With
+        -- the ray at the ride's end reading the ride's end's height (0.30 m over the floor, come up) both are refused:
+        -- nothing published, on 19 rays, one there; with it reading the floor the other side is laid there on 8 rays,
+        -- where 9ec90eef laid it on 7.
+        for _,up in {true,false} do
+            local why=up and "one more, come up" or "one more, the floor again"
+            local v=watched(wo(path({{0,3},{.5,0}})),0,function(f) f.ground=function() return f.root[2]-.30 end end)
+            local vf=v.f
+            check(vf.per_step[1]==8 and root_rays(vf)==1 and laid_side(vf,vf.root)==1,why..": laid on eight rays, one at the ride's end")
+            v.run(600,function(t) if t==1 then vf.ground=function(x,z)
+                if at_end_xz(vf,x,z) then return vf.root[2]+(up and 0 or -.30) end
+                if vf.in_place(x,z) then return vf.root[2]+(x>vf.root[1]+.5 and 0 or -.05) end
+                return vf.root[2]-.05
+            end end end)
+            check(same(v.read_at,every(3)) and same(v.ray_at,{90}),why..": at rest at the third read: "..list(v.read_at).." "..list(v.ray_at))
+            if up then
+                check(v.per[90].rays==19 and #v.set_at==0 and drawn_as(vf,v.laid),why..": 19 rays, nothing published: "..v.per[90].rays.." "..list(v.set_at))
+                check(root_rays(vf)==2,why..": one ray at the ride's end in the one more attempt")
+            else
+                check(v.per[90].rays==8 and same(v.set_at,{90}) and laid_side(vf,vf.root)==-1,why..": the other side laid, 8 rays: "..v.per[90].rays.." "..list(v.set_at))
+            end
+        end
+        -- No usable ray at the ride's end: no floor, everything as at 9ec90eef. The first side on the top 0.35 m under
+        -- the ride's end is refused when the ray there misses; the other side on the one 0.15 m under it is laid, 15
+        -- rays.
         local e=laid(wb(rider_at(0,0)))
-        local none=tops(e,-.35,-.15)
+        local none=tops(e,-.35,-.15,0)
         e.ground=function(x,z) if at_end_xz(e,x,z) then return nil end;return none(x,z) end
         check(e.leave(),"no ray at the ride's end: drawn")
         local ea=stepped(e,500)
@@ -4182,7 +4225,8 @@ function T.run()
         local a=stepped(g,500)
         local _,_,_,_,low=lying_on(g.sets,SHIPPED,g.root,g.side,g.heading,vector.create(0,g.root[2]+.25,0).y)
         check(a.rays==7 and g.owner:status().settled and math.abs(low-.015)<1e-4,"clear: laid at the first attempt on it: "..low)
-        -- Clear, after a first try whose ray at the ride's end read 0.20 m under it: 0.45 m over the floor, refused.
+        -- Clear, after a first try whose ray at the ride's end read 0.20 m under it: 0.45 m over the floor, refused, as
+        -- its own first ray there has come up as far.
         local h=in_place_tries(wb(CLEAR),{{-.20,0,u=true},{.25,.25}})
         check(h.leave(),"floor: drawn")
         try_of(h,"floor: try 1",7);try_of(h,"floor: try 2",7)
@@ -4343,9 +4387,12 @@ function T.run()
             budget(f,why)
         end
         -- The other way about: the floor 0.30 m under the ride's end (where it stood's first ray at the first try, its
-        -- plane uneven); at the second try the first side's ground falls 0.3 a metre across from 0.05 m under the ride's
-        -- end at its line: carried back 0.25 m over the floor, refused; about the side's own origin 0.43 m out it is 0.18
-        -- m under the ride's end, 0.12 m over the floor, which would pass. Nothing else reads ground: 7, 1 and 1 rays.
+        -- plane uneven); at the second try the first side's ground falls 0.3 a metre across from 0.05 m under the
+        -- ride's end at its line: carried back 0.25 m over the floor, refused; about the side's own origin 0.43 m out
+        -- it is 0.18 m under the ride's end, 0.12 m over the floor, which would pass. Nothing else reads ground: 7, 1
+        -- and 1 rays. The ray at the ride's end gives no hit at the second try (come up), cast for the floor's test and
+        -- reused by where it stood. On the bank above that ray reads the floor at every try, and nothing over it is
+        -- refused.
         local f=laid(wb(rider_at(0,0)))
         f.ground=function(x,z,_,n)
             local s=#f.per_step
@@ -4366,15 +4413,15 @@ function T.run()
     end)
 
     case("round eight: the one more attempt holds where it stood to the floor too",function()
-        -- The first try: where it stood's first ray reads 0.60 m under the ride's end (the floor), its plane uneven, the
-        -- sides' rays missing, the rider read 3 m ahead. The second try: the other side on ground 0.50 m under the ride's
-        -- end, passed by the ray there (0.60 m under it), laid at its first attempt on 9 rays (the first side's first ray
-        -- missing). The rider then comes to rest 0.6 m to the other side, in its footprint: at rest and too near at the
-        -- watch's third read (the first is a move of 3 m), so the one more attempt runs 90 ticks after the lay. Then only
-        -- where it stood reads ground, level, at the ride's end's height or 0.45 m under it (its first ray feeding the
-        -- floor, which stays 0.60 m under the ride's end): at the ride's end's height it is 0.60 m over the floor and
-        -- refused, nothing published; 0.45 m under it, 0.15 m over the floor and clear of the rider (who is on the
-        -- other side), it is laid there.
+        -- The first try: where it stood's first ray reads 0.60 m under the ride's end (the floor), its plane uneven,
+        -- the sides' rays missing, the rider read 3 m ahead. The second try: the other side on ground 0.50 m under the
+        -- ride's end, passed by the ray there (0.60 m under it), laid at its first attempt on 9 rays (the first side's
+        -- first ray missing). The rider then comes to rest 0.6 m to the other side, in its footprint: at rest and too
+        -- near at the watch's third read (the first is a move of 3 m), so the one more attempt runs 90 ticks after the
+        -- lay. Then only where it stood reads ground, level, at the ride's end's height or 0.45 m under it (its first
+        -- ray feeding the floor, which stays 0.60 m under the ride's end): at the ride's end's height it is 0.60 m over
+        -- the floor, and that first ray has come up as far, so it is refused, nothing published; 0.45 m under it, 0.15
+        -- m over the floor and clear of the rider (who is on the other side), it is laid there.
         for _,level in {0,-.45} do
             local why="where it stood "..level.." over the ride's end"
             local f=laid(wb(path({{0,3},{0,3},{0,3},{0,3},{-.6,0}})))
@@ -4412,38 +4459,301 @@ function T.run()
         end
     end)
 
-    case("round eight: a ride's end in the air beyond an edge: a drop of more than SIDE_STEP_M makes a floor that refuses the top behind at every round, and the bike is removed",function()
-        -- The ride rolled off a top along the heading: from 0.10 m behind the ride's end back, a top 0.05 m under it; short
-        -- of that, ground drop m lower. The sides at the ride's end and half a length back lie across the edge and are
-        -- uneven; where it stood's five, across it too, are uneven, and its first ray reads the lower ground: the floor,
-        -- drop m under the top. A whole length back both sides lie on the top, 0.05 m under the ride's end (no ray at the
-        -- ride's end needed), drop m over the floor. A drop of 0.15 m: taken, laid a whole length back on the third tick,
-        -- as at 9ec90eef. 0.25 or 0.50 m: refused at every round, 19, 14 and 14 rays, and removed at the sixth round's
-        -- last attempt, where a scratch copy of 9ec90eef (night 15) laid it a whole length back on the third tick as for
-        -- 0.15 m. The known cost of the floor (parked_bike.lua step), pinned here.
+    case("round eight: a ride's end in the air beyond an edge: the drop read under it makes the floor, and the top it came off is laid on a whole length back on the third tick, as at 9ec90eef, for drops of 0.15, 0.25 and 0.50 m",function()
+        -- The ride rolled off a top along the heading: from 0.10 m behind the ride's end back, a top 0.05 m under it;
+        -- short of that, ground drop m lower. The sides at the ride's end and half a length back lie across the edge
+        -- and are uneven; where it stood's five, across it too, are uneven, and its first ray reads the lower ground:
+        -- the floor, drop m under the top. A whole length back both sides lie on the top, 0.05 m under the ride's end
+        -- (no ray at the ride's end for the SIDE_STEP_M rule), drop m over the floor. Nothing in this world changes, so
+        -- the reading at the ride's end never comes up: for a drop of 0.15 m the first side is within SIDE_STEP_M of
+        -- the floor and taken on 7 rays; for 0.25 and 0.50 m the floor's test casts the ray at the ride's end, which
+        -- reads the floor again, and the first side is taken on 8 rays. Rays a tick: 19, 14 and 7 (0.15 m), 19, 14 and
+        -- 8 (0.25, 0.50 m). A scratch copy of 9ec90eef (night 15) laid all three in the same place on the third tick,
+        -- on 19, 14 and 7 rays; the first build of the floor removed the bike for 0.25 and 0.50 m at the sixth round's
+        -- last attempt.
         for _,drop in {.15,.25,.50} do
             local why="a drop of "..drop
             local f=laid(wb(rider_at(0,0)))
             f.ground=function(x,z) local _,a=t_a(f,x,z);if a<-.10 then return f.root[2]-.05 end;return f.root[2]-.05-drop end
             check(f.leave(),why..": drawn")
             local upright=f.copy()
-            if drop<SIDE_STEP_M then
-                local a,b,c=stepped(f,500),stepped(f),stepped(f)
-                local s,shift,along=placed(f)
-                check(a.rays==19 and b.rays==14 and c.rays==7 and c.at_end==0 and f.owner:status().settled and s==1 and math.abs(shift)<1e-6
-                    and math.abs(along+1.4576)<2e-4,why..": laid a whole length back on the top on the third tick: "..c.rays.." "..s.." "..along)
-                local _,_,_,_,low=lying_on(f.sets,SHIPPED,f.root,f.side,f.heading,vector.create(0,f.root[2]-.05,0).y)
-                check(math.abs(low-.015)<1e-4,why..": 15 mm over the top: "..low)
-            else
-                local seen=ticks(f,round_end(GIVE_UP_ATTEMPTS),function() if f.removes==0 then check(drawn_as(f,upright),why..": drawn as the ride left it") end;return false end)
-                local at={}
-                for _,t in rounds(GIVE_UP_ATTEMPTS) do at[t]=true end
-                for i,n in f.per_step do check(n==(not at[i] and 0 or (i-1)%32==0 and 19 or 14),why..": step "..i..": "..n) end
-                check(same(seen.rays,rounds(GIVE_UP_ATTEMPTS)) and #seen.sets==0 and same(seen.removes,{round_end(GIVE_UP_ATTEMPTS)}) and gone(f),
-                    why..": six rounds, nothing laid, removed at the sixth round's last attempt: "..list(seen.removes))
-            end
+            local a,b=stepped(f,500),stepped(f)
+            check(a.rays==19 and a.at_end==1 and b.rays==14 and b.at_end==0 and not f.owner:status().settled and drawn_as(f,upright),
+                why..": the first two ticks, 19 and 14 rays, nothing laid: "..a.rays.." "..b.rays)
+            local c=stepped(f)
+            local over=drop>SIDE_STEP_M
+            local s,shift,along=placed(f)
+            check(c.rays==(over and 8 or 7) and c.at_end==(over and 1 or 0) and f.owner:status().settled and s==1 and math.abs(shift)<1e-6
+                and math.abs(along+1.4576)<2e-4,why..": laid a whole length back on the top on the third tick: "..c.rays.." "..c.at_end.." "..s.." "..along)
+            local _,_,_,_,low=lying_on(f.sets,SHIPPED,f.root,f.side,f.heading,vector.create(0,f.root[2]-.05,0).y)
+            check(math.abs(low-.015)<1e-4,why..": 15 mm over the top: "..low)
             budget(f,why)
         end
+    end)
+
+    -- Round eight's floor as rebuilt (night 15): a place more than SIDE_STEP_M over the floor is refused only when this
+    -- attempt's own reading at the ride's end's own x,z has come up (no usable hit, or a hit more than SIDE_STEP_M over
+    -- the floor). CONSTRUCTED worlds, three ticks a try (stepped 500 ms, then 16 and 16 ms). The floor from the first
+    -- try: where it stood's first ray reads floor (default 0.60 m) under the ride's end, its four others uneven (the
+    -- one 0.6 m along world x at the ride's end's height, the rest at the floor), every other ray of the try missing;
+    -- from the second try on later(f,s,x,z) gives the ground, s the step (3: the second try's first attempt).
+    local function come(o,later,floor)
+        local f=laid(o)
+        local h=floor or -.60
+        f.ground=function(x,z)
+            local s=#f.per_step
+            if s==0 then
+                if at_end_xz(f,x,z) then return f.root[2]+h end
+                if f.in_place(x,z) then return f.root[2]+(x>f.root[1]+.5 and 0 or h) end
+                return nil
+            elseif s<3 then return nil end
+            return later(f,s,x,z)
+        end
+        return f
+    end
+    -- The first try on come's world: 1, 1 and where it stood's five, then two moved-back attempts of 2 rays; nothing.
+    local function first_try(f,why)
+        local a,b,c=stepped(f,500),stepped(f),stepped(f)
+        check(a.rays==7 and a.at_end==1 and b.rays==2 and c.rays==2 and not f.owner:status().settled,why..": the first try, 7, 2 and 2 rays, nothing: "..a.rays.." "..b.rays.." "..c.rays)
+    end
+    -- Every step of a try at most 19 rays at its first attempt and 15 at a moved-back one (three ticks a try).
+    local function budgets(f,why)
+        for i,n in f.per_step do check(n<=((i-1)%3==0 and 19 or 15),why..": step "..i..": "..n.." rays") end
+    end
+    -- A flat top at the ride's end's height everywhere, the ray at the ride's end too unless at gives another height
+    -- from the ride's end there (false: no ground there).
+    local function top(at) return function(f,_,x,z) if at~=nil and at_end_xz(f,x,z) then return at and f.root[2]+at end;return f.root[2] end end
+
+    case("round eight: a narrow gap 0.3 or 1.0 m deep under the ride's end, level ground at its height everywhere else: laid a whole length back on the third tick, as at 9ec90eef",function()
+        -- A gap 0.06 or 0.20 m wide across the heading through the ride's end (rev-place's crack world, night 15). The
+        -- sides at the ride's end and half a length back have rays in it and are uneven, and so is where it stood,
+        -- whose first ray reads the gap's floor: the floor. A whole length back the sides lie on the level ground at
+        -- the ride's end's height, depth m over the floor; the floor's test casts the ray at the ride's end, which
+        -- reads the gap's floor again, not come up, so the first side is taken on 8 rays. A scratch copy of 9ec90eef
+        -- laid each in the same place on the third tick on 19, 14 and 7 rays; the first build of the floor removed the
+        -- bike at the sixth round's last attempt.
+        for _,depth in {.3,1.0} do for _,w in {.06,.20} do for _,rd in {{0,0},{0,1}} do for _,yaw in {0,.7} do
+            local why="depth "..depth.." width "..w.." rider "..rd[1]..","..rd[2].." yaw "..yaw
+            local f=laid({yaw=yaw,boxes=SHIPPED,skater=rider_at(rd[1],rd[2])})
+            f.ground=function(x,z) local _,a=t_a(f,x,z);if math.abs(a)<w/2 then return f.root[2]-depth end;return f.root[2] end
+            check(f.leave(),why..": drawn")
+            local upright=f.copy()
+            local a,b=stepped(f,500),stepped(f)
+            check(a.rays==19 and a.at_end==1 and b.rays==14 and b.at_end==0 and not f.owner:status().settled and drawn_as(f,upright),
+                why..": the first two ticks, 19 and 14 rays, nothing laid: "..a.rays.." "..b.rays)
+            local c=stepped(f)
+            local s,shift,along=placed(f)
+            check(c.rays==8 and c.at_end==1 and f.owner:status().settled and s==1 and math.abs(shift)<1e-6 and math.abs(along+1.4576)<2e-4,
+                why..": laid a whole length back on the third tick, 8 rays: "..c.rays.." "..s.." "..shift.." "..along)
+            local _,_,_,_,low=lying_on(f.sets,SHIPPED,f.root,f.side,f.heading,vector.create(0,f.root[2],0).y)
+            check(math.abs(low-.015)<1e-4,why..": 15 mm over the ground: "..low)
+            budgets(f,why)
+        end end end end
+    end)
+
+    case("round eight: the reading at the ride's end come up more than SIDE_STEP_M over the floor refuses a side, a moved-back side and where it stood over the floor; left at the floor, each is judged as at 9ec90eef",function()
+        -- come's world, the rider read 3 m ahead (no side moved, nothing kept). From the second try a flat top at the
+        -- ride's end's height, 0.60 m over the floor, covers the place, and the ride's end's own x,z too (come up) or
+        -- not (that ray still reads the floor). (a) Sides at the ride's end: the top everywhere. The first side passes
+        -- the tests of 9ec90eef (its plane at the ride's end's height); the floor's test casts the ray at the ride's
+        -- end, which reads the top: refused, and the other side on the same ray, and where it stood on it (its plane
+        -- 0.60 m over the floor): 7, 1, 7 and 4 rays, one ray there; each moved-back attempt 7, 1 and 7. Left at the
+        -- floor there: the first side taken on 8 rays, where 9ec90eef laid it on 7.
+        local f=come(wb(CLEAR),top())
+        check(f.leave(),"(a): drawn")
+        local upright=f.copy()
+        first_try(f,"(a)")
+        local a,b,c=stepped(f,500),stepped(f),stepped(f)
+        check(a.rays==19 and a.at_end==1 and b.rays==15 and b.at_end==1 and c.rays==15 and c.at_end==1 and not f.owner:status().settled
+            and drawn_as(f,upright),"(a): come up: 19, 15 and 15 rays, one at the ride's end in each, nothing laid: "..a.rays.." "..b.rays.." "..c.rays)
+        budgets(f,"(a)")
+        local g=come(wb(CLEAR),top(-.60))
+        check(g.leave(),"(a) open: drawn")
+        first_try(g,"(a) open")
+        local d=stepped(g,500)
+        local s,shift,along=placed(g)
+        check(g.owner:status().settled and d.rays==8 and d.at_end==1 and s==1 and math.abs(shift)<1e-6 and math.abs(along)<1e-3,
+            "(a) open: the first side laid at the second try's first attempt, 8 rays: "..d.rays.." "..s.." "..shift)
+        -- (b) A moved-back side: at the second try's first attempt only the ray at the ride's end reads ground (the
+        -- top, come up, or the floor), so no place there (1, 1, and where it stood's first two); at the half-length
+        -- attempt the top everywhere but there. Come up: both moved-back sides refused, 7, 1 and 7; left at the floor,
+        -- the first side laid half a length back on 8 rays, where 9ec90eef laid it on 7.
+        for _,up in {true,false} do
+            local why=up and "(b) come up" or "(b) open"
+            local at=up and 0 or -.60
+            local k=come(wb(CLEAR),function(k,s,x,z)
+                if at_end_xz(k,x,z) then return k.root[2]+at end
+                if s==4 then return k.root[2] end
+                return nil
+            end)
+            check(k.leave(),why..": drawn")
+            local upright2=k.copy()
+            first_try(k,why)
+            local a2,b2=stepped(k,500),stepped(k)
+            check(a2.rays==4 and a2.at_end==1,why..": the second try's first attempt, 4 rays: "..a2.rays)
+            if up then
+                local c2=stepped(k)
+                check(b2.rays==15 and b2.at_end==1 and c2.rays==2 and not k.owner:status().settled and drawn_as(k,upright2),
+                    why..": the half-length attempt refused, 15 rays, one at the ride's end: "..b2.rays.." "..b2.at_end)
+            else
+                local s2,shift2,along2=placed(k)
+                check(k.owner:status().settled and b2.rays==8 and b2.at_end==1 and s2==1 and math.abs(shift2)<1e-6 and math.abs(along2+.7288)<2e-3,
+                    why..": laid half a length back, 8 rays: "..b2.rays.." "..s2.." "..along2)
+            end
+            budgets(k,why)
+        end
+        -- (c) Where it stood: from the second try its five read the top (come up: its plane 0.60 m over the floor, its
+        -- own first ray there too): refused, and nothing kept, 7 rays. Left at the floor: its first ray 0.60 m under
+        -- the other four, no plane, refused for its residual, as at 9ec90eef.
+        for _,up in {true,false} do
+            local why=up and "(c) come up" or "(c) open"
+            local at=up and 0 or -.60
+            local k=come(wb(CLEAR),function(k,_,x,z)
+                if at_end_xz(k,x,z) then return k.root[2]+at end
+                if k.in_place(x,z) then return k.root[2] end
+                return nil
+            end)
+            check(k.leave(),why..": drawn")
+            local upright3=k.copy()
+            first_try(k,why)
+            for try=2,3 do
+                local a3,b3,c3=stepped(k,500),stepped(k),stepped(k)
+                check(a3.rays==7 and a3.at_end==1 and b3.rays==2 and c3.rays==2 and not k.owner:status().settled and drawn_as(k,upright3),
+                    why..": try "..try..": 7, 2 and 2 rays, nothing laid or kept: "..a3.rays)
+            end
+        end
+        -- Come and gone: the top over everything, the ride's end's own x,z too, for the second and third tries, then
+        -- gone: every ray reads the floor's ground, and the first side is laid on it at the fourth try's first attempt
+        -- (the ray at the ride's end cast for the SIDE_STEP_M rule), 15 mm over it.
+        local q=come(wb(CLEAR),function(q,s,x,z) if s<9 then return q.root[2] end;return q.root[2]-.60 end)
+        check(q.leave(),"come and gone: drawn")
+        first_try(q,"come and gone")
+        for try=2,3 do
+            local a4,b4,c4=stepped(q,500),stepped(q),stepped(q)
+            check(a4.rays==19 and b4.rays==15 and c4.rays==15 and not q.owner:status().settled,"come and gone: try "..try..": refused")
+        end
+        local e=stepped(q,500)
+        local _,_,_,_,low=lying_on(q.sets,SHIPPED,q.root,q.side,q.heading,vector.create(0,q.root[2]-.60,0).y)
+        check(q.owner:status().settled and e.rays==8 and e.at_end==1 and laid_side(q,q.root)==1 and math.abs(low-.015)<1e-4,
+            "come and gone: laid at the fourth try's first attempt on the ground, 8 rays: "..e.rays.." "..low)
+        budgets(q,"come and gone")
+    end)
+
+    case("round eight: no usable hit at the ride's end where the floor is known, a miss or a hit 1.000 m up where the rays start: a place over the floor is refused",function()
+        -- come's world, the rider read 3 m ahead; from the second try the first side's footprint on a top at the ride's
+        -- end's height, 0.60 m over the floor, the other side's rays missing. The ray at the ride's end misses, or
+        -- reads 0.4 mm over where the rays start (as the 1.000 m t374's rays read, here over it, so ray() takes no
+        -- hit): no usable hit, so the reading has come up and the first side is refused, at the first attempt and at
+        -- each moved-back attempt: 7, 1 and 1 rays (where it stood reuses the missing ray: none).
+        for _,at in {false,1.0004} do
+            local why=at and "1.0004 m up" or "a miss"
+            local f=come(wb(CLEAR),function(f,_,x,z)
+                if at_end_xz(f,x,z) then return at and f.root[2]+at end
+                local t=t_a(f,x,z)
+                if t>-.05 then return f.root[2] end
+                return nil
+            end)
+            check(f.leave(),why..": drawn")
+            local upright=f.copy()
+            first_try(f,why)
+            local a,b,c=stepped(f,500),stepped(f),stepped(f)
+            check(a.rays==9 and a.at_end==1 and b.rays==9 and b.at_end==1 and c.rays==9 and c.at_end==1 and not f.owner:status().settled
+                and drawn_as(f,upright),why..": 9, 9 and 9 rays, one at the ride's end each, nothing laid: "..a.rays.." "..b.rays.." "..c.rays)
+            budgets(f,why)
+        end
+    end)
+
+    case("round eight: the floor's two edges to 0.1 mm: the place 0.1999 and 0.2001 m over the floor, and the reading at the ride's end come up by 0.1999 and 0.2001 m",function()
+        -- (i) A side 0.1999 m over the floor (0.30 m under the ride's end), within SIDE_STEP_M of the ride's end's
+        -- height, the ray at the ride's end reading 0.40 m over the floor (come up): 0.1999 is not over the floor, no
+        -- test and no ray, laid on 7; 0.2001 is, the ray cast, refused (7, 1, the other side's 1 and where it stood's
+        -- second, 1).
+        for _,over in {.1999,.2001} do
+            local f=come(wb(CLEAR),function(f,_,x,z)
+                if at_end_xz(f,x,z) then return f.root[2]+.10 end
+                if f.in_place(x,z) then return nil end
+                if t_a(f,x,z)>-.05 then return f.root[2]-.30+over end
+                return nil
+            end,-.30)
+            check(f.leave(),over..": drawn")
+            first_try(f,over.." over the floor")
+            local a=stepped(f,500)
+            if over<SIDE_STEP_M then
+                check(f.owner:status().settled and a.rays==7 and a.at_end==0,over..": laid on 7 rays, none at the ride's end: "..a.rays)
+            else
+                check(not f.owner:status().settled and a.rays==10 and a.at_end==1,over..": refused, 10 rays: "..a.rays)
+            end
+        end
+        -- (ii) A side at the ride's end's height, 0.60 m over the floor, the ray at the ride's end reading 0.1999 or
+        -- 0.2001 m over the floor: the first not come up, laid on 8 rays; the second come up, refused on 10.
+        for _,up in {.1999,.2001} do
+            local f=come(wb(CLEAR),function(f,_,x,z)
+                if at_end_xz(f,x,z) then return f.root[2]-.60+up end
+                if f.in_place(x,z) then return nil end
+                if t_a(f,x,z)>-.05 then return f.root[2] end
+                return nil
+            end)
+            check(f.leave(),"come up "..up..": drawn")
+            first_try(f,"come up "..up)
+            local a=stepped(f,500)
+            if up<SIDE_STEP_M then
+                check(f.owner:status().settled and a.rays==8 and a.at_end==1,"come up "..up..": laid on 8 rays: "..a.rays)
+            else
+                check(not f.owner:status().settled and a.rays==10 and a.at_end==1,"come up "..up..": refused, 10 rays: "..a.rays)
+            end
+        end
+        -- (iii) Where it stood, its plane about the ride's end the mean of its five (they are symmetric about it): its
+        -- first ray r and its four others o over the floor. 0.19982 over the floor with r 0.2003: no test, laid.
+        -- 0.20032 with r 0.2008: refused. 0.20026 with r 0.1997: not come up, laid. 0.2007 with r 0.2003: refused.
+        for _,row in {{.2003,.1997,true},{.2008,.2002,false},{.1997,.2004,true},{.2003,.2008,false}} do
+            local why="where it stood, r "..row[1].." o "..row[2]
+            local f=come(wb(CLEAR),function(f,_,x,z)
+                if at_end_xz(f,x,z) then return f.root[2]-.60+row[1] end
+                if f.in_place(x,z) then return f.root[2]-.60+row[2] end
+                return nil
+            end)
+            check(f.leave(),why..": drawn")
+            first_try(f,why)
+            local a=stepped(f,500)
+            check(a.rays==7 and a.at_end==1 and f.owner:status().settled==row[3],why..": "..(row[3] and "laid" or "refused").." on 7 rays: "..a.rays)
+        end
+    end)
+
+    case("round eight: the floor's test casts the ray at the ride's end only for a place otherwise passing over a known floor, at most once an attempt, and that ray feeds the floor",function()
+        -- No floor yet: a gap 0.06 m square and 0.3 m deep under the ride's end, level ground at its height elsewhere,
+        -- the rider on the line: the first side laid at the first attempt on its 7 rays, none at the ride's end,
+        -- exactly the calls of 9ec90eef (the trace case of round eight's first build covers flat ground).
+        local f=laid(wb(rider_at(0,0)))
+        f.ground=function(x,z) local t,a=t_a(f,x,z);if math.abs(t)<.03 and math.abs(a)<.03 then return f.root[2]-.3 end;return f.root[2] end
+        check(f.leave(),"no floor: drawn")
+        local a=stepped(f,500)
+        check(f.owner:status().settled and a.rays==7 and a.at_end==0 and laid_side(f,f.root)==1,"no floor: laid on 7 rays, none at the ride's end: "..a.rays.." "..a.at_end)
+        -- Feeds the floor: the floor 0.30 m under the ride's end from the first try; at the second the first side (the
+        -- rider read 3 m ahead, not moved) lies on ground at the ride's end's height, 0.30 m over it, and the floor's
+        -- test casts the ray at the ride's end, which reads 0.60 m under it: lower, the floor now, so not come up, and
+        -- the side is laid on 8 rays. The rider then at rest 0.5 m to the first side, in its footprint: the one more
+        -- attempt at the watch's third read, the ray at the ride's end reading 0.35 m under it, everything else at its
+        -- height. Over the floor that ray made, 0.25 m, it has come up, and both sides and where it stood (uneven) are
+        -- refused: nothing published, 19 rays. Over the floor of 0.30 m it would be under it: the other side laid.
+        -- Fails when the ray cast for the floor's test does not lower the floor.
+        local g=come({yaw=.7,boxes=SHIPPED,skater=path({{0,3},{0,3},{0,3},{0,3},{.5,0}})},function(g,_,x,z)
+            if at_end_xz(g,x,z) then return g.root[2]-.60 end
+            if g.in_place(x,z) then return nil end
+            return g.root[2]
+        end,-.30)
+        check(g.leave(),"feeds: drawn")
+        first_try(g,"feeds")
+        local d=stepped(g,500)
+        check(g.owner:status().settled and d.rays==8 and d.at_end==1 and laid_side(g,g.root)==1,"feeds: laid on the first side, 8 rays: "..d.rays)
+        g.ground=function(x,z)
+            if at_end_xz(g,x,z) then return g.root[2]-.35 end
+            return g.root[2]
+        end
+        local laid_as,sets=g.copy(),g.set_calls
+        local at,per={},{}
+        for t=1,200 do per[t]=stepped(g);if per[t].rays>0 then at[#at+1]=t end end
+        check(same(at,{90}) and per[90].rays==19 and per[90].at_end==1 and g.set_calls==sets and drawn_as(g,laid_as),
+            "feeds: the one more attempt at the third read, 19 rays, one at the ride's end, nothing published: "..list(at).." "..(per[90] and per[90].rays or "-"))
     end)
 
     case("the parked bike's SDK calls tick by tick through one cycle in the game's order, printed for the trial",function()

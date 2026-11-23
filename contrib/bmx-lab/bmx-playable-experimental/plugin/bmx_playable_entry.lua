@@ -246,16 +246,21 @@ end
 -- Rays a tick (look_step): 21 at most on a look's first tick, then 41 or 45 for a place's way, 37 for the place and
 -- 35 for the ground under the board, under the SDK's 64 (64 with parked_bike.lua's 19 on the same tick). The board's
 -- 35 do not fit beside the place's 37, so they take a tick of their own.
--- queue_ms: the SDK's 5 s teleport queue lifetime and 100 ms, as the Return's placement waits (handback_step). wait_ms
+-- queue_ms: a pending flag read false this long after the send, and never read true, counts as the game done with
+-- the teleport: 600 ms, a margin over the play runtime's 500 ms sender (a request still waiting reads pending on
+-- both runtimes, so it is not the margin that keeps a late teleport out); the merged runtime sends a plugin's
+-- teleport on the same tick (t567/t580/t581, 2026-11-23). wait_ms
 -- bounds the whole wait for the teleport; settle_ms and settle_samples are the rider read the same way (on the board,
 -- held in a stall on it, or standing on foot) for that long before the Return goes on; a stall read so long ends the
 -- Return on the skateboard (return_step). looks: the most looks a Return makes. move_m and turn_rad:
 -- a rider who moves or turns more than this since a look is not placed from it. Of these numbers the game has shown
 -- only what t101 measured above; ring_m, the eight places and reach_m are the ones its rays were cast at.
+local PENDING_UNSEEN_MS=600
 local STAND=table.freeze({ring_m=.60,rays=12,level_m=.08,step_m=.45,top_m=2.0,depth_m=.5,reach_m=1.05,
     under_up_m=.30,under_down_m=1.50,over_min_m=.90,over_max_m=1.00,root_m=.950,far_m=1.65,
     cross_m=.25,cross_step_m=.15,sides=table.freeze({0,.125,-.125,.25,-.25}),
-    move_m=.05,turn_rad=math.rad(5),queue_ms=5100,wait_ms=6000,settle_ms=250,settle_samples=3,gap_ms=250,looks=8,
+    move_m=.05,turn_rad=math.rad(5),queue_ms=PENDING_UNSEEN_MS,wait_ms=6000,settle_ms=250,settle_samples=3,
+    gap_ms=250,looks=8,
     directions=table.freeze({0,45,-45,90,-90,135,-135,180}),paths=table.freeze({.30,.55,.80,1.05,1.30,1.55,1.80}),
     spokes=table.freeze({table.freeze({1.0,0}),table.freeze({.55,15})}),up_m=.30,
     board_along=table.freeze({-.42,-.28,-.14,0,.14,.28,.42}),board_across=table.freeze({-.28,-.14,0,.14,.28}),flat_m=.03})
@@ -1208,9 +1213,10 @@ function Entry.new(R,Runtime,Survey,options)
             local q=return_position.target
             -- The generic per-request option preserves the intended stock
             -- equipment target; actual100 convergence is required while the game may still carry the placement out.
-            -- Once the game is done with it (its pending flag read true and then false, or false 5.1 s after this send,
-            -- past the SDK's 5 s queue lifetime) a rider who holds on the board for 1 s ends the Return where they are,
-            -- on the target or not (loop7, below the observation reads).
+            -- The flag reads the live SDK queue and game manager: a request still queued, even for 5 s before the SDK
+            -- drops it, reads pending. Once it reads false after 600 ms without a pending read, or true then false,
+            -- a rider who holds on the board for 1 s ends the Return where they are, on the target or not (loop7,
+            -- below the observation reads).
             local sent=call(R.skater and R.skater.teleport,vector.create(q[1],q[2],q[3]),return_plan.heading,{on_board=true})
             if not live() then return false,"cancelled" end
             if not sent[1] or sent.n~=2 or sent[2]~=true then
@@ -1299,10 +1305,12 @@ function Entry.new(R,Runtime,Survey,options)
         -- 7 m off it, turned 70 deg, and stood almost still in a traffic lane with Mount unavailable while the Return
         -- waited out its 20 s. Just before the deadline they were slammed (the feed showed a Light and a Harsh Slam, a
         -- traffic SUV stopped beside them), most likely by a car. "Done placing" is a pending flag read true and then
-        -- false, or false 5.1 s after the send: an earlier false may only be a request the SDK has not taken yet. The
+        -- false, or false 600 ms after the send when pending was never read. The flag is live: a waiting SDK request
+        -- reads pending until carried out or dropped after 5 s. The merged runtime sends on the plugin's tick; t567,
+        -- t580 and t581 (2026-11-23) missed that short pending interval at 50 ms polls and waited out 5.1 s. The
         -- rider may roll on the board, as on loop5's grade, so there is no stillness rule, only a held second of reads.
         local done=rider and w.teleport_pending==false
-            and (return_position.pending_seen==true or now-return_position.sent_ms>=5100)
+            and (return_position.pending_seen==true or now-return_position.sent_ms>=PENDING_UNSEEN_MS)
         if done and a.airborne==false and w.airborne==false and return_position.queued==true and not return_position.observed then
             if broken then return_position.first_settled=nil;return_position.settled_samples=0 end
             return_position.first_settled=return_position.first_settled or now
@@ -1769,11 +1777,13 @@ function Entry.new(R,Runtime,Survey,options)
         return class,w,a.position
     end
     -- The wait for the placement: done once the game is done with the teleport (its pending flag read true and then
-    -- false, or false queue_ms after the send, as the Return's placement counts it in handback_step: an earlier false may
-    -- be a request the SDK has not taken yet) and the rider has then read the same way, on the board, held in a stall
-    -- on it or standing on foot, for settle_ms over settle_samples reads with no gap over gap_ms; at most wait_ms after
-    -- the send. The Return then goes on from where the rider is: on the board or held in a stall on it it ends on the
-    -- skateboard (return_step), on foot it asks with Y. A Cancel or an unload meanwhile leaves the teleport queued (Entry's cancel and unload). True
+    -- false, or false queue_ms after the send when pending was never read, as handback_step counts it). The flag reads
+    -- the live SDK queue and game manager: a request queued for 5 s before being dropped reads pending throughout.
+    -- The merged runtime sends on the plugin's tick; t571/t590 (2026-11-23) read this look's short pending interval.
+    -- The rider must then read the same way, on the board, held in a stall on it or standing on foot, for settle_ms
+    -- over settle_samples reads with no gap over gap_ms; at most wait_ms after the send. The Return then goes on from
+    -- where the rider is: on the board or held in a stall on it it ends on the skateboard (return_step), on foot it
+    -- asks with Y. A Cancel or an unload meanwhile leaves the teleport queued (Entry's cancel and unload). True
     -- when done.
     local function stand_wait(version,now)
         local s=stand

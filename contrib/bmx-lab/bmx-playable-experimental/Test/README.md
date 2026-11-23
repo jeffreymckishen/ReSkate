@@ -1,5 +1,26 @@
 # Closed experimental entry checkpoint
 
+## Return placement pending reads, 2026-11-23
+
+An accepted position teleport reads pending while it waits in the SDK queue, during dispatch, and while the game's
+teleport manager is busy. The merged runtime sends a plugin's request on that tick; the 50 ms Return polls can miss
+the whole pending interval (game trials t567/t580/t581). A Return placement never read pending now starts its held
+second after 600 ms with a false live read, rather than waiting 5.1 s. The Return look uses the same 600 ms rule
+before its 250 ms settled read; t571/t590 did read its pending interval. A flag still read pending never starts
+either settle, including throughout a request's 5 s queue lifetime. The 20 s Return deadline guards retain their
+5.1 s reserve.
+
+The untouched plan passed 63 suites, 1,439 cases and 402,005 assertions. The revised plan passed all 63 suites,
+1,439 cases and 401,994 assertions. The changed Entry and two-cycle suites passed 24/1,352 and 141/7,099. With
+only `plugin/bmx_playable_entry.lua` from e37b39e5, both changed suites fail at the new 600 ms expectations; an
+isolated look-wait case fails at 5,360 ms versus the new 864 ms expectation. These are constructed Luau checks.
+
+The same two numbers, as a hand patch whose entry module differs from this one only in comments and the constant's
+name, were ridden in trial packs in t596 to t604 (2026-11-23). The first Return at the bike rack took 5.88 and 5.93 s
+on the merged runtime (t596, t598; 10.38 to 10.50 s before, t567/t580/t581) and 5.53 and 5.55 s on the play runtime
+(t597, t599; 5.80 and 5.93 s before, t493/t494). Only `handback_step`'s rule ran in those launches: the Return look's
+600 ms path has not run in the game, and no play pack has been built from this checkpoint.
+
 ## Held rear-manual target, 2026-11-08 UTC
 
 A measured contact dropout can suppress the rear manual amount while the accepted force forecast still has

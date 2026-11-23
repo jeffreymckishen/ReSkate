@@ -5,7 +5,7 @@
   "quota_file_count": 122,
   "expected_processes": 63,
   "expected_cases": 1439,
-  "expected_assertions": 402005,
+  "expected_assertions": 401994,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -23,8 +23,8 @@
     {
       "source": "Test/two_cycle_entry_tests.lua",
       "destination": "two_cycle_entry_tests.lua",
-      "bytes": 310958,
-      "sha256": "14255126C1C7F0E9507742CB0D1338DC2EC47514158F3496E54996CD0082F4C2"
+      "bytes": 311600,
+      "sha256": "C792E38B8308D8246C3794D95FA4F6BDB4058C58CEA96C8ECEA1B3FAD10D9711"
     },
     {
       "source": "Test/two_cycle_handoff_tests.lua",
@@ -107,8 +107,8 @@
     {
       "source": "Test/bmx_playable_entry_tests.lua",
       "destination": "bmx_playable_entry_tests.lua",
-      "bytes": 44385,
-      "sha256": "AADF6D5D85EADFCD961AB4861F0A6ABFA79D1367804FD0005894DFFEE9D5C9AF"
+      "bytes": 45489,
+      "sha256": "8EAFE21AF1D5C5BB53CB3CD32AFC9C3024FA141BC4DE8BE6EE2D9932A12EC984"
     },
     {
       "source": "Test/bmx_playable_main_tests.lua",
@@ -137,8 +137,8 @@
     {
       "source": "plugin/bmx_playable_entry.lua",
       "destination": "bmx_playable_entry.lua",
-      "bytes": 216389,
-      "sha256": "066CAB186E5DF104ABB544AFE93BEC73D5CFE83D046451867500FE66738914C4"
+      "bytes": 217234,
+      "sha256": "B4C4D5A2F017BA083CD1078681C01D780DAA43F2554920D730E07E8ACB4205EB"
     },
     {
       "source": "plugin/ride_r1_record.lua",
@@ -789,8 +789,8 @@
     },
     {
       "source": "plugin/bmx_playable_entry.lua",
-      "bytes": 216389,
-      "sha256": "066CAB186E5DF104ABB544AFE93BEC73D5CFE83D046451867500FE66738914C4"
+      "bytes": 217234,
+      "sha256": "B4C4D5A2F017BA083CD1078681C01D780DAA43F2554920D730E07E8ACB4205EB"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -1043,7 +1043,7 @@
       "invoked": "two_cycle_entry_tests",
       "context": "flat",
       "expected_cases": 141,
-      "expected_assertions": 7096
+      "expected_assertions": 7099
     },
     {
       "suite": "two_cycle_handoff_tests",
@@ -1155,7 +1155,7 @@
       "invoked": "bmx_playable_entry_tests",
       "context": "flat",
       "expected_cases": 24,
-      "expected_assertions": 1366
+      "expected_assertions": 1352
     },
     {
       "suite": "bmx_playable_main_tests",

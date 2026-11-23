@@ -457,14 +457,29 @@ function Tests.run()
         for _,ms in {300,500,700,900,1100,1299} do at(b,ms) end
         returning(b,"999 ms on the board is still Returning")
         at(b,1349);finished(b,"the next read past a second ends it")
-        -- (c) A pending flag never read true counts only 5.1 s after the send: the SDK may not have taken the request.
+        -- (c) A flag never read pending counts at 600 ms; the held second starts there, not before.
         local c=after_stock();c.pending=false
-        for ms=200,5000,200 do at(c,ms) end
-        returning(c,"4.8 s on the board with the placement never read pending is still Returning")
-        check((c.entry:status().return_position.settled_samples or 0)==0,"no read before 5.1 s counts")
-        for _,ms in {5100,5300,5500,5700,5900,6000} do at(c,ms) end
-        returning(c,"900 ms past 5.1 s is not yet a second, so the read at 5 s did not count")
-        at(c,6100);finished(c,"a second from 5.1 s after the send ends it")
+        for _,ms in {200,400,550} do at(c,ms) end
+        returning(c,"550 ms with no pending read is still Returning")
+        check((c.entry:status().return_position.settled_samples or 0)==0,"no read before 600 ms counts")
+        at(c,600)
+        check(c.entry:status().return_position.first_settled==c.placed_at+600,"the first settled read is at 600 ms")
+        for _,ms in {800,1000,1200,1400,1550} do at(c,ms) end
+        returning(c,"950 ms after the first settled read is not a second")
+        at(c,1600);finished(c,"a held second from 600 ms after the send ends it")
+        -- A placement still read pending at 600 ms and for seconds after starts no held second; the second starts
+        -- once it reads false.
+        local long=after_stock();at(long,100)
+        at(long,600)
+        check(long.entry:status().phase=="returning" and (long.entry:status().return_position.settled_samples or 0)==0,
+            "a flag still pending at 600 ms starts no held second")
+        for _,ms in {2000,5000} do at(long,ms) end
+        returning(long,"a placement still read pending after 5 s cannot count as done")
+        check((long.entry:status().return_position.settled_samples or 0)==0,"pending never starts the held second")
+        long.pending=false
+        for _,ms in {5100,5350,5600,5850} do at(long,ms) end
+        returning(long,"750 ms after pending clears is not a second")
+        at(long,6100);finished(long,"a held second after pending clears ends it")
         -- (d) A read in the air, ragdolled, off the board or after another crash starts the second over, as does one that
         -- cannot say the rider is there, the watch is valid, or whether they are ragdolled: a stale state 100 or a rider
         -- the game cannot call out of ragdoll may be one who is down.
@@ -560,16 +575,17 @@ function Tests.run()
         check(x.entry:cancel(),"cancel during the second");at(x,1100);at(x,1300)
         check(x.entry:status().phase=="cancelled" and x.placements==1 and x.toggles==1,"a cancelled Return never settles")
         -- A pending flag read unreadable, never true, is not a read of true (as while the game rebuilt the skater at 17.3
-        -- in loop7): an early false still waits for 5.1 s, or a queued placement could land after the Return is over.
+        -- in loop7): a later false still waits for 600 ms from the send when no true was read. A queued request reads
+        -- pending in the live SDK flag, even if it remains queued until the 5 s drop.
         local nn=after_stock();nn.pending=nil;at(nn,100);nn.pending=false
         check(nn.entry:status().return_position.pending_seen==false,"an unreadable pending flag is not seen pending")
-        for ms=300,2500,200 do at(nn,ms) end
-        returning(nn,"a pending flag read unreadable, then false, at 2.5 s is still Returning")
-        for ms=2700,5000,200 do at(nn,ms) end
-        check((nn.entry:status().return_position.settled_samples or 0)==0,"no read before 5.1 s counts")
-        for _,ms in {5100,5300,5500,5700,5900} do at(nn,ms) end
-        returning(nn,"800 ms past 5.1 s is not yet a second")
-        at(nn,6100);finished(nn,"a second from 5.1 s after the send ends it")
+        for _,ms in {300,500,550} do at(nn,ms) end
+        check((nn.entry:status().return_position.settled_samples or 0)==0,"an unreadable read starts no second before 600 ms")
+        at(nn,600)
+        check(nn.entry:status().return_position.first_settled==nn.placed_at+600,"the later false starts the second at 600 ms")
+        for _,ms in {800,1000,1200,1400,1550} do at(nn,ms) end
+        returning(nn,"950 ms after the first settled read is not a second")
+        at(nn,1600);finished(nn,"a held second after the later false ends it")
     end)
     case("24 the bike mode setting is the one key a load keeps, and the lines name the controls main.lua picks",function()
         local KEY="bmx_settings_v1"

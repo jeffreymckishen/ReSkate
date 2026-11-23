@@ -800,7 +800,7 @@ function Tests.run()
             "a finished placement the window ran out on ends on the board: "..tostring(s.phase).." "..tostring(s.detail))
         -- The same rider read on the board, with time to spare, ends the Return a second after the game is done with
         -- the placement, not at the deadline: loop7 (2026-11-04) stood a rider still in a traffic lane for the rest of
-        -- the 20 s. This pending flag is never read true, so the game counts as done only 5.1 s after the send.
+        -- the 20 s. This pending flag is never read true, so the game counts as done 600 ms after the send.
         local v=fixture({two=true});v.R.log=function(line) v.lines=v.lines or {};v.lines[#v.lines+1]=line end
         v.riding();stop=v.now;measured_return(v);v.stock=100
         v.position=vector.create(3,.5,0)
@@ -812,7 +812,7 @@ function Tests.run()
         local said=false
         for _,line in v.lines or {} do if line:find("The game is done with the Return placement, off its target",1,true) then said=true end end
         check(s.phase=="skateboard" and v.placements==1 and v.toggles==1 and s.return_position==nil and said
-            and v.now-sent>=6100 and v.now-sent<6300 and v.now<stop+20000,
+            and v.now-sent>=1600 and v.now-sent<1800 and v.now<stop+20000,
             "on the board a second after the placement is done ends the Return there: "..tostring(s.phase).." "
                 ..(v.now-sent).." ms after the send")
         check(v.entry:mount(),"and the second Mount is offered")
@@ -2565,14 +2565,23 @@ function Tests.run()
         local f=fixture({two=true});stand_return(f,-.35);done_at(f)
         local t=ended(f)
         check(f.done and t-f.done==256,"ended 256 ms after the queue was done: "..tostring(f.done and t-f.done))
-        -- Never read pending: the game counts as done 5.1 s after the send, as the Return's placement does.
+        -- Never read pending: the game counts as done at 600 ms, then requires 250 ms of settled reads.
         local g=fixture({two=true});stand_return(g,-.35)
         g.teleport_answer=function() g.sent_at=g.now;g.stock=100;return true end
+        until_sent(g)
+        while g.now-g.sent_at<592 do g.tick() end
+        check(g.entry:status().phase=="returning","a false flag before 600 ms does not settle the look")
         t=ended(g)
-        check(t-g.sent_at==5104+256,"never pending, ended 5.36 s after the send: "..(t-g.sent_at))
+        check(t-g.sent_at==608+256,"never pending, ended 864 ms after the send: "..(t-g.sent_at))
         -- Never done: the wait ends 6 s after the send, and the Return goes on from where the rider is.
         local h=fixture({two=true});stand_lines(h);stand_return(h,-.35);h.queue=100000
         until_sent(h);local sent=h.now
+        while h.now-sent<608 do h.tick() end
+        check(h.entry:status().phase=="returning" and h.pending==true and said(h,"the game is done with the placement")==0,
+            "pending at 600 ms cannot settle the look")
+        while h.now-sent<3200 do h.tick() end
+        check(h.entry:status().phase=="returning" and h.pending==true and said(h,"the game is done with the placement")==0,
+            "pending at 600 ms and for seconds after cannot settle the look")
         local asked
         local stock=h.on_stock;h.on_stock=function() asked=h.now;return stock() end
         for _=1,600 do h.tick();if said(h,"not read settled")>0 then break end end
@@ -3970,7 +3979,7 @@ function Tests.run()
             local t0=f.now
             local s=settle(f,1500)
             check(s.phase=="skateboard" and f.toggles==1 and said(f,HELD)==row[4] and f.placements==row[3] and f.now-t0<8000,
-                row[1]..": on the board after one Y within 8 s (the game done with the placement 5.1 s after its send, and the held second), said so: "..tostring(s.phase).." Y "..f.toggles.." placed "..f.placements.." "..(f.now-t0).." ms "..stand_log(f))
+                row[1]..": on the board after one Y within 8 s (the game done with the placement 600 ms after its send, and the held second), said so: "..tostring(s.phase).." Y "..f.toggles.." placed "..f.placements.." "..(f.now-t0).." ms "..stand_log(f))
             check(said(f,"Return placement skipped: the rider is held in a stall on the board (state 402).")==(row[3]==0 and 1 or 0)
                 and (row[3]==0 or row[4]==0 or said(f,"The game is done with the Return placement, off its target")==1),
                 row[1]..": the placement behind the Y skipped only when the stall came first: "..stand_log(f))

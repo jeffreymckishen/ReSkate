@@ -336,9 +336,9 @@ void expiry_and_release_keep_their_own_records_while_older_results_wait() {
 }
 // The half-rate order. In some rides the plugin's tick falls between the clock edge and the
 // synchronizer's calls on the body, so the tick that reads sample N+1 still finds its command
-// for N queued (trial t19: no listed call between the edge and the tick, three after it). The
-// inbox holds the command for N+1 behind the one for N, and each is still taken only by a call
-// that reads the step after its own epoch.
+// for N queued (counted in the game on 2026-11-14: no listed call between the edge and the tick,
+// three after it). The inbox holds the command for N+1 behind the one for N, and each is still
+// taken only by a call that reads the step after its own epoch.
 Command after(const Command& previous, std::uint32_t impulse_id = 0) {
     auto c = previous;
     c.epoch = next(previous.epoch);
@@ -537,9 +537,9 @@ void deadlines_alone_expire_each_pending_command_by_its_own() {
 // consume judges by the clock reading it was handed, whatever object the caller read it from.
 // Before expire() existed the service's receipt path passed the pending command's own epoch
 // member (box.command.epoch) to expire it by deadline. Promoting the second command rewrites
-// that member, so a consume that kept a reference to it went on to judge the second against the
-// second's own epoch, and the second waited: a verdict against a reading no caller passed. The
-// reading is taken by value, so the member gives exactly what a copy of it gives.
+// that member, so a consume that kept a reference to it would go on to judge the second against
+// the second's own epoch, and the second would wait: a verdict against a reading no caller
+// passed. The reading is taken by value, so the member gives exactly what a copy of it gives.
 void consume_judges_by_the_reading_it_was_handed() {
     const auto first = request(), second = after(first, 2);
     Command out;
@@ -650,8 +650,9 @@ void two_pending_commands_are_acknowledged_in_the_order_they_were_submitted() {
     measured.epoch = next(measured.epoch);
     check(box.observe_successor(measured) && box.acknowledge(2) && !box.count, "the second result could not be acknowledged in turn");
 }
-// One frame of a ride as the game orders it: the clock edge, then either the synchronizer's calls
-// and the plugin's tick (the full-rate order) or the tick and then the calls (the half-rate order).
+// One frame of a ride as the game orders it, counted there per frame: the clock edge, then either
+// three calls on listed wrappers, the plugin's tick and three more calls (the full-rate order),
+// or the tick and then three calls (the half-rate order).
 struct Ride {
     Mailbox box;
     Epoch clock = request().epoch;
@@ -677,7 +678,7 @@ struct Ride {
         ++ticked;
         most_rows = (std::max)(most_rows, box.count);
     }
-    // Three calls on listed wrappers, as t19 counted in every frame.
+    // Three calls on listed wrappers. At most the first takes a command.
     void synchronize() {
         for (unsigned call = 0; call < 3; ++call) {
             Command out;
@@ -690,10 +691,15 @@ struct Ride {
             check(box.finish(true, true, true), "a consumed command did not finish");
         }
     }
+    // The calls after a full-rate frame's tick read the epoch that tick just commanded, and wait.
     void frame(bool tick_first) {
         clock = next(clock);
         now += 16;
-        if (tick_first) { tick(); synchronize(); } else { synchronize(); tick(); }
+        if (!tick_first) synchronize();
+        tick();
+        const auto before = applied;
+        synchronize();
+        check(tick_first || applied == before, "a call after the tick took the command for the step it read");
     }
 };
 void a_command_is_applied_on_every_step_in_either_order_and_across_flips() {

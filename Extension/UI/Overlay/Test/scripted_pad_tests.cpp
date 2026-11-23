@@ -191,6 +191,26 @@ int main() {
         play_pad({}); fresh_preview();
         check(hold_stick("preview", 2, 1, 10000) && hold_stick("preview", 2, 0, 10000), "the owner can cancel its fresh hold");
         check(!held_stick(axis, value) && !scripted_pad(0, pad), "cancellation releases both routes");
+        // The room walk's press reaches a PlayStation pad the game reads itself, is counted when the game reads it, and keeps
+        // the stand-in connected while it plays (XInputGetCapabilities answers for it then).
+        WORD buttons{};
+        check(!scripted_buttons(buttons) && !stand_in_connected(), "No script: no native buttons and no stand-in");
+        const auto reads_before = script_reads();
+        XINPUT_GAMEPAD rb{};
+        rb.wButtons = XINPUT_GAMEPAD_RIGHT_SHOULDER;
+        play_pad({{0, rb}, {9, XINPUT_GAMEPAD{}}, {24, XINPUT_GAMEPAD{}}});
+        check(stand_in_connected(), "A playing script is a connected stand-in");
+        check(scripted_buttons(buttons) && buttons == XINPUT_GAMEPAD_RIGHT_SHOULDER, "A native read gets the script's RB");
+        check(scripted_pad(0, pad) && pad.Gamepad.wButtons == XINPUT_GAMEPAD_RIGHT_SHOULDER, "XInput gets the same press");
+        check(script_reads() == reads_before + 2, "Both reads of the script are counted");
+        check(!scripted_pad(2, pad) && script_reads() == reads_before + 2, "Another player's read is not the stand-in's");
+        std::this_thread::sleep_for(std::chrono::milliseconds(2700));
+        // A lingered script is still counted connected until a read ends it; the native read that ends it
+        // is a publication change, as the XInput read that ends one is.
+        const auto revision_before = source::publication_revision();
+        check(!scripted_buttons(buttons) && !stand_in_connected(), "The stand-in goes once the script has lingered");
+        check(source::publication_revision() > revision_before && !source::publication_held(),
+            "a script ended by a native read advances the publication revision outside its gate");
         std::printf("PASS %u scripted-pad/provider checks; constructed menu observations only\n", checks);
         return 0;
     } catch (const std::exception& e) {

@@ -74,6 +74,19 @@ bool teleport_local_skater_heading(const std::array<float, 3>& position, float h
     const float sh = std::sin(heading), ch = std::cos(heading);
     return teleport_local_skater_transform({ch, 0, -sh, 0, 0, 1, 0, 0, sh, 0, ch, 0, position[0], position[1], position[2], 1}, on_board);
 }
+void send_waiting_teleport() noexcept {
+    try {
+        std::lock_guard lock(local_runtime().native_mutex);
+        if (!local_runtime().active) return;
+        // (The queue is looked at first, and let go of: on most ticks nothing waits, and the sender
+        // enters the motion writer before it reads the queue itself.)
+        {
+            auto queue = placements_runtime().teleport_queue.mutate();
+            if (!queue.read().position_teleport) return;
+        }
+        update_position_teleport();
+    } catch (...) {}
+}
 bool local_skater_teleport_pending() {
     std::lock_guard lock(local_runtime().native_mutex);
     auto& r = placements_runtime();

@@ -19,6 +19,7 @@ struct State {
     std::chrono::steady_clock::time_point last_tick, done_at;
     bool active{};
     DWORD packet{};
+    std::uint64_t reads{}; // the game's reads of a playing script
     // A stick held (hold_stick).
     int stick{};
     SHORT value{};
@@ -123,6 +124,49 @@ bool held_stick(int& stick, SHORT& value) noexcept {
     value = s.value;
     return true;
 }
+bool scripted_buttons(WORD& buttons) noexcept {
+    // As scripted_pad: a script that ends on this read stops being published, which is said under the gate.
+    native_input_source::PublicationScope publication;
+    auto& s = state();
+    std::lock_guard lock(s.mutex);
+    if (!s.active) return false;
+    const auto now = std::chrono::steady_clock::now();
+    while (s.current + 1 < s.steps.size() && now - s.last_tick > no_ticks) advance(s, s.last_tick + tick_length);
+    const bool done = s.current + 1 == s.steps.size();
+    if (done && now - s.done_at > linger) {
+        native_input_source::publication_changed();
+        s.active = false;
+        return false;
+    }
+    buttons = done ? WORD{} : s.steps[s.current].pad.wButtons;
+    ++s.reads;
+    return true;
+}
+bool stand_in_connected() noexcept {
+    // Under the gate as scripted_pad is: it moves a script with no game ticks on by time, and leaves ending it to a read.
+    native_input_source::PublicationScope publication;
+    auto& s = state();
+    std::lock_guard lock(s.mutex);
+    if (!s.active) return false;
+    const auto now = std::chrono::steady_clock::now();
+    while (s.current + 1 < s.steps.size() && now - s.last_tick > no_ticks) advance(s, s.last_tick + tick_length);
+    const bool done = s.current + 1 == s.steps.size();
+    return !(done && now - s.done_at > linger);
+}
+std::uint64_t script_reads() noexcept {
+    auto& s = state();
+    std::lock_guard lock(s.mutex);
+    return s.reads;
+}
+void wake_controller_reads() noexcept {
+    // The game's own windows only: never another program's.
+    (void)EnumWindows([](HWND window, LPARAM) -> BOOL {
+        DWORD process{};
+        GetWindowThreadProcessId(window, &process);
+        if (process == GetCurrentProcessId()) PostMessageW(window, WM_DEVICECHANGE, 0x0007 /* DBT_DEVNODES_CHANGED */, 0);
+        return TRUE;
+    }, 0);
+}
 bool scripted_pad(DWORD user, XINPUT_STATE &output, input::PadAuthorship* authorship, bool physical_connected) noexcept {
     if (authorship) *authorship = {};
     native_input_source::PublicationScope publication;
@@ -151,6 +195,7 @@ bool scripted_pad(DWORD user, XINPUT_STATE &output, input::PadAuthorship* author
     }
     output.Gamepad = done ? XINPUT_GAMEPAD{} : s.steps[s.current].pad;
     output.dwPacketNumber = ++s.packet;
+    ++s.reads;
     if (authorship) *authorship = {input::PadSource::sdk_navigation, 0};
     return true;
 }

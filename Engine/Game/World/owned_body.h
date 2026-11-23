@@ -170,11 +170,12 @@ inline bool valid(const Command& value) noexcept {
 // results cannot overwrite a new packet or prevent consecutive native-step commands.
 //
 // The inbox holds pending_capacity commands. In some rides the client's tick falls between the
-// physics clock edge and the synchronizer's calls on the body (observed in game trial t19), so
-// the tick that reads sample N+1 still finds its command for N pending. The command for N+1 then
-// waits behind it: command, deadline and inbox are the first pending command's, the next_
-// members the second's. Each is taken only by a call that reads the step after its own epoch,
-// keeps its own deadline and receipt, and gets its own verdict.
+// physics clock edge and the synchronizer's calls on the body (counted in the game on
+// 2026-11-14: no listed synchronizer call between the edge and the tick, three after it, in
+// every frame of such a ride), so the tick that reads sample N+1 still finds its command for N
+// pending. The command for N+1 then waits behind it: command, deadline and inbox are the first
+// pending command's, the next_ members the second's. Each is taken only by a call that reads
+// the step after its own epoch, keeps its own deadline and receipt, and gets its own verdict.
 struct Mailbox {
     Command command{};
     std::array<Receipt, receipt_capacity> receipts{};

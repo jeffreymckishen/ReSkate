@@ -25,6 +25,8 @@ PlacementsRuntime& placements_runtime() { static PlacementsRuntime runtime; retu
 bool placement_session_ready() { ++profile_source_fixture::unrelated_calls; return false; }
 bool begin_placement_delete(const std::set<std::uint64_t>&) { ++profile_source_fixture::unrelated_calls; return false; }
 bool park_editor_owns_placements() { ++profile_source_fixture::unrelated_calls; return true; }
+// (send_waiting_teleport names the sender; no case here sends one.)
+void update_position_teleport() { ++profile_source_fixture::unrelated_calls; }
 WorldLayersRuntime& world_layers_runtime() {
     ++profile_source_fixture::unrelated_calls;
     static WorldLayersRuntime runtime;

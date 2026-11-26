@@ -49,6 +49,8 @@ local ARM_READY_MS=200
 -- unread. While the rider stays ready the level rule holds a Mount for about 2.6 s at most from that first tick;
 -- a ready run broken after the 2 s needs the 600 ms again, as every run did before this rule. After the 2 s a
 -- Mount may arm while the rider moves up or down. This fallback has no game trial.
+-- Since y_button.lua keeps the chord's A from the game on foot, this rule is for the chords it cannot cover: a pad
+-- the SDK reads natively, outside the XInput mask, a pad that could not be read, and LB and A arriving together.
 local ARM_LEVEL_MPS,ARM_UNREAD_MS,ARM_LEVEL_WAIT_MS=.1,600,2000
 local BASE_LEASE_MS=3000
 -- The 100 ms force command lifetime, plus clock resolution and call time.

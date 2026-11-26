@@ -392,6 +392,8 @@ function tests.run()
         end
         adapter._output.baseline_wait="long"
         check(adapter:status().baseline_wait=="long","the adapter exposes the baseline choice to Entry's lifecycle log")
+        adapter._output.baseline_why="speed:0.070"
+        check(adapter:status().baseline_why=="speed:0.070","and why it was long")
         cases+=1
     end
     do
@@ -444,6 +446,57 @@ function tests.run()
         p:update(frame(401));p:update(frame(501))
         o=p:update(frame(601))
         check(o.intents.request and o.baseline_wait=="long","repeated-time motion takes the long baseline")
+        cases+=1
+    end
+    do
+        -- baseline_why: what lost the short baseline, for the log (t702 and t729 said only baseline_wait=long). One
+        -- case a reason; the same samples still decide the same wait, and a short baseline names nothing.
+        local function run(gesture,samples)
+            local p=Transition.new();p:update(frame(0))
+            local f=frame(1,{gesture_down=true});for k,v in gesture do f.observation[k]=v end;p:update(f)
+            local o
+            for _,s in samples do
+                f=frame(s[1]);for k,v in s[2] or {} do f.observation[k]=v end
+                if s.no_speed then f.observation.speed=nil end
+                if s.no_vertical then f.observation.vertical=nil end
+                o=p:update(f)
+                if o.intents.request then return o,s[1] end
+            end
+            return o,nil
+        end
+        -- Still samples every 100 ms, with the rows of extra in place of the ones at their times.
+        local function still(from,to,extra)
+            local out={}
+            for t=from,to,100 do
+                local row={t};for _,s in extra or {} do if s[1]==t then row=s end end
+                out[#out+1]=row
+            end
+            return out
+        end
+        for _,row in {
+            {"speed",{},still(101,601,{{101,{speed=.07}},{201,{speed=.2}}}),"speed:0.200"},
+            {"vertical",{},still(101,601,{{201,{vertical=-2}}}),"vertical:2.000"},
+            {"speed unread",{},still(101,601,{{201,no_speed=true}}),"speed_unread"},
+            {"vertical unread",{},still(101,601,{{201,no_vertical=true}}),"vertical_unread"},
+            {"the gesture's own sample",{vertical=2},still(101,601),"vertical:2.000"},
+            {"the first of two",{},still(101,601,{{101,no_speed=true},{201,{vertical=2}}}),"speed_unread"},
+            {"fewer than three still samples",{},{{251},{401},{601}},"samples:2"}} do
+            local o,at=run(row[2],row[3])
+            check(at==601 and o.baseline_wait=="long" and o.baseline_why==row[4],
+                "the long baseline names "..row[1]..": "..tostring(o.baseline_why))
+            cases+=1
+        end
+        do -- Motion at a repeated time clears the run as at a fresh one; the repeat is what is named.
+            local p=Transition.new();p:update(frame(0));p:update(frame(1,{gesture_down=true}))
+            p:update(frame(101));p:update(frame(201));p:update(frame(201,{observation={speed=.06}}))
+            local o
+            for t=301,601,100 do o=p:update(frame(t)) end
+            check(o.intents.request and o.baseline_wait=="long" and o.baseline_why=="repeated_time",
+                "the long baseline names a repeated time: "..tostring(o.baseline_why))
+            cases+=1
+        end
+        local o,at=run({},still(101,301))
+        check(at==301 and o.baseline_wait=="short" and o.baseline_why==nil,"a short baseline names nothing")
         cases+=1
     end
     do

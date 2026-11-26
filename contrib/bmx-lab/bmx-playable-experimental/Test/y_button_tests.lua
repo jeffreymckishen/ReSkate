@@ -143,8 +143,9 @@ end
 local function chain(check,options)
     options=options or {}
     local lines={}
+    -- options.survey: main.lua's survey (mount_surface.lua) in place of the chain's default one.
     local w=Chain.new({entry={settings_key=KEY},storage=options.bike_mode==false and {} or on_record(),
-        observed_onfoot=options.onfoot==true,log=function(line) lines[#lines+1]=line end})
+        observed_onfoot=options.onfoot==true,survey=options.survey,log=function(line) lines[#lines+1]=line end})
     w.lines=lines
     w.stock=options.stock or 504
     w.mask,w.mask_calls,w.mounts,w.phases,w.masks,w.pushes=0,0,0,{},{},0
@@ -176,6 +177,8 @@ local function chain(check,options)
     function w.chord(lead,hold)
         w.pad.buttons.lb=true
         w.tick(math.floor((lead or 240)/16))
+        w.chord_at=w.now
+        if w.foot_jump_model and w.stock==504 and not has(w.mask,A_BIT) then w.jump_at=w.now end
         w.pad.buttons.a=true
         if not has(w.mask,A_BIT) and w.stock==100 then w.pushes+=1 end
         w.y:drop_press()
@@ -206,6 +209,15 @@ local function chain(check,options)
     w.y=Y.new(R,bike,KEY)
     -- The game's own Y, about 80 ms after a press it saw: on foot it brings out the board, on the board it steps off.
     w.on_tick=function()
+        -- The game's on-foot jump reaches Core through vertical speed even when its airborne flags stay false. In t693
+        -- and t705 (2026-11-26) the rows, timed from the Mount's first line (the press itself is not logged), read
+        -- level for 0.13 to 0.18 s, rose to about +3.4 to +3.6 m/s by 0.25 s, fell at about 9.4 m/s/s to -4.2 m/s, and
+        -- read -0.5, then -0.03, then level from about 1.13 to 1.25 s.
+        if w.foot_jump_model then
+            local age=w.jump_at and w.now-w.jump_at or 100000
+            w.vertical=age<120 and 0 or age<200 and 3.6*(age-120)/80 or age<1000 and 3.6-9.3*(age-200)/1000
+                or age<1066 and -.5 or age<1133 and -.03 or 0
+        end
         if w.game_y_at and w.now>=w.game_y_at then
             w.game_y_at=nil;w.stock=w.stock==100 and 504 or 100;w.log("the game's Y: stock now "..w.stock)
         end
@@ -267,8 +279,10 @@ local function chain(check,options)
         check(w.entry:return_to_skateboard(),"Return")
         check(w.until_true(function() return w.phase()=="skateboard" end),"back on the board")
         w.tick(3)
-        check(w.mask==0 and w.mask_calls==0 and w.stock==100 and w.entry:next_start_state()==100,
-            "on the board, where the next ride starts, with nothing ever hidden")
+        check(w.mask==0 and #w.masks==2 and w.masks[1]==A_BIT and w.masks[2]==0
+            and w.mask_calls==2 and w.stock==100 and w.entry:next_start_state()==100,
+            "on the board after the first on-foot chord's A was kept and given back")
+        w.masks={};w.mask_calls=0;table.clear(w.lines)
         w.phases={}
     end
     return w
@@ -822,6 +836,227 @@ function T.run()
             check(d.y:notice()==word,"skating on keeps it: "..word)
         end
     end)
+    ---------------- The Mount chord's A (LB + A on foot) ----------------
+    local function foot(options)
+        options=options or {};options.state=504;options.start=504;options.phase=options.phase or "idle"
+        return world(options)
+    end
+    case(function() -- On foot, LB ahead of A keeps the game's jump out while the bind still starts the Mount.
+        local w=foot()
+        w.on_mount=function() w.phase,w.hold="preparing",504 end
+        w.pad.buttons.lb=true;w.tick(3)
+        check(w.mask==A_BIT and w.holding(),"LB held on foot: the game's A is up")
+        w.a_down();w.y:drop_press();w.bike:mount();w.tick(5)
+        check(w.game_a==0 and w.mounts==1 and w.mask==A_BIT and w.pad.buttons.a==true
+            and not (w.pad.buttons.a and not has(w.mask,A_BIT)),"the bind fires while the game's pad reads A up")
+        w.pad.buttons.a=false;w.pad.buttons.lb=false;w.tick(3)
+        check(w.mask==A_BIT and w.holding(),"the on-foot preparing wait keeps A")
+        w.hold=nil;w.tick()
+        check(w.mask==0 and not w.holding() and w.a_held_changes==0,"A returns up before the hand-over")
+        check(lines_with(w,"A kept from the game for the Mount. Chord rider state 504.")==1
+            and lines_with(w,"The chord's A was pressed and kept from the game. Chord rider state 504.")==1
+            and lines_with(w,"A given back to the game. Chord rider state 504.")==1,"each chord trace names 504")
+    end)
+    for _,row in {{"LB up",function(w) w.pad.buttons.lb=false end},
+        {"game menu",function(w) w.game_menu=true end},{"ReSkate surface",function(w) w.interface_open=true end},
+        {"game out of front",function(w) w.focused=false end},{"game out of play",function(w) w.gameplay=false end},
+        {"unreadable pad",function(w) w.pad=nil end},{"rider down",function(w) w.ragdoll=true end},
+        -- The game's own on-foot jump never sets this flag (air=0/0 in t693's and t705's rows): it stands for the
+        -- module's standing rule, not for that jump.
+        {"rider airborne",function(w) w.airborne=true end},{"wrong next start",function(w) w.start=100 end},
+        {"busy without 504 wait",function(w) w.phase="mounting" end},
+        -- The rider on the board while Entry's next ride still starts on foot.
+        {"rider on the board",function(w) w.state=100 end},
+        -- A pad the SDK reads natively: the mask does not reach it.
+        {"pad read natively",function(w) w.pad.playstation=true end}} do
+        case(function() -- Each gate alone gives the on-foot A back when A is up.
+            local w=foot();w.pad.buttons.lb=true;w.tick()
+            check(w.mask==A_BIT,"on-foot A is first kept before "..row[1])
+            row[2](w);w.tick()
+            check(w.mask==0 and w.a_held_changes==0,"on-foot A refused by "..row[1])
+        end)
+    end
+    case(function() -- A pad the SDK reads natively (playstation true) keeps its A on foot; the board rule is unchanged.
+        local w=foot();w.pad.playstation=true;w.on_mount=function() w.phase,w.hold="preparing",504 end
+        w.pad.buttons.lb=true;w.tick(3)
+        check(w.mask==0 and w.calls==0 and not w.holding(),"on foot, LB held: A is not taken for that pad")
+        w.a_down();w.y:drop_press();w.bike:mount();w.tick(5)
+        check(w.game_a==1 and w.mounts==1 and w.mask==0 and w.calls==0 and not w.holding(),
+            "the chord still starts the Mount and nothing waits for A")
+        local b=world();b.pad.playstation=true;b.pad.buttons.lb=true;b.tick()
+        check(b.mask==A_BIT and b.holding(),"on the board the same pad's A is kept as before")
+        b.a_down();b.tick();check(b.game_a==0 and b.mask==A_BIT,"and the chord's A does not reach the board's push")
+    end)
+    case(function() -- A raised give-back lets the hold go, so a Mount goes on to its request (verify-entry's probe).
+        local w=foot();w.pad.buttons.lb=true;w.tick()
+        check(w.mask==A_BIT and w.holding(),"on-foot A kept")
+        w.refuse=true;w.pad.buttons.lb=false;w.tick(20)
+        local st=w.y:status()
+        check(st.broken==true and st.mask==A_BIT and w.calls==2,"the give-back raised, and the module keeps its old value")
+        check(not w.holding(),"the Entry's hold is off")
+        w.refuse=false;w.tick(20)
+        check(not w.holding() and w.calls==2,"and the mask is never asked for again")
+        -- The same in the real chain. The module cannot know what the SDK holds after a raise; here it took the
+        -- give-back and then raised, so the fixture's own checks (nothing hidden under a lease) still hold.
+        local c=chain(check,{bike_mode=false});local inner=c.R.input.game_buttons
+        c.R.input.game_buttons=function(hidden,...)
+            local out=inner(hidden,...)
+            if hidden==0 then error("constructed game_buttons refusal",0) end
+            return out
+        end
+        c.tick(3);check(c.chord(240,50),"on-foot chord accepted")
+        check(c.until_true(function() return c.phase()=="riding" or c.phase()=="preflight_refused" end,1500)
+            and c.phase()=="riding" and c.lease_n==1 and c.y:status().broken==true,
+            "the Mount reaches its one bike request and rides: "..c.phase())
+    end)
+    case(function() -- A rider who cannot be read when A is kept: no trace says "Chord rider state nil."
+        local w=foot();local telemetry=w.R.skater.telemetry;local reads=0
+        w.R.skater.telemetry=function()
+            reads+=1
+            if reads==2 then return nil end
+            return telemetry()
+        end
+        w.pad.buttons.lb=true;w.tick()
+        check(w.mask==A_BIT and reads==2,"A kept on the first read, the second read failed")
+        w.a_down();w.tick();w.pad.buttons.a=false;w.pad.buttons.lb=false;w.tick()
+        check(lines_with(w,"A kept from the game for the Mount.")==1
+            and lines_with(w,"The chord's A was pressed and kept from the game.")==1
+            and lines_with(w,"Chord rider state")==0,"the chord's lines drop the state they could not read")
+    end)
+    case(function() -- Held A never changes the mask, LB may go first, and a second A under LB stays hidden.
+        local w=foot();w.pad.buttons.lb=true;w.tick()
+        check(w.mask==A_BIT,"on-foot A kept")
+        w.a_down();w.pad.buttons.lb=false;w.tick(8)
+        check(w.mask==A_BIT and w.game_a==0 and w.a_held_changes==0,"LB up first: held A is not handed to the game")
+        w.pad.buttons.a=false;w.tick()
+        check(w.mask==0,"A up: given back")
+        w.pad.buttons.lb=true;w.tick();check(w.mask==A_BIT,"LB held again: A kept")
+        w.a_down();w.tick();w.pad.buttons.a=false;w.tick();w.a_down();w.tick()
+        check(w.mask==A_BIT and w.game_a==0,"second A under LB is hidden")
+        w.pad.buttons.a=false;w.pad.buttons.lb=false;w.tick()
+        check(w.mask==0 and w.a_held_changes==0,"both bits up: mask changes safely")
+    end)
+    case(function() -- A touched control or a rider leaving 504 ends the wait, after the real A is up.
+        for _,change in {{"other control",function(w) w.pad.buttons.x=true end},
+            {"left 504",function(w) w.state=100 end}} do
+            local w=foot();w.on_mount=function() w.phase,w.hold="surveying",504 end
+            w.pad.buttons.lb=true;w.tick();check(w.mask==A_BIT,"on-foot A kept for "..change[1])
+            w.a_down();w.y:drop_press();w.bike:mount();change[2](w);w.tick()
+            check(w.mask==A_BIT,"held A stays hidden through "..change[1])
+            w.pad.buttons.a=false;w.tick()
+            check(w.mask==0 and w.a_held_changes==0,"A up after "..change[1]..": returned")
+        end
+    end)
+    case(function() -- Bike mode's Y and the on-foot chord's A share one mask and one owner.
+        local w=foot({records=on_record()});w.tick()
+        check(w.mask==Y_BIT,"bike mode on foot: Y kept")
+        w.pad.buttons.lb=true;w.tick()
+        check(w.mask==Y_BIT+A_BIT and w.calls==2,"LB adds A in the same mask")
+        w.a_down();w.y:drop_press();w.bike:mount();w.tick()
+        check(w.game_a==0 and w.mounts==1 and w.mask==Y_BIT+A_BIT,"chord still starts the Mount")
+        w.pad.buttons.a=false;w.pad.buttons.lb=false;w.tick()
+        check(w.mask==Y_BIT,"A returns by its rule while Y stays kept")
+        check(w.a_held_changes==0,"A's bit changed only while A was up")
+    end)
+    for _,hold_ms in {50,150,300,1000,3000} do
+        case(function() -- The real Entry waits for A before requesting the first bike; the jump model shows Core's cost.
+            local w=chain(check,{bike_mode=false});w.foot_jump_model=true;w.hud_log={}
+            -- Whether the Entry's hold wait was ever entered with the real A still down.
+            local on_a,inner=false,w.after_entry
+            w.after_entry=function() inner();if w.entry:status().hold_waiting and w.pad.buttons.a then on_a=true end end
+            w.tick(3);check(w.chord(240,hold_ms),"on-foot chord accepted for "..hold_ms.." ms")
+            local line=w.hud();local waiting=w.entry:status().hold_waiting
+            check(w.mask==A_BIT and w.jump_at==nil,"A kept, so the game made no on-foot jump: "..hold_ms)
+            check(waiting and line=="Close menus and let go of the controls."
+                or not waiting and (line=="Getting the bike ready: stand still."
+                    or line=="Checking for room: stand still."),
+                "the Entry's HUD names the current wait: "..hold_ms.." "..tostring(line))
+            local rode=w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked"
+                or w.phase()=="preflight_refused" end,1200)
+            check(rode and w.phase()=="riding" and w.mask==0 and w.manager:status().phase=="following",
+                "A released, then one bike request reaches the ride: "..hold_ms.." "..w.phase())
+            check(w.lease_n==1,"one bike request: "..hold_ms.." "..w.lease_n)
+            check((hold_ms>=1000)==on_a,"the long holds, and only they, waited on the held A: "..hold_ms)
+            print("FOOT_HOLD hold="..hold_ms.." total="..(w.now-w.chord_at).." hud="..tostring(line)
+                .." wait="..tostring(waiting).." phase="..w.phase())
+        end)
+    end
+    case(function() -- main.lua's survey: the kept A leaves Core nothing to wait out; LB and A on one sample do not.
+        local function run(lead)
+            local w=chain(check,{bike_mode=false,survey=require("./mount_surface")});w.foot_jump_model=true
+            -- Flat ground at y=0 for mount_surface's probe, as the chain's own survey ground is.
+            w.R.world.probe=function(from,to)
+                if from.y-to.y<=1 then return {status="clear"} end
+                return {status="hit",position=vector.create(from.x,0,from.z),fraction=from.y/(from.y-to.y)}
+            end
+            local armed,capt;local inner=w.after_entry
+            w.after_entry=function() inner();local c=w.manager and w.manager:status()
+                if c and c.phase=="armed" and not armed then armed=w.now end
+                if c and c.phase=="capturing" and not capt then capt=w.now end end
+            w.tick(3);check(w.chord(lead,50),"chord accepted, lead "..lead)
+            check(w.until_true(function() return w.phase()=="riding" end,1500) and armed and capt,"rides, lead "..lead)
+            print("FOOT_SURVEY lead="..lead.." total="..(w.now-w.chord_at).." armed="..(capt-armed).." jump="..tostring(w.jump_at~=nil))
+            return w.now-w.chord_at,capt-armed,w.jump_at~=nil
+        end
+        -- The bounds: with no jump Core arms in its own 224 ms here, within the 215 to 232 ms the game's first Mounts with the chord's A kept read (t734 to t748,
+        -- 2026-11-26); the whole Mount reads 832 ms. With the jump Core waits until the model reads level again, 1.07 to
+        -- 1.13 s after the press: 720 ms armed and 1312 ms in all here, so at least 600 and 400 more.
+        local total,armed,jumped=run(240)
+        check(not jumped and armed<=240 and total<=900,"LB 240 ms ahead: A kept, Core arms at once: "..total.."/"..armed)
+        local total0,armed0,jumped0=run(0)
+        check(jumped0 and armed0>=600 and total0>=total+400,"LB and A on one sample: the jump runs and Core waits it out: "
+            ..total0.."/"..armed0)
+    end)
+    case(function() -- After a Return, Entry's later on-foot quiet also names 504 and holds the chord's A.
+        local w=chain(check,{bike_mode=false,onfoot=true})
+        w.chord_ride_and_back();w.stock=504;w.tick(3)
+        check(w.entry:next_start_state()==504,"later ride can begin on foot")
+        check(w.chord(240,150),"later on-foot chord accepted")
+        check(w.mask==A_BIT and w.entry:status().hold_state==504,"later on-foot wait keeps A")
+        check(w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked" end,1500)
+            and w.phase()=="riding" and w.mask==0,"later on-foot ride requests the bike after A comes up")
+    end)
+    case(function() -- A held beyond survey freshness ends the first Mount without a bike request.
+        local w=chain(check,{bike_mode=false});w.pad.buttons.lb=true;w.tick()
+        check(w.mask==A_BIT,"on-foot A kept before the long hold")
+        check(w.chord(240,46000),"first chord accepted")
+        local s=w.entry:status()
+        check(s.phase=="preflight_refused" and string.find(s.detail,"survey older than 45 s",1,true)~=nil,
+            "the 45 s survey age ends the first attempt")
+        check(w.hud()=="The bike waited too long. Close menus and let go of the controls, then hold LB and press A.",
+            "the HUD gives the first-ride retry")
+        w.tick();check(w.mask==0 and w.manager:status().phase=="idle","A up: given back; no bike request")
+    end)
+    -- Native preparation's 20-call limit can end while A is kept. The mask does not cause the refusal or stop it: the
+    -- same limit comes with LB and A on one sample, where A is never kept. A goes back after it.
+    case(function()
+        local w=chain(check,{bike_mode=false})
+        w.R.world.physics.prepare=function() return false,"native body producer setup pending; call prepare again explicitly" end
+        w.pad.buttons.lb=true;w.tick();check(w.mask==A_BIT,"on-foot A kept during preparation")
+        check(w.chord(240,3000),"first chord accepted")
+        local s=w.entry:status()
+        check(s.phase=="preflight_refused" and string.find(s.detail,"Preparation timed out",1,true)~=nil,
+            "20 prepare calls exhausted without a native ready answer")
+        check(w.hud()=="The bike wasn't ready in time. Hold LB and press A to try again.",
+            "the HUD names the preparation limit")
+        w.tick();check(w.mask==0,"A given back after the limit")
+    end)
+    case(function() -- A later on-foot hold can outlive its 60 s admission deadline; record the present HUD wording.
+        local w=chain(check,{bike_mode=false,onfoot=true})
+        w.chord_ride_and_back();w.stock=504;w.tick(3)
+        w.pad.buttons.lb=true;w.tick();check(w.mask==A_BIT,"later on-foot A kept before the long hold")
+        check(w.chord(240,61000),"later chord accepted")
+        local s=w.entry:status()
+        check(s.phase=="blocked" and s.detail=="Second Mount admission deadline expired; no new survey or mount.",
+            "the later 60 s deadline ends the attempt")
+        check(w.hud()=="That didn't finish. Hold LB and press A to ride again.",
+            "the HUD offers another chord after the expired attempt")
+        w.tick();check(w.mask==0 and w.entry:next_start_state()==504,
+            "A up: given back after the deadline, with a fresh on-foot chord available")
+        check(w.chord(240,150),"another chord can start")
+        check(w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked" end,1500)
+            and w.phase()=="riding","the retry line leads to a new ride")
+    end)
     ---------------- The Mount chord's A (LB + A on the skateboard) ----------------
     -- On the board the game takes A as its push. In t76, t83 and t85 (2026-11-15 and 16, chop-twice) the chord's A
     -- pushed the board before the mod was told of the chord; in t83 and t85 the rider was 11 m away in the road by the
@@ -850,7 +1085,9 @@ function T.run()
         check(w.mask==0 and w.calls==2 and not w.holding(),"the step-off about to ask for its Y: given back, and the Entry may go on")
         w.tick(30)
         check(w.calls==2 and w.a_held_changes==0,"and left alone; A's bit never moved with A down")
-        check(lines_with(w,KEPT_A)==1 and lines_with(w,PRESSED_A)==1 and lines_with(w,BACK_A)==1,"three lines for the log")
+        check(lines_with(w,KEPT_A.." Chord rider state 100.")==1
+            and lines_with(w,PRESSED_A.." Chord rider state 100.")==1
+            and lines_with(w,BACK_A.." Chord rider state 100.")==1,"three board lines name the chord's state")
     end)
     case(function() -- A player who never holds LB, bike mode off: no game_buttons call, no read of the Entry, no line.
         local w=world()

@@ -50,6 +50,25 @@
 -- as read in its source, not measured), nor a pad the SDK does not read through XInput; the step-off's own retry
 -- (bmx_playable_entry.lua, STEP_STOP) stays for those. Those, a lost focus and menus have constructed tests only
 -- (Test/y_button_tests.lua).
+-- On foot the chord's A is the game's jump: the rider rose about 0.95 m and was back down after about 0.87 s (t636,
+-- t637, 2026-11-26), with neither airborne flag set; t693's lines show the rise after each of its two refused Mounts,
+-- vertical speed up to +3.6 m/s. Core waits for a level rider (bike_runtime_core.lua, ARM_LEVEL_MPS), so in t691 to
+-- t720 the 25 first Mounts pressed on foot with round nine's files took 1534 to 1553 ms, 647 to 682 ms of it in
+-- Core's armed stage (the two launches there with the waits before round nine, t707 and t708, took 1504 and 1503 ms
+-- with 633 and 616 ms armed), against 1103 and 1120 ms with 231 and 230 ms armed in bike mode, where the Mount is Y
+-- alone (t713, t714). Later Mounts pressed on foot took 1370 to 1386 ms, 264 to 297 ms armed (t705, t706): the
+-- 600 ms on-foot quiet before them had used up most of the jump, and their survey read the rider 0.27 to 0.33 m up
+-- and falling. So A is kept while LB is held on foot where a Mount can start, and then through Entry's on-foot wait
+-- until it asks for the bike. With LB held there A does nothing in the game until LB is let go, as on the board.
+-- Whether the game uses LB + A on foot for anything of its own is not known.
+-- Game trials t734 to t748 (2026-11-26, both runtimes, this rule before its second pass): with LB first the A was
+-- kept in 26 of 26 chords pressed on foot (leads of 20 to 240 ms; 20 ms once, t740), and the rider did not rise in
+-- the 24 that have height rows. First Mounts took 1102 to 1120 ms (n=10), 215 to 232 ms of it armed; later ones
+-- 1302 to 1320 ms (t736, t737). With LB and A in one sample (t738, t739) or A first (t742) the game got the A and
+-- the rider jumped 0.95 m as before; those Mounts rode. A chord held on holds the Mount until it is let go: 1.0 s
+-- held made a first Mount 1853 to 1887 ms (n=3). LB held alone took A and gave it back with no Mount, and A alone
+-- still jumped (t741, t743, t748). The exception for a natively read pad and the hold's end after a raised call
+-- have constructed tests only.
 local Y={}
 local Y_BIT,A_BIT=0x8000,0x1000
 local function has(mask,bit) return bit32.band(mask,bit)~=0 end
@@ -122,8 +141,11 @@ function Y.new(R,bike,key)
     -- so it is called only when this changes. broken: a call raised, or the Entry cannot wait for Y, and no mask is
     -- asked for again.
     local applied,broken,unloaded=0,false,false
-    -- Entry asks this before it hands the game's input on, and waits while any button is kept.
-    local hooked=call(bike.set_input_hold,bike,function() return applied~=0 end)
+    -- Entry asks this before it hands the game's input on, and waits while any button is kept. Once a call raised the
+    -- mask is never asked for again and applied keeps the value before it, so the hold let go of nothing and every
+    -- Mount waited out its 45 or 60 s deadline. Off then: the Mount goes on, and the SDK refuses with a reason if a
+    -- button is still kept.
+    local hooked=call(bike.set_input_hold,bike,function() return applied~=0 and not broken end)
     if not hooked[1] or hooked[2]~=true then broken=true;trace("Y will not be kept from the game: the Entry cannot wait for it.") end
     -- Bike mode is kept in storage under key, the one key Entry keeps at load. Entry clears anything else under it
     -- first (fresh_namespace), so what is read here is main.lua's own record or nothing, and nothing is off.
@@ -145,7 +167,8 @@ function Y.new(R,bike,key)
     -- fill it.
     -- A is logged the same way, except that a chord's own lines always go: the A pressed under the mask, and the
     -- give-back after it, so a game trial can read each chord. chord_seen: the A was pressed while kept.
-    local last_phase,log_phase,logged,unlogged,unlogged_a,chord_seen=nil,nil,{},0,0,false
+    local last_phase,log_phase,logged,unlogged,unlogged_a,chord_seen,kept_a_state=nil,nil,{},0,0,false,nil
+    local rider
     local function log_unlogged()
         for _,row in {{"Y",unlogged},{"A",unlogged_a}} do
             local n=row[2]
@@ -179,9 +202,12 @@ function Y.new(R,bike,key)
         if has(was,A_BIT)~=has(mask,A_BIT) then
             local kept=has(mask,A_BIT)
             local which=kept and "a1" or "a0"
+            if kept then local r=rider();kept_a_state=r and r.state or nil end
+            local place=kept_a_state and " Chord rider state "..kept_a_state.."." or ""
             if not kept and chord_seen or not logged[which] then
-                logged[which]=true;trace(kept and "A kept from the game for the Mount." or "A given back to the game.")
+                logged[which]=true;trace((kept and "A kept from the game for the Mount." or "A given back to the game.")..place)
             else unlogged_a+=1 end
+            if not kept then kept_a_state=nil end
             chord_seen=false
         end
         return true
@@ -199,7 +225,7 @@ function Y.new(R,bike,key)
     end
     -- Where the rider is; whether they are down (ragdolled, or that cannot be told); and whether they stand: upright,
     -- not ragdolled, on the ground and not being placed.
-    local function rider()
+    rider=function()
         local w=call(R.skater and R.skater.telemetry)
         local a=call(R.skater and R.skater.get)
         local t=w[1] and w.n==2 and plain(w[2]) and w[2] or nil
@@ -309,29 +335,34 @@ function Y.new(R,bike,key)
         if not has(applied,Y_BIT) then return r.standing and r.state==where and Y_BIT or 0 end
         return not r.down and r.state~=OTHER[where] and Y_BIT or 0
     end
-    -- Whether the chord's A should be kept from the game now. Taken only where the chord would start a Mount from the
-    -- skateboard, by the Entry's own answers: idle with no Recover or Return owed (idle), its next ride starting on
-    -- the board (next_start_state 100, mount()'s own gate, nil where mount() would refuse), the rider standing on the
-    -- board (state 100, not down, on the ground), the game in front with no menu (in_front), and LB held on a readable
-    -- pad. A player who never holds LB costs nothing here: with A not kept and LB up, nothing else is read. There is no
-    -- speed check: the chord starts the Mount whether the board rolls or not, so its push is never what was asked for.
-    -- Kept after that only through the step-off that chord began, while the Entry waits on the board with nothing asked
-    -- of the game's input (hold_state 100, which the Entry names only for that wait), the rider stays on the board and not down, and nothing but LB and A is
-    -- touched. The wait never takes A itself, so once given back it stays back for that attempt.
+    -- Whether the chord's A should be kept from the game now. Entry must be idle with no Recover or Return owed,
+    -- name 100 or 504 as the next start (nil where Mount would refuse), and read the rider standing in that state.
+    -- The game must be in front without a menu, with LB held on a readable pad. With LB up and A not kept, nothing
+    -- else is read. There is no speed check: a chord on a rolling board still asks for Mount, not the game's push.
+    -- Kept after either start only while Entry names that stock state's wait (hold_state 100 or 504), the rider
+    -- stays in that state and not down, and nothing but LB and A is touched.
+    -- The wait never takes A itself, so once given back it stays back for that attempt.
+    -- On foot a pad the SDK reads natively (playstation true: no XInput pad connected, read from its own HID reports,
+    -- overlay_input.cpp read_gamepad) is not taken: the mask does not reach that pad's reports, so the game jumps
+    -- anyway and a kept A would only hold the Mount until A is let go. The board rule stays as it has been in play
+    -- since 2026-11-16.
     local function wanted_a(read)
         local kept=has(applied,A_BIT)
         if broken or read==nil or not kept and read.buttons.lb~=true then return 0 end
         if not in_front() then return 0 end
         local s=status()
         if s==nil then return 0 end
+        local masked=read.playstation~=true
         if idle(s) then
-            if read.buttons.lb~=true or next_start()~=100 then return 0 end
+            if read.buttons.lb~=true then return 0 end
+            local start=next_start()
             local r=rider()
-            return r~=nil and r.standing and r.state==100 and A_BIT or 0
+            return r~=nil and r.standing and ((start==100 and r.state==100) or (masked and start==504 and r.state==504)) and A_BIT or 0
         end
-        if not kept or s.hold_state~=100 or not only_chord(read) then return 0 end
+        if not kept or not only_chord(read) then return 0 end
         local r=rider()
-        return r~=nil and not r.down and r.state==100 and A_BIT or 0
+        return r~=nil and not r.down and ((s.hold_state==100 and r.state==100)
+            or (masked and s.hold_state==504 and r.state==504)) and A_BIT or 0
     end
     function object:enabled() return enabled end
     -- The switch on the BMX page. The key is written only when it changes, and switching off clears it.
@@ -434,7 +465,7 @@ function Y.new(R,bike,key)
         if want~=a and (read and read.buttons.a==false or want==0 and read==nil) then a=want end
         set_mask(bit32.bor(y,a))
         if has(applied,A_BIT) and not chord_seen and read and read.buttons.a==true then
-            chord_seen=true;trace("The chord's A was pressed and kept from the game.")
+            chord_seen=true;trace("The chord's A was pressed and kept from the game."..(kept_a_state and " Chord rider state "..kept_a_state.."." or ""))
         end
     end
     -- A short line for the HUD in place of Entry's (main.lua): what a press being carried out waits for, or, for a

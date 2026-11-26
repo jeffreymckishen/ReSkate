@@ -1128,13 +1128,28 @@ function Tests.run()
         f.riding()
         fall(f,"rider was knocked down")
         f.latest.readiness={state=504,ragdoll=true,wipeouts=1};f.latest.initial_readiness={wipeouts=0}
-        f.latest.equipment={phase="done",outcome="failed",reason="settle_deadline",baseline_wait="long",suffix={last_failure="ragdoll_true"}}
+        f.latest.equipment={phase="done",outcome="failed",reason="settle_deadline",baseline_wait="long",baseline_why="speed:0.070",
+            suffix={last_failure="ragdoll_true"}}
         f.tick()
         local found=false
         for _,line in lines do
-            if line:find("ready_state=504 ready_ragdoll=true ready_wipeouts=1/0 baseline_wait=long settle_failure=ragdoll_true",1,true) then found=true end
+            if line:find("ready_state=504 ready_ragdoll=true ready_wipeouts=1/0 baseline_wait=long baseline_why=speed:0.070 settle_failure=ragdoll_true",1,true) then found=true end
         end
-        check(found,"one lifecycle line carries the frozen facts and the settle suffix's last failure")
+        check(found,"one lifecycle line carries the frozen facts, why the baseline was long and the settle suffix's last failure")
+    end)
+    case("a short baseline adds nothing to the lifecycle line",function()
+        local lines={}
+        local f=fixture({two=true});f.R.log=function(line) lines[#lines+1]=line end
+        f.riding()
+        fall(f,"rider was knocked down")
+        f.latest.equipment={phase="done",outcome="failed",reason="settle_deadline",baseline_wait="short",suffix={last_failure="ragdoll_true"}}
+        f.tick()
+        local found,named=false,false
+        for _,line in lines do
+            if line:find("baseline_wait=short settle_failure=ragdoll_true",1,true) then found=true end
+            if line:find("baseline_why",1,true) then named=true end
+        end
+        check(found and not named,"baseline_wait=short is followed by the settle failure, with no baseline_why")
     end)
     case("a step-off still run is logged at completion, not on every settle tick",function()
         local function settle_lines(ticks)

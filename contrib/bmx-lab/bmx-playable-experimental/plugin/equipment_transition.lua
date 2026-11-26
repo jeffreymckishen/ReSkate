@@ -154,6 +154,15 @@ local function quiet(f,state)
 end
 local function still_speed(o) return o.speed~=nil and o.speed<=limits.still_mps
     and o.vertical~=nil and math.abs(o.vertical)<=limits.level_mps end
+-- Why a sample is not still, in still_speed's order. In t702 and t729 (2026-11-26, the played sets on the two merged
+-- runtimes) the second Mount's step-off took the 600 ms baseline on a board that stood, and the log said only
+-- baseline_wait=long. These name what lost the short one (baseline_why); they decide nothing.
+local function unstill(o)
+    if o.speed==nil then return "speed_unread" end
+    if o.speed>limits.still_mps then return "speed" end
+    if o.vertical==nil then return "vertical_unread" end
+    if math.abs(o.vertical)>limits.level_mps then return "vertical" end
+end
 -- First failed standing predicate on the most recent valid settling observation.
 -- This single witness is not a history, timestamp or native-consumption claim.
 local function standing_failure(f,state)
@@ -197,6 +206,33 @@ function Policy:_cancel(intents)
     if self._handle and not self._acked and not self._cancel_sent then
         self._cancel_sent=true;intents.cancel={attempt=self._attempt,handle=self._handle}
     end
+end
+-- The baseline window's record for baseline_why: its largest speed and absolute vertical speed, and each sample that
+-- ended a still run (with the run's start) or, with none yet, was the first not still. o opens the window.
+function Policy:_why_window(o)
+    self._why_clears,self._why_speed,self._why_vertical,self._baseline_why={},nil,nil,nil
+    if o then self:_why_sample(o,true,nil) end
+end
+function Policy:_why_sample(o,fresh,run)
+    if o.speed~=nil then self._why_speed=math.max(self._why_speed or 0,o.speed) end
+    if o.vertical~=nil then self._why_vertical=math.max(self._why_vertical or 0,math.abs(o.vertical)) end
+    local why=unstill(o)
+    if why and (run~=nil or #self._why_clears==0) then
+        self._why_clears[#self._why_clears+1]={run=run,why=fresh and why or "repeated_time"}
+    end
+end
+-- Why the short baseline was lost when the window reached 300 ms without it; cutoff is that time less 300 ms. A still
+-- run old enough lacked samples. Otherwise the first sample in the window after which no still run began by cutoff:
+-- a later clear supersedes an earlier one only when the run it ended began by cutoff.
+function Policy:_lost_why(cutoff)
+    local first=self._baseline_still_first
+    if first and first<=cutoff then return "samples:"..#self._baseline_still_times end
+    local lost
+    for _,c in self._why_clears do if lost==nil or c.run~=nil and c.run<=cutoff then lost=c end end
+    if not lost then return nil end
+    if lost.why=="speed" then return string.format("speed:%.3f",self._why_speed) end
+    if lost.why=="vertical" then return string.format("vertical:%.3f",self._why_vertical) end
+    return lost.why
 end
 function Policy:_join(f)
     local e=f.request_result
@@ -258,6 +294,7 @@ function Policy:_begin(f)
     self._baseline_still_first=first and still_speed(f.observation) and first or nil
     self._baseline_still_times=self._baseline_still_first and {first} or {}
     self._baseline_long,self._baseline_wait=false,nil
+    self:_why_window(first and f.observation or nil)
     self._awaiting,self._unknown,self._unsafe,self._handle,self._receipt,self._terminal=false,false,false,nil,nil,nil
     self._boundary,self._acked,self._ack_failed=nil,false,false
     self._read_id,self._read_pending,self._read_at=0,nil,nil
@@ -290,7 +327,10 @@ function Policy:update(f)
             if not quiet(f,self._initial) then
                 self._quiet_first,self._quiet_last=nil,nil
                 self._baseline_still_first,self._baseline_still_times,self._baseline_long=nil,{},false
-            elseif not still_speed(f.observation) then self._baseline_still_first,self._baseline_still_times=nil,{} end
+            else
+                self:_why_sample(f.observation,fresh,self._baseline_still_first)
+                if not still_speed(f.observation) then self._baseline_still_first,self._baseline_still_times=nil,{} end
+            end
         elseif self._phase=="settling" then
             if not standing(f,self._expected) then
                 self._suffix.first_ms,self._suffix.last_ms,self._suffix.qualified_samples,self._suffix.seconds=nil,nil,0,0
@@ -319,6 +359,7 @@ function Policy:update(f)
                     if not self._quiet_last or f.now_ms-self._quiet_last>limits.maximum_gap_ms then
                         self._quiet_first=f.now_ms
                         self._baseline_still_first,self._baseline_still_times,self._baseline_long=nil,{},false
+                        self:_why_window(f.observation)
                     end
                     self._quiet_last=f.now_ms
                     if still_speed(f.observation) then
@@ -329,7 +370,9 @@ function Policy:update(f)
                     local short=not self._baseline_long and self._baseline_still_first
                         and f.now_ms-self._baseline_still_first>=limits.baseline_ms
                         and #self._baseline_still_times>=limits.still_samples
-                    if f.now_ms-self._quiet_first>=limits.baseline_ms and not short then self._baseline_long=true end
+                    if f.now_ms-self._quiet_first>=limits.baseline_ms and not short and not self._baseline_long then
+                        self._baseline_long,self._baseline_why=true,self:_lost_why(f.now_ms-limits.baseline_ms)
+                    end
                     if short or f.now_ms-self._quiet_first>=limits.baseline_moving_ms then
                         self._baseline_wait=short and "short" or "long"
                         self._phase,self._awaiting,self._requested_at="watching",true,f.now_ms
@@ -425,7 +468,8 @@ function Policy:update(f)
         historical_transition=historical,
         qualified_transition=historical and clock and valid and f.context==self._context and f.slot==self._slot
             and standing(f,self._expected),receipt=copy(self._receipt),terminal_receipt=copy(self._terminal),
-        suffix=copy(self._suffix),baseline_wait=self._baseline_wait,intents=intents}
+        suffix=copy(self._suffix),baseline_wait=self._baseline_wait,
+        baseline_why=self._baseline_wait=="long" and self._baseline_why or nil,intents=intents}
 end
 function Transition.limits() return copy(limits) end
 return Transition

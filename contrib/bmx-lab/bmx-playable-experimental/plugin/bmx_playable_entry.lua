@@ -80,7 +80,7 @@ local function lifecycle_line(s)
     local spawn_closed=spawn.phase=="closed" or spawn.phase=="cleanup_unknown"
     return string.format("core=%s detail=%q stop=%q ride_issue=%q bike_clean=%s pending=%s unknown=%s blocked=%s gear_unknown=%s late=%s closed=%s"
         .." source=%s gear=%s/%s/%s attempt=%s retained=%s pulse=%s press=%s neutral=%s debt=%s mask=%s fall_state=%s fall_ragdoll=%s fall_wipeouts=%s/%s"
-        .." origin=%s miss=%s refusal=%s ready_state=%s ready_ragdoll=%s ready_wipeouts=%s/%s baseline_wait=%s settle_failure=%s still_ms=%s"
+        .." origin=%s miss=%s refusal=%s ready_state=%s ready_ragdoll=%s ready_wipeouts=%s/%s baseline_wait=%s%s settle_failure=%s still_ms=%s"
         .." capture=%s/%s capture_debt=%s capture_quarantined=%s lease=%s/%s spawn_creates=%s spawn_detail=%q",
         tostring(s.phase),text(s.detail,""),text(s.stop_reason,""),text(ride.issue,""),tostring(s.bike_cleanup_complete),tostring(s.cleanup_pending),
         tostring(s.cleanup_unknown),tostring(s.stock_toggle_blocked),tostring(s.gear_unknown),tostring(s.cleanup_expired),tostring(s.startup_closed),
@@ -88,7 +88,8 @@ local function lifecycle_line(s)
         tostring(r.status),tostring(r.press_publications),tostring(r.neutral_publications),tostring(r.report_debt),tostring(r.first_rejection_mask),
         tostring(f.state),tostring(f.ragdoll),tostring(f.wipeouts),tostring(f.baseline_wipeouts),
         tostring(spawn.origin),tostring(spawn.reuse_miss),tostring(spawn.creation_refusal),
-        tostring(ready.state),tostring(ready.ragdoll),tostring(ready.wipeouts),tostring(initial.wipeouts),tostring(e.baseline_wait),tostring(suffix.last_failure),tostring(e.phase=="done" and suffix.still_ms or nil),
+        tostring(ready.state),tostring(ready.ragdoll),tostring(ready.wipeouts),tostring(initial.wipeouts),tostring(e.baseline_wait),
+        type(e.baseline_why)=="string" and " baseline_why="..e.baseline_why or "",tostring(suffix.last_failure),tostring(e.phase=="done" and suffix.still_ms or nil),
         tostring(capture.phase),tostring(capture.reason),tostring(capture.debt),tostring(capture.quarantined),
         tostring(lease.status),tostring(lease.reason),tostring(spawn.creation_attempts),spawn_closed and text(spawn.detail,"") or "")
 end

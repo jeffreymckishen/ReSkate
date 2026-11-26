@@ -1,5 +1,85 @@
 # Closed experimental entry checkpoint
 
+## On-foot Mount chord, 2026-11-26
+
+With round nine's files the Mount chord's A, pressed on foot, still reached the game and made the rider jump:
+about 0.95 m up and back down after about 0.87 s (t636, t637), with both airborne flags false; t693's lines show
+the rise after each of its two refused Mounts, vertical speed up to +3.6 m/s. Across t691 to t720 the 25 first
+Mounts pressed on foot took 1534 to 1553 ms, 647 to 682 ms of it in Core's armed stage, against 1103 and 1120 ms
+in bike mode, where no A is pressed (t713, t714).
+The button now keeps A under LB when Entry can start at 504, and through Entry's 504 hold until the game's input
+is handed on. Core's level rule still covers a native-read pad outside the XInput mask, an unreadable pad, and
+LB and A arriving on one sample. These new button and Entry cases are constructed.
+The unchanged checkpoint passed 63 suites, 1,481 cases and 387,739 assertions after a timed-out remount suite
+passed alone with a longer runner limit. Each of the 23 new on-foot cases fails with the checkpoint's button file.
+The final pinned plan passed all 63 suites, 1,504 cases and 404,276 assertions, with its source and wrapper pins matched.
+The 3 s constructed hold reaches the ride without a timeout. A 46 s first hold reaches the survey's 45 s age
+limit; a 61 s later hold reaches its 60 s admission deadline. Its HUD suggests another chord, which the constructed
+Entry accepts and rides after the held A is released. Neither long-hold result has a game trial.
+
+A second pass made the review's confirmed points right. A `game_buttons` call that raised left the button's hold on
+for good, so every Mount waited out its 45 s or 60 s deadline; the hold is now off once a call has raised. The
+"pressed and kept" trace drops its rider state when that state could not be read, as the other chord lines do. On
+foot, a pad the SDK reads natively (`playstation` true: no XInput pad connected, read from its own HID reports, which
+the mask does not reach) no longer has its A kept; the board rule is unchanged. The board switch's lifecycle line now
+says why a baseline was long (`baseline_why=speed:<largest>`, `vertical:<largest>`, `speed_unread`,
+`vertical_unread`, `samples:<n>` or `repeated_time`), with no change to what decides the wait. The button suite
+runs the chain with main.lua's survey where it measures the kept A, its jump model follows t693's and t705's rows,
+and its held-chord runs pin one bike request and which holds waited on A. The plan went from 63 suites, 1,504 cases
+and 404,276 assertions to 63 suites, 1,520 cases and 404,702 assertions, all passing. Each new case fails with the
+first pass's plugin files, or, where only the tests changed, with 529ef0e5's button file or a mutated one.
+
+Game trials of the first pass's rule: t734 to t748 (2026-11-26), on the play build and on the merged build with
+upstream 086fb03e, with four new pad scripts for the chord on foot. All 15 launches loaded the mod, have no [ERROR]
+line and have the game's Shutdown line. 38 of 39 Mounts rode; the other was a chord pressed while walking (t742),
+refused with 'Stand still while the bike gets ready. Hold LB and press A again.', and the standing chord after it
+rode in 1103 ms. With LB pressed before A the chord's A was kept in 26 of 26 chords on foot (leads of 20 to 240 ms;
+20 ms once, t740) and, as before this change, in 8 of 8 on the board. In the 24 on-foot ones with height rows the
+rider did not rise; pictures of t734, t744 and t745 show the rider standing where t724's shows the rider in the air.
+With LB and A in the same sample (t738, t739) or A first (t742) the A reached the game and the rider jumped 0.95 m,
+as in round nine; those Mounts rode in 1370, 1354 and 1319 ms. A first Mount pressed on foot took 1102 to 1120 ms
+(n=10 over both builds; Core armed 215 to 232 ms), against 1534 to 1553 ms with round nine's files (n=26; 1520 to
+1553 ms, n=8, on the merged build with 086fb03e); bike mode's Y took 1086 to 1120 ms (t713, t714, t731, t746). A
+later Mount pressed on foot took 1320 ms twice on the play build (t736) against 1385 and 1386 ms (t705), and its
+survey read the rider on the ground in all 11 kept later Mounts with rows, where it read 0.27 to 0.33 m up before.
+A chord held on holds the Mount until it is let go: 1.0 s held made a first Mount 1853 to 1887 ms (n=3) and 3.0 s
+made a later Mount 4053 to 4087 ms (n=3). All rode; the help line meanwhile reads 'Close menus and let go of the
+controls.' with no menu open (t741's picture). LB held alone for 2 s took A and gave it back with no Mount, and A
+alone still made the rider jump (t748's pictures). A chord pressed after an LB-alone press in the same Entry phase
+has no 'A kept' line of its own, only the counted line.
+
+Board Mounts, the fall and bike mode took round nine's times in those launches, with these exceptions. One board
+step-off was 100 ms longer (t734's third Mount, 2386 ms: its Y pulse began pressing 267 ms after warming, where
+round nine's took 98 to 218 ms, n=127). On the play build the rider was back on the board 2378 to 2645 ms after a
+ride on level ground (n=23) against 2229 to 2594 ms (n=29), after the same switch time; no line shows why. t735's
+second Mount took the 600 ms baseline with the board reading 0.36 to 0.42 m/s through it (t702 and t729, without
+rows, took 600 ms at the same Mount). A Return's Y pulse read revoked, and the Return still ended on its target, in
+t742 and t745 on level ground, as in t692, t694 and t719 before (3 of round nine's 40 launches). Not tried in the
+game: a real hand's chord (a lead under one tick), a pad outside XInput, a chord with a menu open, a hold past the
+survey's 45 s, and of the second pass the native-pad exception and the hold's end after a raised call.
+
+The final files of both passes ran in t749 to t764 (2026-11-26: 14 launches, and round nine's files twice in the
+same session, t750 and t764). The mod loaded once in every launch, no line is an ERROR, every launch has the
+game's Shutdown line, and all 42 Mounts rode. 17 of the 19 chords pressed on foot kept A from the game (13 first
+Mounts, t752's second and third, t753's and t754's second), and the 15 with rows show no rise. The two with LB and
+A in the same sample (the third Mounts of t753 and t754) were not kept, and the rider rose 0.947 and 0.948 m. The
+first Mount took 1103 to 1136 ms on the play build (n=9) and 1102 to 1120 ms on the merged build (n=4), against
+1519 and 1520 ms for round nine's files in the same session, where the rider jumped 0.947 m. Each long baseline
+printed its reason, the largest speed in its rows (speed:1.919 at the rack in t757, speed:1.997 and speed:2.002 on
+the slope in t758 and t762), and no short one printed any; only the speed form was seen. With the twins in the
+same session (t749 and t763 against t750 and t764) the board came back 2195 to 2363 ms after the ride with the
+final files and 2312 to 2362 ms with round nine's (n=6 each), and board Mounts took 2270 to 2318 ms against 2269
+to 2337 ms. In three other launches, which had no twin (t752, t755, t760), the board came back in 2563 to 2695 ms
+(n=8), later than every get-off of round nine's files on the play build (at most 2594 ms, n=29); the switch itself
+was done in 1947 to 1996 ms, and no line shows why the step after it varies by launch. A Return's pulse read
+revoked only at the rack (t757, as in t692). The fall launch t761 ended 'following body observation unavailable';
+the game re-created the rider and the board came back 8.9 s after the ride, at the launch's start spot (t627,
+t648 and t700 ended the same way with no return to the board in the log). One ride on the slope (t758's second)
+cost 3.751 ms a tick against 3.334 ms for round nine's files there (t719); the other 24 on the play build cost
+3.145 to 3.531 ms. Nothing in these launches reaches the hold's end after a raised call or the native-pad
+exception. The plan as committed passes 63 suites, 1,520 cases and 404,702 assertions, and those counts are pinned
+in the plan.
+
 ## Observed board switch waits, 2026-11-26
 
 After the first combined game trials, Entry prints a step-off's growing `still_ms` only when the switch is done.

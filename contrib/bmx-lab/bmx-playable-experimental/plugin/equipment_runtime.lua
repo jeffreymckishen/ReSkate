@@ -296,7 +296,7 @@ function Adapter:status()
         qualified_transition=current_attempt and not self._closed and currently_ready==true and o.qualified_transition==true,
         current_transition=current_attempt and o.historical_transition==true,historical_transition=o.historical_transition==true,
         calls=copy(self._calls),receipt=copy(o.receipt),terminal_receipt=copy(o.terminal_receipt),suffix=copy(o.suffix),
-        baseline_wait=o.baseline_wait,
+        baseline_wait=o.baseline_wait,baseline_why=o.baseline_why,
         request_result=copy(self._request_response),first_fall=copy(self._first_fall),
         storage_key=storage_key,progress_key=progress_key,storage_accepted=self._cached~=nil,
         storage_fault=self._storage_fault==true,

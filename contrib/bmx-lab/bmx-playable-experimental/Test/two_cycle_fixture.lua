@@ -209,7 +209,7 @@ local function make(check,options)
     function R.input.allowed() return true end
     function R.menu.game() return {open=false} end
     function R.skater.get() return {airborne=false,position=vector.create(0,0,0),heading=0} end
-    function R.skater.telemetry() return {skater=true,airborne=false,teleport_pending=false,
+    function R.skater.telemetry() return {skater=true,airborne=false,vertical=0,teleport_pending=false,
         watch={valid=true,state=f.stock,ragdoll_known=true,ragdoll=false,wipeouts=0}} end
     function R.level.current() return {name="constructed"} end
     function R.storage.get(k) return f.records[k] end

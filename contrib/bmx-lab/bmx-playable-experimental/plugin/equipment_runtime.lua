@@ -109,7 +109,10 @@ function Adapter:_facts()
     if f and type(f.interface_open)=="boolean" then menu_closed=not f.interface_open end
     local o={focused=f and boolean(f.focused),menu_closed=menu_closed,
         gameplay=f and boolean(f.gameplay),local_player=present,teleport_pending=w and boolean(w.teleport_pending),
-        grounded=grounded,ragdoll_known=ragdoll_known,ragdoll=ragdoll,state=state,fallen=fallen,pad_rest=pad_rest(a.gamepad)}
+        grounded=grounded,ragdoll_known=ragdoll_known,ragdoll=ragdoll,state=state,fallen=fallen,pad_rest=pad_rest(a.gamepad),
+        changes=watch and integer(watch.changes,maximum_integer) and watch.changes or nil,
+        speed=w and type(w.speed)=="number" and w.speed==w.speed and w.speed>=0 and w.speed<math.huge and w.speed or nil,
+        vertical=w and type(w.vertical)=="number" and w.vertical==w.vertical and math.abs(w.vertical)<math.huge and w.vertical or nil}
     local facts={now_ms=t,context=self._context,observation=o,level=level,
         wipeouts=watch and integer(watch.wipeouts,maximum_integer) and watch.wipeouts or nil}
     self._facts_now=facts
@@ -293,6 +296,7 @@ function Adapter:status()
         qualified_transition=current_attempt and not self._closed and currently_ready==true and o.qualified_transition==true,
         current_transition=current_attempt and o.historical_transition==true,historical_transition=o.historical_transition==true,
         calls=copy(self._calls),receipt=copy(o.receipt),terminal_receipt=copy(o.terminal_receipt),suffix=copy(o.suffix),
+        baseline_wait=o.baseline_wait,
         request_result=copy(self._request_response),first_fall=copy(self._first_fall),
         storage_key=storage_key,progress_key=progress_key,storage_accepted=self._cached~=nil,
         storage_fault=self._storage_fault==true,

@@ -147,6 +147,53 @@ function T.run()
     local n,cases=0,0
     local function check(v,why) n+=1;assert(v,why) end
     local function case(body) cases+=1;body() end
+    local function switch_times(w,limit)
+        local baseline,settling,done
+        for _=1,limit or 1000 do
+            w.tick()
+            local e=w.manager:status().equipment
+            if e then
+                if e.phase=="baseline" and not baseline then baseline=w.now end
+                if e.phase=="settling" and not settling then settling=w.now end
+                if e.phase=="done" and baseline and not done then done=w.now;return baseline,settling,done,e end
+            end
+        end
+        return baseline,settling,done,w.manager:status().equipment
+    end
+    case(function() -- A rolling board keeps the long baseline and the 2.5 s standing step-off.
+        local w=start();check(w.entry:return_to_skateboard(),"setup Return accepted")
+        for _=1,1000 do w.tick();if w.entry:status().phase=="skateboard" then break end end
+        check(w.entry:status().phase=="skateboard","setup reaches the board")
+        w.speed=.5
+        local before=w.pulse_n
+        check(w.entry:mount(),"rolling-board Mount accepted")
+        local baseline,settling,done,e=switch_times(w)
+        check(baseline and w.pulses[before+1] and w.pulses[before+1].at>=baseline+600,
+            "rolling-board step-off Y waits at least 600 ms after switch arm")
+        check(settling and done and done-settling>=2500 and e.outcome=="target_observed" and e.baseline_wait=="long",
+            "moving 504 rider holds the standing settle for 2.5 s")
+    end)
+    case(function() -- Return can end its settle on a moving board without a speed rule.
+        local w=start({real_ride=true});measured(w);w.speed=.5
+        check(w.entry:return_to_skateboard(),"moving Return accepted")
+        local let_go,before=w.now,w.pulse_n
+        local baseline,settling,done,e=switch_times(w)
+        check(baseline and w.pulses[before+1] and w.pulses[before+1].at>=let_go+600 and e.baseline_wait=="long",
+            "moving Return's Y waits at least 600 ms after let-go")
+        check(settling and done and done-settling>=500 and done-settling<600 and e.outcome=="target_observed",
+            "moving Return settles at the 500 ms standing bound")
+    end)
+    case(function() -- Vertical motion alone keeps the Return baseline long.
+        for _,v in {2,-2} do
+            local w=start({real_ride=true});measured(w);w.speed=0;w.vertical=v
+            check(w.entry:return_to_skateboard(),"vertical-motion Return accepted")
+            local let_go,before=w.now,w.pulse_n
+            local baseline,settling,done,e=switch_times(w)
+            check(baseline and w.pulses[before+1] and w.pulses[before+1].at>=let_go+600 and e.baseline_wait=="long",
+                "vertical motion keeps the 600 ms Return baseline")
+            check(settling and done and e.outcome=="target_observed","vertical-motion Return reaches the board")
+        end
+    end)
     case(function() -- Beside a wall: the survey for the automatic remount finds something in the way.
         local w=start();local open=w.R.world.probe;obstacle(w);w.tilt_stop(59.7)
         until_refused(w)
@@ -261,18 +308,18 @@ function T.run()
         w.on_pulse=function(p) if w.pad.buttons.rb then p.mode="held" end end
         for _=1,3000 do w.tick();if riding(w,1) then break end end
         local first,second=w.pulses[1],w.pulses[2]
-        check(held and released and first and first.at>=released+600 and first.mode=="neutral",
-            "the switch asks for no Y while the control is held, and asks 600 ms after it is let go")
+        check(held and released and first and first.at>=released+300 and first.mode=="neutral",
+            "the switch asks for no Y while the control is held, and asks 300 ms after it is let go")
         check(w.pulse_n==2 and riding(w,1),"that one press reaches the board, and the ride goes on")
-        check(second and #arms==2 and second.at-arms[2]<=650,"the step-off's switch, the pad at rest, still goes 600 ms after it is armed")
+        check(second and #arms==2 and second.at-arms[2]<=350,"the step-off's switch, the pad at rest, goes 300 ms after it is armed")
     end)
-    case(function() -- An explicit Return: let go as it arms its switch about 3 s after the stop, then held 10 s more.
+    case(function() -- An explicit Return: let go as it arms its switch about 3 s after the stop, then held 13 s more.
         -- The Y waits for the controller at rest, so the switch matched its target with less of the measured placement's
         -- 20 s left than one queued placement needs, the rider already on the board.
-        local w=held_return(3000,10000)
+        local w=held_return(3000,13000)
         local stop,s=w.stop_seen_at,w.entry:status()
         check(w.plan and math.abs(w.armed_at-stop-3000)<=250,"the Return measured a placement and armed about 3 s after the stop")
-        check(w.pulse_n==1 and w.pulses[1].at>=w.let_go_at+600 and w.now-stop>=20000-5100,
+        check(w.pulse_n==1 and w.pulses[1].at>=w.let_go_at+300 and w.now-stop>=20000-5100,
             "one Y, once the control was let go, finishing with too little of the window left to place the rider")
         check(s.phase=="skateboard" and w.stock==100 and w.placed==0 and s.return_position==nil,
             "the Return ends on the board where the rider stands: "..tostring(s.detail))
@@ -281,15 +328,15 @@ function T.run()
     case(function() -- The same Return let go after 6 s: its placement still fits the window and still runs.
         local w=held_return(3000,6000)
         local s=w.entry:status()
-        check(w.plan and w.pulse_n==1 and w.pulses[1].at>=w.let_go_at+600,"one Y, once the control was let go")
+        check(w.plan and w.pulse_n==1 and w.pulses[1].at>=w.let_go_at+300,"one Y, once the control was let go")
         check(s.phase=="skateboard" and w.placed==1 and s.return_position and s.return_position.observed==true,
             "the rider is placed once and seen there: "..tostring(s.detail))
         check(player_remounts(w),"and the next Mount rides")
     end)
-    case(function() -- A control held from an explicit Return until 12 s later, so its switch arms late and the Y with it.
-        local w=held_return(12000,0)
+    case(function() -- A control held from an explicit Return until 16 s later, so its switch arms late and the Y with it.
+        local w=held_return(16000,0)
         local s=w.entry:status()
-        check(w.plan and w.armed_at-w.stop_seen_at>=11900 and w.pulse_n==1,"the switch arms once the control is let go")
+        check(w.plan and w.armed_at-w.stop_seen_at>=15900 and w.pulse_n==1,"the switch arms once the control is let go")
         check(s.phase=="skateboard" and w.stock==100 and w.placed==0,"the Return ends on the board: "..tostring(s.detail))
     end)
     case(function() -- 12 s in the pause menu right after an explicit Return, when no Y may be sent.
@@ -300,7 +347,7 @@ function T.run()
         for _=1,4000 do w.tick();local p=w.entry:status().phase;if p=="skateboard" or p=="blocked" then break end end
         w.on_tick=nil
         local s=w.entry:status()
-        check(s.phase=="skateboard" and w.stock==100 and w.placed==0,"the Return ends on the board: "..tostring(s.detail))
+        check(s.phase=="skateboard" and w.stock==100 and w.placed==1,"the Return ends on the board after the now-earlier placement: "..tostring(s.detail))
     end)
     case(function() -- The SDK's Try-lock refuses the Follow ACK once.
         local w=Chain.new()
@@ -503,7 +550,7 @@ function T.run()
         w.on_tick=nil
         check(hit and cleared and rode and w.entry:status().attempts_used==2,
             "a ragdoll sample in the step-off waits, and the mount still happens: "..tostring(w.entry:status().detail))
-        check(w.pulses[2] and w.pulses[2].at>=cleared+600,"the step-off's Y waits a full quiet window after it")
+        check(w.pulses[2] and w.pulses[2].at>=cleared+300,"the step-off's Y waits a full quiet window after it")
     end)
     -- Ticks to the end of a Return that may give up, noting when each HUD line was first and last shown after `from`.
     local function until_blocked_or_riding(w,limit)
@@ -1018,10 +1065,10 @@ function T.run()
     case(function() -- Plugged back in while the Return is still trying: the switch goes out and the board comes back.
         local lines={}
         local w=start({create=reusing_sdk,log=function(line) lines[#lines+1]=line end})
-        w.unplug();w.tick(125)
+        w.unplug();w.tick(80)
         local s,core=w.entry:status(),w.manager:status()
         check(s.phase=="returning" and core.source.phase=="complete" and (w.pulses_refused or 0)>=1 and w.pulse_n==0,
-            "two seconds on the cleanup is done and the switch has been refused: "..tostring(s.phase))
+            "the cleanup is done and the switch has been refused before reconnect: "..tostring(s.phase))
         w.replug()
         until_board_or_blocked(w)
         s=w.entry:status()
@@ -1105,7 +1152,7 @@ function T.run()
         return w,lines
     end
     -- The rider steps off the board by themselves and presses Mount on foot, and is shoved 0.6 m: "quiet" is t12's
-    -- own timing, 500 ms after the press with the chord still held, inside the 600 ms the mount waits for the
+    -- own timing, 500 ms after the press with the chord still held, before the Mount's 600 ms wait for the
     -- controls at rest and before anything was asked of the old ride. "prepared" is later, once the old ride has
     -- been archived for the new one (prepare_next_onfoot accepted) and the bike is getting ready.
     local function shoved(w,lines,kind,when)
@@ -1132,6 +1179,17 @@ function T.run()
         check(told(lines,"Stopped: "..MOVED_STOP) and told(lines,moved_line(kind)) and w.entry:help_line()==moved_line(kind),
             "and the rider is told to stand still and mount again: "..tostring(w.entry:help_line()))
     end
+    case(function() -- A later Mount pressed on foot keeps its own 600 ms pad and state wait.
+        local w=back_on_board("lb_a")
+        w.stock=504;w.tick(70)
+        check(w.entry:mount(),"on-foot Mount accepted")
+        w.tick(38)
+        check(w.entry:status().phase=="stepping_off" and w.records.bmx_bike_cycle_observed_onfoot_v1==nil,
+            "below 600 ms on foot: no old-ride preparation")
+        w.tick(3)
+        check(w.entry:status().phase=="surveying" and w.records.bmx_bike_cycle_observed_onfoot_v1~=nil,
+            "600 ms on foot: the survey begins")
+    end)
     case(function() -- t12: shoved while the mount on foot waits, run over, and Mount pressed lying on the road.
         -- The third run has the Entry as main.lua ships it, with auto_recover=false: a fall leaves the bike parked and
         -- waits for the rider's own Mount. The chain builds its Entry without that option (make_entry in
@@ -2749,7 +2807,7 @@ function T.run()
     end)
     case(function() -- t70 and t74's shape: the hop before the quiet has passed delays the step-off, as before.
         local w,lines,pulses=board_press("hop in the quiet",{phase=false})
-        w.tick(25)
+        w.tick(10)
         for _,f in ipairs(HOP) do for k,v in pairs(f) do w[k]=v end;w.tick() end
         w.stock,w.airborne=100,false
         one_press("hop in the quiet",w,lines,pulses,false)

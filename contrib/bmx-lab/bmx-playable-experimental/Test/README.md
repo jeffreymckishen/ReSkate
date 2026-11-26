@@ -1,5 +1,107 @@
 # Closed experimental entry checkpoint
 
+## Observed board switch waits, 2026-11-26
+
+After the first combined game trials, Entry prints a step-off's growing `still_ms` only when the switch is done.
+In t634 (03:45:36 and 03:46:06), printing it during settle logged 29 lifecycle changes in a second; with the
+trial copy's other lines the SDK's 50-lines-per-second limit dropped lines. The constructed log case checks both
+a short and a long settle and the final still-run value. With that fix in, the rack launches t644 (twice), t667
+and t668 still got the SDK's notice of more than 50 lines in a second: the trial copy's own TRIAL_ lines with
+the status line during a Return's watching.
+
+The Mount chord's A makes an on-foot rider jump. In t636 and t637 the rider rose 0.95 m and landed 1.05 s after
+Mount's first line, though both airborne flags were false and horizontal speed read 0 throughout. The 200 ms
+armed dwell alone placed the bike 0.95 s in, while the rider was 0.3 to 0.4 m high and falling. Return then used
+an actor floor clearance 0.31, 0.37 and 0.25 m too high; the first get-off fell back to its held second and took
+3.3, 3.3 and 3.1 s (t634, t636, t638). In t637 the old 600 ms dwell followed the first Mount's 0.45 s of module
+loading and the bike appeared at 1.35 s, after the landing; the old 600 ms was not tried on a later Mount
+pressed on foot. Core initially counts the 200 ms and ten ready ticks while vertical speed reads within 0.1 m/s
+of level; an unread tick makes that run need 600 ms. In t639 the first Mount armed in 664 ms and the bike
+appeared after landing, with no off-target line. Skateboard Mounts armed in 215 and 231 ms. The exact level,
+jump, restart, and unread boundaries have constructed Luau tests; those boundary cases were not run in the game.
+The third-pass plan passed all 63 suites, 1,460 cases and 387,314 assertions. Its source and wrapper pins
+matched.
+
+In t627, a rider rising at 2.74 m/s and moving at 3.47 m/s still read grounded and quiet; a fall first read 350
+ms into the Return baseline, before its old 600 ms Y. In t631 a Return Y went to a rider sliding on foot at
+about 1.4 to 1.5 m/s, and the rider fell during the switch. Of t611 to t633, t627 is the only fall trial. With
+the first three passes in, the fall script ran in t643, t648, t665 and t666 (t648's Return waited for a
+ragdolled rider; t665's ride ended fallen). t631's second ride ended normally, and t633's ride ended when the
+pad script ended. Quiet checks standing and pad rest, not speed.
+
+The switch now asks after 300 ms of quiet only when every sample of that window reads at most 0.05 m/s of
+horizontal speed and at most 0.1 m/s up or down (at least three samples). Either speed moving or missing keeps
+the old 600 ms baseline. A step-off needs 500 ms and ten standing samples plus 250 ms and three samples within
+those same speed bounds, or the old 2.5 s standing wait if either speed is moving or missing. A Return needs 500
+ms and ten standing samples regardless of speed. The receipt poll is 50 ms. A changed game state count restarts
+the standing run. The status names the baseline wait and retains the still-run length.
+
+In t623 the board rolled at 6.0 to 6.4 m/s at Mount; state 504 first read at 4.46 m/s (3.78 m/s at the next
+position sample), and the rider ran about 1.4 m. The last read above 0.1 m/s was 0.53 s after state 504; the
+single-number 500 ms settle ended about 0.15 s later. t630 was similar: 4.5 to 4.7 m/s at Mount and 3.38 m/s at
+state 504. Both step-offs passed state 103 for about 82 ms. A Return may roll on the board (t613, t624).
+
+Entry waits 300 ms before the step-off; its later Mount and terrain retry on foot keep 600 ms for the same reason
+as the Y button's arrival on foot: no switch settle follows the on-foot Mount. The Y arrival onto the board stays
+300 ms; no game trial ran the Y arrival on foot with either number. Core arms after 200 ms and ten ready ticks
+when the rider reads level. Single-number game copies ran settle 1200, 700, 500, 400; baseline 300, 150; armed
+170; and read 50. No single-number copy ran a 200 ms armed dwell or a 300 ms second quiet. In t634, t636 and
+t638 the combined copy ran with a 200 ms armed dwell and no vertical-speed gate; t637 ran it with the 600 ms
+dwell; t639 to t676 ran everything of the first three passes, second quiet 300 and the still rules among them,
+on both builds (level ground, a kerb, a slope, a bike rack, a fall, a held Return, a Mount pressed twice, moving
+and walking after the press, Y taps during the get-off, bike mode). No settle in t611 to t690 logged
+state_changed (t668's log lost lines to the 50-lines-a-second limit), and the still rule's 2.5 s fallback has no
+game trial.
+
+A Mount from a standing board on level ground took 2253 to 2336 ms with the first three passes (n=14 over both
+builds) (t651's second Mount, the launch's first ride after its first Mount stopped, took 2420 ms), against 5336
+to 5387 ms as played (n=9: 7 on the play build, 2 on the merged build from t628). A Mount from a rolling board
+(0.7 to 4.7 m/s) took 2519 to 2920 ms (n=11), against 5320 to 5370 ms as played (n=4). A launch's first Mount,
+pressed on foot, took 1518 to 1570 ms (n=35) and 1486 to 1504 ms as played (n=13): the level rule waits out the
+0.95 m jump the chord's A causes, so this Mount is 14 to 84 ms slower. On level ground the get-off's switch was
+done 1928 to 1980 ms after the ride ended in 32 of 33 get-offs (t669: 2029 ms), against 4228 to 4279 ms as
+played (n=20). Before the level rule, 3 of 3 level launches with the 200 ms dwell (t634, t636, t638) ended their
+first get-off off its target; since it, 0 of 28 first get-offs on level ground, kerb and slope did.
+
+In the board-walk script (the stick pushed about 2 s after a Mount chord on the board) Mount 2 stopped with 'You
+moved while the bike got ready' in 2 of 2 launches with the first three passes (t653, t660); as played it rode
+in 1 of 1 (t685). The walk fell after the survey with the shorter waits and inside as played's 2.5 s settle; the
+rule that stops it is the same code in both. In t662 the rider rose 3.8 m during the game's switch back to the
+board, 0.57 s after the Y was asked; the logs do not show why, and the get-off ended on the board 11.5 s after
+the ride. The logs of t638 and of t679 (as played) are the 2 of the 80 launches t611 to t690 without the game's
+Shutdown line; the lines cited here from t638 come before the game was closed.
+
+The fourth pass reads signed vertical speed in the switch's still test and lowers its horizontal bound from 0.1
+to 0.05 m/s. In t635 a rider on the board read 0.100 to 0.108 m/s sideways for about 0.3 s; the first read,
+0.105 m/s, meant the long wait, and the switch failed fall_observed at 333 ms, before its 600 ms wait ended. Of
+262 logged baselines, the vertical test would turn two from short to long (t641's second Return, t662's Return);
+the lower horizontal bound changes none. In t641 the rider read at most 0.003 m/s sideways and -1.14 to +2.20 m/s
+vertically; t662's Return read 0.12 to 0.13 m/s up or down. In 81 of the 94 logged step-off settles the rider
+read at most 0.1 m/s sideways on every sample; there the first sample read 0.25 to 0.36 m/s downward and the
+last sample over 0.1 m/s up or down came 67 to 267 ms later (samples 50 to 67 ms apart). By those samples the
+still run with the vertical test would have ended the settle up to about 0.1 s later than the horizontal test
+did in the 40 step-offs of t639 to t676 (an estimate: two readings of the samples give at most 84 ms and at most
+69 ms). In 2 of the 94 step-off settles a sample between 0.05 and 0.1 m/s sideways came after everything else
+was still (t667, t685; one sample later each). From the first ready tick that is not level, ready time adds up
+to 2 s within one Mount; then ticks that are not level count under the old 600 ms dwell. While the rider stays
+ready the level rule can hold a Mount for about 2.6 s from that first tick (a ready run broken after the 2 s
+needs the 600 ms again), and after the 2 s a Mount may arm with the rider moving up or down. In Core's armed
+stage the chord's jump read over 0.1 m/s for about 0.4 s in the first Mount of 36 of the 38 launches t639 to
+t676 (the whole armed stage took 631 to 699 ms; t655 and t662, bike-mode launches whose first Mount was asked
+with Y, read no jump), and for about 0.3 s twice in t661's second Mount. The Y button keeps 600 ms for an
+arrival on foot; its arrival onto the board remains 300 ms. The fourth pass's changes have no game trial yet.
+The fifth pass's changes have none either.
+
+The first-pass plan passed 63 suites, 1,445 cases and 387,171 assertions. The second-pass plan passed 63 suites,
+1,454 cases and 387,285 assertions. The lower first-pass assertion count reflects per-tick checks in
+`y_button_tests` and per-row checks in `parked_level_tests` that ran on fewer ticks with the shorter waits; the
+sets of distinct assertion messages before and after were the same in both suites. The fourth-pass baseline
+passed 63 suites, 1,460 cases and 387,314 assertions. The fourth-pass plan passed all 63 suites, 1,473 cases and
+387,589 assertions. The fifth-pass baseline passed 63 suites, 1,473 cases and 387,589 assertions. The fifth-pass
+plan passed all 63 suites, 1,478 cases and 387,733 assertions. The check of the fifth pass then added three Core
+cases for the level budget and tightened two Y-button bounds; the plan as committed passes 63 suites, 1,481 cases
+and 387,739 assertions, and those counts are pinned in the plan.
+
 ## Return placement pending reads, 2026-11-23
 
 An accepted position teleport reads pending while it waits in the SDK queue, during dispatch, and while the game's

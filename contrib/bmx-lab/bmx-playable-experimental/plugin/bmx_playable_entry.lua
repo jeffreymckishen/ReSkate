@@ -64,6 +64,8 @@ local function lifecycle_line(s)
     local spawn=plain(s.spawn) and s.spawn or {}
     -- The facts Core read last, frozen at a stop, so a readiness stop says which one failed. The switch's settle
     -- suffix says why a switch that did not reach its target gave up (settle_deadline says only that it did).
+    -- Its still run is printed only once the switch is done: it grows on every tick of a step-off's settle, and
+    -- printed there it made this line 29 times in a second (game trial t634, 2026-11-26).
     local ready=plain(s.readiness) and s.readiness or {}
     local initial=plain(s.initial_readiness) and s.initial_readiness or {}
     local suffix=plain(e.suffix) and e.suffix or {}
@@ -78,7 +80,7 @@ local function lifecycle_line(s)
     local spawn_closed=spawn.phase=="closed" or spawn.phase=="cleanup_unknown"
     return string.format("core=%s detail=%q stop=%q ride_issue=%q bike_clean=%s pending=%s unknown=%s blocked=%s gear_unknown=%s late=%s closed=%s"
         .." source=%s gear=%s/%s/%s attempt=%s retained=%s pulse=%s press=%s neutral=%s debt=%s mask=%s fall_state=%s fall_ragdoll=%s fall_wipeouts=%s/%s"
-        .." origin=%s miss=%s refusal=%s ready_state=%s ready_ragdoll=%s ready_wipeouts=%s/%s settle_failure=%s"
+        .." origin=%s miss=%s refusal=%s ready_state=%s ready_ragdoll=%s ready_wipeouts=%s/%s baseline_wait=%s settle_failure=%s still_ms=%s"
         .." capture=%s/%s capture_debt=%s capture_quarantined=%s lease=%s/%s spawn_creates=%s spawn_detail=%q",
         tostring(s.phase),text(s.detail,""),text(s.stop_reason,""),text(ride.issue,""),tostring(s.bike_cleanup_complete),tostring(s.cleanup_pending),
         tostring(s.cleanup_unknown),tostring(s.stock_toggle_blocked),tostring(s.gear_unknown),tostring(s.cleanup_expired),tostring(s.startup_closed),
@@ -86,7 +88,7 @@ local function lifecycle_line(s)
         tostring(r.status),tostring(r.press_publications),tostring(r.neutral_publications),tostring(r.report_debt),tostring(r.first_rejection_mask),
         tostring(f.state),tostring(f.ragdoll),tostring(f.wipeouts),tostring(f.baseline_wipeouts),
         tostring(spawn.origin),tostring(spawn.reuse_miss),tostring(spawn.creation_refusal),
-        tostring(ready.state),tostring(ready.ragdoll),tostring(ready.wipeouts),tostring(initial.wipeouts),tostring(suffix.last_failure),
+        tostring(ready.state),tostring(ready.ragdoll),tostring(ready.wipeouts),tostring(initial.wipeouts),tostring(e.baseline_wait),tostring(suffix.last_failure),tostring(e.phase=="done" and suffix.still_ms or nil),
         tostring(capture.phase),tostring(capture.reason),tostring(capture.debt),tostring(capture.quarantined),
         tostring(lease.status),tostring(lease.reason),tostring(spawn.creation_attempts),spawn_closed and text(spawn.detail,"") or "")
 end
@@ -361,6 +363,7 @@ function Entry.new(R,Runtime,Survey,options)
     local rider_down,down_read_at=false,nil
     local notice,notice_until,last_clock=nil,0,nil
     local mount_charged,last_stop,logged_phase,logged_line=false,nil,nil,nil
+    local logged_help_phase,logged_help_text=nil,nil
     -- What this Mount's stop has told the rider, so a stop is told once and not every tick it stays latched. Each
     -- accepted Mount clears it: the same refusal twice in a row is two refusals, and each is told.
     local stop_told=nil
@@ -560,6 +563,10 @@ function Entry.new(R,Runtime,Survey,options)
     -- This Return's look (STAND), made new by each Return: nothing of one Return's carries into the next.
     local stand=nil
     local second_prepare_pending,second_terrain_pending=false,false
+    -- Pad and stock state rest for 300 ms before the step-off is armed; the switch's baseline reads speed and
+    -- keeps 600 ms for a moving rider. A later Mount or terrain retry on foot waits 600 ms, with no speed read here.
+    -- No single-number copy ran 300 ms here; the step-off wait ran in combined launches t634-t676.
+    local SECOND_QUIET_MS,SECOND_ONFOOT_QUIET_MS=300,600
     local second_admitted_at,second_quiet_at,second_quiet_last,second_quiet_samples=nil,nil,nil,0
     -- The step-off from the board asked for again by itself, once a Mount (step_off): step_retried says it was,
     -- step_retry holds when and why while it waits, and step_attempt is the switch's attempt before it was asked.
@@ -890,6 +897,8 @@ function Entry.new(R,Runtime,Survey,options)
         local count=#terrain_refusals>0 and terrain_refusals[#terrain_refusals].index+1 or 1
         terrain_refusals[#terrain_refusals+1]=table.freeze({index=count,at=now,reason=why,
             residual_mm=verdict.residual_mm,slope_deg=verdict.slope_deg,downhill_deg=verdict.downhill_deg})
+        trace(string.format("Mount refused by the ground: %s slope=%s downhill=%s residual=%s count=%d",
+            tostring(why),tostring(verdict.slope_deg),tostring(verdict.downhill_deg),tostring(verdict.residual_mm),count))
         if Survey.PLAYABLE_SURFACE_POLICY then
             -- A blocked spot consumed no native mount. Keep a bounded history
             -- without locking the player out for trying other places.
@@ -2129,7 +2138,7 @@ function Entry.new(R,Runtime,Survey,options)
             second_quiet_at,second_quiet_samples=now,1
         else second_quiet_samples+=1 end
         second_quiet_last=now
-        return now-second_quiet_at>=600 and second_quiet_samples>=10
+        return now-second_quiet_at>=(expected==504 and SECOND_ONFOOT_QUIET_MS or SECOND_QUIET_MS) and second_quiet_samples>=10
     end
     local function second_terrain_step(now)
         local version=generation
@@ -2232,8 +2241,8 @@ function Entry.new(R,Runtime,Survey,options)
             end
             -- A menu or a control touched after the quiet passed starts a new quiet, and the step-off no longer waits
             -- for the hold but for that: hold_waiting ends, so hold_state() names 100 again and y_button.lua keeps Y
-            -- from the game for it. Left set, Y stayed the game's through the new 600 ms, and a Y there stepped the
-            -- rider off and ended the attempt (the second review of 1827ac54).
+            -- from the game for it. Left set, Y stayed the game's through the quiet, which was 600 ms then. A Y
+            -- pressed there stepped the rider off and ended the attempt (the second review of 1827ac54).
             if not environment(false) then reset_second_quiet();hold_waiting=false;return end
             if generation~=version or cancelled or unloaded then return end
             if not known or not clean(latest) then fail("Previous Return is no longer fully clean.");return end
@@ -2788,6 +2797,12 @@ function Entry.new(R,Runtime,Survey,options)
             auto_mount=false
             if not out[1] or out[2]~=true then fail(text(out[3],"Recovery Mount refused; the intent is spent.")) end
         end
+        if phase=="blocked" or phase=="preflight_refused" then
+            local help=self:help_line()
+            if help and (phase~=logged_help_phase or help~=logged_help_text) then
+                logged_help_phase,logged_help_text=phase,help;trace("help: "..help)
+            end
+        else logged_help_phase,logged_help_text=nil,nil end
     end
     -- Core already detached this small score view in the last normal step.
     -- HUD reads never poll the lifecycle or turn presentation into evidence.

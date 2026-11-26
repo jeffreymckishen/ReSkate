@@ -139,9 +139,10 @@ end
 -- pressed and taken, the rider reads neither on the board nor on foot for 2 s, then on the board in the air past the
 -- switch's 6 s settle bound, so the switch ends settle_deadline, and the Return then reads the rider on the board.
 local function crash_and_return(w)
-    local flipped
+    local flipped,before=nil,w.pulse_n
     w.on_tick=function()
-        if not flipped and w.pulse and w.pulse.pressed and w.stock==100 then flipped=w.now;w.stock=201 end
+        local p=w.pulses[w.pulse_n]
+        if not flipped and p and p.n>before and p.pressed and w.stock==100 then flipped=w.now;w.stock=201;w.flip_seen=true end
         if flipped and w.stock==201 and w.now-flipped>=2000 then w.stock=100;w.airborne=true end
         if flipped and w.now-flipped>=6400 then w.airborne=false;w.on_tick=nil end
     end
@@ -161,8 +162,8 @@ local function two_rides(w,check)
     w.ride_ms(500)
     local phase=crash_and_return(w)
     local e=w.manager:status().equipment
-    check(phase=="skateboard" and w.stock==100 and e.outcome=="failed" and e.reason=="settle_deadline",
-        "the crash's Return switch ends settle_deadline and the Return reads the rider on the board: "..tostring(phase)
+    check(w.flip_seen and phase=="skateboard" and w.stock==100 and e.outcome=="failed" and e.reason=="settle_deadline",
+        "the crash's Return switch ends settle_deadline and Return reads the rider on the board: "..tostring(phase)
         .." "..tostring(e.outcome).."/"..tostring(e.reason))
     check(told(w.lines,"told: The rider came off. Going back to the skateboard."),"the crash was told as tonight")
     check(logged(w.lines,"spawn_creates=1 spawn_detail=\"") and logged(w.lines,"spawn_creates=0 spawn_detail=\"\""),

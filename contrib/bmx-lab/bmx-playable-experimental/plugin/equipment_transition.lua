@@ -5,13 +5,21 @@ local Transition, Policy = {}, {}
 Policy.__index = Policy
 -- update(frame) accepts integer now_ms, gesture_down/loaded/allowed, a caller
 -- context token, slot0..3 and an observation of focus/menu/gameplay/local-player,
--- teleport/ground/ragdoll/fall/state facts, and optionally pad_rest. Replies carry attempt and handle;
+-- teleport/ground/ragdoll/fall/state facts, and optionally pad_rest, speed, vertical and changes. Replies carry attempt and handle;
 -- receipt_result also carries the read_id, and store/ack results the exact
 -- decimal sequence. A store result attests the caller saved the full snapshot;
 -- the model cannot establish storage durability. No reskate globals are used.
 local maximum_integer, maximum_u64 = 9007199254740991, "18446744073709551615"
-local limits = {baseline_ms=600,request_ms=8000,settle_ms=2500,settle_samples=10,
-    maximum_gap_ms=250,settle_bound_ms=6000,intent_ms=15000,read_ms=200}
+-- In ordinary switches of trials t611-t632 (2026-11-26), a target that read once held; 500 ms checks that it holds.
+-- The short baseline needs 300 ms at most 0.05 m/s sideways and 0.1 m/s up or down. Missing or moving speed
+-- keeps 600 ms. Quiet excludes a held pad and a rider the game flags airborne; a rider moving up or down on foot
+-- can still read grounded (t636's jump, t641), so stillness reads vertical speed too. SDK warmup revokes a pulse
+-- whose pad is touched.
+-- The 50 ms receipt poll only shortens the wait to notice release, not the standing checks.
+-- In t623 state 504 first read at 4.46 m/s, after state 103; the rider ran about 1.4 m. t630 also passed 103.
+-- A step-off needs 250 ms read still, or the old 2.5 s if either speed is moving or missing; state 100 may roll (t613, t624).
+local limits = {baseline_ms=300,baseline_moving_ms=600,request_ms=8000,settle_ms=500,settle_samples=10,
+    maximum_gap_ms=250,settle_bound_ms=6000,intent_ms=15000,read_ms=50,still_ms=250,still_mps=.05,level_mps=.1,still_samples=3,settle_moving_ms=2500}
 
 local function integer(n,maximum)
     return type(n)=="number" and n==n and n>=0 and n<=maximum and n%1==0
@@ -123,7 +131,10 @@ local function shape(f)
     if not token(f.context) or not integer(f.slot,3) then return false end
     for _,v in {"gesture_down","allowed","loaded"} do if type(f[v])~="boolean" then return false end end
     local o=f.observation
-    if type(o)~="table" or not integer(o.state,4294967295) then return false end
+    if type(o)~="table" or not integer(o.state,4294967295)
+        or o.changes~=nil and not integer(o.changes,maximum_integer)
+        or o.speed~=nil and (type(o.speed)~="number" or o.speed~=o.speed or o.speed<0 or o.speed==math.huge)
+        or o.vertical~=nil and (type(o.vertical)~="number" or o.vertical~=o.vertical or math.abs(o.vertical)==math.huge) then return false end
     for _,v in {"focused","menu_closed","gameplay","local_player","teleport_pending","grounded",
         "ragdoll_known","ragdoll","fallen"} do if type(o[v])~="boolean" then return false end end
     return true
@@ -141,6 +152,8 @@ end
 local function quiet(f,state)
     return standing(f,state) and f.observation.pad_rest~=false
 end
+local function still_speed(o) return o.speed~=nil and o.speed<=limits.still_mps
+    and o.vertical~=nil and math.abs(o.vertical)<=limits.level_mps end
 -- First failed standing predicate on the most recent valid settling observation.
 -- This single witness is not a history, timestamp or native-consumption claim.
 local function standing_failure(f,state)
@@ -168,8 +181,10 @@ function Policy:_fault(why,unsafe)
     self._armed=false
     if self._phase~="idle" and self._phase~="done" then
         self._boundary=self._boundary or why
+        self._settle_still_times={}
         if self._suffix then
             self._suffix.first_ms,self._suffix.last_ms,self._suffix.qualified_samples,self._suffix.seconds=nil,nil,0,0
+            self._suffix.still_first,self._suffix.still_samples,self._suffix.still_ms,self._suffix.changes=nil,0,0,nil
         end
     end
     if unsafe then self._unsafe=true end
@@ -240,12 +255,15 @@ function Policy:_begin(f)
     -- The gesture's own sample starts the dwell only with the pad at rest.
     local first=f.observation.pad_rest~=false and f.now_ms or nil
     self._quiet_first,self._quiet_last=first,first
+    self._baseline_still_first=first and still_speed(f.observation) and first or nil
+    self._baseline_still_times=self._baseline_still_first and {first} or {}
+    self._baseline_long,self._baseline_wait=false,nil
     self._awaiting,self._unknown,self._unsafe,self._handle,self._receipt,self._terminal=false,false,false,nil,nil,nil
     self._boundary,self._acked,self._ack_failed=nil,false,false
     self._read_id,self._read_pending,self._read_at=0,nil,nil
     self._store_sent,self._store_received,self._stored=false,false,false
     self._ack_sent,self._ack_received,self._cancel_sent,self._cancel_received=false,false,false,false
-    self._settle_at=nil;self._suffix={samples=0,qualified_samples=0,seconds=0}
+    self._settle_at=nil;self._settle_still_times={};self._suffix={samples=0,qualified_samples=0,seconds=0,still_samples=0,still_ms=0}
 end
 function Policy:update(f)
     if type(f)~="table" then f={} end
@@ -269,10 +287,19 @@ function Policy:update(f)
         if f.observation.fallen or f.observation.ragdoll_known and f.observation.ragdoll then self:_fault("fall_observed") end
         if self._phase=="baseline" then
             if f.observation.state~=self._initial then self:_fault("baseline_changed") end
-            if not quiet(f,self._initial) then self._quiet_first,self._quiet_last=nil,nil end
-        elseif self._phase=="settling" and not standing(f,self._expected) then
-            self._suffix.first_ms,self._suffix.last_ms,self._suffix.qualified_samples,self._suffix.seconds=nil,nil,0,0
-            self._suffix.last_failure=standing_failure(f,self._expected)
+            if not quiet(f,self._initial) then
+                self._quiet_first,self._quiet_last=nil,nil
+                self._baseline_still_first,self._baseline_still_times,self._baseline_long=nil,{},false
+            elseif not still_speed(f.observation) then self._baseline_still_first,self._baseline_still_times=nil,{} end
+        elseif self._phase=="settling" then
+            if not standing(f,self._expected) then
+                self._suffix.first_ms,self._suffix.last_ms,self._suffix.qualified_samples,self._suffix.seconds=nil,nil,0,0
+                self._suffix.still_first,self._suffix.still_samples,self._suffix.still_ms,self._suffix.changes=nil,0,0,nil
+                self._settle_still_times={}
+                self._suffix.last_failure=standing_failure(f,self._expected)
+            elseif self._expected==504 and not still_speed(f.observation) then
+                self._suffix.still_first,self._suffix.still_samples,self._suffix.still_ms=nil,0,0;self._settle_still_times={}
+            end
         end
     end
     if not clock or not valid then
@@ -285,11 +312,26 @@ function Policy:update(f)
             if self._phase=="baseline" then
                 if self._boundary then self:_done("failed",self._boundary)
                 elseif f.observation.state~=self._initial then self:_done("failed","baseline_changed")
-                elseif not quiet(f,self._initial) then self._quiet_first,self._quiet_last=nil,nil
+                elseif not quiet(f,self._initial) then
+                    self._quiet_first,self._quiet_last=nil,nil
+                    self._baseline_still_first,self._baseline_still_times,self._baseline_long=nil,{},false
                 else
-                    if not self._quiet_last or f.now_ms-self._quiet_last>limits.maximum_gap_ms then self._quiet_first=f.now_ms end
+                    if not self._quiet_last or f.now_ms-self._quiet_last>limits.maximum_gap_ms then
+                        self._quiet_first=f.now_ms
+                        self._baseline_still_first,self._baseline_still_times,self._baseline_long=nil,{},false
+                    end
                     self._quiet_last=f.now_ms
-                    if f.now_ms-self._quiet_first>=limits.baseline_ms then
+                    if still_speed(f.observation) then
+                        self._baseline_still_first=self._baseline_still_first or f.now_ms
+                        local times=self._baseline_still_times;times[#times+1]=f.now_ms
+                        while times[1] and times[1]<f.now_ms-limits.baseline_ms do table.remove(times,1) end
+                    else self._baseline_still_first,self._baseline_still_times=nil,{} end
+                    local short=not self._baseline_long and self._baseline_still_first
+                        and f.now_ms-self._baseline_still_first>=limits.baseline_ms
+                        and #self._baseline_still_times>=limits.still_samples
+                    if f.now_ms-self._quiet_first>=limits.baseline_ms and not short then self._baseline_long=true end
+                    if short or f.now_ms-self._quiet_first>=limits.baseline_moving_ms then
+                        self._baseline_wait=short and "short" or "long"
                         self._phase,self._awaiting,self._requested_at="watching",true,f.now_ms
                         intents.request={attempt=self._attempt,user=self._slot,button="y",expected_state=self._expected}
                     end
@@ -301,10 +343,29 @@ function Policy:update(f)
                 else
                     s.samples+=1
                     if standing(f,self._expected) then
-                        if not s.last_ms or f.now_ms-s.last_ms>limits.maximum_gap_ms then s.first_ms=f.now_ms;s.qualified_samples=0 end
+                        -- The SDK counts each change seen by its state-selector hook (Extension/Skater/no_bail.cpp),
+                        -- including one these reads could miss. No settle in t611-t690 logged state_changed.
+                        local changed=s.last_ms and s.changes~=nil and f.observation.changes~=nil and s.changes~=f.observation.changes
+                        if not s.last_ms or f.now_ms-s.last_ms>limits.maximum_gap_ms or changed then
+                            s.first_ms=f.now_ms;s.qualified_samples=0;s.still_first=nil;s.still_samples=0;s.still_ms=0
+                            self._settle_still_times={}
+                            if changed then s.last_failure="state_changed" end
+                            s.changes=f.observation.changes
+                        end
+                        if s.changes==nil then s.changes=f.observation.changes end
                         s.last_ms=f.now_ms;s.qualified_samples+=1;s.seconds=(f.now_ms-s.first_ms)/1000
-                    else s.first_ms,s.last_ms,s.qualified_samples,s.seconds=nil,nil,0,0 end
-                    if s.seconds*1000>=limits.settle_ms and s.qualified_samples>=limits.settle_samples then
+                        if self._expected==504 and still_speed(f.observation) then
+                            s.still_first=s.still_first or f.now_ms;s.still_ms=f.now_ms-s.still_first
+                            local times=self._settle_still_times;times[#times+1]=f.now_ms
+                            while times[1] and times[1]<f.now_ms-limits.still_ms do table.remove(times,1) end
+                            s.still_samples=#times
+                        else s.still_first=nil;s.still_samples=0;s.still_ms=0;self._settle_still_times={} end
+                    else s.first_ms,s.last_ms,s.qualified_samples,s.seconds=nil,nil,0,0
+                        s.still_first,s.still_samples,s.still_ms,s.changes=nil,0,0,nil;self._settle_still_times={} end
+                    local still=self._expected~=504
+                        or s.still_ms>=limits.still_ms and s.still_samples>=limits.still_samples
+                        or s.seconds*1000>=limits.settle_moving_ms
+                    if s.seconds*1000>=limits.settle_ms and s.qualified_samples>=limits.settle_samples and still then
                         self:_done("target_observed",nil)
                     elseif f.now_ms-self._settle_at>=limits.settle_bound_ms then self:_done("failed","settle_deadline") end
                 end
@@ -364,7 +425,7 @@ function Policy:update(f)
         historical_transition=historical,
         qualified_transition=historical and clock and valid and f.context==self._context and f.slot==self._slot
             and standing(f,self._expected),receipt=copy(self._receipt),terminal_receipt=copy(self._terminal),
-        suffix=copy(self._suffix),intents=intents}
+        suffix=copy(self._suffix),baseline_wait=self._baseline_wait,intents=intents}
 end
 function Transition.limits() return copy(limits) end
 return Transition

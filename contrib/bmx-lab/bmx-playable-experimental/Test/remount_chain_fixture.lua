@@ -71,8 +71,8 @@ function M.new(options)
     function R.menu.game() return {open=w.game_menu} end
     function R.skater.get() return {airborne=w.airborne,position=vector.create(0,.5,0),heading=0} end
     function R.skater.telemetry()
-        return {skater=true,airborne=w.airborne,teleport_pending=false,
-            watch={valid=true,state=w.stock,ragdoll_known=w.ragdoll_known,ragdoll=w.ragdoll,wipeouts=w.wipeouts}}
+        return {skater=true,airborne=w.airborne,vertical=w.vertical or 0,teleport_pending=false,
+            watch={valid=true,state=w.stock,ragdoll_known=w.ragdoll_known,ragdoll=w.ragdoll,wipeouts=w.wipeouts},speed=w.speed or 0}
     end
     function R.skater.pose() return true end
     function R.skater.teleport() return true end

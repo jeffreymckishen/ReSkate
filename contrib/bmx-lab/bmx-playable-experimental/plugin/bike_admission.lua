@@ -175,6 +175,9 @@ function Admission.facts(call,lookup,diagnostic,noted)
         interface_closed=f.interface_open==false,game_menu_closed=m.open==false,input_allowed=a,
         upright_stock=upright,upright_onfoot=upright and watch.state==504,
         grounded=p.airborne==false and w.airborne==false,wipeouts=wipeouts,
+        -- Metres a second up or down, or nil when it cannot be read. The airborne flags do not show a jump on foot
+        -- (bike_runtime_core.lua, the armed stage).
+        vertical=finite(w.vertical) and w.vertical or nil,
         state=watch.state,ragdoll_known=watch.ragdoll_known,ragdoll=watch.ragdoll,teleport_pending=w.teleport_pending,
         -- Whether the skater is there and its watch readable, so a state that left 504 can be told from no skater.
         skater=w.skater==true,watch_valid=watch.valid==true,

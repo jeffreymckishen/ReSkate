@@ -9,6 +9,7 @@ local MP=require("./mounted_pose")
 local V=require("./bike_visual")
 local G=require("./bike_geometry")
 local M=require("./force_math")
+local Admission=require("./bike_admission")
 local Tests={}
 local function copy(row)
     if type(row)~="table" then return row end
@@ -16,7 +17,7 @@ local function copy(row)
 end
 local function fixture(session,options)
     options=options or {}
-    local f={now=1000,body=newproxy(),follow=newproxy(),source_handle=newproxy(),epoch=nil,
+    local f={now=1000,vertical=0,body=newproxy(),follow=newproxy(),source_handle=newproxy(),epoch=nil,
         body_reads=0,renews=0,accepted=0,probes=0,authorizes=0,stops=0,acks=0,source_stops=0,
         focused=true,menu=false,level="constructed",context="13",park=options.park~=false,source_serial=1}
     local R={time={},input={},menu={},skater={},level={},json={},storage={},entities={},world={physics={}}}
@@ -26,7 +27,7 @@ local function fixture(session,options)
     function R.menu.game() return {open=false} end
     function R.skater.get() return {airborne=false,position=vector.create(0,0,0),heading=0} end
     -- A case may change what the hidden on-foot rider reads: f.state, f.ragdoll, f.wipeouts, f.teleport, f.skater, f.valid.
-    function R.skater.telemetry() return {skater=f.skater~=false,airborne=false,teleport_pending=f.teleport==true,
+    function R.skater.telemetry() return {skater=f.skater~=false,airborne=false,vertical=f.vertical,teleport_pending=f.teleport==true,
         watch={valid=f.valid~=false,state=f.state or 504,ragdoll_known=true,ragdoll=f.ragdoll==true,wipeouts=f.wipeouts or 0}} end
     function R.skater.pose(pose,weight)
         if options.real_pose then
@@ -140,7 +141,7 @@ local function fixture(session,options)
         return not f.source_stopped and actual==f.current_frame
     end
     function source:stop() f.source_stops+=1;f.source_stopped=true;return true end
-    function source:arm() return true end
+    function source:arm() f.source_arms=(f.source_arms or 0)+1;return true end
     local spawn={phase="armed"}
     function spawn:request() return true end
     function spawn:update() self.phase="spawned" end
@@ -238,6 +239,171 @@ function Tests.run()
     local cases,assertions=0,0
     local function check(ok,why) assertions+=1;assert(ok,why) end
     local function case(name,fn) cases+=1;local ok,why=pcall(fn);assert(ok,name..": "..tostring(why)) end
+    local function armed_fixture()
+        local f=fixture(true)
+        f.T.phase="armed";f.T.source_armed=false;f.T.effect_at=nil;f.T.spawn_requested=false
+        f.T.ready_since=nil;f.T.ready_ticks=0;f.T.ready_last=nil;f.T.ready_unread=nil
+        return f
+    end
+    case("Admission facts carry only finite vertical speed",function()
+        local f=fixture(true)
+        local function lookup(path)
+            local value=f.R
+            for part in path:gmatch("[^.]+") do value=value and value[part] end
+            return value
+        end
+        local function call(_,fn,...) return table.pack(pcall(fn,...)) end
+        for _,row in {{3.4,3.4},{-4.2,-4.2},{0,0},{math.huge,nil},{-math.huge,nil},{0/0,nil},{"3",nil}} do
+            f.vertical=row[1]
+            local facts=Admission.facts(call,lookup)
+            check(facts and facts.vertical==row[2],"finite signed speed kept and unread speed omitted")
+        end
+        f.vertical=nil
+        check(Admission.facts(call,lookup).vertical==nil,"absent reading stays absent")
+    end)
+    case("level rider arms after 200 ms and ten later ticks",function()
+        local f=armed_fixture()
+        for _=1,10 do f.tick(20) end
+        check(not f.T.source_armed and f.source_arms==nil,"nine later ticks and 180 ms cannot arm")
+        f.tick(20)
+        check(f.T.source_armed and f.source_arms==1 and f.now-f.T.ready_since==200,"200 ms and ten ticks arm once")
+        local g=armed_fixture();g.tick(20);g.now+=200;g.tick(20)
+        check(not g.T.source_armed and g.T.ready_ticks==1,"elapsed time alone cannot replace ten ticks")
+    end)
+    case("both signed level bounds arm and just below the bound resets",function()
+        for _,v in {.1,-.1} do
+            local f=armed_fixture();f.vertical=v
+            for _=1,10 do f.tick(20) end
+            check(not f.T.source_armed,"ten ticks at the exact bound do not arm before 200 ms")
+            f.tick(20)
+            check(f.T.source_armed and f.now-f.T.ready_since==200,"exact level bound arms at 200 ms: "..v)
+        end
+        local f=armed_fixture()
+        for _=1,5 do f.tick(20) end
+        f.vertical=-.11;f.tick(20)
+        check(f.T.ready_since==nil and not f.T.source_armed,"falling just past the bound clears the run")
+    end)
+    case("continuous nonlevel readiness uses a bounded unread dwell",function()
+        for _,v in {.5,-.5} do
+            local f=armed_fixture();f.vertical=v
+            for _=1,100 do f.tick(20) end
+            check(not f.T.source_armed and f.T.ready_level_wait_ms==2000 and f.T.ready_unread==true,
+                "2000 ms of nonlevel ticks reaches the fallback but does not arm")
+            for _=1,29 do f.tick(20) end
+            check(not f.T.source_armed,"nonlevel fallback needs all 600 ms")
+            f.tick(20)
+            check(f.T.source_armed and f.source_arms==1 and f.now-f.T.ready_since==600,
+                "nonlevel fallback arms at 600 ms and ten later ticks")
+        end
+    end)
+    case("one jump stays below the nonlevel budget",function()
+        local f=armed_fixture();f.vertical=.5
+        for _=1,87 do f.tick(10) end
+        f.vertical=0
+        for _=1,10 do f.tick(20) end
+        check(not f.T.source_armed and f.T.ready_level_wait_ms==1070,"a 0.87 s jump still needs a full level run")
+        f.tick(20)
+        check(f.T.source_armed and f.now-f.T.ready_since==200,"landing arms after 200 ms and ten later ticks")
+    end)
+    case("one level tick does not reset accumulated nonlevel time",function()
+        local f=armed_fixture();f.vertical=.5
+        for _=1,50 do f.tick(20) end
+        f.vertical=0;f.tick(20)
+        f.vertical=-.5
+        for _=1,50 do f.tick(20) end
+        check(f.T.ready_level_wait_ms==2020 and not f.T.source_armed,
+            "separated nonlevel intervals share the same Mount budget")
+        for _=1,29 do f.tick(20) end
+        check(f.T.source_armed and f.now-f.T.ready_since==600,"the shared budget then uses the unread dwell")
+    end)
+    case("sparse nonlevel readings cannot hold the level rule past about 2.7 s",function()
+        local f=armed_fixture()
+        for i=1,100 do f.vertical=i%14==1 and .5 or 0;f.tick(16) end
+        check(not f.T.source_armed,"sparse readings still need the budget and unread dwell")
+        for i=101,169 do f.vertical=i%14==1 and .5 or 0;f.tick(16) end
+        check(f.T.source_armed and f.now-f.T.arm_at<=2704,"sparse nonlevel ticks arm by about 2.7 s of ready time")
+    end)
+    case("only ready ticks fill the level wait budget",function()
+        local f=armed_fixture();f.vertical=.5;f.menu=true
+        for _=1,100 do f.tick(20) end
+        check(not f.T.source_armed and (f.T.ready_level_wait_ms or 0)==0,"menu-open ticks add nothing")
+        f.menu=false
+        for _=1,99 do f.tick(20) end
+        check(not f.T.source_armed and f.T.ready_level_wait_ms==1980,"1980 ms of ready ticks is below budget")
+        for _=1,30 do f.tick(20) end
+        check(not f.T.source_armed,"580 ms after reaching the budget is not enough")
+        f.tick(20)
+        check(f.T.source_armed and f.now-f.T.ready_since==600,"only ready time reaches budget and unread dwell")
+    end)
+    case("ticks that are not ready add nothing once the budget has started",function()
+        local f=armed_fixture();f.vertical=.5
+        f.tick(20)
+        f.menu=true
+        for _=1,250 do f.tick(20) end
+        check(not f.T.source_armed and f.T.ready_level_wait_ms==20,"a menu opened after the first nonlevel tick adds nothing")
+        f.menu=false
+        for _=1,98 do f.tick(20) end
+        check(not f.T.source_armed and f.T.ready_level_wait_ms==1980,"only ready time counts toward the budget")
+    end)
+    case("level ready time before the first nonlevel tick is not budget",function()
+        local f=armed_fixture()
+        for _=1,9 do f.tick(20) end
+        check(not f.T.source_armed and f.T.ready_level_wait_ms==nil,"level ticks start no budget")
+        f.vertical=.5
+        for _=1,100 do f.tick(20) end
+        check(not f.T.source_armed and f.T.ready_level_wait_ms==2000,"the budget starts at the first nonlevel tick")
+    end)
+    -- After the budget a rider who is not level arms on the old 600 ms dwell, and a ready run that is broken
+    -- starts that dwell again, as every run did before the level rule.
+    case("a ready run broken after the level budget needs the unread dwell again",function()
+        local f=armed_fixture();f.vertical=.5
+        for _=1,101 do f.tick(20) end
+        for _=1,10 do
+            for _=1,25 do f.tick(20) end
+            f.menu=true;f.tick(20);f.menu=false
+        end
+        check(not f.T.source_armed,"breaks less than 600 ms apart keep a nonlevel rider unarmed after the budget")
+        for _=1,31 do f.tick(20) end
+        check(f.T.source_armed and f.now-f.T.ready_since==600,"an unbroken 600 ms then arms")
+    end)
+    case("on-foot jump speed pauses the armed dwell in both directions",function()
+        local f=armed_fixture()
+        for _=1,25 do f.vertical=3.4;f.tick(20) end
+        for _=1,25 do f.vertical=-4.2;f.tick(20) end
+        check(not f.T.source_armed and f.T.ready_since==nil,"grounded jump never arms while rising or falling")
+        f.vertical=0
+        for _=1,10 do f.tick(20) end
+        check(not f.T.source_armed,"level recovery still needs the whole dwell")
+        f.tick(20)
+        check(f.T.source_armed and f.source_arms==1 and f.now-f.T.ready_since==200,"first level tick starts a new dwell")
+    end)
+    case("one vertical spike restarts a level armed run",function()
+        local f=armed_fixture()
+        for _=1,5 do f.tick(20) end
+        f.vertical=.11;f.tick(20)
+        check(f.T.ready_since==nil and not f.T.source_armed,"speed beyond the bound clears the run")
+        f.vertical=0
+        for _=1,10 do f.tick(20) end
+        check(not f.T.source_armed,"earlier level ticks cannot finish the restarted run")
+        f.tick(20)
+        check(f.T.source_armed and f.now-f.T.ready_since==200,"new level run takes its own 200 ms")
+    end)
+    case("unread or mixed vertical readings keep the 600 ms dwell",function()
+        for _,mixed in {false,true} do
+            local f=armed_fixture()
+            if not mixed then f.vertical=nil end
+            for i=1,11 do
+                if mixed and i==6 then f.vertical=nil end
+                f.tick(20)
+                if mixed and i==6 then f.vertical=0 end
+            end
+            check(not f.T.source_armed and f.T.ready_unread==true,"one unread tick blocks the 200 ms arm")
+            for _=1,19 do f.tick(20) end
+            check(not f.T.source_armed,"600 ms has not elapsed yet")
+            f.tick(20)
+            check(f.T.source_armed and f.source_arms==1 and f.now-f.T.ready_since==600,"unread run arms at 600 ms")
+        end
+    end)
     case("cleanup-owned reserve refusal reports its reason without publishing",function()
         local function refused(result,expected)
             local f=fixture(true)

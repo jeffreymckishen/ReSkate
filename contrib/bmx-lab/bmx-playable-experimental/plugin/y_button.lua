@@ -61,9 +61,9 @@ local GUARD_MS,GUARD_SAMPLES=300,5
 -- A press held longer than this is dropped without a word. One whose rider has not arrived and stood still by then
 -- is dropped with NO_BIKE. One whose rider the game has down is dropped at once, with no word.
 local PRESS_LIMIT_MS,ARRIVE_MS=6000,6000
--- Before a Mount asked for from the other state: the rider in the start state with the pad at rest this long, as the
--- step-off's own admission waits (second_quiet in bmx_playable_entry.lua). Samples further apart start it again.
-local QUIET_MS,QUIET_SAMPLES,GAP_MS=600,10,250
+-- Arrival onto the board waits 300 ms before the step-off's own admission. Arrival on foot keeps 600 ms before
+-- an on-foot Mount with no switch settle; no game trial ran the arrival on foot with either number. Gaps restart either wait.
+local QUIET_MS,FOOT_QUIET_MS,QUIET_SAMPLES,GAP_MS=300,600,10,250
 local NOTICE_MS=4000
 -- Where the mod is idle: nothing is being prepared, surveyed, mounted, ridden, stepped off or returned.
 local IDLE={idle=true,skateboard=true,preflight_refused=true,blocked=true,spent=true}
@@ -282,7 +282,7 @@ function Y.new(R,bike,key)
             -- game because Y is the game's while the press waits.
             pending=nil;tell(SECOND_Y,now);return
         end
-        if not held(p,now,r~=nil and r.standing and r.state==p.start and at_rest(read),QUIET_MS,QUIET_SAMPLES) then return end
+        if not held(p,now,r~=nil and r.standing and r.state==p.start and at_rest(read),p.start==504 and FOOT_QUIET_MS or QUIET_MS,QUIET_SAMPLES) then return end
         pending=nil
         call(bike.mount,bike)
     end

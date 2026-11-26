@@ -9,6 +9,7 @@ function Tests.run()
     local function check(ok,why) assertions+=1;assert(ok,why) end
     local function case(name,fn) cases+=1;local ok,why=pcall(fn);assert(ok,name..": "..tostring(why)) end
     local function copy(v) if type(v)~="table" then return v end;local out={};for k,x in pairs(v) do out[k]=copy(x) end;return out end
+    local function logged(f,part) local n=0;for _,line in f.logs do if line:find(part,1,true) then n+=1 end end;return n end
     local function idle()
         -- This fixture starts from the ACTUAL pinned facade, not invented fields.
         return Runtime.new({}, {qualification_only=true}):status()
@@ -104,6 +105,12 @@ function Tests.run()
         check(f.news==1 and f.mounts==0 and f.stops==0 and f.stock_calls==0,"no owner admission/stop/equipment")
         check(s.terrain_refusal_count==1 and s.terrain_refusals[1].residual_mm>40,"numeric failure retained")
         check(s.detail:find("Move to a flat clear area",1,true)~=nil,"visible actionable retry")
+        check(logged(f,"Mount refused by the ground: ")==1 and logged(f,"slope=")==1 and logged(f,"downhill=")==1
+            and logged(f,"residual=")==1 and logged(f,"count=1")==1,"terrain reason and measured numbers are logged once")
+        local help=f.entry:help_line()
+        check(logged(f,"help: "..help)==1,"preflight help matches the HUD line")
+        f.tick(5)
+        check(logged(f,"Mount refused by the ground: ")==1 and logged(f,"help: "..help)==1,"unchanged refusal does not repeat either line")
     end)
     case("03 move then explicit retry performs full new survey on same owner",function()
         local f=fixture();f.refuse();local old_probes=f.probes

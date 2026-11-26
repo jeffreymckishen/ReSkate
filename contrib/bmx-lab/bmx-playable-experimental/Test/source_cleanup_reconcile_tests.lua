@@ -246,7 +246,7 @@ local function core_fixture(check)
     function R.input.allowed() return true end
     function R.menu.game() return {open=false} end
     function R.skater.get() return {airborne=false,position=vector.create(0,0,0),heading=0} end
-    function R.skater.telemetry() return {skater=true,airborne=false,teleport_pending=false,
+    function R.skater.telemetry() return {skater=true,airborne=false,vertical=0,teleport_pending=false,
         watch={valid=true,state=504,ragdoll_known=true,ragdoll=false,wipeouts=0}} end
     function R.level.current() return {name="constructed"} end
     function R.storage.get() return nil end
@@ -261,11 +261,15 @@ local function core_fixture(check)
     -- mounted a body or run request_mount; no once-per-VM guard is reset.
     local T={phase="armed",used=true,active=true,slot=f.user,generation=1,cancel_version=0,
         calls={},counts={},receipts={},omitted_calls=0,omitted_receipts=0,remove_attempted={},remove_accepted={},
-        arm_at=f.now,ready_since=0,ready_last=f.now-1,ready_ticks=11,level="constructed",wipeouts=0}
+        arm_at=f.now,ready_since=f.now-199,ready_last=f.now-1,ready_ticks=9,level="constructed",wipeouts=0}
     f.owner=Core.new(R,{qualification_only=true},T)
     f.T=T
     check(f.owner:prepare_backend()==true,"existing backend construction binds the real Core/Source path")
     f.owner:step(16)
+    check(T.source_armed~=true and f.count("lease")==0,"199 ms and ten ready ticks cannot arm Core")
+    T.ready_ticks=8;f.now+=1;f.owner:step(16)
+    check(T.source_armed~=true and f.count("lease")==0,"200 ms without ten ready ticks cannot arm Core")
+    f.now+=1;f.owner:step(16)
     check(T.source_armed==true and f.count("lease")==1,"constructed Core arms exactly one selected lease")
     f.publish();f.now+=16;f.owner:step(16)
     check(f.capture and f.capture.phase=="waiting_neutral","real Core reaches admitted waiting capture without a body")

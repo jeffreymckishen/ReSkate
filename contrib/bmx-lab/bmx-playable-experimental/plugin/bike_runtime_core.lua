@@ -34,6 +34,21 @@ local receipt_flags={"claim_known","orphaned","park_observed","native_retirement
 -- milliseconds left are. Trial copies change RIDE_WINDOW_MS by the same
 -- reviewed substitution as the gate literals.
 local RIDE_WINDOW_MS=60000
+-- closed_ready is checked every tick. The old 600 ms dwell had no recorded reason; t620 (2026-11-26) rode at 170 ms.
+local ARM_READY_MS=200
+-- Until the 2 s wait below, the dwell counts only while the rider moves up or down at no more than this.
+-- The Mount chord's A, pressed on foot, makes the rider jump: in game trials t636 and t637 (2026-11-26) the
+-- height rose 0.95 m and was back 1.05 s after the Mount's first line, with both airborne flags false and speed
+-- 0.000 throughout. With a 200 ms dwell and nothing else the bike appeared 0.95 s in, the rider 0.3 to 0.4 m up
+-- and falling. The Return's target, which is the rider's height then, was 0.31 and 0.37 m too high (t634, t636).
+-- In t637 the old 600 ms dwell followed the first Mount's 0.45 s module load and the bike appeared at 1.35 s,
+-- after landing; the old 600 ms was not tried on a later Mount pressed on foot. An unread vertical speed keeps
+-- that old 600 ms.
+-- From the first ready tick that is not level, ready time adds up; after 2 s, ticks that are not level count as
+-- unread. While the rider stays ready the level rule holds a Mount for about 2.6 s at most from that first tick;
+-- a ready run broken after the 2 s needs the 600 ms again, as every run did before this rule. After the 2 s a
+-- Mount may arm while the rider moves up or down. This fallback has no game trial.
+local ARM_LEVEL_MPS,ARM_UNREAD_MS,ARM_LEVEL_WAIT_MS=.1,600,2000
 local BASE_LEASE_MS=3000
 -- The 100 ms force command lifetime, plus clock resolution and call time.
 local LEASE_MARGIN_MS=150
@@ -2152,17 +2167,24 @@ local function tick(dt)
             -- Equipment owns its report transaction. No selected source yet.
         elseif not T.source_armed then
             if now-T.arm_at>=60000 then stop_all("mount intent expired before acquisition")
-            elseif closed_ready(f,true) then
-                if not T.ready_since then T.ready_since=now;T.ready_last=now;T.ready_ticks=0
-                elseif now>T.ready_last then T.ready_ticks+=1;T.ready_last=now end
-                if now-T.ready_since>=600 and T.ready_ticks>=10 then
-                    T.source_armed=true;T.effect_at=now
-                    local generation=T.generation
-                    local r=call("source.arm",source.arm,source,T.slot,now)
-                    if not yes(r) or not current(generation) then stop_all("source Arm refused, cancelled or unknown")
-                    else T.phase="capturing" end
-                end
-            else T.ready_since=nil;T.ready_ticks=0;T.ready_last=nil end
+            else
+                local ready=closed_ready(f,true)
+                local level=f.vertical~=nil and math.abs(f.vertical)<=ARM_LEVEL_MPS
+                local nonlevel=ready and f.vertical~=nil and not level
+                if nonlevel or ready and T.ready_level_wait_ms then T.ready_level_wait_ms=(T.ready_level_wait_ms or 0)+dt end
+                if ready and (not nonlevel or T.ready_level_wait_ms>=ARM_LEVEL_WAIT_MS) then
+                    local unread=f.vertical==nil or nonlevel
+                    if not T.ready_since then T.ready_since=now;T.ready_last=now;T.ready_ticks=0;T.ready_unread=unread
+                    elseif now>T.ready_last then T.ready_ticks+=1;T.ready_last=now;T.ready_unread=T.ready_unread or unread end
+                    if now-T.ready_since>=(T.ready_unread and ARM_UNREAD_MS or ARM_READY_MS) and T.ready_ticks>=10 then
+                        T.source_armed=true;T.effect_at=now
+                        local generation=T.generation
+                        local r=call("source.arm",source.arm,source,T.slot,now)
+                        if not yes(r) or not current(generation) then stop_all("source Arm refused, cancelled or unknown")
+                        else T.phase="capturing" end
+                    end
+                else T.ready_since=nil;T.ready_ticks=0;T.ready_last=nil end
+            end
         elseif not closed_ready(f,T.phase~="following") then stop_all(T.phase=="following" and "ride menu/input gate lost"
             or "fresh menu/input/grounded acquisition gate lost") end
         -- S2 declared change: the 60 s window needs the effect watchdog past it (65 s from source Arm).

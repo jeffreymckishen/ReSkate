@@ -223,11 +223,11 @@ function Tests.run()
         check(f.stepoffs==nil and f.entry:status().attempts_used==2,"held chord cannot arm an equipment baseline or refund intent")
         held=false;f.airborne=true;f.stock=200;f.tick(45)
         check(f.stepoffs==nil,"known transient airborne stock state cannot arm the baseline")
-        f.airborne=false;f.stock=100;f.tick(20)
-        check(f.stepoffs==nil,"fresh100 for less than600ms cannot arm")
-        held=true;f.tick();held=false;f.tick(38)
+        f.airborne=false;f.stock=100;f.tick(15)
+        check(f.stepoffs==nil,"fresh100 for less than300ms cannot arm")
+        held=true;f.tick();held=false;f.tick(18)
         check(f.stepoffs==nil,"a renewed input edge resets the full dwell")
-        f.tick();check(f.stepoffs==1 and f.second_admitted_at==admitted,"one admission preserves the original intent time after release and600ms")
+        f.await_stepoff();check(f.stepoffs==1 and f.second_admitted_at==admitted,"one admission preserves the original intent time after release and300ms")
         local probes=f.probes;f.stock=504;f.latest=cleaned();f.on_ready504=function()return false,"stale old ACK"end
         f.tick();check(f.entry:status().phase=="blocked" and f.stepoffs==1 and f.probes==probes,"actual504 cannot replace a newer qualified targetACK")
         check(not f.entry:mount(),"baseline failure cannot retry the spent intent")
@@ -545,6 +545,8 @@ function Tests.run()
             "held retry chord delays all preparation and never repeats Y")
         held=false;f.tick(38)
         check(f.probes==probes and f.mounts==1,"less than600ms neutral cannot start a new survey")
+        f.tick(3)
+        check(f.probes>probes,"600 ms neutral lets the terrain retry start its survey: "..f.entry:status().phase)
         f.await_mount()
         check(f.mounts==2 and f.stepoffs==1 and f.new_calls==1 and f.second_admitted_at==admitted,
             "one fresh owner request after the retry press, no replacement manager or step-off")
@@ -1033,7 +1035,8 @@ function Tests.run()
         check(f.entry:status().phase=="stepping_off" and f.stepoffs==nil,"and so does one on foot")
         local quiet=f.now
         f.await_stepoff()
-        check(f.stepoffs==1 and f.now-quiet>=600,"back on the board, the full quiet window runs again before the step-off")
+        check(f.stepoffs==1 and f.now-quiet>=300 and f.now-quiet<=350,
+            "back on the board, 300 ms and ten samples of quiet precede the step-off")
         f.latest=cleaned();f.stock=504;f.on_ready504=function()return true,2 end
         f.tick();f.await_mount();f.tick()
         check(f.mounts==2 and f.entry:status().phase=="riding","and the ride goes on")
@@ -1125,13 +1128,43 @@ function Tests.run()
         f.riding()
         fall(f,"rider was knocked down")
         f.latest.readiness={state=504,ragdoll=true,wipeouts=1};f.latest.initial_readiness={wipeouts=0}
-        f.latest.equipment={phase="done",outcome="failed",reason="settle_deadline",suffix={last_failure="ragdoll_true"}}
+        f.latest.equipment={phase="done",outcome="failed",reason="settle_deadline",baseline_wait="long",suffix={last_failure="ragdoll_true"}}
         f.tick()
         local found=false
         for _,line in lines do
-            if line:find("ready_state=504 ready_ragdoll=true ready_wipeouts=1/0 settle_failure=ragdoll_true",1,true) then found=true end
+            if line:find("ready_state=504 ready_ragdoll=true ready_wipeouts=1/0 baseline_wait=long settle_failure=ragdoll_true",1,true) then found=true end
         end
         check(found,"one lifecycle line carries the frozen facts and the settle suffix's last failure")
+    end)
+    case("a step-off still run is logged at completion, not on every settle tick",function()
+        local function settle_lines(ticks)
+            local lines={}
+            local f=fixture({two=true});f.R.log=function(line) lines[#lines+1]=line end
+            f.overlay=false;check(f.entry:mount(),"constructed Mount intent starts")
+            f.overlay=true -- Keep Entry in a logging phase while the supplied Core switch settles.
+            f.latest.equipment={phase="settling",expected_state=504,suffix={still_ms=0}}
+            for i=1,ticks do
+                f.latest.equipment.suffix.still_ms=i*16
+                f.tick()
+            end
+            local during=0
+            for _,line in lines do if line:match("still_ms=%d+") then during+=1 end end
+            f.latest.equipment.phase="done"
+            f.tick()
+            local total,finished=0,false
+            for _,line in lines do
+                if line:match("still_ms=%d+") then
+                    total+=1
+                    if line:find("still_ms="..ticks*16,1,true) then finished=true end
+                end
+            end
+            return during,total,finished
+        end
+        local short_during,short_total,short_finished=settle_lines(10)
+        local long_during,long_total,long_finished=settle_lines(40)
+        check(short_during==0 and long_during==0,"growing still run prints no numeric value during settle")
+        check(short_total==1 and long_total==1 and short_finished and long_finished,
+            "one completion line carries the final still run regardless of settle length")
     end)
     case("an F8 whose position Core could not measure goes on as a plain Return",function()
         local f=fixture({two=true});f.riding()
@@ -2260,7 +2293,11 @@ function Tests.run()
         check(said(f,"Return look: no level, clear place 1.05 m away; asking for the board with Y.")==1
             and said(f,"Return look, a request under way: no level, clear place 1.05 m away.")>=1
             and said(f,"goes on as before")==0,"the log says each look found nowhere, and never that the Return goes on and then it stops: "..stand_log(f))
-        check(f.entry:help_line()==NO_BOARD_LB and said(f,NO_BOARD_LB)==1,"the HUD says what to do, and the log that it was told: "..tostring(f.entry:help_line()))
+        local plain=0
+        for _,line in f.lines do if line=="[BMX] "..NO_BOARD_LB then plain+=1 end end
+        check(f.entry:help_line()==NO_BOARD_LB and plain==1 and said(f,"help: "..NO_BOARD_LB)==1,
+            "the HUD says what to do, and both log lines appear once: "..tostring(f.entry:help_line()))
+        f.tick();check(said(f,"help: "..NO_BOARD_LB)==1,"blocked help is not repeated while its words stay the same")
         f.now+=4001;f.tick()
         check(f.entry:help_line()==NO_BOARD_LB,"and keeps saying it once the notice has gone")
         f.latest=cleaned();f.tick()

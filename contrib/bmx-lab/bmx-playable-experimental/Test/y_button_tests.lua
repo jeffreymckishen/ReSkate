@@ -572,21 +572,21 @@ function T.run()
         check(w.y:press()==true and w.y:status().pending=="arrive","the press waits for the rider")
         check(w.y:notice()==STEPPING,"the HUD says what the game's Y is doing, and not to press it again")
         w.tick(5);w.state=504;w.tick(2);w.pad.buttons.y=false
-        w.tick(30)
-        check(w.mounts==0 and w.y:notice()==STEPPING,"480 ms at rest: not yet")
+        w.tick(38)
+        check(w.mounts==0 and w.y:notice()==STEPPING,"below 600 ms at rest: not yet")
         check(w.calls==0,"and Y is not hidden while they arrive")
-        w.tick(10)
+        w.tick(1)
         check(w.mounts==1 and same(w.events,{"mount mask 0","mask "..Y_BIT}),
             "600 ms at rest: the Mount, with Y the game's, then hidden while the bike gets ready on foot: "..table.concat(w.events,","))
         check(w.y:notice()==nil,"and the line is the Entry's again")
         -- A stick pushed while waiting starts the rest again.
         local x=on({start=504,state=100,phase="idle"})
         x.pad.buttons.y=true;x.y:press();x.tick(5);x.state=504;x.pad.buttons.y=false
-        x.tick(20);x.pad.left_x=.6;x.tick(20)
+        x.tick(10);x.pad.left_x=.6;x.tick(20)
         check(x.mounts==0,"no Mount with the stick pushed")
-        x.pad.left_x=0;x.tick(30)
-        check(x.mounts==0,"480 ms after it is let go: not yet")
-        x.tick(10)
+        x.pad.left_x=0;x.tick(38)
+        check(x.mounts==0,"below 600 ms after it is let go: not yet")
+        x.tick(1)
         check(x.mounts==1,"600 ms: the Mount")
         -- A rider who never arrives: dropped after 6 s, and the HUD says the bike is not coming.
         local never=on({start=504,state=100,phase="idle"})
@@ -630,8 +630,10 @@ function T.run()
         check(w.y:notice()==BOARD_OUT,"and the HUD says so, and not to press Y again: "..tostring(w.y:notice()))
         w.tick(5);w.state=100;w.tick(2);w.pad.buttons.y=false
         check(w.y:notice()==BOARD_OUT,"on the board, until the Mount")
-        w.tick(45)
-        check(w.mounts==1 and same(w.events,{"mount mask 0"}),"then the Mount, with Y the game's")
+        w.tick(19)
+        check(w.mounts==0,"below 300 ms on the board: not yet")
+        w.tick(1)
+        check(w.mounts==1 and same(w.events,{"mount mask 0"}),"300 ms: then the Mount, with Y the game's")
         check(w.y:notice()==nil,"which says the rest")
         w.tick(20)
         check(w.calls==0,"and Y was never hidden, with nothing for the Entry to hold")
@@ -1242,7 +1244,7 @@ function T.run()
         check(w.mask==Y_BIT and w.entry:status().hold_state==100,"Y still hidden while the step-off waits for released controls")
         -- The player saw nothing happen and pressed Y again, twice.
         check(w.press_y(100)==false and w.stock==100,"a second Y, which the game did not see")
-        w.tick(25)
+        w.tick(5)
         check(w.press_y(60)==false and w.stock==100,"and a third")
         local rode=w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked" end)
         if not rode then w.timeline(80) end
@@ -1252,7 +1254,7 @@ function T.run()
     end)
     case(function() -- The step-off's quiet passes and Y goes back, then the quiet breaks before the hand-over: Y is kept again.
         -- Until the second review of 1827ac54 the step-off then went on waiting for Y with it given back, all through the
-        -- new 600 ms quiet, and a Y there stepped the rider off and ended the attempt ('Attempt two lost its stock100
+        -- new quiet (600 ms then), and a Y there stepped the rider off and ended the attempt ('Attempt two lost its stock100
         -- baseline before admission').
         local away={stick=function(w,on) w.pad.left_x=on and .6 or 0 end,
             menu=function(w,on) w.game_menu=on end,
@@ -1411,7 +1413,7 @@ function T.run()
         if not rode then w.timeline(60) end
         check(rode and w.mounts==2 and w.entry:status().attempts_used==2,"the game brought the board, then the bike came")
         -- The leak's word was still fresh, and it asked for Y while the game brought the board out.
-        check(hud_until_ride(w,BOARD_OUT,"after the leak")>=40,"the press's own line, not the leak's")
+        check(hud_until_ride(w,BOARD_OUT,"after the leak")>=18,"the press's own line, not the leak's")
     end)
     case(function() -- The first ride from the board: the game's Y steps the rider off, then the bike comes.
         local w=chain(check,{stock=100})
@@ -1500,7 +1502,7 @@ function T.run()
         check(w.press_y(100) and w.stock==100,"Y, and the game brings out the board")
         check(w.until_true(function() return w.phase()=="riding" end,1500),"the ride: "..table.concat(w.phases,","))
         local waited=hud_until_ride(w,BOARD_OUT,"blocked later ride from on foot")
-        check(waited>=40 and w.saw("stepping_off") and w.entry:status().attempts_used==2,"waited "..waited.." ticks, then stepped off and rode")
+        check(waited>=18 and w.saw("stepping_off") and w.entry:status().attempts_used==2,"waited "..waited.." ticks, then stepped off and rode")
         -- LB + A first, which asks for Y on the HUD: "Press Y to ride again." Once the bike is on its way that word is
         -- stale, and up for its 4 s it asked for Y while the step-off's own Y went out.
         local l=blocked_on_foot()
@@ -1509,7 +1511,7 @@ function T.run()
         l.hud_log={}
         check(l.press_y(100) and l.stock==100,"so Y, and the game brings out the board")
         check(l.until_true(function() return l.phase()=="riding" end,1500),"the ride: "..table.concat(l.phases,","))
-        check(hud_until_ride(l,BOARD_OUT,"LB + A, then Y")>=40,"the press waited for the board")
+        check(hud_until_ride(l,BOARD_OUT,"LB + A, then Y")>=18,"the press waited for the board")
         local started=after_press(l)[1]
         check(started and started.phase=="stepping_off" and started.now-l.hud_log[1].now<3000,
             "and the Mount started well inside the old word's 4 s")

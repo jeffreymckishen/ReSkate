@@ -89,8 +89,60 @@ needs the 600 ms again), and after the 2 s a Mount may arm with the rider moving
 stage the chord's jump read over 0.1 m/s for about 0.4 s in the first Mount of 36 of the 38 launches t639 to
 t676 (the whole armed stage took 631 to 699 ms; t655 and t662, bike-mode launches whose first Mount was asked
 with Y, read no jump), and for about 0.3 s twice in t661's second Mount. The Y button keeps 600 ms for an
-arrival on foot; its arrival onto the board remains 300 ms. The fourth pass's changes have no game trial yet.
-The fifth pass's changes have none either.
+arrival on foot; its arrival onto the board remains 300 ms. The fourth and fifth passes had no game trial when
+they were committed (529ef0e5); the next four paragraphs are their trials.
+
+The committed files ran in 28 launches on 2026-11-26 (t691 to t720, both builds; t707 and t708 ran as played).
+All 30 launches loaded the mod, have no [ERROR] line and have the game's Shutdown line. Of the 68 Mounts with the
+committed files 66 rode. The other two are t693's: the ground check refused both ('Something is too close to the
+bike') before any switch ran, with a taxi beside the rider in the pictures; the same copy rode in t719. A Mount
+from a standing board on level ground took 2269 to 2336 ms in 18 of 19 (11 on the play build, 7 on the merged
+build); t702's second Mount (merged build, a copy without the trial lines) took 2586 ms after a 600 ms baseline
+whose reason its log does not show. As played in the same batch it took 5369 ms (t707's third Mount). At the kerb
+it took 2286 to 2303 ms (n=4), from a rolling board 2886 and 2804 ms at the rack and 2570 to 2603 ms on the slope
+(n=3), and in the board-move script 3053 and 3353 ms (t715, t716). The step-off stage on a standing board took
+1819 to 1887 ms (median 1837, n=22, the kerb among them) against 1785 to 1868 ms (median 1820, n=21) before the
+fourth pass: about 17 ms more at the median, where the paragraph above estimated up to 0.1 s. Nine of the 35
+step-offs took the 600 ms baseline: t702's, and eight whose trial lines show the board moving at the first sample
+(4.6 to 4.9 m/s at the rack, 1.4 to 1.9 m/s on the slope, 0.16 to 0.60 m/s in t710, t714 and t716); none was long
+by the vertical bound alone. A launch's first Mount, pressed on foot, took 1534 to 1553 ms (n=25) against 1504
+and 1503 ms as played in the same batch (t707, t708). In bike mode the first Mount took 1103 and 1120 ms and the
+Mount from the board 2036 and 2386 ms (t713, t714; t714's baseline was the 600 ms one). On level ground the
+get-off's switch was done 1930 to 2015 ms after the ride ended (n=57; 50 within the earlier 1928 to 1980 ms;
+t701's third at 2014 and t714's first at 2015 are the top), against 4264 to 4281 ms as played (n=5). No first
+get-off ended off its target on level ground, at the kerb or on the slope (0 of 21). At the rack both did (t692
+1.81 m, t697 2.47 m), as in every rack launch from t612 on (10 of 10). The kerb placements took 928 and 611 ms
+(t694, t699).
+
+A later Mount pressed on foot (bike mode off, no Y tap) rode in 4 of 4 with the committed files (t705, t706) and
+in 2 of 2 as played (t708). On the play build it took 1385 and 1386 ms against 1720 and 1703 ms; the difference
+is in Core's armed stage (281 and 297 ms against 633 and 615 ms). In all six the chord's jump was under way when
+the 600 ms on-foot quiet ended: the survey read the rider 0.27 to 0.33 m up and falling at 3.2 to 3.5 m/s, the
+armed stage began before the landing, and it ended 184 to 200 ms after the first level sample with the committed
+files and 518 to 534 ms after it as played. A Y tap during such a Mount (t661) was not tried with the committed
+files.
+
+A stick push that began during the step-off's settle was waited out and the Mount rode in 3 of 3 (t703 and t704,
+817 and 831 ms later than the launch's own third Mount; t710, 1551 ms later). t710 ran the script of t653 and
+t660; its board read 0.16 to 0.28 m/s through the baseline, which took the 600 ms wait and so moved the push into
+the settle. Why the board moved is not logged. The push after the step-off and before Spawn, which stopped t653
+and t660, was therefore not tried on a standing board with the committed files. As played, a push in that stretch
+stopped t707's second Mount ('rider moved 1.85 m'); t709's push came after its Mount had ridden. From the survey's
+rider read to Spawn's last rider check is 415 to 434 ms with the committed files (n=35) and 800 to 834 ms as
+played (n=11).
+
+Of the four fall launches t695, t711 and t712 ended on the board, 4083, 2083 and 6632 ms after the ride. In t711
+the Return's baseline was the 600 ms one (the rider read up to 2.47 m/s up or down in it) and its Y was asked with
+the rider rising at 2.01 m/s; the Return ended on its target. t700's ride ended 'following body observation
+unavailable': the Return look found no ground within 1.50 m, the request was refused before any switch ran, and
+the log has no mod line in the 87 s to the game's close; its 15 later pictures show only sky and 'Press A to get
+up.' t627 and t648 have the same lines. After the first Return at the level spot the board rolled on in 7 of 12
+launches and was 3.0 to 3.9 m from the target at the next step-off (n=5); with the first three passes it rolled
+in 6 of 16, in the six as-played launches with the same trial lines in none, and older as-played launches found
+the board 2.9 to 3.7 m away. The still rule's 2.5 s fallback and the level rule's 2 s give-way ran in no launch
+(still_ms 250 to 267 in all 35 step-offs; Core armed in at most 682 ms), and no settle in t611 to t720 logged
+state_changed. Riding ticks on the play build cost a mean of 3.42 ms with the committed files and as played (35
+and 22 rides); the merged build has no as-played launch of these scripts to compare.
 
 The first-pass plan passed 63 suites, 1,445 cases and 387,171 assertions. The second-pass plan passed 63 suites,
 1,454 cases and 387,285 assertions. The lower first-pass assertion count reflects per-tick checks in

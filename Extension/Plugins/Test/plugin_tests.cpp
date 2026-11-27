@@ -4882,18 +4882,18 @@ void the_player_sets_how_strict_the_limits_are() {
     // ReSkate's own again: the one running is held to them from then on.
     host.set_limits({});
     ticks(host, environment, 60 * 7);
-    stopped(host, "busy", "ms a tick for 5 s, over its 6 ms"); // (16 ms upstream: this runtime keeps 6, plugin_vm.h)
+    stopped(host, "busy", "ms a tick for 5 s, over its 16 ms");
 }
 
 void a_plugin_over_its_time_budget_is_stopped() {
     TestEnvironment environment;
     Host host(environment, Side::client);
-    // 20 ms a tick is over the 6 ms budget; 3 ms, which a slow PC could take for a fair plugin, is not.
+    // 20 ms a tick is over the 16 ms budget; 3 ms, which a slow PC could take for a fair plugin, is not.
     host.apply({script("busy", R"(reskate.on("tick", function() local s = os.clock() while os.clock() - s < 0.020 do end end))"),
         script("steady", R"(reskate.on("tick", function() local s = os.clock() while os.clock() - s < 0.003 do end end))"),
         script("light", R"(reskate.on("tick", function() local s = 0 for i = 1, 100 do s += i end end))")});
     ticks(host, environment, 60 * 7);
-    stopped(host, "busy", "ms a tick for 5 s, over its 6 ms"); // (16 ms upstream: this runtime keeps 6, plugin_vm.h)
+    stopped(host, "busy", "ms a tick for 5 s, over its 16 ms");
     running(host, "steady", environment);
     running(host, "light", environment);
 }

@@ -173,6 +173,26 @@ function T.run()
         check(settling and done and done-settling>=2500 and e.outcome=="target_observed" and e.baseline_wait=="long",
             "moving 504 rider holds the standing settle for 2.5 s")
     end)
+    case(function() -- A later ride keeps its own waits: a rider read moving as it prepares starts no wait for rest.
+        -- The first ride's wait (bmx_playable_entry.lua rest_step, after t742) returns at once on later cycles, whose
+        -- step-off already waits for a still rider and whose refusals first_ride_retry does not take.
+        local lines={}
+        local w=start({log=function(line) lines[#lines+1]=line end})
+        check(w.entry:return_to_skateboard(),"setup Return accepted")
+        for _=1,1000 do w.tick();if w.entry:status().phase=="skateboard" then break end end
+        w.speed=.5
+        check(w.entry:mount(),"later Mount accepted")
+        local preparing=0
+        for _=1,3000 do
+            w.tick();local p=w.entry:status().phase
+            if p=="preparing" then preparing+=1 end
+            if p=="riding" or p=="blocked" or p=="preflight_refused" then break end
+        end
+        local waits=0
+        for _,line in ipairs(lines) do if string.find(line,"Mount waits",1,true) then waits+=1 end end
+        check(w.entry:status().phase=="riding" and w.entry:status().attempts_used==2,"the later ride rides: "..w.entry:status().phase)
+        check(preparing<=2 and waits==0,"its preparation takes no wait for rest: "..preparing.." ticks, "..waits.." waits")
+    end)
     case(function() -- Return can end its settle on a moving board without a speed rule.
         local w=start({real_ride=true});measured(w);w.speed=.5
         check(w.entry:return_to_skateboard(),"moving Return accepted")

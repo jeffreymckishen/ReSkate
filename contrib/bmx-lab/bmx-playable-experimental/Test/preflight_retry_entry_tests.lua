@@ -26,7 +26,14 @@ function Tests.run()
         function R.input.focus()return{focused=f.focused,gameplay=true,interface_open=f.overlay}end
         function R.menu.game()return{open=false}end
         function R.skater.get()return{position=f.position,heading=f.heading}end
-        function R.skater.telemetry()return{watch={state=f.stock}}end
+        -- speed, vertical, airborne and the down fields are nil unless a case sets them, as before the wait for rest
+        -- (cases 26 on); the pad is unreadable unless f.pad is set.
+        function R.skater.telemetry()
+            if f.on_telemetry then return f.on_telemetry() end
+            return{skater=f.skater,watch={state=f.stock,ragdoll=f.ragdoll,valid=f.valid,ragdoll_known=f.ragdoll_known},
+                speed=f.speed,vertical=f.vertical,airborne=f.airborne,teleport_pending=f.teleport_pending}
+        end
+        function R.input.gamepad() return f.pad end
         function R.storage.keys()if f.on_keys then return f.on_keys() end;return table.clone(f.keys) end
         function R.storage.get(key) return copy(f.values[key]) end
         function R.storage.set(key,value)
@@ -411,6 +418,256 @@ function Tests.run()
         check(g.entry:mount() and g.entry:status().phase=="preparing","an accepted retry straight away")
         check(g.entry:help_line()==READY,"says the bike is getting ready: "..tostring(g.entry:help_line()))
         check(g.await().mount_requested and g.mounts==1,"and the bike is asked for")
+    end)
+    -- A first ride's Mount pressed while the rider still walks waits for them to stop, before prepare (rest_step in
+    -- bmx_playable_entry.lua). In t742 (2026-11-26) a chord pressed at 4.7 m/s was refused 233 ms after it with MOVED,
+    -- and the standing chord 5 s later rode. Ticks are 16 ms: 300 ms at rest is the 20th still tick, 2.5 s is 157 ticks.
+    local READY="Getting the bike ready: stand still."
+    local GET_UP="Press A to get up, then hold LB and press A."
+    local COLD="native body producer setup pending; call prepare again explicitly"
+    local function stick(f,y) f.pad={left_x=0,left_y=y,right_x=0,right_y=0,left_trigger=0,right_trigger=0,buttons={}} end
+    local function walker() local f=fixture();f.rough=false;f.speed=4.7;f.vertical=0;stick(f,1);return f end
+    local function stop(f) f.speed=0;f.vertical=0;stick(f,0) end
+    -- Ticks while the phase stays "preparing" and no mount is asked for, at most limit times; the last status.
+    local function wait_out(f,limit)
+        local s
+        for _=1,limit do f.tick();s=f.entry:status();if s.phase~="preparing" or s.mount_requested then break end end
+        return s
+    end
+    case("26 a first Mount pressed while walking waits for the rider to stop, then surveys where they stand",function()
+        local f=walker()
+        check(f.entry:mount(),"first intent");f.tick(30)
+        local s=f.entry:status()
+        check(s.phase=="preparing" and f.prepares==0 and f.probes==0 and f.mounts==0,
+            "nothing prepared or probed while walking: "..s.phase.." prepares="..f.prepares)
+        check(f.entry:help_line()==READY and logged(f,"Mount waits for the rider to stop: speed=4.7 vertical=0 stick=pushed")==1,
+            "the HUD says to stand still and the wait is logged once")
+        check(s.detail=="Waiting for the rider to stop; nothing requested yet.","the menu page says what it waits for")
+        stop(f);f.position=vector.create(1,.5,0)
+        s=f.await()
+        check(s.mount_requested and f.mounts==1 and f.prepares==1 and not told(f,MOVED),
+            "one Mount press rides from where the rider stopped, 1 m on")
+        check(logged(f,"Rider at rest ")==1 and logged(f,"Mount waits again")==0,"the wait's end is logged once")
+    end)
+    case("27 a rider still moving 2.5 s into the wait is refused with today's words; the next press standing goes at once",function()
+        local f=walker();f.pad=nil
+        check(f.entry:mount(),"first intent");local first=f.now+16
+        local s=wait_out(f,200)
+        check(s.phase=="preflight_refused" and s.preflight_retry_available,"refused with the retry open: "..s.phase)
+        local waited=f.now-first
+        check(waited>=2500 and waited<2520,"at the bound: "..waited)
+        check(f.prepares==0 and f.probes==0 and f.mounts==0 and f.stops==0,"nothing asked of the SDK")
+        check(f.entry:help_line()==MOVED and logged(f,"told: "..MOVED)==1
+            and s.detail:find("Rider still moving 2500 ms",1,true)~=nil,"today's words, told once, and the reason")
+        -- The critic's 15: the retry starts the wait empty (rest={} at the terrain retry), so a standing press goes.
+        stop(f);local waits=logged(f,"Mount waits for the rider to stop")
+        check(f.entry:mount(),"the next Mount retries");f.tick()
+        check(f.prepares==1,"prepared on its first tick")
+        s=f.await()
+        check(s.mount_requested and f.mounts==1 and logged(f,"Mount waits for the rider to stop")==waits,"rides with no new wait")
+    end)
+    case("28 a rider still at the first read goes on that tick, as before",function()
+        local f=fixture();f.rough=false;f.speed=0;f.vertical=0;stick(f,0)
+        local g=fixture();g.rough=false
+        check(f.entry:mount() and g.entry:mount(),"first intents");f.tick();g.tick()
+        check(f.prepares==1 and g.prepares==1,"prepare on the first tick")
+        local nf,ng=0,0
+        for _=1,200 do nf+=1;f.tick();if f.entry:status().mount_requested then break end end
+        for _=1,200 do ng+=1;g.tick();if g.entry:status().mount_requested then break end end
+        check(f.entry:status().mount_requested and nf==ng,"the bike is asked for on the same tick as without the reads")
+        check(logged(f,"Mount waits")==0 and logged(f,"Rider at rest")==0,"no wait is logged")
+    end)
+    case("29 the stick pushed starts the wait though the speed still reads 0",function()
+        -- The rows lag the stick by 280 to 370 ms (round nine's walks, t651 to t707).
+        local f=fixture();f.rough=false;f.speed=0;f.vertical=0;stick(f,1)
+        check(f.entry:mount(),"first intent");f.tick(13)
+        check(f.prepares==0 and logged(f,"stick=pushed")==1,"waits while the stick is pushed")
+        stick(f,0);f.tick(19)
+        check(f.prepares==0,"not before 300 ms at rest")
+        f.tick();check(f.prepares==1,"prepared once 300 ms and three reads are at rest")
+        check(f.await().mount_requested and f.mounts==1,"then rides")
+    end)
+    case("30 once the wait has begun, a rise or fall, the air or another state is motion too",function()
+        local f=walker();f.pad=nil
+        check(f.entry:mount(),"first intent");f.tick()
+        f.speed=0;f.vertical=1.9;f.tick(30)
+        check(f.prepares==0,"the chord jump's size holds the wait")
+        f.vertical=0;f.tick(19);check(f.prepares==0,"300 ms from the landing")
+        f.tick();check(f.prepares==1,"then prepares")
+        for _,hold in ipairs({"airborne","teleport","state"}) do
+            local g=walker();g.pad=nil;check(g.entry:mount(),"first intent");g.tick()
+            g.speed=0
+            if hold=="airborne" then g.airborne=true elseif hold=="teleport" then g.teleport_pending=true else g.stock=103 end
+            g.tick(30)
+            check(g.prepares==0 and g.entry:status().phase=="preparing","held by "..hold)
+            g.airborne=nil;g.teleport_pending=nil;g.stock=504;g.tick(20)
+            check(g.prepares==1,"then prepares: "..hold)
+        end
+        local h=walker();h.pad=nil;check(h.entry:mount(),"first intent");h.tick()
+        h.speed=0;h.vertical=-1.9;h.tick(30);check(h.prepares==0,"a fall holds the wait")
+        h.vertical=0;h.tick(19);check(h.prepares==0,"300 ms from the fall's end")
+        h.tick();check(h.prepares==1,"then prepares: a fall")
+    end)
+    case("31 a rider who goes down during the wait is told to get up, and nothing is asked",function()
+        for _,down in ipairs({"ragdoll","state300"}) do
+            local f=walker();f.skater=true;f.valid=true;f.ragdoll_known=true;f.ragdoll=false
+            check(f.entry:mount(),"first intent");f.tick(5)
+            if down=="ragdoll" then f.ragdoll=true else f.stock=300 end
+            f.tick()
+            local s=f.entry:status()
+            check(s.phase=="preflight_refused" and f.prepares==0 and f.mounts==0,"refused on that tick: "..down.." "..s.phase)
+            check(f.entry:help_line()==GET_UP and told(f,GET_UP),"told to get up: "..down)
+            f.ragdoll=false;f.stock=504;stop(f)
+            check(f.entry:mount(),"the next Mount: "..down)
+            check(f.await().mount_requested and f.mounts==1,"rides: "..down)
+        end
+    end)
+    case("32 a rider who gets on the board during the wait is told to step off, and nothing is asked",function()
+        local f=walker();check(f.entry:mount(),"first intent");f.tick(5)
+        f.stock=100;f.tick()
+        check(f.entry:status().phase=="preflight_refused" and f.prepares==0 and f.mounts==0
+            and f.entry:help_line()==STEP_OFF and told(f,STEP_OFF),"refused with the step-off words, no prepare")
+    end)
+    case("33 a menu pauses the bound: still under it goes 300 ms after it closes, moving gets the rest of its 2.5 s",function()
+        -- The critic's 1 and 9: the design's sketch refused a rider standing still as the menu closed.
+        local f=walker();check(f.entry:mount(),"first intent");f.tick(63)
+        check(f.prepares==0,"waiting after 1 s of walking")
+        f.focused=false;stop(f);f.tick(188)
+        check(f.entry:status().phase=="preparing" and f.prepares==0
+            and f.entry:help_line()=="Getting the bike ready once menus are closed.","the menu holds it")
+        f.focused=true;f.tick()
+        check(f.entry:status().phase=="preparing" and f.prepares==0,"not refused as the menu closes, 4 s after the press")
+        f.tick(18);check(f.prepares==0,"the window starts again after the gap")
+        f.tick();check(f.prepares==1,"300 ms after the menu closed")
+        check(f.await().mount_requested and not told(f,MOVED),"then rides")
+        local g=walker();check(g.entry:mount(),"first intent");g.tick(63)
+        g.focused=false;g.tick(188);g.focused=true
+        local back=g.now+16
+        local s=wait_out(g,200)
+        check(s.phase=="preflight_refused" and g.prepares==0 and told(g,MOVED),"still walking: refused")
+        local left=g.now-back
+        check(left>=1450 and left<=1550,"after the rest of its 2.5 s: "..left)
+    end)
+    case("34 in bike mode the wait keeps Y's state and its refusal says to press Y",function()
+        local Y="Stand still while the bike gets ready. Press Y again."
+        local f=walker();f.pad=nil;check(f.entry:set_controls("y"),"bike mode")
+        check(f.entry:mount(),"first intent")
+        local waiting,held=0,true
+        for _=1,200 do
+            f.tick();local s=f.entry:status()
+            if s.phase~="preparing" then break end
+            waiting+=1;held=held and s.hold_state==504
+        end
+        check(f.entry:status().phase=="preflight_refused" and told(f,Y) and f.entry:help_line()==Y,"the bike mode words")
+        check(waiting>=150 and held,"hold_state 504 on every waiting tick: "..waiting)
+    end)
+    case("35 cancel or unload during the wait asks for nothing afterwards",function()
+        for _,how in ipairs({"cancel","unload"}) do
+            local f=walker();check(f.entry:mount(),"first intent");f.tick(10)
+            check(f.prepares==0,"waiting: "..how)
+            if how=="cancel" then f.entry:cancel() else f.entry:unload() end
+            stop(f);f.tick(200)
+            check(f.prepares==0 and f.mounts==0 and not told(f,MOVED) and logged(f,"Rider at rest")==0,"nothing after "..how)
+        end
+    end)
+    case("36 a terrain retry pressed while walking waits too",function()
+        local f=fixture();f.refuse()
+        f.rough=false;f.speed=4.7;f.vertical=0;stick(f,1)
+        check(f.entry:mount(),"terrain retry");f.tick(30)
+        check(f.prepares==1 and f.entry:status().phase=="preparing" and logged(f,"Mount waits for the rider to stop")==1,
+            "the retry waits, its prepare not yet called")
+        stop(f);local s=f.await()
+        check(s.mount_requested and f.mounts==1 and f.prepares==2,"then prepares and rides")
+    end)
+    case("37 at rest too late to fill 300 ms inside the 2.5 s is refused; at rest by 2.2 s goes",function()
+        -- The critic's 10 (its P6): the bound is checked after the window, so the last moment to stop is 2.2 s.
+        local f=walker();check(f.entry:mount(),"first intent");local first=f.now+16
+        while f.now-first<2300 do f.tick() end
+        stop(f);local s=wait_out(f,100)
+        check(s.phase=="preflight_refused" and f.prepares==0 and told(f,MOVED),"stopped at 2.3 s: refused")
+        local g=walker();check(g.entry:mount(),"first intent");first=g.now+16
+        while g.now-first<2100 do g.tick() end
+        stop(g)
+        check(g.await().mount_requested and g.prepares==1 and not told(g,MOVED),"stopped at 2.1 s: rides")
+    end)
+    case("38 a walk that starts after a cold prepare is waited for before the next call",function()
+        -- The critic's 11 (its P3): the gate reads the rider before every prepare call, not only the first.
+        local f=fixture();f.rough=false;f.speed=0;f.vertical=0;stick(f,0)
+        local cold=true;f.on_prepare=function() if cold then cold=false;return false,COLD end;return true end
+        check(f.entry:mount(),"first intent");f.tick()
+        check(f.prepares==1,"prepared at once: still at the first read")
+        f.speed=4.7;stick(f,1);f.tick(30)
+        check(f.prepares==1 and logged(f,"Mount waits for the rider to stop")==1,"the walk holds the next call")
+        stop(f);local s=f.await()
+        check(s.mount_requested and f.prepares==2 and f.mounts==1,"then prepares and rides")
+    end)
+    case("39 a rider who moves again after the wait ended waits again, and the log says so",function()
+        -- The critic's 8th design change (its P8).
+        local f=walker()
+        local cold=true;f.on_prepare=function() if cold then cold=false;return false,COLD end;return true end
+        check(f.entry:mount(),"first intent");f.tick(5);stop(f);f.tick(22)
+        check(f.prepares==1 and logged(f,"Rider at rest ")==1,"at rest, and the first call answered cold")
+        f.speed=3;stick(f,1);f.tick(10)
+        check(f.prepares==1 and logged(f,"Mount waits again: the rider moved before the survey; speed=3")==1,"waits again, logged")
+        stop(f);local s=f.await()
+        check(s.mount_requested and f.prepares==2 and logged(f,"Rider at rest ")==2
+            and logged(f,"Mount waits for the rider to stop")==1,"at rest again, logged, then rides")
+    end)
+    case("40 a jump without a walk starts no wait, though prepare answers cold three times",function()
+        -- The critic's 12 (its P2 and P3): an A the game sees is a jump, which the old vertical rule would have waited out.
+        local function run(jump)
+            local f=fixture();f.rough=false;f.speed=0;f.vertical=0;stick(f,0)
+            local calls=0;f.on_prepare=function() calls+=1;if calls<=3 then return false,COLD end;return true end
+            check(f.entry:mount(),"first intent")
+            local n=0
+            for _=1,200 do
+                n+=1;f.tick()
+                if jump and n==8 then f.vertical=1.9;f.airborne=true end
+                if f.entry:status().mount_requested then break end
+            end
+            return f,n
+        end
+        local f,nf=run(true);local _,ng=run(false)
+        check(f.entry:status().mount_requested and f.prepares==4 and nf==ng and logged(f,"Mount waits")==0,
+            "the same ticks to the bike as without the jump: "..nf.." "..ng)
+    end)
+    case("41 a frame gap over 250 ms restarts the window and does not count toward the bound",function()
+        -- The critic's 13: without the pause the gap below would end the wait at 2.59 s.
+        local f=walker();check(f.entry:mount(),"first intent");local first=f.now+16
+        while f.now-first<2000 do f.tick() end
+        check(f.prepares==0,"waiting")
+        stop(f);f.tick(10)
+        f.now+=400;f.tick()
+        check(f.entry:status().phase=="preparing" and f.prepares==0,"the gap neither ends the wait nor counts as rest")
+        f.tick(18);check(f.prepares==0,"the window starts again at the gap")
+        f.tick();check(f.prepares==1,"300 ms after it")
+        check(f.await().mount_requested and not told(f,MOVED),"and rides")
+    end)
+    case("42 a telemetry read that raises or gives no speed lets the gate pass, with one line; the stick still holds it",function()
+        -- The critic's 14 (its P9).
+        local f=fixture();f.rough=false
+        check(f.entry:mount(),"first intent")
+        f.on_telemetry=function() error("telemetry raised") end
+        f.tick();f.on_telemetry=nil
+        check(f.prepares==1 and logged(f,"Mount's rest check could not read the rider's speed")==1,"passes, logged")
+        check(f.await().mount_requested and logged(f,"could not read the rider's")==1,"once, and rides")
+        local g=fixture();g.rough=false;stick(g,1)
+        check(g.entry:mount(),"first intent");g.tick(10)
+        check(g.prepares==0 and logged(g,"could not read the rider's speed")==1
+            and logged(g,"Mount waits for the rider to stop: speed=nil vertical=nil stick=pushed")==1,"no speed: the stick holds it")
+        stick(g,0);check(g.await().mount_requested and g.prepares==1,"and rides once it is let go")
+        local h=fixture();h.rough=false;h.speed=0
+        check(h.entry:mount(),"first intent");h.tick()
+        check(h.prepares==1 and logged(h,"could not read the rider's vertical speed")==1,"no vertical speed: said once")
+    end)
+    case("43 a moving read inside the window at rest starts its 300 ms again",function()
+        local f=walker();f.pad=nil
+        check(f.entry:mount(),"first intent");f.tick(3)
+        stop(f);f.tick(10);check(f.prepares==0,"inside the window")
+        f.speed=4.7;f.tick();stop(f)
+        f.tick(19);check(f.prepares==0,"the window starts again after the moving read")
+        f.tick();check(f.prepares==1,"300 ms after it")
+        check(f.await().mount_requested and not told(f,MOVED),"and rides")
     end)
     return{cases=cases,assertions=assertions}
 end

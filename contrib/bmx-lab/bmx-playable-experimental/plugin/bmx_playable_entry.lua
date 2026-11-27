@@ -619,6 +619,11 @@ function Entry.new(R,Runtime,Survey,options)
         return "Mounting was blocked. Stop other movement tools, then restart the game to try again."
     end
     local prep_at,prep_last,prep_calls,survey=nil,nil,0,nil
+    -- A first ride's wait for a rider still moving at the Mount (rest_step), in one table because this closure is near
+    -- Luau's limit of locals: from (the gate's first read, moved on across a gap), moved (the wait has begun), still_at
+    -- and samples (the window at rest), last (the last read), told (its end was logged), unread (an unreadable speed
+    -- was logged). Each first-ride preparation starts it empty.
+    local rest={}
     -- Whether the last tick that read the game for a preparation or a survey found it out of plain play (environment):
     -- a game menu open, the game not in front, or not in play, as in the opening hub. help_line and prep_timed_out
     -- read it. Each preparation clears it as it starts, so its HUD line does not name a menu from the attempt before
@@ -1055,6 +1060,86 @@ function Entry.new(R,Runtime,Survey,options)
             survey_finish(judge(survey.heading,survey.floor,survey.misses,survey.plane,survey.hits+survey.unavailable,survey.p),now)
         end
     end
+    -- A first ride's Mount pressed while the rider still walks or slows waits here, before each prepare call, for them to
+    -- stop, so the survey is taken where they stand: in t742 (2026-11-26) a chord pressed at 4.7 m/s was refused 233 ms
+    -- after it, and the standing chord 5 s later rode. It only reads: nothing is asked of the SDK or of the game's input,
+    -- so a kept A or Y costs nothing. Only the left stick pushed or a speed over 0.05 m/s starts the wait, so a rider
+    -- who stands still but is down or in the air at the Mount keeps the facade's give-back and its words
+    -- (Test/remount_routes_tests.lua). Once it has begun, at rest is the board switch's still rule
+    -- (equipment_transition.lua still_speed: 0.05 m/s, 0.1 m/s up or down) on foot in 504, not in the air, with the
+    -- stick let go, as the rows lag the stick by about 300 ms (round nine's walks, t651 to t707), for 300 ms and
+    -- three reads with no gap over 250 ms. A field that cannot be read is
+    -- not moving, as for the pad (pad_released) and unlike still_speed: a telemetry that cannot be read must not hold
+    -- a Mount that went on before, and mount_step still refuses a move after the survey. A game so slow that every
+    -- read follows a gap over 250 ms never fills the window; the preparation's own 30 s then end the Mount with its
+    -- words (found in review, not seen in a trial). A rider still at the first read goes on that tick, as before. The
+    -- bound, 2.5 s from the gate's first read, does not run across a gap such as a menu, so a rider who stands still
+    -- while it is up goes on once it closes: round nine's walks came to rest 577 to 780 ms after the stick was let go
+    -- (t651, t683, t653, t660, t707), so with the 300 ms window a stick let go up to about 1.4 s into the wait goes
+    -- (t742's, let go 760 ms after the chord's A, would have gone at about 1.6 to 1.8 s).
+    -- A rider who goes down or gets on the board during the wait is told what they are told after a survey. Later
+    -- cycles keep their own waits (first_ride_retry refuses them, and their step-off already waits for a still rider).
+    local function rest_step(now)
+        if attempts_used~=1 then return true end
+        local gap=rest.last and now-rest.last or 0
+        if rest.from and gap>250 then rest.from+=gap end
+        rest.from=rest.from or now;rest.last=now
+        local t=call(R.skater and R.skater.telemetry)
+        local w=t[1] and t.n==2 and plain(t[2]) and t[2] or nil
+        local watch=w and plain(w.watch) and w.watch or nil
+        local pad=call(R.input and R.input.gamepad)
+        local p=pad[1] and pad.n==2 and plain(pad[2]) and pad[2] or nil
+        local stick=p~=nil and finite(p.left_x) and finite(p.left_y) and p.left_x^2+p.left_y^2>(7849/32767)^2
+        local speed=w and finite(w.speed) and w.speed or nil
+        local vertical=w and finite(w.vertical) and w.vertical or nil
+        local function read() return string.format("speed=%s vertical=%s stick=%s",tostring(speed),tostring(vertical),stick and "pushed" or "rest") end
+        if (speed==nil or vertical==nil) and not rest.unread then
+            rest.unread=true
+            trace("Mount's rest check could not read the rider's "..(speed==nil and "speed" or "vertical speed")
+                .."; it counts as not moving, so only what can be read starts or holds the wait.")
+        end
+        local walking=stick or speed~=nil and speed>.05
+        if walking and not rest.moved then rest.moved=true;trace("Mount waits for the rider to stop: "..read()) end
+        if not rest.moved then return true end
+        -- Down by state()'s own rule.
+        if w and w.skater==true and watch and watch.valid==true
+            and (watch.state==300 or watch.ragdoll_known==true and watch.ragdoll==true) then
+            if not first_ride_retry("Rider went down while the Mount waited for them to stop; no mount requested.","get_up") then
+                fail("Rider went down while the Mount waited; attempt ended.")
+            end
+            return false
+        end
+        if watch and watch.state==100 then
+            if not first_ride_retry("Rider got on the skateboard while the Mount waited for them to stop; no mount requested."
+                .." Step off the skateboard, then choose Mount again.","step_off") then
+                fail("Start on foot for this experimental ride.")
+            end
+            return false
+        end
+        local still=not walking and (vertical==nil or math.abs(vertical)<=.1)
+            and not (w and (w.airborne==true or w.teleport_pending==true))
+            and not (watch and finite(watch.state) and watch.state~=504)
+        if not still then
+            if rest.told then rest.told=false;trace("Mount waits again: the rider moved before the survey; "..read()) end
+            rest.still_at,rest.samples=nil,0
+        elseif not rest.still_at or gap>250 then rest.still_at,rest.samples=now,1
+        else rest.samples+=1 end
+        if rest.still_at and now-rest.still_at>=300 and rest.samples>=3 then
+            if not rest.told then
+                rest.told=true;trace(string.format("Rider at rest %d ms after the Mount waited; preparing.",math.floor(now-rest.from)))
+            end
+            return true
+        end
+        if now-rest.from>=2500 then
+            if not first_ride_retry("Rider still moving 2500 ms after the Mount; no mount requested."
+                .." Stand still, then choose Mount again.","moved") then
+                fail("Rider did not stop for the Mount; attempt ended.")
+            end
+            return false
+        end
+        detail="Waiting for the rider to stop; nothing requested yet."
+        return false
+    end
     -- A preparation that ran out of its 30 s or its 20 calls. On the launch's first ride nothing has been asked of the
     -- SDK by then but reads and world.physics.prepare, and the SDK's prepare keeps no owner, definition, slot or body
     -- (owned_bodies.cpp prepare: it only asks once for the process's producer setup), so the Mount waits for the next
@@ -1084,6 +1169,9 @@ function Entry.new(R,Runtime,Survey,options)
         if generation~=version or cancelled or unloaded or phase~="preparing" then return end
         env_waiting=not ready
         if not ready then return end
+        -- Before prepare, so the wait spends none of its twenty calls.
+        if not rest_step(now) then return end
+        if generation~=version or cancelled or unloaded or phase~="preparing" then return end
         prep_calls+=1;prep_last=now
         local out=call(R.world and R.world.physics and R.world.physics.prepare)
         if generation~=version or cancelled or unloaded then return end
@@ -2409,7 +2497,7 @@ function Entry.new(R,Runtime,Survey,options)
                 local here=actor();if not here then return false,detail end
                 second_origin={here.position.x,here.position.z}
             end
-            generation+=1;prep_at=now;prep_last=nil;prep_calls=0;survey=nil;hold_waiting=false;env_waiting=false;prep_why=nil
+            generation+=1;prep_at=now;prep_last=nil;prep_calls=0;survey=nil;hold_waiting=false;env_waiting=false;prep_why=nil;rest={}
             -- A notice still up said why an earlier Mount or retry did not start, and this one has (as below).
             notice=nil
             second_terrain_pending=attempts_used>=2
@@ -2485,7 +2573,7 @@ function Entry.new(R,Runtime,Survey,options)
             return true
         end
         phase,detail="preparing","Preparing, then surveying the clear area. Stay on foot and still."
-        prep_at=clock()
+        prep_at=clock();rest={}
         if not prep_at or cancelled or unloaded or phase~="preparing" then return false,detail end
         return true
     end

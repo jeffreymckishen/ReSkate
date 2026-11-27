@@ -1,5 +1,74 @@
 # Closed experimental entry checkpoint
 
+## First-ride Mount pressed while moving, 2026-11-26
+
+In t742 a launch's first Mount, a chord pressed while walking at 4.7 m/s, was refused 233 ms after it with 'Stand
+still while the bike gets ready. Hold LB and press A again.', and the standing chord 5 s later rode. The first ride
+read the rider once, at the survey's start the tick prepare first answered ready, had no wait for rest before it, and
+refused any later move of more than 0.25 m. It was the only one of the 371 Mounts in t611 to t772 refused this way;
+the five Spawn stops 'You moved while the bike got ready' (t651, t653, t660, t683, t707) came from walks that began
+after the bike was asked for, and this change leaves them, mount_step's check and every later cycle as they were.
+Now, on the launch's first ride only (its terrain and other retries too), Entry reads the rider and the left stick
+before each prepare call. A rider still at the first read goes on that tick, as before. Only the stick pushed or a
+speed over 0.05 m/s starts a wait, so a rider down or in the air at the press keeps the facade's give-back and its
+words. Once it has begun the Mount waits, asking nothing of the SDK or the game's input, until the rider has read at
+rest for 300 ms and three reads with no gap over 250 ms: speed at most 0.05 m/s and vertical speed at most 0.1 m/s
+(the board switch's still rule), not in the air, no teleport pending, state 504, the stick let go. A field that
+cannot be read is not moving, and is logged once. Then it prepares, surveys and asks for the bike by itself. The bound
+is 2.5 s from the first read before prepare and does not run across a gap such as a menu: round nine's walks came to rest
+577 to 780 ms after the stick was let go (t651, t683, t653, t660, t707), so with the 300 ms window a stick let go up
+to about 1.4 s into the wait goes; t742's, let go 760 ms after the chord's A, would have gone at about 1.6 to 1.8 s
+(estimated, no row). Still moving then, or at rest too late to fill the window (after about 2.2 s), the Mount is
+refused with today's words; a rider who goes down or gets on the board during the wait is told what they are told
+after a survey. The log has 'Mount waits for the rider to stop: ...' as the wait begins, 'Rider at rest N ms after
+the Mount waited; preparing.' as it ends, and 'Mount waits again: ...' when a later prepare call finds the rider
+moving again. A critic's review set the bound's pause across gaps and the rule that only horizontal motion starts the
+wait; without the second, remount_routes_tests' cases for a rider knocked down or in the air at the first Mount fail.
+The cases are constructed: 17 new in the preflight retry suite, one in the remount routes suite and one in the button
+suite. 15 of the 17 and the button case fail with de86d88c's Entry; the other two (a still rider goes on the same
+tick, a jump with no walk starts no wait) and the later-cycle case pass with it, as they pin what does not change.
+The plan went from 63 suites, 1,520 cases and 404,702 assertions to 63 suites, 1,539 cases and 405,608 assertions,
+all passing. A review then added a case for a moving read inside the window at rest (43) and a fall to case 30, and
+found one limit: in a game so slow that every read follows a gap over 250 ms the window is never filled, and the
+preparation's own 30 s end the Mount with its words. The plan as committed passes 63 suites, 1,540 cases and
+405,620 assertions, and those counts are pinned in the plan.
+
+Game trials of the rule before those two test additions: t773 to t788 (2026-11-26, the play build and the merged
+build with upstream 086fb03e, seven new pad scripts that walk forward from 2.0 s and press Mount while walking). All
+16 launches loaded the mod and have the game's Shutdown line. 'Mount waits for the rider to stop' came 11 times,
+each on a launch's first Mount, with speeds of 4.63 to 4.82 m/s. In the 8 where the stick was let go 0.3 to 1.0 s
+after the press the rider read at rest 850 to 1865 ms after the wait began (767 to 910 ms after the stick's
+release) and the Mount rode on that one press (t774, t777, t778, t779, t780, t785, t787, t788), 2263 to 2963 ms
+after the chord's A on foot (n=6) and about 2.5 and 3.2 s after the Y in bike mode (n=2, timed from a later line).
+The bike came where the rider stopped, 1.0 to 5.8 m on. No rider rose during a wait, no Spawn stop followed a
+'Rider at rest' line, and 'Mount waits again' did not occur. In the 3 where the rider walked on, the refusal came
+2501 to 2516 ms after the wait began with the old words (t775, t776; t781 in bike mode with 'Press Y again'), and
+the standing chord after it rode in 1136 and 1102 ms (t775, t776). A standing rider's first Mount took 1086 to
+1136 ms (n=7) against 1103 ms for round ten's files in the same session (t783); no 'Mount waits' line came for a
+standing rider or on a later ride. One more walking press, t773, brought no Mount at all: that launch's runtime
+logged 'Hook activation failed ... operation=enlist thread' at start and never readied its overlay (the only such
+launch of the 175 since t611); the mod's button lines saw the chord, and no Mount event reached the mod. In t785 the
+first Mount waited and rode, and a later Mount pressed with A before LB (the jump, a later ride, where the wait does
+not run) stopped with 'The ground changed while mounting. Try again.', the first such stop in those 175 launches;
+the same path rode 11 of 12 times since round nine, t742 with the same script among them, and t785's rider stood
+1.4 m from t742's. In t781 the walk-on script walked the rider on after the refusal until the rider was down ('Press
+A to get up.' at its standing Y), and its ride from the next Y ended when the script ended. Not tried in the game:
+going down or getting on the board during a wait, a menu during a wait, an unreadable speed, a real controller's
+stick, slopes and stairs.
+
+The final files ran in t789 to t800 (2026-11-26 and 27: ten launches, and round ten's files twice as twins, t792
+and t795). The mod loaded once in every launch and no line is an ERROR. 7 of 7 first Mounts pressed while walking
+and let go within the bound waited and rode on that one press (t789, t790, t791, t793, t798, t799, t800: at rest
+816 to 1833 ms after the wait began; on foot 2263 to 2913 ms after the chord's A, n=5). With the first batch's
+identical rule that is 15 of 16, t773 the one. A held walk in bike mode (t794) was refused 2500 ms after the wait
+began and its standing Y then rode, as on the twin t795, whose refusal came 217 ms after the Mount began; in t781
+the same script's standing Y had gone to the game. The walking chord on round ten's files (t792) was refused
+233 ms after it, as in t742. The later Mount pressed with A before LB rode in 2 of 2 (t791, t800), from within
+0.25 m of where t785's stopped. A standing rider's first Mount took 1103 and 1120 ms (t796, t797) with no wait
+line. t798, on the merged build, has no Shutdown line: its ride and Return had finished, and its log ends 0.8 s
+after 'Shutting down [24]'. t800 logged one mod tick of 108 ms in y_button.lua, a file this change does not
+touch, on the skateboard after its second Return: the first such line in the 187 launches since t611.
+
 ## On-foot Mount chord, 2026-11-26
 
 With round nine's files the Mount chord's A, pressed on foot, still reached the game and made the rider jump:

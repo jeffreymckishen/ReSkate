@@ -1472,6 +1472,32 @@ function T.run()
         check(told,"and the HUD said not to press Y while the rider stepped off")
         check(hud_until_ride(w,STEPPING,"later ride on the board")>=18,"from the press on, the guard first")
     end)
+    case(function() -- A first Y pressed while walking: the Entry waits for the rider to stop with Y kept, and asks no second Mount.
+        -- The wait for rest (bmx_playable_entry.lua rest_step) after t742 (2026-11-26), where a Mount pressed at 4.7 m/s
+        -- was refused and had to be pressed again.
+        for _,stops in {true,false} do
+            local w=chain(check)
+            w.tick(3);w.speed=4.7;w.pad.left_y=1;w.tick()
+            check(w.press_y(100),"Y while walking")
+            check(w.until_true(function() return w.mounts==1 end,40) and w.phase()=="preparing","the guard asks for the bike once")
+            local kept=true
+            for _=1,30 do w.tick();kept=kept and w.mask==Y_BIT and w.entry:status().hold_state==504 end
+            check(kept and w.phase()=="preparing" and w.said("Mount waits for the rider to stop")==1,
+                "the Entry waits, Y kept and the hold at 504 throughout")
+            if stops then
+                w.speed=0;w.pad.left_y=0
+                local rode=w.until_true(function() return w.phase()=="riding" end)
+                if not rode then w.timeline(60) end
+                check(rode and w.mounts==1 and w.said("Rider at rest ")==1,"once still the bike comes, from the one Y")
+            else
+                local refused=w.until_true(function() return w.phase()~="preparing" end,400)
+                check(refused and w.phase()=="preflight_refused" and w.mounts==1 and w.mask==Y_BIT
+                    and w.said("told: Stand still while the bike gets ready. Press Y again.")==1,
+                    "still walking at the bound: today's bike mode words, Y kept, no second Mount: "..w.phase())
+                w.tick(30);check(w.mounts==1,"and nothing presses it again")
+            end
+        end
+    end)
     case(function() -- A second Y while the later ride's step-off waits is kept from the game, and the ride goes on.
         local w=chain(check)
         w.first_ride_and_back()

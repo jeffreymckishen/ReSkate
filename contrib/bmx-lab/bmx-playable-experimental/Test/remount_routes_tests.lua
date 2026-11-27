@@ -1253,6 +1253,39 @@ function T.run()
             check(not told(lines,"told: "..STUCK),name..": the bike was never said to be stuck")
         end
     end)
+    -- t765, t768, t815 and t824 (2026-11-26 and 27): after a Return, a later Mount pressed lying down started the
+    -- step-off, its first quiet read stopped it and the HUD said "That didn't finish.".
+    local DOWN_STOP="Stopped: Observed on-foot preparation lost its504 baseline."
+    for _,kind in ipairs({"lb_a","y"}) do
+        case(function() -- A later Mount pressed lying down after a Return is refused as the first ride's is.
+            local w,lines=back_on_board(kind)
+            local pulses=w.pulse_n
+            w.stock=504;w.ragdoll=true;w.tick(70)
+            local mounted,why=w.entry:mount()
+            check(not mounted and why==get_up_line(kind),kind..": lying down, Mount says to get up first: "..tostring(why))
+            local s=w.entry:status()
+            check(s.phase=="skateboard" and s.attempts_used==1 and w.records.bmx_bike_cycle_observed_onfoot_v1==nil
+                and w.pulse_n==pulses,kind..": nothing started and nothing charged: "..tostring(s.phase).." "..s.attempts_used)
+            check(not told(lines,DOWN_STOP),kind..": no step-off was stopped")
+            local cannot=0
+            for _,line in ipairs(lines) do if string.sub(line,1,#("[BMX] "..CANNOT))=="[BMX] "..CANNOT then cannot+=1 end end
+            check(cannot==1,kind..": the log says once why the Mount did not start: "..cannot)
+            check(w.entry:help_line()==get_up_line(kind),kind..": the HUD says to get up: "..tostring(w.entry:help_line()))
+            w.ragdoll=false;w.tick(70)
+            mounted,why=w.entry:mount()
+            check(mounted and w.entry:status().phase=="stepping_off",kind..": standing, the Mount is accepted: "..tostring(why))
+            local reached,detail=w.until_phase("riding")
+            check(reached and w.entry:status().attempts_used==2,kind..": and rides as the second mount: "..tostring(detail))
+        end)
+        case(function() -- A rider who goes down after the later on-foot Mount started is still stopped by the quiet's guard.
+            local w,lines=back_on_board(kind)
+            w.stock=504;w.tick(70)
+            check(w.entry:mount() and w.entry:status().phase=="stepping_off",kind..": standing, the Mount starts")
+            w.tick(3);w.ragdoll=true
+            for _=1,60 do w.tick();if w.entry:status().phase~="stepping_off" then break end end
+            check(told(lines,DOWN_STOP),kind..": down during the step-off, the quiet's guard stops it: "..w.entry:status().phase)
+        end)
+    end
     case(function() -- Shoved, then Mount straight away standing still: nothing of the stopped mount is left in the way.
         -- A guess after t12 was that the facade's open preparation (next_preparation in bike_runtime.lua) outlives
         -- the "moved" stop and refuses every later Mount. It does not: the stop goes through request_stop, which
@@ -2403,6 +2436,8 @@ function T.run()
         y="The bike waited too long. Close menus and let go of the controls, then press Y."}
     local MENU_HELP="Getting the bike ready once menus are closed."
     local WAIT_HELP="Close menus and let go of the controls."
+    -- A Mount that waits only for a button the mod keeps has read no menu open (mount_step), so its line names none.
+    local HOLD_HELP="Let go of the controls to get on the bike."
     local STALE_STOP="survey older than 45 s"
     local PREP_REASONS={"native body producer setup pending; call prepare again explicitly",
         "waiting for a fresh qualified 60 Hz physics step","owned bodies require the current local client phase outside multiplayer"}
@@ -2542,7 +2577,7 @@ function T.run()
             for _=1,200 do w.tick();if opened then break end end
             w.on_tick=nil
             w.tick(math.ceil(44000/16))
-            check(opened and w.entry:status().phase=="awaiting_mount" and w.entry:help_line()==WAIT_HELP,
+            check(opened and w.entry:status().phase=="awaiting_mount" and w.entry:help_line()==(j==3 and HOLD_HELP or WAIT_HELP),
                 "stale: the Mount waits, saying what for: "..name.." "..w.entry:status().phase.." "..tostring(w.entry:help_line()))
             if j~=3 then w.tick(math.ceil(2000/16));hold[2](w,false) end
             until_leaves(w,"awaiting_mount",400)
@@ -2556,6 +2591,30 @@ function T.run()
             check(w.entry:mount() and w.entry:status().survey_state=="not_started","stale: the next Mount surveys afresh: "..name)
             check(until_rides(w,0) and w.entry:status().attempts_used==1 and w.lease_n==1,
                 "stale: and rides as the launch's first mount: "..name.." "..w.entry:status().phase.." "..tostring(w.entry:status().detail))
+        end end
+    end)
+    case(function() -- A held button and a game menu together at the Mount's request: the menu is named only while it is open.
+        -- t741, t743 and t748 (2026-11-26) showed 'Close menus' for the held chord's wait with no menu open.
+        for _,row in ipairs(SURVEYS) do for _,kind in ipairs({"lb_a","y"}) do
+            local name=row[1]..", "..kind
+            local w=survey_chain(row[2],kind)
+            w.held=false
+            check(w.entry:set_input_hold(function() return w.held end),"hold and menu: the hold is set: "..name)
+            local opened
+            w.on_tick=function() if not opened and w.entry:status().phase=="awaiting_mount" then opened=true;w.held=true;w.game_menu=true end end
+            check(w.entry:mount(),"hold and menu: the first Mount starts: "..name)
+            for _=1,200 do w.tick();if opened then break end end
+            w.on_tick=nil;w.tick(10)
+            local s=w.entry:status()
+            check(opened and s.phase=="awaiting_mount" and not s.hold_waiting and w.entry:help_line()==WAIT_HELP,
+                "hold and menu: with the menu open the line names it: "..name.." "..s.phase.." "..tostring(w.entry:help_line()))
+            w.game_menu=false;w.tick(10)
+            s=w.entry:status()
+            check(s.phase=="awaiting_mount" and s.hold_waiting and w.entry:help_line()==HOLD_HELP,
+                "hold and menu: the menu closed, the hold still on: "..name.." "..s.phase.." "..tostring(w.entry:help_line()))
+            w.held=false
+            check(until_rides(w,0) and w.entry:status().attempts_used==1 and w.lease_n==1,
+                "hold and menu: let go, it mounts and rides: "..name.." "..w.entry:status().phase)
         end end
     end)
     case(function() -- A menu opened while the survey runs: the HUD names it, and once it closes the survey goes on and rides.

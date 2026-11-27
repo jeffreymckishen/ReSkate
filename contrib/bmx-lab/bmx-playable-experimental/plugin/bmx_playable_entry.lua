@@ -2529,6 +2529,15 @@ function Entry.new(R,Runtime,Survey,options)
             if reopened=="blocked" or reopened=="spent" then phase=reopened end
             return tell(words.board)
         end
+        -- A later ride from the board's phase reads no readiness before its step-off (mount_gate asks Core only for a
+        -- reopened ride), and state() reads a rider lying down as 504. In t765, t768, t815 and t824 a Mount pressed
+        -- lying down started the step-off, its first quiet read stopped it ("Observed on-foot preparation lost its504
+        -- baseline.") and the HUD said "That didn't finish.". Refused here as the first and a reopened ride refuse it:
+        -- nothing started, nothing charged, the same words.
+        if attempts_used>=1 and direct_onfoot and start==504 and not reopen and not auto_mount and ragdolled() then
+            trace("Mount cannot start: rider is down at an on-foot Mount from the skateboard phase")
+            return tell(words.get_up)
+        end
         local origin
         if attempts_used>=1 and direct_onfoot and start==504 then
             local here=actor();if not here then return false,detail end
@@ -2934,6 +2943,9 @@ function Entry.new(R,Runtime,Survey,options)
         -- Whatever this phase asks for next, a rider still lying down has to get up first.
         if rider_down and DOWN_WAITS[phase] then return "Press A to get up." end
         if mount_blocked then return mount_blocked end
+        -- The later ride's terrain retry waits in second_quiet, every control at rest, as its step-off on foot (above)
+        -- did; its first try said so and the retry said only to stand still.
+        if phase=="preparing" and second_terrain_pending then return "Getting the bike ready here: stand still and let go of the controls." end
         -- A first ride that ended before Core was made leaves nothing a Mount can reopen: mount() never finds a
         -- finished cleanup on the facade's own status (bike_runtime.lua status, bike_admission.lua snapshot), so it
         -- answers that the bike is stuck. The HUD says the same rather than asking for a Mount that cannot start.
@@ -2950,6 +2962,10 @@ function Entry.new(R,Runtime,Survey,options)
             local help=grind_help(latest.ride)
             if help then return help end
         end
+        -- A request that waits only for a button the mod keeps from the game (mount_step, hold_waiting) is reached
+        -- with the game focused, in play and no menu or overlay open (environment(false) first), so the line names
+        -- no menu: t741, t743 and t748 (2026-11-26) showed 'Close menus' for about 0.8 s with the chord's A held.
+        if phase=="awaiting_mount" and hold_waiting then return "Let go of the controls to get on the bike." end
         return words.help[phase] or HELP[phase]
     end
     -- main.lua calls this last in its tick: the mod's own time in the tick, for the ride's end line (frame above).

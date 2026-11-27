@@ -184,7 +184,12 @@ function L.playable_survey_judge(heading,floor,misses,plane,blocked,p)
     if not fitted or misses~=0 or not same_plane(plane,fitted) then
         out.floor_misses=math.max(1,misses);out.why=why or "The ground could not be checked here. Try again."
     elseif fitted.residual>.30 then out.why="The ground is too broken here. Move a little and try mounting again."
-    elseif slope(fitted)>35 then out.why="This surface is too steep to get on. Move to gentler ground and try again."
+    -- The plane is fitted to the six required points only. A ring that disagrees with it means something raised
+    -- under some of them as often as a steep bank: in t816 (2026-11-27) a stopped taxi's bonnet on a level road.
+    elseif slope(fitted)>35 then
+        out.why=(summary.raised or summary.outer_drop_count>0)
+            and "Something is in the way of the bike, or the ground is too steep. Move a little and try again."
+            or "This surface is too steep to get on. Move to gentler ground and try again."
     elseif blocked>0 or summary.raised then out.why="Something is too close to the bike. Step away from it and try again."
     else out.pass=true;out.why="Room checked; measuring wheel support." end
     -- A measured raised edge is a terrain refusal; no lifecycle mount has happened.

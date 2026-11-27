@@ -967,7 +967,7 @@ function T.run()
             w.tick(3);check(w.chord(240,hold_ms),"on-foot chord accepted for "..hold_ms.." ms")
             local line=w.hud();local waiting=w.entry:status().hold_waiting
             check(w.mask==A_BIT and w.jump_at==nil,"A kept, so the game made no on-foot jump: "..hold_ms)
-            check(waiting and line=="Close menus and let go of the controls."
+            check(waiting and line=="Let go of the controls to get on the bike."
                 or not waiting and (line=="Getting the bike ready: stand still."
                     or line=="Checking for room: stand still."),
                 "the Entry's HUD names the current wait: "..hold_ms.." "..tostring(line))
@@ -1558,6 +1558,23 @@ function T.run()
         local rode=w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked" end)
         check(rode and w.phase()=="riding" and w.mounts==1,"and the bike comes: "..table.concat(w.phases,","))
     end)
+    case(function() -- The HUD at the mount's request: a wait for the kept button names no menu, a menu that opens does.
+        -- t741, t743 and t748 (2026-11-26) showed 'Close menus' there for about 0.8 s with no menu open.
+        local w=chain(check)
+        w.tick(3);w.press_y(100)
+        check(w.until_true(function() return w.entry:status().hold_waiting end,400),"the mount's request waits for Y")
+        check(w.phase()=="awaiting_mount" and w.entry:help_line()=="Let go of the controls to get on the bike.",
+            "the wait for the kept button says only to let go: "..tostring(w.entry:help_line()))
+        w.game_menu=true;w.tick()
+        check(w.phase()=="awaiting_mount" and not w.entry:status().hold_waiting
+            and w.entry:help_line()=="Close menus and let go of the controls.",
+            "a menu open: the line names the menu: "..tostring(w.entry:help_line()))
+        -- Y is already up (press_y let it go), so closing the menu goes straight on.
+        w.game_menu=false;w.tick()
+        check(w.phase()=="mounting","closed, the request goes on")
+        local rode=w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked" end)
+        check(rode and w.phase()=="riding" and w.mounts==1,"and the bike comes: "..table.concat(w.phases,","))
+    end)
     case(function() -- A second Y while the first ride gets ready is kept from the game as well.
         local w=chain(check)
         w.tick(3);w.press_y(100)
@@ -1584,6 +1601,21 @@ function T.run()
         local rode=w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked" end)
         if not rode then w.timeline(60) end
         check(w.phase()=="riding" and w.stock==504,"Y let go: given back, then the bike")
+    end)
+    case(function() -- The same held Y: all through the wait the HUD asks only to let go, since no menu is open.
+        local w=chain(check)
+        w.tick(3)
+        w.pad.buttons.y=true;w.y:press();w.tick(2)
+        w.y:drop_press();check(w.entry:mount(),"LB + A")
+        check(w.until_true(function() return w.entry:status().hold_waiting end,200),"the Mount gets ready and waits")
+        for i=1,120 do
+            w.tick()
+            check(w.phase()=="awaiting_mount" and w.entry:help_line()=="Let go of the controls to get on the bike.",
+                "the held wait's line at tick "..i..": "..tostring(w.entry:help_line()))
+        end
+        w.pad.buttons.y=false
+        local rode=w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked" end)
+        check(rode and w.phase()=="riding","Y let go: the bike")
     end)
     case(function() -- The Entry's hold on its own: the mount's request and the step-off's Y wait for it, nothing else.
         local w=Chain.new()

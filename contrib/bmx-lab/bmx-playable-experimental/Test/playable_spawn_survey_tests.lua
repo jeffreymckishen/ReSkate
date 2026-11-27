@@ -353,7 +353,13 @@ function T.run()
     check(verdict.pass==(measured<=35),"the actual fitted slope keeps the hard35degree boundary")
     check(verdict.slope_deg==measured,"reported grade comes from the measured vector-quantized world plane")
     if degrees==34.99 then check(verdict.pass,"a demonstrably inside34.99degree bank passes") end
-    if degrees==35.01 then check(not verdict.pass,"a demonstrably outside35.01degree bank refuses") end
+    if degrees==35.01 then
+     check(not verdict.pass,"a demonstrably outside35.01degree bank refuses")
+     -- A bank the whole ring agrees with keeps the slope words at every heading.
+     check(verdict.why=="This surface is too steep to get on. Move to gentler ground and try again.",
+      "a uniform steep bank is still told as too steep")
+     check(verdict.outer_drop_count==0 and not verdict.optional_terrain_raised,"a uniform bank has no ring disagreement")
+    end
     local points={}
     for _,row in ipairs(floor)do if required[row.id]then
      points[#points+1]={dx=row.position[1]-p[1],dz=row.position[3]-p[3],y=row.position[2]}
@@ -362,6 +368,58 @@ function T.run()
     check(actual~=nil and math.abs(actual.a-plane.a)<1e-9 and math.abs(actual.b-plane.b)<1e-9
      and math.abs(actual.c-plane.c)<1e-9,"the production fitter owns the tested plane")
    end
+  end
+ end)
+ local SOMETHING_IN_WAY="Something is in the way of the bike, or the ground is too steep. Move a little and try again."
+ -- t816 (2026-11-27): the front required rays landed on a stopped taxi's bonnet on a level road and the fit
+ -- tilted to about 37.6 degrees. The ring rays stay on the road, so they disagree with the plane.
+ case("a car's bonnet under the front supports is not told as a slope",function()
+  local p={7,2,-11}
+  for _,heading in ipairs({0,math.pi/3})do
+   local floor=long_floor(p,heading,0,function(ray,packet)
+    if ray.id==7 or ray.id==13 or ray.id==14 then return long_sdk_hit(ray,p[2]-.5+1.15)end
+    return packet
+   end)
+   local verdict=long_judge(p,heading,floor)
+   check(not verdict.pass,"a bonnet under the front supports still refuses")
+   check(verdict.slope_deg>35 and verdict.residual_mm<=30,"the six required points fit a steep plane closely")
+   check(verdict.outer_drop_count>0 and verdict.optional_terrain_raised==false,
+    "the level ring lies below that plane, and nothing is above it")
+   check(verdict.why==SOMETHING_IN_WAY,"the refusal names something in the way: "..tostring(verdict.why))
+  end
+ end)
+ -- t822 (2026-11-27): two raised required points gave a 61 degree fit with a residual under the broken limit.
+ case("two raised required points reach the slope branch with the combined words",function()
+  local p={7,2,-11}
+  for _,side in ipairs({13,14})do
+   local floor=long_floor(p,0,0,function(ray,packet)
+    if ray.id==7 then return long_sdk_hit(ray,p[2]-.5+.678)end
+    if ray.id==side then return long_sdk_hit(ray,p[2]-.5+.721)end
+    return packet
+   end)
+   local verdict=long_judge(p,0,floor)
+   check(not verdict.pass,"the raised points refuse")
+   check(verdict.slope_deg>35 and verdict.residual_mm<300,
+    "the refusal is the slope branch, not the broken one: "..tostring(verdict.slope_deg).." "..tostring(verdict.residual_mm))
+   -- Recorded 2026-11-27: the fit is 61.34 degrees, as in t822, with a 286 mm residual, 14 mm under the broken limit.
+   check(math.abs(verdict.slope_deg-61.339)<.01 and verdict.residual_mm==286,
+    "the t822 shape fits 61.34 degrees with a 286 mm residual: "..tostring(verdict.slope_deg).." "..tostring(verdict.residual_mm))
+   check(verdict.optional_terrain_raised==true,"a ring ray lies above the tilted plane")
+   check(verdict.why==SOMETHING_IN_WAY,"the refusal names something in the way: "..tostring(verdict.why))
+  end
+ end)
+ -- Steep ground that is only as narrow as the six supports is not one plane across the ring either. The
+ -- combined words are still true for it. Headings 0 and math.pi/3; the ten other rays hit the level floor.
+ case("a narrow steep kicker under the six supports gets the combined words",function()
+  local p={7,2,-11}
+  for _,heading in ipairs({0,math.pi/3})do
+   local floor=long_floor(p,heading,0,function(ray,packet)
+    if required[ray.id]then return long_sdk_hit(ray,p[2]-.5+math.tan(math.rad(40))*ray.dz)end
+    return packet
+   end)
+   local verdict=long_judge(p,heading,floor)
+   check(not verdict.pass and verdict.slope_deg>35,"a 40 degree kicker refuses on its slope")
+   check(verdict.why==SOMETHING_IN_WAY,"the kicker gets the combined words: "..tostring(verdict.why))
   end
  end)
  case("long-platform closing groups require three current compatible role hits",function()

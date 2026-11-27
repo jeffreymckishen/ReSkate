@@ -532,6 +532,8 @@ function Tests.run()
         check(g.entry:status().phase=="returning" and g.entry:status().recovery_pending
             and g.toggles==1 and g.mounts==1,"stock refusal waits to ask again and is not converted into a Mount")
     end)
+    -- The later ride's first try and its terrain retry both wait in second_quiet (bmx_playable_entry.lua).
+    local RETRY_QUIET_HELP="Getting the bike ready here: stand still and let go of the controls."
     case("second terrain retry keeps intent and step-off then repeats full survey",function()
         local f=fixture({two=true,playable=true});second_terrain(f)
         local probes,prepares=f.probes,f.prepares
@@ -543,10 +545,14 @@ function Tests.run()
         f.tick(45)
         check(f.probes==probes and f.prepares==prepares and f.mounts==1 and f.stepoffs==1,
             "held retry chord delays all preparation and never repeats Y")
+        -- The retry waits in second_quiet with every control at rest, so its line says to let go, as the first try's.
+        check(f.entry:help_line()==RETRY_QUIET_HELP,"the held retry's HUD says to let go: "..tostring(f.entry:help_line()))
         held=false;f.tick(38)
         check(f.probes==probes and f.mounts==1,"less than600ms neutral cannot start a new survey")
+        check(f.entry:help_line()==RETRY_QUIET_HELP,"under 600 ms at rest the line stays: "..tostring(f.entry:help_line()))
         f.tick(3)
         check(f.probes>probes,"600 ms neutral lets the terrain retry start its survey: "..f.entry:status().phase)
+        check(f.entry:help_line()~=RETRY_QUIET_HELP,"the survey started, the wait's line is gone: "..tostring(f.entry:help_line()))
         f.await_mount()
         check(f.mounts==2 and f.stepoffs==1 and f.new_calls==1 and f.second_admitted_at==admitted,
             "one fresh owner request after the retry press, no replacement manager or step-off")
@@ -561,6 +567,20 @@ function Tests.run()
         check(f.entry:status().attempts_used==2 and f.entry:status().terrain_refusal_count==1,
             "attempt and retained numeric history never refunded")
         check(not f.entry:mount(),"a native request permanently closes this retry seam")
+    end)
+    case("second terrain retry's wait says to let go in bike mode's words too",function()
+        local f=fixture({two=true,playable=true});second_terrain(f)
+        check(f.entry:set_controls("y"),"bike mode's words")
+        local probes=f.probes
+        local held=true;f.on_pad=function(p) p.buttons.y=held;return p end
+        f.rough=false;f.position=vector.create(4,.5,0)
+        check(f.entry:mount(),"explicit terrain retry accepted")
+        f.tick(45)
+        check(f.probes==probes and f.entry:help_line()==RETRY_QUIET_HELP,
+            "the held retry's HUD says to let go: "..tostring(f.entry:help_line()))
+        held=false;f.tick(41)
+        check(f.probes>probes and f.entry:help_line()~=RETRY_QUIET_HELP,
+            "at rest the survey starts and the line goes: "..tostring(f.entry:help_line()))
     end)
     case("second terrain proof loss is sticky and never repeats native work",function()
         for _,kind in {"cleanup","ack","missingproof","state","pad"} do

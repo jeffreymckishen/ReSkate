@@ -94,7 +94,8 @@ local LEAK="The game got the Y, as it can on some controllers. Press Y again."
 -- own Y it is not: the game then puts the rider back on the board or puts the board away, and the press ends with
 -- SECOND_Y.
 -- The guard's lines are the ones Entry shows once the Mount starts from there (HELP.preparing and the step-off's
--- line in bmx_playable_entry.lua), so the line does not change when it does.
+-- line in bmx_playable_entry.lua), so the line does not change when it does. A later ride's terrain retry is the
+-- exception: Entry's line there says to let go of the controls as well (round twelve, 2026-11-27).
 local PENDING={guard={[504]="Getting the bike ready: stand still.",
         [100]="Stepping off the board for the bike: stand still and don't press Y."},
     arrive={[504]="Stepping off the board for the bike: stand still and don't press Y.",

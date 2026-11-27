@@ -1,5 +1,53 @@
 # Closed experimental entry checkpoint
 
+## HUD lines, 2026-11-27
+
+In four places the HUD's help line named something that was not what held the rider up. Only texts and one early
+refusal change; how the bike rides, every timing and the Mount and Return steps stay as they were. None of it has a
+game trial yet.
+
+A. The slope refusal over something raised (mount_surface.lua). The plane is fitted to the six required floor rays
+only. In t816 and t822 the front ones landed on a stopped car (t816: a taxi's bonnet on a level road), the fit tilted
+to 37.6 and 61.3 degrees, and the rider was told 'This surface is too steep to get on.'. Now, when the ten other ring
+rays disagree with that plane (one has no hit or lies more than 0.30 m below it, or one is more than 0.30 m above it), the slope
+refusal says 'Something is in the way of the bike, or the ground is too steep. Move a little and try again.' (93
+characters). A bank the whole ring agrees with keeps the old words. Nothing that refuses or passes changes. A narrow
+steep kicker under only the six supports also gets the new words, which are true for it too.
+
+B. The held chord's wait at the Mount's request (Entry's help_line). In t741, t743 and t748 the HUD said 'Close menus
+and let go of the controls.' for about 0.8 s while the chord's A was held, with no menu open: that wait is reached only
+after the request has read the game focused, in play and with no menu or overlay. While the request waits only for the
+kept button the line is now 'Let go of the controls to get on the bike.' (42). A menu, the overlay, focus or play
+still give the old line.
+
+C. The later ride's terrain retry (Entry's help_line). After a later ride's ground refusal the next Mount waits for
+every control at rest (second_quiet) and said only 'Getting the bike ready: stand still.'. It now says what the same
+ride's first try said, 'Getting the bike ready here: stand still and let go of the controls.' (68). This item has no
+launch behind it: no launch pressed Mount again after a later-ride ground refusal (t814 to t853 reached that refusal
+seven times), so the retry's wait has never run in the game. The lines such as t814:819-820 are LB held alone with A
+kept from the game, not a chord, and no Mount followed them. In bike mode y_button.lua's own line for the press stays
+'Getting the bike ready: stand still.' and the HUD now changes to the let-go line when the retry starts.
+
+D. A later Mount pressed lying down (Entry's mount). After a Return the board's phase reads no readiness, and a rider
+lying down reads as on foot, so in t765, t768, t815 and t824 the Mount started its step-off, the first quiet read
+stopped it ('Observed on-foot preparation lost its504 baseline.') and the HUD said 'That didn't finish.'. Such a Mount
+is now refused before anything starts, as the first and a reopened ride refuse it: 'Press A to get up, then hold LB
+and press A.' (44) or 'Press A to get up, then press Y.' (32) for the 4 s notice, no attempt charged, nothing asked of
+the owner. A rider who goes down after the Mount started is still stopped by the quiet's guard. Only LB + A and the
+BMX page's Mount button reach this refusal: F8 is Return, and a Y is refused by y_button.lua for a rider who is not
+standing. LB + A pressed lying down also sends its A to the game, which usually stands the rider up, so the notice
+can stay up for the rest of its 4 s after they stand (the board's phase does not clear it, as the first ride's idle
+phase does not). One thing is lost: a Mount from the BMX page's Mount button pressed while still down leaves no line
+once the 4 s notice has gone, where the blocked phase used to say 'Press A to get up.' until they stood.
+
+The cases are constructed: three new in the spawn survey suite (A, and checks added to the 35 degree case), one in
+the remount routes suite (B) and four (D, two for each set of controls), two in the button suite (B) and one in the two
+cycle entry suite (C, beside checks added to the terrain retry case). Every new case and every changed expectation fails
+with bf56ae39's files except D's quiet-guard case and the checks added to the 35 degree case, which pin what does not
+change. The t822 shape (case 18) is pinned at its measured fit: 61.34 degrees with a 286 mm residual, under the
+broken limit of 300 mm. The plan went from 63 suites, 1,540 cases and 405,620 assertions to 63 suites, 1,551 cases and
+406,449 assertions, all passing, and those counts are pinned in the plan.
+
 ## First-ride Mount pressed while moving, 2026-11-26
 
 In t742 a launch's first Mount, a chord pressed while walking at 4.7 m/s, was refused 233 ms after it with 'Stand

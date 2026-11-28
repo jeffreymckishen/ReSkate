@@ -1,5 +1,235 @@
 # Closed experimental entry checkpoint
 
+## Forgiving air tricks and a usable flick hop, 2026-11-28
+
+Slice 1 of the controls work changes how the air tricks and the flick hop read the pad, and adds a count of what
+they did. It changes input.lua, trick_adapter.lua, ride_input_mapping.lua (its status only), ride_runtime.lua (the
+ride status and its counts) and bike_runtime_core.lua (one log line), and the suites that cover them. No physics
+changes, and nothing about getting on and off the bike.
+
+Why. They asked for the bike's controls to work as well as the skate game's. A study of the code and of every launch
+that showed a trick (2026-10-30 to about 2026-11-16: R44, f9, mn2 to mn11, nb2 and nc1, feel1, t5, t9, t13, t24 to
+t27, t38 to t40, t46, t51, t75, t79, t86 and t89) found that every trick that ever worked in a launch used one machine
+timing, from the pad scripts chop-tricks, chop-poptricks and chop-alltricks: R3, then the button 260 ms later, then
+the stick at full deflection at 320 ms. Ordinary, slightly sloppy input was thrown away without a word. A trick
+picked only from a stick that had been back in the middle (0.18) in this flight, on the step it reached 0.70, with
+its button already down and in the exact slot; the adapter also wanted the stick in the middle since its last
+sample, and a turn was caught only if the stick came back to the middle within 0.12 s of the turn ending. A quick
+flick hop rose about 4 cm, too little to feel, and a flick thrown in an arc of more than about 20 degrees cancelled.
+
+When a trick is picked (input.lua, Mapper:_air_trick). Magnitudes are after the dead zone. A trick needs a chord and
+the stick out (magnitude at least trick_threshold 0.70, in a selecting slot) at the same time, and one of the two
+must be fresh:
+- a fresh push: the stick reaches 0.70 after having been below trick_rearm 0.45 in this flight;
+- a slot change: a stick held out, never below 0.45 since, moves into another slot. It counts only once the stick is
+  8 degrees (SLOT_KEEP_DEGREES) past the edge of the slot remembered, so a stick held on an edge does not flap;
+- a fresh press: LB or RB goes on, or LT or RT crosses modifier_threshold 0.2, in the air with the stick out in a
+  selecting slot. A press with the stick part way out (below 0.70), the stick then going out within 0.10 s, counts
+  as a press too. So the button may come before or after the stick: "hold a button and push the stick, in either
+  order". A trigger, once on, stays on until it is back at trigger_neutral 0.05, so a finger resting near 0.2 does not
+  press again and again.
+A fresh push that reaches 0.70 in a slot that picks nothing stays fresh, so the first selecting slot it moves into
+counts as the push.
+
+The take-off step (the first update not grounded) never picks. It records whether the stick is held (0.45 or more),
+its slot, the trick that step's chord and slot would pick, and treats every modifier on then as not fresh. So a stick
+and a button held through take-off never pick by themselves while the stick stays in its slot or within 8 degrees
+past its edge; moved further into another trick's slot they pick that trick, as any slot change does.
+
+Each fresh event opens a pending selection (age 0) unless one is open. A push or press while a slot change waits
+makes it a push or press; a press also starts its age again. On every step while one is pending, Input reads the
+chord (a modifier on now, or let go no more than trick_modifier_pre_seconds 0.10 s before the pending opened and
+pressed since the last pick; a modifier that is on while it waits is kept in the chord), takes the slot of the latest
+step at 0.70 or more (so a curved flick reads where it ended up) and looks the trick up. Then:
+- it picks if that is a built trick, and the chord is not a single trigger (or the wait is over, or the stick has been
+  let go below 0.45), and it is not a slot change onto the trick just picked;
+- otherwise it is dropped once its age reaches trick_modifier_post_seconds 0.06 s (compared as age >= 0.06 - 1e-6:
+  4 steps at 1/60 s, 16 ms and 17 ms, never 3), or at once when the stick is let go below 0.45, or at once for a slot
+  change onto the trick just picked, counted as no_modifier, unbuilt or same.
+A single trigger waits those 4 steps in case the other trigger comes, since both triggers make a tailwhip. A pick
+sends the same one-step pulse as before (out.movement, plus out.handlebar or out.tailwhip for a spin), remembers the
+trick, and uses up the modifiers that took part: let go, they no longer count for the next pick.
+
+The snap table, by modifier set and slot. Slots are measured round from forward toward the right: 0 forward (330 to
+30 degrees), 1 forward-right (30 to 67.5), 2 right (67.5 to 112.5), 3 back-right (112.5 to 150), 4 back (150 to 210),
+5 back-left (210 to 247.5), 6 left (247.5 to 292.5), 7 forward-left (292.5 to 330).
+- LB (set 3): slots 3, 4, 5 Barspin Left 34 (handlebar left); slots 2 and 6 One Hander Left 36.
+- RB (set 4): slots 3, 4, 5 Barspin Right 44 (handlebar right); slots 2 and 6 One Hander Right 42.
+- LT and RT (set 5): slots 2 and 3 Tailwhip Right 52; slots 5 and 6 Tailwhip Left 56; slot 4 nothing (unbuilt).
+- LT (set 6): slots 2 to 6 One Footer Left 66. RT (set 7): slots 2 to 6 One Footer Right 72.
+- LB and RT, RB and LT, LB and RB (sets 0, 1 and 2): nothing, counted unbuilt.
+The dead forward arc: slots 0, 1 and 7 never pick, because the forward stick left over from a hop's pop sweeps up to
+40 degrees either way. The eight picks that worked before (34 = LB and back, 44 = RB and back, 52 and 56 = both
+triggers and right or left, 36 = LB and left, 42 = RB and right, 66 = LT and left, 72 = RT and right) are unchanged.
+Before, the other cells gave unbuilt ids (32, 43, 62 and so on) that nothing acted on.
+
+The landing manual keeps its own flag (_land_trick_armed: set at 0.18 or less in the air, cleared at 0.70 or more)
+and its exact rule, plus "a trick picked on this step". A manual at 0.35 held through a hop and pulled to 0.71 in the
+air with no button still lands into the manual.
+
+The adapter (trick_adapter.lua).
+- Arming: a channel arms on any step with no request, the take-off sample among them. The adapter no longer waits for
+  the stick to have been in the middle; Input's edge is the only gate. Input and the adapter read the same frame's
+  support, so no request falls on the adapter's take-off sample.
+- The automatic catch: a bar or tail turn is caught on the step it comes round (progress 1), whatever the stick does,
+  with the same 0.06 s re-grip blend. The 0.12 s catch window and its failure are gone, and the bike's rotation is
+  reserved only while the turn runs. With the stick in the middle the catch falls on the same step as before.
+- The tap: a one hander or one footer let go during its entry still enters all the way (0.18 s), then recovers
+  (0.12 s), 0.30 s in all, and scores as a held one does. Held longer, it holds longer, as before.
+- A request while another trick is still going is used up, not queued (busy), as before.
+- The late refusal: a trick that cannot finish in the air is not started, so a turn is never snapped round on the
+  landing step. LATE_REFUSAL (true) and LATE_GATE_TAKEOFF_SPEED (1.0 m/s) are at the top of the file. The gate acts
+  only in the air, on a step with a request, on a flight whose take-off sample rose at 1.0 m/s or more (a hop; rolling
+  off a ledge leaves at about 0, and the constructed fixtures hold the body still). Time left is
+  Runtime.channels.time_left(y0, vy0, y, elapsed) = 1.088 * 2 * vy0 / 9.8 - elapsed, from the take-off sample's
+  centre-of-mass height and upward speed; it is unknown (allowed) for a bad value, a take-off not upward, or a body
+  more than 0.06 m below its take-off height. A start is refused (too_late) when the time left is under its need:
+  bar 23.5 steps (0.392 s: 19 turn + 4 blend + half a step), tail 25.5 (0.425 s), pose 19.5 (0.325 s: 11 entry + 8
+  recovery + half a step). How it was calibrated: the ballistic time from the height and speed now came out 1.0 to
+  1.5 steps per m/s short, because the wheels' springs slow the end of the fall. In bike_physics_tests the touch came
+  26, 31, 36 and 45 steps after the take-off sample for take-off speeds of 1.97, 2.32, 2.68 and 3.39 m/s, 1.080 to
+  1.098 times the ballistic 2 vy0 / g at 0 to 7 m/s along, and on the flat the centre of mass was at most 4.9 cm under
+  its take-off height at the touch. The calibration case in bike_physics_tests checks R3 at 0, 3, 5 and 7 m/s, four
+  flicks, and the manual and nose-manual hops: the gate is at most one step early and never refuses a pick 19 or 20
+  steps after R3 (the pad's 320 ms) on a full hop.
+
+The flick hop (input.lua defaults). A charge still starts only with the stick straight back (hop_lateral_limit 0.35),
+and it still pops at 0.55 forward. Three numbers change, each a setting:
+- hop_charge_seconds 0.12 (was 0.25): 7 to 8 steps held back give the full hop, which rises 0.61 m as before;
+- hop_flick_floor 0.6 (was the literal 0.25): the least flick hops at 0.6 of a full hop's strength and rises about
+  0.21 m (the ride case reads 'rise 0.21 m, up 2.13 m/s'); before, it rose about 4 cm. 4 steps back (0.067 s) would
+  be 0.56 and the floor makes it 0.6;
+- hop_release_lateral_limit 0.75: once charging, the stick may stray this far sideways on its way forward, so a flick
+  in an arc (through x 0.5, popping at (0.5, 0.87)) pops; 0.85 sideways still cancels.
+R3 is unchanged: strength 1, world up. The hop impulse and its event identity are unchanged.
+
+Settings. trick_rearm 0.45 (bounds neutral_threshold + 0.05 to trick_threshold - 0.10), trick_modifier_pre_seconds
+0.10 (0 to 0.3), trick_modifier_post_seconds 0.06 (0 to 0.3), hop_flick_floor 0.6 (0.25 to 1), hop_charge_seconds
+0.12 (0.02 to 1) and hop_release_lateral_limit 0.75 (hop_lateral_limit to 0.9) are entries of Input's defaults table
+with sanitize bounds. LATE_REFUSAL and LATE_GATE_TAKEOFF_SPEED are constants at the top of trick_adapter.lua. A trial
+copy changes one by replacing one number in the file.
+
+The flight line. bike_runtime_core.lua writes it through R.log where it stores the ride status, once for each new
+flight record, at most 220 characters, with no stick values:
+'[BMX] Air A s, rise R m, up U m/s, HOP: TRICKS; refused: too_late N, no_modifier N, unbuilt N, same N, busy N,
+unprimed N, invalidated N; not started N; mid-turn touch N' (on one line). HOP is 'hop R3', 'hop flick 0.60' (the
+flick's strength) or 'no hop'. TRICKS is each trick started, by its catalog name, 'Name at T s OUTCOME' with T the
+seconds after the take-off sample and OUTCOME 'caught' (a turn caught), 'done' (a pose recovered in the air) or 'cut'
+(the wheels touched first), separated by ', ', '+N more' for those that do not fit, or 'no trick'. A is the time from
+the first air sample to the landing sample; R is the highest centre of mass above the last grounded sample's; U is
+the upward speed on the take-off sample; '?' stands for a value that is not known. An example from the tests: '[BMX]
+Air 0.75 s, rise 0.61 m, up 3.55 m/s, hop R3: Barspin Left at 0.28 s caught; refused: too_late 0, no_modifier 0,
+unbuilt 0, same 0, busy 0, unprimed 0, invalidated 0; not started 0; mid-turn touch 0'. A flight gets a record and a
+line only if it began with a hop (one applied no more than 0.1 s before the take-off sample) or had trick input (an
+adapter count changed, a trick started, or Input's fired or held count rose). A flight with neither builds nothing,
+and a quiet flight after a trick flight gets no record. The line never claims a score: banking is decided at the
+landing by score_runtime. Building and writing it run under pcall, and a malformed record writes '?' fields.
+
+The counters. Input's Mapper:trick_counts() returns a frozen table, the same one until a count changes, counted over
+the mapper's life: fired (a selection opened), committed (a trick was sent), no_modifier, unbuilt and same (dropped,
+as above) and held (the stick pushed out again without being eased back, with nothing pending). ride_input_mapping's
+status() passes it on as trick_counts. The adapter's counts() (also in its status) has started, caught and scored per
+channel, and the refusals too_late, busy, unprimed (no neutral ground prime yet, once per observation) and invalidated
+(a trick still going when the support proof was lost); its flight() is the frozen list of this flight's tricks (8 at
+most). The ride status has air_tricks: flights, landed_mid_turn (a landing while a turn was still reserved),
+committed_not_started (picks no channel started and no refusal counted, such as a pulse on a step whose command was
+not admitted), input, adapter and last_flight. It is never in presentation_pose or visual_targets. A flight's
+numbers are the change over it. On a step with no trick input in progress the new code makes no table and no string;
+Mapping's status is read once per landing, which makes a few small tables there.
+
+What does not change: forces.lua and all physics; the hop impulse and its identity rules; the turn times (0.31 and
+0.34 s), the 0.06 s blend, the 0.18 s entry and 0.12 s recovery; what the rider and bike show (the same equations;
+the bike body never turns for a bar or tail); landing qualification and the score rules; busy requests dropped, not
+queued; the priming rule and the invalidation on a peg candidate or a tripwire hit; the ground manual band, the 0.10
+s manual entry and the air turn; the catalog's ids and names; getting on and off (bmx_playable_entry.lua and
+y_button.lua untouched); the rider still stops pedalling at top speed; main.lua and the mod's README.md.
+
+One existing check changed its measure. The pose no-jump case in one_hander_integration_tests ('no posed joint jumps
+for one tick through any air trick') sized a joint's turn by the smaller of the step in and the step out, and read
+2.10 degrees for one_foot_right against its 2-degree limit once the single trigger's 4-step wait moved the footer's
+start into the cranks' backpedal to level in its fixture: the foot turns with the crank 0.6, 0.9, 1.5 and 2.1 degrees
+a tick and turns round when the footer takes it off the pedal. A probe with bd2fdf1f's input.lua, the footer started
+4 air ticks later, gave the same 2.10, so any footer that starts in that backpedal showed it before this slice too.
+Four ticks one way and then the other is a corner, not a jump on one tick, so a joint's turn is now sized against the
+turn it was already making: the smaller of the step out and the change of the step in from the step before it. That
+reads 0.58 degrees for that footer, 0 for the left one and the one handers, and the same 1.09 for the tailwhips and
+1.39 for the barspin as the plain measure; the limit stays 2 degrees, and the hips and the joints' places keep the
+plain measure (1 mm). Five checks on made-up steps hold the new one: a jump from still, one on top of a steady turn
+and one against the turn under way are sized as before, and a corner and a steady turn are not jumps. Whether a
+player sees the foot turn round on a footer started as the cranks go level only the game can show.
+
+Known, and left as it is. The late gate predicts a landing at the take-off height, so a hop
+off a ledge refuses a late pick that would have fit, until the body is 0.06 m below its take-off height; trials on a
+ledge drop should read too_late. A stick and button pushed in the frames just before take-off are the baseline and
+pick nothing. With RB held, a rim pull through slot 2 gives One Hander Right, since a slot change picks at once. The
+Return chord made in the air with the right stick full back picks Barspin Left (with it in the middle or at 0.3 it
+picks nothing). A quick stick flick let go below 0.45 before the button comes picks nothing. With LB held, a stick
+wobbling more than 8 degrees either side of the 112.5-degree edge picks on each crossing; the adapter drops those as
+busy. A selection cut by the touch is not counted. hop_curb_crossing_tests and ride_runtime_tests are not plan suites
+and fail at the same line on bd2fdf1f as now (hop_curb_crossing_tests.lua:69 and ride_runtime_tests.lua:159).
+
+Left for later slices: the trick buffer (a pick queued while another trick runs); hop buffers and grace; the
+landing-manual items; a visible bail on a mid-turn touch; the wind-up crouch; the flick-speed term; steering; the
+air turn and air pitch; landing score forgiveness; grinds; and settings a player can change.
+
+README.md sentences this makes untrue (README.md itself is not edited in this pass):
+- Lines 130-131: 'For a smaller hop, pull the right stick all the way back and flick it forward: the longer it was
+  held back, the higher the hop, up to the full hop at a quarter of a second.' The full hop now comes at 0.12 s, the
+  least flick rises about 0.2 m, and the flick need not be straight.
+- Line 171: 'In the air, hold a button and push the right stick all the way over for a trick'. The button may now come
+  after the stick, while the stick is still out.
+- Lines 171-173: 'LB or RB and down for a barspin left or right, LB or RB and left or right for a one hander' and 'LT
+  or RT and left or right for a one footer'. Each shoulder now picks its own hand's one hander from either side, the
+  barspin covers back, back-left and back-right, each trigger picks its own foot's one footer from either side or
+  the back, and the tailwhip also comes from back-right and back-left.
+- Line 173: 'Let the stick come back to the middle before the next one'. Easing it below 0.45, moving it to another
+  trick's slot, or pressing the button again now each work.
+- Lines 175-177: 'about 0.4 s with the catch: the stick has to be back in the middle within about a tenth of a second
+  of the turn ending, or the catch is missed and the bike lands with the hands or feet off.' The catch is now
+  automatic.
+- Line 177: 'Started later in the hop, it lands mid-turn.' On a hop a trick that cannot finish is now not started;
+  only a flight that left the ground slower than 1.0 m/s (rolling off a ledge) can still land mid-turn.
+Not checked against the new numbers: lines 147-148 ('A smaller flick out of a high manual has less time to come level
+and lands nose up, more so the smaller it is.'), as the smallest flick is now bigger.
+
+The cases. two_hop_landing_tests drives Input: 31 new cases (cases 1 to 12 and 23 to 25 of the brief, 7 rewritten as
+'LB five steps after the stick, still out, picks on LB's step' and 7b 'the stick let go before LB: nothing', g1 to g7,
+the counts case, the landing-manual guard and r1 to r7 from the review). On bd2fdf1f's input.lua and
+ride_input_mapping.lua, sixteen of the first twenty-four fail (1, 4 to 12, g2, g3 and g4, g6, 23, 24 and the counts
+case), and seven pass as guards (2, 3, 7b, g1, g5, g7 and 25), as does the landing-manual guard's landing check (its
+trick_counts check is new and fails there). r1 to r5 fail on the coded slice before the review's fixes, r6 is a guard
+for a selection carried across a landing, and r7 shows that a pick on the step the stick comes back takes the landing
+manual away; r1 to r7 were not run on bd2fdf1f. trick_catch_blend_tests: adapter cases 13 to 21, a counts case and a
+ride-level case (same-frame take-off pick, the frozen flight record, the take-off tick committing nothing, a quiet
+flight after a trick flight and a plain flight building no record); on bd2fdf1f nine fail and 14 (the neutral catch
+on the same step as before) and 18 (a held pose) pass as guards. bike_physics_tests: the late-gate calibration in
+the existing timing case, which fails on bd2fdf1f (no time_left). ride_score_wiring_tests: case 22, a barspin held
+through a full R3 hop is caught and banks 300 (fails on bd2fdf1f), and a flick record case (hop 'flick', strength
+0.6, no tricks, rise 0.15 to 0.3 m; not run on bd2fdf1f). Rewritten because they pinned the old rules:
+one_hander_score_tests 126-135 (a brief tap now plays and scores the whole pose), and in
+one_hander_integration_tests the right hand let go part way, the partial footer, and the footer pick timing (a
+foot_pick helper: nothing for 4 ticks, the footer on the 5th); a new case there checks the Core flight line word for
+word, once, at most 220 characters, and with a malformed record. All of these fail on bd2fdf1f. Mutants, each caught:
+the landing manual dropped while a selection waits (the landing-manual guard); the take-off step picking (cases 2,
+g1, r1, r5 and r6); a selection carried across a landing (r6); a record for every flight (the quiet-flight check); the
+flick's strength dropped from the record (the flick record case); and the landing commit dropped from the manual
+rule (r7).
+
+The counts. Before, the plan had 63 suites, 1,626 cases and 409,762 assertions, all passing and pinned. Now it has 63
+suites, 1,671 cases and 413,050 assertions: two_hop_landing_tests from 4 cases and 7,309 assertions to 35 and 7,436,
+trick_catch_blend_tests from 9 and 368 to 20 and 1,270, ride_score_wiring_tests from 20 and 3,970 to 22 and 4,045,
+one_hander_score_tests from 4 and 51 to 4 and 76, bike_physics_tests from 70 and 5,696 to 70 and 7,817 (no new case,
+the calibration's assertions) and one_hander_integration_tests from 10 and 1,057 to 11 and 1,095 (the flight line
+case, the footer pick's waits and the five checks of the turn measure); every other suite keeps its counts, the two
+tick_cost suites among them (18 and 88, 2 and 25). The first full run after the slice (2026-11-28, 10:31 to 10:38)
+passed 62 of 63, failing only the pose no-jump case with its plain measure. With the measure changed as above, three
+full runs (10:54 to 11:17: one before the plan was renewed and two after) each passed 63 of 63 with these counts, the
+last two with identical results. Renewed with them: the plan (Test/two_cycle_tests.json), its hash in
+Test/prepare.ps1, and Test/core_session_renewable_fixture.lua, which carries the Core's new lines. Test/README.md is
+not pinned.
+
+None of it has a game trial yet.
+
 ## A board held on a kerb in bike mode, 2026-11-28
 
 Round fourteen's second pass changes only y_button.lua: in bike mode, a board the game holds still on a kerb or ledge

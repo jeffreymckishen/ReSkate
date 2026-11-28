@@ -357,7 +357,8 @@ local function fixture(options)
         if f.started then f.advance() end
         f.started=true;f.clear=not grounded
         f.pad.right_x=selection=="hand" and -1 or 0
-        f.pad.right_y=selection=="bar" and -1 or 0
+        -- "back" and "forward" move the right stick alone, for a flick hop.
+        f.pad.right_y=(selection=="bar" or selection=="back") and -1 or selection=="forward" and 1 or 0
         f.pad.buttons.lb=selection=="bar" or selection=="hand";f.pad.buttons.rb=false
         f.pad.left_trigger=0;f.pad.right_trigger=0
         local result=f.observe()
@@ -557,6 +558,69 @@ function Tests.run()
             authored_catches=catches,measured_banks=banks,hud_rows=copy(f.sdk.additions)}
     end
     case("seven raw R3 barspins each reach the real ledger and a fresh HUD row",function() seven(nil) end)
+    -- Case 22 of slice 1 (fails on bd2fdf1f, where the turn waited at its end for the stick to come back to the middle
+    -- and failed after .12 s): LB and the stick back held for .6 s in a full R3 hop, through the real Mapping, trick
+    -- adapter, measured landing and score ledger, are caught by themselves and bank.
+    case("a barspin held through a full R3 hop is caught and banks",function()
+        local f=fixture({integrated_body=true})
+        for _=1,8 do f.tick() end
+        local hop=f.tick(nil,nil,true)
+        check(not hop.stop_requested and f.commands[#f.commands].impulse~=nil,"R3 pops")
+        local air=0
+        for _=1,20 do
+            f.tick()
+            air=f.last_contact.grounded and 0 or air+1
+            if air==2 then break end
+        end
+        check(air==2,"two steps in the air")
+        local quiet=f.ride:status().air_tricks
+        local row
+        for _=1,36 do
+            row=f.tick(nil,"bar")
+            check(not row.stop_requested and not f.last_contact.grounded,"held in the air")
+        end
+        check(rawequal(f.ride:status().air_tricks,quiet),"nothing about the flight is made before it ends")
+        local banked
+        for _=1,120 do
+            row=f.tick()
+            if row.mod_score.landed_combos==1 then banked=row;break end
+        end
+        check(banked~=nil and banked.mod_score.banked_total==300 and banked.mod_score.last_closed.tricks==1,
+            "the held barspin banks 200 x1.5")
+        local flight=banked.air_tricks.last_flight
+        check(flight~=nil and flight.hop=="quick" and #flight.tricks==1 and flight.tricks[1].name=="Barspin Left"
+            and flight.tricks[1].outcome=="caught" and flight.too_late==0 and flight.busy==0 and flight.mid_turn==0
+            and flight.not_started==0,"the flight's record: R3, Barspin Left caught, nothing refused")
+        -- The rise is from the last grounded sample, as bike_physics_tests' full_hop measures a full hop's 0.61 m;
+        -- from the first air sample it read 0.56 m.
+        check(flight.rise>.59 and flight.rise<.64 and flight.up>3 and flight.up<3.6 and flight.air>.65 and flight.air<.8,
+            string.format("a full hop's flight: rise %.3f m, up %.3f m/s, %.3f s",flight.rise,flight.up,flight.air))
+        local counts=banked.model.accepted_barspin.counts
+        check(counts.started_barspin==1 and counts.caught_barspin==1 and counts.scored_barspin==1,"the adapter's counts")
+        check(banked.air_tricks.input.committed==1 and banked.air_tricks.input.fired==1,"Input's counts, from Mapping")
+        f.ride:stop("constructed held barspin cleanup")
+    end)
+    -- The fix pass of slice 1: a flick hop's kind and strength reach the flight's record, through the real Mapping
+    -- and Ride. Only R3 was covered, so a record that dropped the flick's strength passed every case.
+    case("a quick flick hop's record names the flick and its strength",function()
+        local f=fixture({integrated_body=true})
+        for _=1,8 do f.tick() end
+        f.tick(nil,"back");f.tick(nil,"back")
+        f.tick(nil,"forward")
+        check(f.commands[#f.commands].impulse~=nil,"the flick pops")
+        local flight
+        for _=1,120 do
+            local row=f.tick()
+            check(not row.stop_requested,"the ride goes on")
+            flight=row.air_tricks and row.air_tricks.last_flight
+            if flight then break end
+        end
+        check(flight~=nil and flight.hop=="flick" and type(flight.hop_strength)=="number"
+            and math.abs(flight.hop_strength-.6)<1e-6 and #flight.tricks==0,
+            "the record: a flick at the least strength, 0.6, and no trick: "..tostring(flight and flight.hop_strength))
+        check(flight.rise>.15 and flight.rise<.3,string.format("the least flick rises about 0.21 m: %.3f",flight.rise))
+        f.ride:stop("constructed flick record cleanup")
+    end)
     case("held_off_differential",function()
         -- With the held ledger off (models.held_score=false) the same ride gives the same air points every step, the
         -- same force packets and the same score line calls. With it on, a ride with no manual and no grind holds

@@ -568,7 +568,366 @@ function Tests.run()
             end
         end
     end
-    return {cases=4,assertions=n,steps=finished_step,hop_commands=commands,hop_applications=applications,
+    -- A manual at 0.35 held through an R3 hop and pulled in the air to 0.71, with no button, still lands into the
+    -- manual: a push that picks no trick does not take the landing away (input.lua _land_trick_armed).
+    local trick_cases=0
+    -- Raw stick length for a magnitude after the 0.12 dead zone.
+    local function raw_of(m) return .12+.88*m end
+    do
+        trick_cases+=1
+        local d=driver()
+        for _=1,20 do d.step({right_y=-raw_of(.35)}) end
+        local _,_,hopped=d.step({right_y=-raw_of(.35),r3=true})
+        check(hopped,"R3 hops from the manual at 0.35")
+        for _=1,5 do d.step({right_y=-raw_of(.35)},false) end
+        for _=1,10 do d.step({right_y=-raw_of(.71)},false) end
+        local landed=d.step({right_y=-raw_of(.71)},true)
+        check(landed.manual>0 and math.abs(landed.manual-level(-raw_of(.71)))<.001,
+            "pulled to 0.71 in the air with no button, it lands into the manual at once: "..landed.manual)
+        -- Ride reads the air trick's counts through Mapping's status: the pull opened a selection that found no
+        -- modifier.
+        local counts=d.mapping:status().trick_counts
+        check(counts and counts.fired==1 and counts.no_modifier==1 and counts.committed==0,
+            "Mapping's status carries Input's trick counts: "..(counts and counts.fired.." "..counts.no_modifier or "none"))
+    end
+
+    -- The air trick and the flick hop through Input itself, on native steps of 1/60 s. Angles are the right
+    -- stick's: 0 forward, 90 right, 180 back, 270 left. Each case is named after the offline case of the trick
+    -- brief it covers: c for the brief's numbered cases, g for the guards added to it.
+    local catalog=require("./catalog")
+    local function rider()
+        local m=Input.new()
+        local r={m=m}
+        -- One step. pad: deg (with mag, the raw length, 1 by default) or x/y for the right stick, and lb, rb, lt, rt
+        -- and r3. Returns the actions and the trick picked on the step, or nil.
+        function r.step(pad,grounded)
+            local x,y=pad.x or 0,pad.y or 0
+            if pad.deg then
+                local a,mag=math.rad(pad.deg),pad.mag or 1
+                x,y=mag*math.sin(a),mag*math.cos(a)
+            end
+            -- lt and rt are true for a full pull, or a number for part of one.
+            local lt=type(pad.lt)=="number" and pad.lt or pad.lt and 1 or 0
+            local rt=type(pad.rt)=="number" and pad.rt or pad.rt and 1 or 0
+            local a=m:update({available=true,right_x=x,right_y=y,left_shoulder=pad.lb==true,right_shoulder=pad.rb==true,
+                left_trigger=lt,right_trigger=rt,quick_hop=pad.r3==true},{grounded=grounded},h)
+            return a,a.movement~=catalog.none and a.movement or nil
+        end
+        function r.ground(pad) return r.step(pad or {},true) end
+        function r.air(pad) return r.step(pad or {},false) end
+        for _=1,3 do r.ground() end -- neutral on the ground, which lets the mapper start
+        return r
+    end
+    local cases={}
+    local function case(name,fn) cases[#cases+1]={name,fn} end
+    -- Flies the rows in the air after a take-off step (neutral unless first is given) and returns the picks by
+    -- air step (the take-off is step 1, kept too, so a pick there would show).
+    local function fly(rows,r,first)
+        r=r or rider()
+        local picks={}
+        local _,id0=r.air(first);picks[1]=id0
+        for i,pad in ipairs(rows) do local _,id=r.air(pad);picks[i+1]=id end
+        return picks,r
+    end
+    local function only(picks,step,id)
+        for i,v in pairs(picks) do if i~=step and v~=nil then return false end end
+        return picks[step]==id
+    end
+    local function none(picks) return next(picks)==nil end
+    local function list(picks)
+        local steps,out={},{}
+        for i in pairs(picks) do steps[#steps+1]=i end
+        table.sort(steps)
+        for k,i in ipairs(steps) do out[k]=i..":"..picks[i] end
+        return table.concat(out," ")
+    end
+
+    case("c1 trick after a flick hop without the centre",function()
+        local r=rider()
+        for _=1,8 do r.ground({y=-1}) end
+        local pop=r.ground({y=1})
+        check(pop.hop_pressed and pop.hop_kind=="flick","the flick pops")
+        local _,first=r.air({y=1})
+        local a,id=r.air({y=-1,lb=true})
+        check(first==nil and id==34 and a.handlebar=="left",
+            "LB and back on the second air step is a Barspin Left: "..tostring(id).." "..a.handlebar)
+    end)
+    case("c2 a stick and LB held through take-off never pick",function()
+        local r=rider()
+        for _=1,10 do r.ground({deg=180,lb=true}) end
+        local rows={}
+        for i=1,30 do rows[i]={deg=180+20*math.sin(i/3),lb=true} end
+        local picks=fly(rows,r,{deg=180,lb=true})
+        check(none(picks),"held back with LB from before take-off, drifting 20 degrees, it picks nothing: "..list(picks))
+    end)
+    case("c3 the forward stick never picks",function()
+        local r=rider()
+        for _=1,8 do r.ground({y=-1}) end
+        r.ground({y=1})
+        local rows={}
+        for k=0,39 do
+            local sweep=({0,10,20,30,40,30,20,10,0,-10,-20,-30,-40,-30,-20,-10})[k%16+1]
+            rows[#rows+1]={deg=sweep,lb=k<20,rb=k>=20}
+        end
+        local picks=fly(rows,r,{deg=0})
+        check(none(picks),"forward, swept 40 degrees either way with LB then RB, it picks nothing: "..list(picks))
+    end)
+    case("c4 eased part way back, the stick picks again",function()
+        local rows={{deg=180,lb=true},{deg=180,lb=true},{deg=180,lb=true}}
+        for _=1,4 do rows[#rows+1]={deg=180,mag=raw_of(.40)} end
+        rows[#rows+1]={deg=180,rb=true}
+        local picks=fly(rows)
+        check(list(picks)=="2:34 9:44","Barspin Left, eased to 0.40, then RB and full back is a Barspin Right: "..list(picks))
+    end)
+    case("c5 rolled from back to left with LB, it picks the one hander",function()
+        local rows={}
+        for i,deg in ipairs({180,200,220,240,260,270,270}) do rows[i]={deg=deg,lb=true} end
+        local picks=fly(rows)
+        check(picks[2]==34 and picks[6]==36 and list(picks)=="2:34 6:36",
+            "one Barspin Left, then a One Hander Left once the stick is in slot 6, and no second Barspin: "..list(picks))
+    end)
+    case("c6 LB two steps after the stick",function()
+        local r=rider()
+        r.air()
+        local _,k0=r.air({deg=180})
+        local _,k1=r.air({deg=180})
+        local a,k2=r.air({deg=180,lb=true})
+        check(k0==nil and k1==nil and k2==34 and a.handlebar=="left","Barspin Left on LB's step: "..tostring(k2))
+    end)
+    case("c7 LB five steps after the stick, the stick still out",function()
+        local rows={{deg=180},{deg=180},{deg=180},{deg=180},{deg=180},{deg=180,lb=true},{deg=180,lb=true}}
+        local picks=fly(rows)
+        check(only(picks,7,34),"the press picks on its own step, as a fresh press: "..list(picks))
+    end)
+    case("c7b the stick let go before LB comes",function()
+        local rows={{deg=180},{deg=180,mag=raw_of(.30)}}
+        for _=1,10 do rows[#rows+1]={deg=180,mag=raw_of(.30),lb=true} end
+        for _=1,5 do rows[#rows+1]={lb=true} end
+        local picks=fly(rows)
+        check(none(picks),"let go below 0.45 before LB, nothing ever picks: "..list(picks))
+    end)
+    case("c8 LB let go three steps before the stick",function()
+        local rows={{lb=true},{lb=true},{},{},{},{deg=180}}
+        local picks=fly(rows)
+        check(only(picks,7,34),"LB let go 50 ms before the stick still counts: "..list(picks))
+    end)
+    case("c9 split triggers make a tailwhip",function()
+        local r=rider()
+        r.air()
+        local seen={}
+        for _,pad in ipairs({{lt=true},{lt=true},{deg=90,lt=true},{deg=90,lt=true},{deg=90,lt=true,rt=true},
+            {deg=90,lt=true,rt=true},{deg=90,lt=true,rt=true}}) do
+            local a,id=r.air(pad)
+            seen[#seen+1]=(id or "-")..(a.tailwhip~="none" and a.tailwhip or "")
+        end
+        local text=table.concat(seen," ")
+        check(text=="- - - - 52right - -","LT, the stick right, RT two steps later: a Tailwhip Right, never 66 or 62: "..text)
+    end)
+    case("c10 a single trigger waits, then the one footer",function()
+        local rows={{lt=true},{deg=270,lt=true},{deg=270,lt=true},{deg=270,lt=true},{deg=270,lt=true},{deg=270,lt=true},
+            {deg=270,lt=true}}
+        local picks=fly(rows)
+        check(only(picks,7,66),"nothing for three steps after the crossing, the One Footer Left on the fourth: "..list(picks))
+    end)
+    case("c11 the snap table",function()
+        local sets={{"LB",{lb=true}},{"RB",{rb=true}},{"LT",{lt=true}},{"RT",{rt=true}},{"LT+RT",{lt=true,rt=true}},
+            {"LB+RT",{lb=true,rt=true}},{"RB+LT",{rb=true,lt=true}},{"LB+RB",{lb=true,rb=true}}}
+        local want={LB={0,0,36,34,34,34,36,0},RB={0,0,42,44,44,44,42,0},LT={0,0,66,66,66,66,66,0},
+            RT={0,0,72,72,72,72,72,0},["LT+RT"]={0,0,52,52,0,56,56,0},["LB+RT"]={0,0,0,0,0,0,0,0},
+            ["RB+LT"]={0,0,0,0,0,0,0,0},["LB+RB"]={0,0,0,0,0,0,0,0}}
+        local angles={0,45,90,131,180,229,270,311}
+        local wrong={}
+        for _,row in ipairs(sets) do
+            for slot=0,7 do
+                local rows={}
+                for i=1,8 do
+                    local pad={deg=i>=2 and angles[slot+1] or nil}
+                    for key,value in pairs(row[2]) do pad[key]=value end
+                    rows[i]=pad
+                end
+                local picks=fly(rows)
+                local got=0
+                for _,v in pairs(picks) do got=v end
+                local count=0
+                for _ in pairs(picks) do count+=1 end
+                if got~=want[row[1]][slot+1] or count>1 then wrong[#wrong+1]=row[1].." slot "..slot.." "..list(picks) end
+            end
+        end
+        check(#wrong==0,"each modifier set and slot picks the brief's trick: "..table.concat(wrong,", "))
+    end)
+    case("c12 a curved flick reads where it ended up",function()
+        local rows={{deg=100},{deg=180},{deg=180,lb=true},{deg=180,lb=true}}
+        local picks=fly(rows)
+        check(only(picks,4,34),"crossed at 100 degrees, back a step later, LB: a Barspin Left, not the one hander: "..list(picks))
+    end)
+    case("g1 a held stick drifting into the next slot",function()
+        local r=rider()
+        for _=1,10 do r.ground({deg=205,lb=true}) end
+        local rows={}
+        for i=1,10 do rows[i]={deg=205+i,lb=true} end
+        for i=11,30 do rows[i]={deg=215,lb=true} end
+        local picks=fly(rows,r,{deg=205,lb=true})
+        check(none(picks),"held back with LB through take-off, 205 to 215 degrees, it picks nothing: "..list(picks))
+    end)
+    case("g2 LB pressed in the air with the stick held from take-off",function()
+        local r=rider()
+        for _=1,10 do r.ground({deg=180}) end
+        local rows={}
+        for i=1,9 do rows[i]={deg=180} end
+        rows[10]={deg=180,lb=true}
+        rows[11]={deg=180,lb=true}
+        local picks=fly(rows,r,{deg=180})
+        check(only(picks,11,34),"the press picks a Barspin Left on its step: "..list(picks))
+    end)
+    case("g3 g4 LB let go and pressed again, then held",function()
+        local rows={{deg=180,lb=true},{deg=180,lb=true},{deg=180},{deg=180},{deg=180},{deg=180,lb=true}}
+        for _=1,30 do rows[#rows+1]={deg=180,lb=true} end
+        local picks=fly(rows)
+        check(list(picks)=="2:34 7:34","a second Barspin Left is sent on the press, and none while both stay held: "..list(picks))
+    end)
+    case("g5 the Return chord in the air picks nothing",function()
+        for _,rest in ipairs({0,.3}) do
+            local rows={}
+            for _=1,14 do rows[#rows+1]={y=-rest,lb=true} end
+            for _=1,14 do rows[#rows+1]={y=-rest,lb=true,rb=true} end
+            for _=1,10 do rows[#rows+1]={y=-rest,lb=true,rb=true,r3=true} end
+            local picks=fly(rows)
+            check(none(picks),"LB, LB+RB, LB+RB+R3 with the right stick at "..rest..": "..list(picks))
+        end
+    end)
+    case("g6 a roll round the rim with LB",function()
+        local rows={}
+        for i=0,24 do rows[#rows+1]={deg=180+15*i,lb=true} end
+        for _=1,5 do rows[#rows+1]={deg=180,lb=true} end
+        local picks=fly(rows)
+        local forward=false
+        for step,_ in pairs(picks) do
+            local deg=(rows[step-1].deg)%360
+            if deg<67.5 or deg>292.5 then forward=true end
+        end
+        -- Each pick comes once the stick is 8 degrees past a slot's edge (input.lua SLOT_KEEP_DEGREES).
+        check(list(picks)=="2:34 8:36 23:34" and not forward,
+            "Barspin Left, One Hander Left, and Barspin Left again on reaching slot 3, nothing forward: "..list(picks))
+    end)
+    case("g7 a let-go LB is used up by its pick",function()
+        local picks=fly({{deg=180,lb=true},{},{},{deg=180},{deg=180},{deg=180},{deg=180},{deg=180}})
+        check(only(picks,2,34),"Barspin Left, both let go, full back two steps later with no button: nothing: "..list(picks))
+    end)
+    case("c23 the flick's strength",function()
+        for _,row in ipairs({{8,1},{1,.6},{4,.6}}) do
+            local r=rider()
+            for _=1,row[1] do r.ground({y=-1}) end
+            local a=r.ground({y=1})
+            check(a.hop_pressed and a.hop_kind=="flick" and math.abs(a.hop_strength-row[2])<1e-6,
+                string.format("back %d steps then forward hops at %.2f, not %.3f",row[1],row[2],a.hop_strength))
+        end
+    end)
+    case("c24 a curved flick pops",function()
+        local r=rider()
+        for _=1,8 do r.ground({y=-1}) end
+        local through=r.ground({x=.5,y=0})
+        local a=r.ground({x=.5,y=.87})
+        check(not through.hop_pressed and a.hop_pressed and a.hop_kind=="flick","released through x 0.5, it pops")
+    end)
+    case("c25 a wide sideways stick cancels",function()
+        local r=rider()
+        for _=1,8 do r.ground({y=-1}) end
+        local wide=r.ground({x=.85,y=0})
+        local a=r.ground({x=.5,y=.87})
+        check(not wide.hop_pressed and not a.hop_pressed,"through x 0.85 the hop is let go")
+    end)
+    case("counts",function()
+        local r=rider()
+        local before=r.m:trick_counts()
+        check(rawequal(before,r.m:trick_counts()) and table.isfrozen(before),"the same frozen counts while nothing changes")
+        r.air()
+        for _=1,5 do r.air() end
+        check(rawequal(before,r.m:trick_counts()),"a flight with no trick input changes no count and makes no table")
+        r.air({deg=180});r.air({deg=180});r.air({deg=180});r.air({deg=180})
+        local c=r.m:trick_counts()
+        check(c.fired==1 and c.no_modifier==0,"open until the window closes: "..c.fired.." "..c.no_modifier)
+        r.air({deg=180})
+        c=r.m:trick_counts()
+        check(c.no_modifier==1 and c.committed==0,"no modifier, counted once on the fourth step: "..c.no_modifier)
+        r.air({deg=180,lb=true})
+        c=r.m:trick_counts()
+        check(c.fired==2 and c.committed==1,"the press opens and picks: "..c.fired.." "..c.committed)
+        r.air({deg=180,lb=true,mag=raw_of(.6)});r.air({deg=180,lb=true})
+        c=r.m:trick_counts()
+        check(c.held==1 and c.fired==2,"pushed out again from 0.6 without easing back is held: "..c.held)
+        r.air({deg=230,lb=true})
+        c=r.m:trick_counts()
+        check(c.same==1 and c.fired==3,"into the next slot of the same trick: dropped as same: "..c.same)
+        r=rider();r.air();r.air({deg=180,lt=true,rb=true})
+        for _=1,4 do r.air({deg=180,lt=true,rb=true}) end
+        c=r.m:trick_counts()
+        check(c.unbuilt==1 and c.committed==0,"RB and LT back is no built trick: "..c.unbuilt)
+    end)
+    -- The fix pass of slice 1: cases from the reviews, each failing on the coded slice before its fix.
+    case("r1 a held stick drifting across the edge of two tricks picks nothing",function()
+        for _,row in ipairs({{108,116},{65,70},{245,250},{295,290}}) do
+            local r=rider()
+            for _=1,10 do r.ground({deg=row[1],lb=true}) end
+            local rows={}
+            for i=1,8 do rows[i]={deg=row[1]+(row[2]-row[1])*i/8,lb=true} end
+            for i=9,30 do rows[i]={deg=row[2],lb=true} end
+            local picks=fly(rows,r,{deg=row[1],lb=true})
+            check(none(picks),string.format("held with LB through take-off, %d to %d degrees: %s",row[1],row[2],list(picks)))
+        end
+        local rows={{deg=180,lb=true}}
+        for i=1,40 do rows[#rows+1]={deg=i%2==1 and 111 or 114,lb=true} end
+        local picks=fly(rows)
+        check(list(picks)=="2:34 3:36","a stick wobbling on the 112.5-degree edge picks once on arriving: "..list(picks))
+    end)
+    case("r2 the second trigger a step after a late first one is a tailwhip",function()
+        for _,late in ipairs({3,4}) do
+            local rows={}
+            for i=0,8 do rows[#rows+1]={deg=90,lt=i>=late,rt=i>=5} end
+            local picks=fly(rows)
+            check(only(picks,7,52),"the stick right, LT "..late.." steps on, RT on 5: only the Tailwhip Right: "..list(picks))
+        end
+    end)
+    case("r3 a trigger tapped while a selection waits still counts",function()
+        local picks=fly({{deg=270,lt=true},{deg=270,lt=true},{deg=270,lt=true},{deg=270},{deg=270},{deg=270}})
+        check(only(picks,6,66),"LT for three steps with the stick left is a One Footer Left when the wait ends: "..list(picks))
+    end)
+    case("r4 a trigger resting near the threshold presses once",function()
+        local rows={}
+        for i=1,30 do rows[i]={deg=270,lt=i%2==1 and .22 or .18} end
+        local picks=fly(rows)
+        check(only(picks,6,66),"LT flickering between 0.18 and 0.22 is one press: "..list(picks))
+    end)
+    case("r5 LB pressed with the stick part way out, then the stick on out",function()
+        local part={deg=180,mag=raw_of(.6)}
+        local picks=fly({{deg=180,mag=raw_of(.6),lb=true},{deg=180,lb=true},{deg=180,lb=true}},nil,part)
+        check(only(picks,3,34),"from 0.6 at take-off, LB and then full back is a Barspin Left: "..list(picks))
+        local rows={}
+        for i=1,7 do rows[i]={deg=180,mag=raw_of(.6),lb=true} end
+        for _=1,5 do rows[#rows+1]={deg=180,lb=true} end
+        picks=fly(rows,nil,part)
+        check(none(picks),"the stick going out .12 s after the press is the held stick's, not the press's: "..list(picks))
+    end)
+    case("r6 a selection open at the landing does not carry into the next flight",function()
+        local r=rider()
+        r.air();r.air({deg=180});r.air({deg=180})
+        r.ground({deg=180,lb=true})
+        local rows={}
+        for i=1,8 do rows[i]={deg=180,lb=true} end
+        local picks=fly(rows,r,{deg=180,lb=true})
+        check(none(picks),"pushed with no button just before a touch, held with LB through the next take-off: "..list(picks))
+    end)
+    case("r7 a pick on the step the stick comes back takes the landing manual away",function()
+        local r=rider()
+        local picks=fly({{lt=true},{lt=true},{},{deg=270},{}},r)
+        check(only(picks,6,66),"LT let go, the stick left for one step and back: a One Footer Left as it comes back: "..list(picks))
+        for _=1,6 do r.air({y=-raw_of(.35)}) end
+        local manual=0
+        for _=1,12 do manual=math.max(manual,(r.ground({y=-raw_of(.35)})).manual) end
+        check(manual==0,"the stick then part way back lands into no manual: "..manual)
+    end)
+    for _,row in ipairs(cases) do row[2]();trick_cases+=1 end
+
+    return {cases=4+trick_cases,assertions=n,steps=finished_step,hop_commands=commands,hop_applications=applications,
         first_landing_release_step=release_step,second_press_step=second_press_step,native_actions=0,game_evidence=false}
 end
 return table.freeze(Tests)

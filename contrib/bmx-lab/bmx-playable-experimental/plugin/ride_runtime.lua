@@ -1527,8 +1527,11 @@ local function status(s)
         grind=s.grind_state,
         mod_score=s.mod_score,mod_score_issue=s.score_issue,mod_landing_phase=s.score_landing_phase,
         held_score=held_view(s),
+        -- The air tricks' counts and last logged flight: frozen whole, so shared, and made again only when they change.
+        air_tricks=s.air_tricks,
+        -- The adapter's status is frozen all through; shared, it is not copied each step with its counts.
         model={trick_status=s.trick_status,trick_fallbacks=s.trick_fallbacks,
-            accepted_barspin=s.barspin_state,barspin_issue=s.barspin_issue,
+            accepted_barspin=frozen_whole(s.barspin_state) or s.barspin_state,barspin_issue=s.barspin_issue,
             alignment_status=s.alignment_status,recovery_status=s.recovery_status}})
 end
 local function receipt_valid(row,p)
@@ -2137,6 +2140,92 @@ local function invalidate_authored_tricks(s,frame,reason,failure)
     end
     return true
 end
+-- The air tricks' flights, for the flight line bike_runtime_core writes (air_tricks in status). A flight runs from
+-- the first observed step off the ground to the next one on it, as Input and the trick adapter read support. Its
+-- take-off and landing read the adapter's and Input's counts; the steps between keep only scalars, so a flight
+-- with no hop and no trick input makes no table but Mapping's status read at its landing.
+local NO_TRICKS=freeze({})
+-- R3 leaves the ground 2 steps after its command and a flick the same (bike_physics_tests full_hop).
+local HOP_TAKEOFF_SECONDS=.1
+local function count_change(after,before,name)
+    local a=type(after)=="table" and after[name] or 0
+    local b=type(before)=="table" and before[name] or 0
+    if type(a)~="number" or type(b)~="number" or not (a>=b) then return 0 end
+    return a-b
+end
+-- The adapter's frozen counts and this flight's tricks, read without a status (trick_adapter.lua counts, flight).
+local function adapter_read(s)
+    local adapter=s.accepted_barspin
+    if type(adapter)~="table" or type(adapter.counts)~="function" or type(adapter.flight)~="function" then return nil,nil end
+    local ok,counts=pcall(adapter.counts,adapter)
+    local done,flight=pcall(adapter.flight,adapter)
+    return ok and type(counts)=="table" and counts or nil,done and type(flight)=="table" and flight or nil
+end
+-- Input's frozen counts through Mapping's status (ride_input_mapping.lua), which passes Input's own table on.
+local function input_counts(s)
+    local mapping=s.mapping
+    if type(mapping)~="table" or type(mapping.status)~="function" then return nil end
+    local ok,row=pcall(mapping.status,mapping)
+    return ok and type(row)=="table" and type(row.trick_counts)=="table" and row.trick_counts or nil
+end
+local function air_tricks_view(s,last)
+    s.air_tricks=freeze({flights=s.air_flights,landed_mid_turn=s.landed_mid_turn,
+        committed_not_started=s.committed_not_started,input=s.input_counts,adapter=s.air_counts,
+        last_flight=last or (s.air_tricks and s.air_tricks.last_flight)})
+end
+local function flight_step(s,sample,body,grounded)
+    local y=body.center_of_mass[2]
+    if not grounded then
+        if s.air_time0==nil then
+            s.air_time0,s.air_vy0,s.air_top=sample.time,body.linear_velocity[2],y
+            local popped=s.hop_popped_time
+            if popped and sample.time-popped>=0 and sample.time-popped<=HOP_TAKEOFF_SECONDS+1e-9 then
+                s.air_hop_kind,s.air_hop_strength=s.hop_popped_kind,s.hop_popped_strength
+            else s.air_hop_kind,s.air_hop_strength=nil,nil end
+            s.hop_popped_time=nil
+            s.air_counts0,s.air_flight0=adapter_read(s)
+        elseif y>s.air_top then s.air_top=y end
+        return
+    end
+    -- The rise is taken from the last grounded sample, where the hop was made, as bike_physics_tests' full_hop
+    -- measures it: from the first air sample, already 5.7 cm up, a full hop read 0.56 m against its 0.61.
+    local ground_y=s.air_ground_y
+    s.air_ground_y=y
+    if s.air_time0==nil then return end
+    -- A wheel back on the ground zeroes a turn still going (trick_adapter.lua Model.advance on a grounded sample):
+    -- the last accepted state the adapter reported was still rotating.
+    local mid=s.barspin_state~=nil and s.barspin_state.rotation_reserved==true
+    if mid then s.landed_mid_turn+=1 end
+    local counts,tricks=adapter_read(s)
+    local before,input=s.input_counts,input_counts(s)
+    if input then s.input_counts=input end
+    local counts0,flight0=s.air_counts0,s.air_flight0
+    s.air_counts=counts or s.air_counts
+    -- The adapter empties its list at the take-off's adopt, after flight0 was read, so an empty list is this flight
+    -- having none: taken by identity alone, a quiet flight after a trick flight was given a record and a line.
+    if tricks==nil or #tricks==0 or rawequal(tricks,flight0) then tricks=NO_TRICKS end
+    local trick_input=not rawequal(counts,counts0) or tricks~=NO_TRICKS
+        or count_change(input,before,"fired")>0 or count_change(input,before,"held")>0
+    if s.air_hop_kind~=nil or trick_input then
+        local started=count_change(counts,counts0,"started_barspin")+count_change(counts,counts0,"started_tailwhip")
+            +count_change(counts,counts0,"started_one_hander")+count_change(counts,counts0,"started_one_footer")
+        local too_late,busy=count_change(counts,counts0,"too_late"),count_change(counts,counts0,"busy")
+        local unprimed=count_change(counts,counts0,"unprimed")
+        -- Selections Input sent that no channel started and no refusal counted: lost unseen, as a pulse on a step
+        -- whose command was not admitted, or on a sample the adapter never previewed (a peg candidate).
+        local not_started=math.max(0,count_change(input,before,"committed")-started-too_late-busy-unprimed)
+        s.committed_not_started+=not_started
+        s.air_flights+=1
+        air_tricks_view(s,freeze({number=s.air_flights,air=sample.time-s.air_time0,
+            rise=ground_y and s.air_top-ground_y or nil,
+            up=s.air_vy0,hop=s.air_hop_kind or "none",hop_strength=s.air_hop_strength,tricks=tricks,
+            too_late=too_late,no_modifier=count_change(input,before,"no_modifier"),
+            unbuilt=count_change(input,before,"unbuilt"),same=count_change(input,before,"same"),busy=busy,
+            unprimed=unprimed,invalidated=count_change(counts,counts0,"invalidated"),not_started=not_started,
+            mid_turn=mid and 1 or 0}))
+    elseif mid then air_tricks_view(s) end
+    s.air_time0,s.air_counts0,s.air_flight0=nil,nil,nil
+end
 local function observe(s,source_frame,raw,context)
     if not ACTIVATION_QUALIFIED or s.stopped then return end
     if type(context)~="table" or not clock(s,context.now_ms) then stop(s,"caller watchdog clock invalid");return end
@@ -2363,6 +2452,7 @@ local function observe(s,source_frame,raw,context)
     if not companions then stop(s,companion_issue);return end
     if s.stopped then return end
     s.model_steps+=1
+    flight_step(s,sample,body,contact.grounded)
     s.trick_status=companions.trick and companions.trick.issue or companions.trick_fallback
     if companions.trick_fallback then s.trick_fallbacks+=1 end
     s.alignment_status=companions.alignment and companions.alignment.status or nil
@@ -2704,6 +2794,10 @@ local function observe(s,source_frame,raw,context)
             s.barspin_candidate,s.barspin_preview=nil,nil
         end
         s.wheels=wheels
+        -- The hop this admitted command pops, R3 or a flick and its strength, for the flight line.
+        if model.hop_applied==true and type(controls.hop)=="table" then
+            s.hop_popped_kind,s.hop_popped_strength,s.hop_popped_time=controls.hop.kind,controls.hop.strength,sample.time
+        end
         -- The accepted step's manual, which the next step's look ahead reads.
         s.manual_active=model.manual_active==true
         s.nose_manual_active=model.nose_manual_active==true
@@ -2772,7 +2866,9 @@ function Ride.new(force_api,models,options)
         inbox_depth=1,sent_behind_queued=0,
         continuity_pending=false,continuity_skipped_steps=0,continuity_invalidations=0,body_read_recoveries=0,
         input_queue={},input_staged=0,input_consumed=0,observed_steps=0,model_steps=0,
+        air_flights=0,landed_mid_turn=0,committed_not_started=0,
         score_sequences={},score_issue=models.scoring==false and "disabled" or "waiting_for_mod_catch",score_landing_phase="unavailable"}
+    air_tricks_view(s)
     -- Pure optional services. Failure disables only local points; it never
     -- grants or withholds force, body, Source, Follow or cleanup authority.
     if models.scoring~=false then

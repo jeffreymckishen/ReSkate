@@ -512,6 +512,8 @@ function T.run()
     -- rises. strength is a flick's, or nil for R3.
     local function full_hop(speed,strength)
         local measured,pop,start,top,grounded=nil,nil,nil,-math.huge,{}
+        -- The measured centre of mass's height and upward speed on each step, as the trick adapter reads its frame.
+        local heights,rising={},{}
         local ride=run({steps=160,speed=speed,controls=function(step,body)
             measured=body
             return step==40 and {hop=strength or true} or {}
@@ -519,6 +521,7 @@ function T.run()
             local on=false
             for i=1,2 do on=on or samples[i].contact.status=="hit" and Forces.eligible_support(measured,samples[i],.005,.10) end
             grounded[step]=on
+            heights[step],rising[step]=measured.center_of_mass[2],measured.linear_velocity[2]
             if out.valid and out.hop_applied then pop=step;start=measured.center_of_mass[2] end
             if pop then top=math.max(top,body.center_of_mass[2]) end
         end})
@@ -528,7 +531,8 @@ function T.run()
                 if not grounded[step] then off=step end
             elseif not touch and grounded[step] then touch=step end
         end
-        return {refused=ride.refused,pop=pop,off=off,touch=touch,rise=pop and top-start or 0,grounded=grounded}
+        return {refused=ride.refused,pop=pop,off=off,touch=touch,rise=pop and top-start or 0,grounded=grounded,
+            heights=heights,rising=rising}
     end
     case(function() -- A full hop rises about .6 m on the flat from a stop to 7 m/s, a street bunny hop, and a flick its share.
         -- With 4.5 m/s of pop every hop rose .99 m with 58 steps in the air, here and in the game (trial f9): a contest
@@ -791,10 +795,42 @@ function T.run()
                 end
             end
         end
+        -- The late refusal (trick_adapter.lua time_left and its needs), against these same stepped flights: a pick is
+        -- allowed if and only if the trick finishes in the air, or it is refused at most one step before the last
+        -- pick that does, and a pick 19 or 20 steps after R3 is never refused. The adapter reads the take-off sample
+        -- (the first step off the ground) and each pick step's measured centre of mass and frame time.
+        local function gate(r,kind,pick)
+            local need=kind=="barspin" and C.need.bar or kind=="tailwhip" and C.need.tail or C.need.pose
+            local left=C.time_left(r.heights[r.off],r.rising[r.off],r.heights[pick],(pick-r.off)*h)
+            return left==nil or left>=need
+        end
+        local function finishes(r,kind,pick)
+            local started,finished=trick(r,kind,pick)
+            return started and finished~=nil
+        end
+        local function check_gate(r,what,first,last,full)
+            check(r.rising[r.off]>=C.takeoff_speed,what..": the take-off is a measured hop the gate acts on")
+            for _,kind in ipairs({"barspin","tailwhip","one hander","one footer"}) do
+                for late=first,last do
+                    local pick=r.pop+late
+                    local allowed,fits=gate(r,kind,pick),finishes(r,kind,pick)
+                    local where=string.format("%s: a %s picked %d steps after R3",what,kind,late)
+                    check(not allowed or fits,where.." is allowed but does not finish in the air")
+                    check(allowed or not fits or not finishes(r,kind,pick+1),where.." finishes but is refused")
+                    if full and (late==19 or late==20) then check(allowed,where.." is refused") end
+                end
+            end
+        end
+        for _,speed in ipairs({0,3,5,7}) do check_gate(full_hop(speed),string.format("R3 at %d m/s",speed),17,26,true) end
+        -- The flick hops the floor now gives, on the same rule from the first air step to the last.
+        for _,ride in ipairs({{0,.6},{7,.6},{3,.8},{5,.8}}) do
+            local r=full_hop(ride[1],ride[2])
+            check_gate(r,string.format("a flick of %.1f at %d m/s",ride[2],ride[1]),r.off-r.pop+1,r.touch-r.pop-1)
+        end
         -- And from a manual or a nose manual, ridden as their hop cases ride them: the stick held, then R3 with it let
         -- go (rear) or still held (nose). Those hops are 45 or 46 steps in the air, against 43 to 47 from two wheels.
         local function hop_from(speed,m,front)
-            local measured,pop,grounded=nil,nil,{}
+            local measured,pop,grounded,heights,rising=nil,nil,{},{},{}
             run({steps=200,speed=speed,controls=function(step,body)
                 measured=body
                 if step<=15 then return {} end
@@ -805,6 +841,7 @@ function T.run()
                 local on=false
                 for i=1,2 do on=on or samples[i].contact.status=="hit" and Forces.eligible_support(measured,samples[i],.005,.10) end
                 grounded[step]=on
+                heights[step],rising[step]=measured.center_of_mass[2],measured.linear_velocity[2]
                 if out.valid and out.hop_applied then pop=step end
             end})
             local off,touch
@@ -813,7 +850,7 @@ function T.run()
                     if not grounded[step] then off=step end
                 elseif not touch and grounded[step] then touch=step end
             end
-            return {pop=pop,off=off,touch=touch,grounded=grounded}
+            return {pop=pop,off=off,touch=touch,grounded=grounded,heights=heights,rising=rising}
         end
         for _,ride in ipairs({{2.5,.3},{2.5,1},{4,.3},{4,1},{7,.3},{7,1},{4,.5,true},{4,1,true},{7,1,true}}) do
             local r=hop_from(ride[1],ride[2],ride[3])
@@ -826,6 +863,7 @@ function T.run()
                         kind,late,from,tostring(finished),r.touch))
                 end
             end
+            check_gate(r,from,17,26,true)
         end
     end)
     case(function() -- A bank does not add to the lean: gravity sets the roll, not the ground.

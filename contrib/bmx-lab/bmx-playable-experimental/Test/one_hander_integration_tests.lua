@@ -83,6 +83,9 @@ local function core_fixture(session,options)
         body_reads=0,renews=0,accepted=0,probes=0,authorizes=0,stops=0,acks=0,source_stops=0,
         focused=true,menu=false,level="constructed",context="13",park=options.park~=false,source_serial=1}
     local R={time={},input={},menu={},skater={},level={},json={},storage={},entities={},world={physics={}}}
+    -- options.log: Core's log lines are kept in f.logs (the flight line's case).
+    f.logs={}
+    if options.log then R.log=function(line) f.logs[#f.logs+1]=line;return true end end
     function R.time.now() return f.now end
     function R.input.focus() return {focused=f.focused,interface_open=f.menu,gameplay=true} end
     function R.input.allowed() return true end
@@ -198,7 +201,8 @@ local function core_fixture(session,options)
     function FakeRide.new(api)
         local ride={stopped=false}
         function ride:status() return {phase=self.stopped and "stopped" or "running",force_pending=false,
-            unknown=false,stop_requested=self.stopped,submitted=0,acknowledged=0,presentation_pose=f.presented_pose} end
+            unknown=false,stop_requested=self.stopped,submitted=0,acknowledged=0,presentation_pose=f.presented_pose,
+            air_tricks=f.air_tricks} end
         function ride:observe(_,sample)
             api.probe_batch(sample.epoch,{{}}, {require_contact=true,exclude_local_actor=true})
             return self:status()
@@ -438,16 +442,22 @@ function Tests.run()
         for _=1,3 do check(one_event(r.tick(false))==nil,"right completion never repeats") end
         r.ride:stop("constructed right full cleanup")
     end)
-    right_case("partial right entry is not completion",function()
+    -- Rewritten in slice 1 (2026-11-28): let go during the entry, the pose still enters all the way and then recovers
+    -- (trick_adapter.lua OneHand let_go). Before, it recovered from part way with no event.
+    right_case("a right hand let go part way still plays the whole pose",function()
         local r=fixture();r.tick(true);r.tick(false);r.tick(false,"one_hand_right")
         for _=1,4 do r.tick(false,"one_hand_right") end
         check((r.ride:status().presentation_pose.release_right_hand or 0)>0,
             "partial right entry has an authored release")
-        check(one_event(r.tick(false))==nil,"early neutral does not complete entry")
-        local last
-        for _=1,8 do last=r.tick(false);check(one_event(last)==nil,"partial recovery never fabricates a full-entry event") end
+        local count,at,last=0,nil,nil
+        for k=1,16 do
+            last=r.tick(false)
+            if k<=6 then check(last.presentation_pose.release_right_hand==1,"the entry goes on after the stick is let go") end
+            if one_event(last) then count+=1;at=k;check(one_event(last).movement_id==42,"the right hand's pose") end
+        end
+        check(count==1 and at==15,"entered by step 11 after the pick, recovered 8 steps later: "..tostring(at))
         check(last.presentation_pose.release_right_hand==nil and last.presentation_pose.release_left_hand==nil,
-            "partial pose returns both hands to normal")
+            "the pose returns both hands to normal")
         r.ride:stop("constructed partial cleanup")
     end)
     right_case("busy opposite selection cannot switch or queue a hand",function()
@@ -505,10 +515,20 @@ function Tests.run()
         end
         return nil
     end
+    -- A single trigger waits four steps for the other one, which would make it a tailwhip (input.lua
+    -- trick_modifier_post_seconds), so a footer is picked on the fourth tick after the stick goes out. Returns that
+    -- tick's row. Picked at once, before that wait, LT and then RT 30 ms later was a Moto Left and no tailwhip.
+    local function foot_pick(r,selection)
+        for _=1,4 do
+            r.tick(false,selection)
+            check(r.mapped_actions.movement==255,"a single trigger waits for the other: "..r.mapped_actions.movement)
+        end
+        return r.tick(false,selection)
+    end
     local function foot_full(side)
         local selection=side=="left" and "one_foot_left" or "one_foot_right"
         local r=fixture();r.tick(true);r.tick(false)
-        local selected=r.tick(false,selection)
+        local selected=foot_pick(r,selection)
         check(not selected.stop_requested and r.mapped_actions.movement==(side=="left" and 66 or 72)
             and not r.pad.buttons.lb and not r.pad.buttons.rb
             and r.pad.left_trigger==(side=="left" and 1 or 0) and r.pad.right_trigger==(side=="right" and 1 or 0)
@@ -564,14 +584,20 @@ function Tests.run()
     end
     right_case("left footer full entry recovery and existing ankle target",function() complete_footer("left") end)
     right_case("right footer full entry recovery and existing ankle target",function() complete_footer("right") end)
-    right_case("partial refused stopped and recontact footer paths never fabricate completion",function()
-        local r=fixture();r.tick(true);r.tick(false);r.tick(false,"one_foot_left")
+    -- The partial footer was rewritten in slice 1 (2026-11-28): let go part way, the footer still plays the whole pose,
+    -- with one event (trick_adapter.lua OneHand let_go). The refused, stopped and recontact paths are as before.
+    right_case("partial footer plays the whole pose; refused stopped and recontact footer paths never fabricate completion",function()
+        local r=fixture();r.tick(true);r.tick(false);foot_pick(r,"one_foot_left")
         for _=1,4 do r.tick(false,"one_foot_left") end
         check((r.ride:status().presentation_pose.release_left_foot or 0)>0,"partial footer has an authored release")
-        check(foot_event(r.tick(false))==nil,"early neutral does not finish full footer entry")
-        local last
-        for _=1,8 do last=r.tick(false);check(foot_event(last)==nil,"partial footer recovery never emits full-entry completion") end
-        check(fields(last.presentation_pose)==8,"partial footer restores the normal pose")
+        local last,count,at=nil,0,nil
+        for k=1,16 do
+            last=r.tick(false)
+            local e=foot_event(last)
+            if e then count+=1;at=k;check(e.movement_id==66 and e.side=="left","the left footer's pose") end
+        end
+        check(count==1 and at==15,"the let-go footer enters all the way and recovers once: "..tostring(at))
+        check(fields(last.presentation_pose)==8,"the footer restores the normal pose")
         r.ride:stop("constructed partial footer cleanup")
         local refused=foot_full("right");refused.tick(false)
         for _=1,7 do refused.tick(false) end
@@ -602,8 +628,8 @@ function Tests.run()
             local row=r.tick(false,"one_foot_right")
             check(fields(row.presentation_pose)==8 and foot_event(row)==nil,"held busy footer selection cannot start later")
         end
-        r.tick(false);r.tick(false,"one_foot_right")
-        local fresh=r.tick(false,"one_foot_right")
+        r.tick(false)
+        local fresh=foot_pick(r,"one_foot_right");fresh=r.tick(false,"one_foot_right")
         check((fresh.presentation_pose.release_right_foot or 0)>0 and fresh.presentation_pose.release_left_foot==nil,
             "only a new neutral then fresh selection may deliberately choose the other foot")
         r.ride:stop("constructed latched footer cleanup")
@@ -626,6 +652,43 @@ function Tests.run()
         check(not held.model.accepted_barspin.rotation_reserved and fields(held.presentation_pose)==8,
             "a held busy turn does not start after footer recovery")
         busy.ride:stop("constructed busy footer cleanup")
+    end)
+    -- Core's flight line (slice 1): one line for each new flight record Ride publishes, never twice for the same one,
+    -- at most 220 characters, and a record with missing or wrong values gives "?" rather than raising.
+    right_case("core logs one bounded line per flight record and survives a malformed one",function()
+        local k=core_fixture(true,{log=true});k.start()
+        k.tick(17);check(#k.logs==0,"no flight record, no line")
+        local entry=table.freeze({id=34,name="Barspin Left",at=.28,outcome="caught"})
+        k.air_tricks=table.freeze({last_flight=table.freeze({number=1,air=.75,rise=.61,up=3.55,hop="quick",
+            tricks=table.freeze({entry}),too_late=0,no_modifier=0,unbuilt=0,same=0,busy=0,unprimed=0,invalidated=0,
+            not_started=0,mid_turn=0})})
+        k.tick(17);k.tick(17)
+        check(#k.logs==1,"one line for one record: "..#k.logs)
+        check(k.logs[1]=="[BMX] Air 0.75 s, rise 0.61 m, up 3.55 m/s, hop R3: Barspin Left at 0.28 s caught; refused: "
+            .."too_late 0, no_modifier 0, unbuilt 0, same 0, busy 0, unprimed 0, invalidated 0; not started 0; "
+            .."mid-turn touch 0","the line's exact text: "..k.logs[1])
+        check(not k.logs[1]:lower():find("score"),"the line claims no score")
+        local many={}
+        for i=1,30 do many[i]={name="Tailwhip Right",at=i/10,outcome="cut"} end
+        -- Core's copy refuses a value that is not finite before the line is built, so wrong types stand in here.
+        k.air_tricks={last_flight={air="long",rise="high",up=true,hop="flick",hop_strength=nil,tricks=many,
+            too_late=-1,busy=1.5}}
+        k.tick(17)
+        check(#k.logs==2 and #k.logs[2]<=220,"a long record is cut to 220 characters: "..#(k.logs[2] or ""))
+        check(k.logs[2]:find("Air ? s, rise ? m, up ? m/s, hop flick ?",1,true)~=nil and k.logs[2]:find("more",1,true)~=nil,
+            "bad values print ? and the tricks that do not fit are counted: "..tostring(k.logs[2]))
+        k.air_tricks={last_flight={tricks={1,{name=false,outcome="won"}},hop=7}}
+        local s=k.tick(17)
+        check(s.phase=="following" and #k.logs==3 and k.logs[3]:find("no hop: ? at ? s ?, ? at ? s ?",1,true)~=nil,
+            "a malformed record still gives a line and the ride goes on: "..tostring(k.logs[3]))
+        k.air_tricks={last_flight=5};k.tick(17)
+        check(#k.logs==3 and k.tick(17).phase=="following","a record that is not a table is skipped")
+        k.air_tricks=table.freeze({last_flight=table.freeze({number=2,air=.43,rise=.21,up=2.13,hop="flick",hop_strength=.6,
+            tricks=table.freeze({}),too_late=0,no_modifier=0,unbuilt=0,same=0,busy=0,unprimed=0,invalidated=0,
+            not_started=0,mid_turn=0})})
+        k.tick(17)
+        check(#k.logs==4 and k.logs[4]:find("rise 0.21 m, up 2.13 m/s, hop flick 0.60: no trick; refused:",1,true)~=nil,
+            "a flick names its strength: "..tostring(k.logs[4]))
     end)
     -- Every air trick through the real Ride, the unchanged Core's pose step and the real poser, tick by tick: no
     -- posed joint goes out and comes back on a single tick. A reversal is a tick whose step in and step out point
@@ -653,6 +716,26 @@ function Tests.run()
             if d1[1]*d2[1]+d1[2]*d2[2]+d1[3]*d2[3]>=0 then return 0 end
             return math.sqrt(math.min(d1[1]^2+d1[2]^2+d1[3]^2,d2[1]^2+d2[2]^2+d2[3]^2))
         end
+        -- A joint's turn is sized against the turn it was already making: the smaller of the step out and the change
+        -- of the step in from the step before it (d0). A foot on a crank the rider is backpedalling to level (a tenth
+        -- of a second after the last push, gaining 60 rad/s^2) turns with it, 0.6, 0.9, 1.5 and 2.1 degrees a tick
+        -- here, and turns round when a One Footer takes it off the pedal: four ticks one way and then the other, a
+        -- corner, which the plain measure above sized at 2.10 degrees once a single trigger waited four ticks for the
+        -- other one (input.lua trick_modifier_post_seconds) and the footer started in that backpedal, not before it.
+        -- bd2fdf1f's files gave the same 2.10 with the footer started four ticks later. A turn that was not under
+        -- way, or one on top of a steady turn, is sized as before: this measure reads .58 degrees for that footer and
+        -- the same 1.09 for the tailwhips and 1.39 for the barspin as the plain one.
+        local function fresh_reversal(d0,d1,d2)
+            if d1[1]*d2[1]+d1[2]*d2[2]+d1[3]*d2[3]>=0 then return 0 end
+            local fresh=(d1[1]-d0[1])^2+(d1[2]-d0[2])^2+(d1[3]-d0[3])^2
+            return math.sqrt(math.min(fresh,d2[1]^2+d2[2]^2+d2[3]^2))
+        end
+        local STILL={0,0,0}
+        check(math.abs(fresh_reversal(STILL,{.05,0,0},{-.05,0,0})-.05)<1e-9,"a turn out and back on one tick is a jump")
+        check(math.abs(fresh_reversal({.01,0,0},{.06,0,0},{-.07,0,0})-.05)<1e-9,"and so is one on top of a steady turn")
+        check(math.abs(fresh_reversal({.01,0,0},{-.06,0,0},{.02,0,0})-.02)<1e-9,"and one against the turn under way")
+        check(fresh_reversal({.026,0,0},{.037,0,0},{-.05,0,0})<.012,"a joint already turning which turns round is a corner")
+        check(fresh_reversal(STILL,{.05,0,0},{.05,0,0})==0,"a steady turn is no jump")
         local function v3(p) if typeof(p)=="vector" then return {p.x,p.y,p.z} end return {p[1],p[2],p[3]} end
         local api={skater={pose=function(_,weight)
             if weight==MP.PROBE_WEIGHT then error("a joint's place has a position, a rotation or both",0) end
@@ -695,7 +778,10 @@ function Tests.run()
                         position=math.max(position,reversal(step(ea.position,e.position),step(e.position,ec.position)))
                     end
                     if ea and ec and e.rotation and ea.rotation and ec.rotation then
-                        rotation=math.max(rotation,reversal(turn(ea.rotation,e.rotation),turn(e.rotation,ec.rotation)))
+                        local ez=i>2 and rows[i-2].joints[id] or nil
+                        local before=ez and ez.rotation and turn(ez.rotation,ea.rotation) or STILL
+                        rotation=math.max(rotation,
+                            fresh_reversal(before,turn(ea.rotation,e.rotation),turn(e.rotation,ec.rotation)))
                     end
                 end
             end

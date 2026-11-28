@@ -1521,6 +1521,44 @@ local function same_selected(frame,bound)
     for _,name in ipairs(source_identity_names) do if frame.sample[name]~=bound[name] then return false end end
     return true
 end
+-- One line when a flight ends, for each flight that began with a hop or had trick input (Ride's air_tricks): how
+-- long and high it went, the hop, each trick started and how it ended, and why selections came to nothing. It
+-- never claims a score: banking is decided at the landing by score_runtime. Building it never raises.
+local FLIGHT_LINE_LIMIT=220
+local logged_flight
+local function flight_number(v,format) return finite(v) and string.format(format,v) or "?" end
+local function flight_count(v) return finite(v) and v>=0 and v%1==0 and string.format("%d",v) or "?" end
+local function flight_line(f)
+    local hop=f.hop=="quick" and "hop R3" or f.hop=="flick" and "hop flick "..flight_number(f.hop_strength,"%.2f") or "no hop"
+    local head=string.format("[BMX] Air %s s, rise %s m, up %s m/s, %s: ",flight_number(f.air,"%.2f"),
+        flight_number(f.rise,"%.2f"),flight_number(f.up,"%.2f"),hop)
+    local tail="; refused: too_late "..flight_count(f.too_late)..", no_modifier "..flight_count(f.no_modifier)
+        ..", unbuilt "..flight_count(f.unbuilt)..", same "..flight_count(f.same)..", busy "..flight_count(f.busy)
+        ..", unprimed "..flight_count(f.unprimed)..", invalidated "..flight_count(f.invalidated)
+        .."; not started "..flight_count(f.not_started).."; mid-turn touch "..flight_count(f.mid_turn)
+    local tricks=type(f.tricks)=="table" and f.tricks or {}
+    local room=FLIGHT_LINE_LIMIT-#head-#tail
+    local parts,used={},0
+    for i,e in ipairs(tricks) do
+        local name=type(e)=="table" and type(e.name)=="string" and e.name or "?"
+        local outcome=type(e)=="table" and (e.outcome=="caught" or e.outcome=="done" or e.outcome=="cut") and e.outcome or "?"
+        local part=name.." at "..flight_number(type(e)=="table" and e.at,"%.2f").." s "..outcome
+        local more=i<#tricks and #(", +"..(#tricks-i).." more") or 0
+        if used+(#parts>0 and 2 or 0)+#part+more>room then
+            parts[#parts+1]="+"..(#tricks-i+1).." more";break
+        end
+        parts[#parts+1]=part;used+=(#parts>1 and 2 or 0)+#part
+    end
+    return (head..(#parts>0 and table.concat(parts,", ") or "no trick")..tail):sub(1,FLIGHT_LINE_LIMIT)
+end
+local function log_flight(view)
+    local f=type(view)=="table" and rawget(view,"last_flight") or nil
+    if type(f)~="table" or rawequal(f,logged_flight) then return end
+    logged_flight=f
+    if type(R.log)~="function" then return end
+    local ok,line=pcall(flight_line,f)
+    if ok and type(line)=="string" then pcall(R.log,line) end
+end
 local function remember_ride(row)
     if type(row)~="table" or type(row.force_pending)~="boolean" or type(row.unknown)~="boolean"
         or type(row.stop_requested)~="boolean" or not finite(row.submitted) or row.submitted<0 or row.submitted%1~=0
@@ -1531,6 +1569,7 @@ local function remember_ride(row)
     if not ok then T.ride_unknown=true;return false end
     T.ride_status=detached
     if row.unknown then T.ride_unknown=true end
+    pcall(log_flight,rawget(row,"air_tricks"))
     return true
 end
 stop_ride=function(why)

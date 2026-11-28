@@ -123,17 +123,26 @@ function Tests.run()
             "only separately fixture-qualified mod landing banks local uncalibrated points")
         f.ride:stop("constructed completed pose cleanup")
     end)
-    case("a brief visible hand release does not count as full authored entry",function()
+    -- Rewritten in slice 1 (2026-11-28): a tap now plays the whole pose (trick_adapter.lua OneHand let_go), so a
+    -- brief hold enters all the way, recovers and scores. Before, it recovered from part way and scored nothing.
+    case("a brief hand tap plays the whole pose and scores it",function()
         local f=fixture();f.tick(true);f.tick(false);f.tick(false,true)
         local partial=f.tick(false,true)
-        check(partial.presentation_pose.release_left_hand>0,"visible partial release exists")
-        for _=1,12 do
+        check(partial.presentation_pose.release_left_hand>0,"visible release exists")
+        local completed,ticks
+        for k=1,20 do
             local row=f.tick(false)
-            check(not row.stop_requested and pose_event(row)==nil and row.mod_score.tricks==0,"early recovery is not a completed full pose")
+            check(not row.stop_requested,"the ride goes on")
+            if pose_event(row) then completed=row;ticks=k;break end
+            check(row.mod_score.tricks==0,"nothing is scored before the pose recovers")
         end
+        -- Picked on the tick before the partial one: 11 steps of entry, then 8 of recovery.
+        check(completed~=nil and ticks==18,"the tap's pose recovers 19 steps after its pick: "..tostring(ticks))
+        check(completed.mod_score.tricks==1 and completed.mod_score.pending_score==150,"one completed pose is pending")
+        f.tick(false);f.tick(false)
         f.want_land=true;local land=f.tick(true)
-        check(land.mod_score.banked_total==0 and land.mod_score.landed_combos==0,"a later clean support record cannot invent the missing pose")
-        f.ride:stop("constructed early release cleanup")
+        check(land.mod_score.banked_total==150 and land.mod_score.landed_combos==1,"a clean landing banks it")
+        f.ride:stop("constructed tap cleanup")
     end)
     case("measured recontact cancels an unfinished recovery rather than manufacturing catch",function()
         local f=fixture();f.start_full();f.tick(false);local recovering=f.tick(false)

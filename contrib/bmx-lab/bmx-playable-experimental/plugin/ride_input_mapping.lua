@@ -352,10 +352,12 @@ function Mapper:retire_hop(id, disposition)
     end
     return true, "none"
 end
+-- trick_counts is Input's own frozen table (input.lua Mapper:trick_counts), counted over this mapping's life.
 function Mapper:status()
     return { valid = self._valid, active = self._active, issue = self._issue,
         source = copy(self._source), actions = copy(self._actions), pending_hop = copy(self._pending),
         hop_counter = self._hop_counter, exhausted = self._exhausted == true,
-        uncertain = copy(self._uncertain), last_retired = copy(self._last_retired) }
+        uncertain = copy(self._uncertain), last_retired = copy(self._last_retired),
+        trick_counts = self._mapper:trick_counts() }
 end
 return Mapping

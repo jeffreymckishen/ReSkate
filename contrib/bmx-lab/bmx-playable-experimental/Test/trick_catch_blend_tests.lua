@@ -83,11 +83,14 @@ local function fixture(check)
         local z=2*n*H
         local source=options.source or {lease_handle=lease,generation=1,user=0,sequence="7",source_epoch="8",
             context_generation="9",observation_serial=tostring(500+n),observed_ms=tostring(1000+17*n),packet=n}
-        local body={mass=106,inertia_body={26,32,10},orientation={0,0,0,1},center_of_mass={0,1,z},
-            linear_velocity={0,0,2},angular_velocity={0,0,0}}
+        -- options.y and options.vy give the centre of mass a height and upward speed (a constructed flight); by
+        -- default it is held at 1 m with no upward speed, so the late refusal never acts.
+        local y,vy=options.y or 1,options.vy or 0
+        local body={mass=106,inertia_body={26,32,10},orientation={0,0,0,1},center_of_mass={0,y,z},
+            linear_velocity={0,vy,2},angular_velocity={0,0,0}}
         local sample={epoch=epoch,serial=tostring(100+n),time=1+n*H,seconds=H,mass=106,
-            inertia={x=26,y=32,z=10},rotation={0,0,0,1},position={x=0,y=1,z=z},
-            velocity={x=0,y=0,z=2},angular_velocity={x=0,y=0,z=0}}
+            inertia={x=26,y=32,z=10},rotation={0,0,0,1},position={x=0,y=y,z=z},
+            velocity={x=0,y=vy,z=2},angular_velocity={x=0,y=0,z=0}}
         local support={known=true,grounded_known=true,grounded=grounded,epoch=epoch,
             provenance="measured_rays_authored_wheel_geometry",native_collision_contact=false,
             landing_quality_available=false,reason="landing_quality_not_qualified",actor_lane="identity",
@@ -100,10 +103,13 @@ local function fixture(check)
             time=sample.time,seconds=H,body=body,sample=sample,source=source,
             owner={body_handle=owner,lease_handle=lease},gates={focused=true,menu_open=false},support=support,
             contact={grounded=grounded,support=support,decoded=decoded}}
+        -- options.neutral=false keeps the stick out on a step with no selection (a trick held).
+        local neutral=movement==255
+        if options.neutral~=nil then neutral=options.neutral end
         local actions={active=true,physics_epoch=epoch,h=H,source=source,movement=movement,
             handlebar=movement==34 and "left" or movement==44 and "right" or "none",
             tailwhip=movement==56 and "left" or movement==52 and "right" or "none",
-            bar_neutral=movement==255,rear_neutral=movement==255}
+            bar_neutral=neutral,rear_neutral=neutral}
         return raw,actions
     end
     function f:next(grounded,movement,options)
@@ -287,6 +293,181 @@ function Tests.run()
         check(ok==false and why=="stopped" and f.adapter:status().stopped==true,
             "support invalidation cannot resurrect a stopped channel owner")
     end)
+    -- Slice 1 (2026-11-28): the catch is automatic, a tap plays the whole pose, the take-off does not need the stick
+    -- in the middle, and a trick that cannot finish before the touch is not started. Steps are 1/60 s: the bar turns
+    -- in 19 and re-grips in 4, a pose enters in 11 and recovers in 8.
+    local function catch_event(receipt)
+        for _,e in ipairs(receipt.authored_events or {}) do if e.kind=="authored_channel_catch" then return e end end
+        return nil
+    end
+    local function pose_event(receipt)
+        for _,e in ipairs(receipt.authored_events or {}) do if e.kind=="authored_pose_recovery" then return e end end
+        return nil
+    end
+    -- A bar picked on the step after the first air step, then k more steps with the stick as given: the step the
+    -- turn came round (rotation released), the step its catch event came, and the last status.
+    local function bar_trace(f,neutral_from,steps)
+        f:step(true);f:step(false);f:step(false,34)
+        local around,event,last
+        for k=1,steps do
+            local receipt=f:step(false,255,{neutral=k>=neutral_from})
+            last=f.adapter:status()
+            if not around and not last.rotation_reserved then around=k end
+            if catch_event(receipt) then check(event==nil,"one catch event");event=k end
+        end
+        return around,event,last
+    end
+    case("a turn held with the stick out is caught as it comes round",function() -- case 13, fails on bd2fdf1f
+        local f=fixture(check)
+        local around,event,last=bar_trace(f,math.huge,30)
+        check(around==19 and event==23,"caught on step 19 and re-gripped by step 23: "..tostring(around).." "..tostring(event))
+        check(last.visual_targets.barspin_release==0 and math.abs(last.visual_targets.barspin)<1e-9,
+            "the re-grip ends with the bars straight and the hands back")
+        local c=last.counts
+        check(c.started_barspin==1 and c.caught_barspin==1 and c.scored_barspin==1 and c.busy==0 and c.too_late==0,
+            "started, caught and scored once")
+    end)
+    case("with the stick in the middle the catch falls on the same step as before",function() -- case 14, guard
+        local f=fixture(check)
+        -- The stick back in the middle 180 ms (11 steps) after the pick, as the chop-tricks pad lets go.
+        local around,event=bar_trace(f,11,30)
+        check(around==19 and event==23,"the old neutral catch timing: "..tostring(around).." "..tostring(event))
+    end)
+    case("a take-off with the stick out still arms the next step's pick",function() -- case 15, fails on bd2fdf1f
+        local f=fixture(check)
+        f:step(true);f:step(false,255,{neutral=false})
+        f:step(false,34,{neutral=false})
+        local st=f.adapter:status()
+        check(st.rotation_reserved==true,"the pick on the step after the take-off sample starts the turn")
+    end)
+    case("a pick while the last turn re-grips is used up, not queued",function() -- case 16, guard
+        local f=fixture(check)
+        f:step(true);f:step(false);f:step(false,34)
+        for _=1,19 do f:step(false) end
+        check(not f.adapter:status().rotation_reserved,"the first turn has come round")
+        f:step(false,34)
+        local busy=f.adapter:status()
+        check(not busy.rotation_reserved and math.abs(busy.visual_targets.barspin)<1e-9,"the busy pick starts nothing")
+        for _=1,6 do f:step(false) end
+        local after=f.adapter:status()
+        check(not after.rotation_reserved and after.counts.busy==1 and after.counts.started_barspin==1,
+            "nothing starts later from it, and it is counted busy")
+    end)
+    case("a tap of a one hander plays the whole pose",function() -- case 17, fails on bd2fdf1f
+        local f=fixture(check)
+        f:step(true);f:step(false);f:step(false,36)
+        local recovering,event
+        for k=1,24 do
+            local receipt=f:step(false)
+            local release=f.adapter:status().visual_targets.release_left_hand
+            if k>=2 and k<=11 then check(release==1,"the hand is all the way off through the entry: step "..k) end
+            if not recovering and k>11 and release<1 then recovering=k end
+            if pose_event(receipt) then check(event==nil,"one pose event");event=k;check(release==0,"the hand is back") end
+        end
+        check(recovering==12 and event==19,"recovers from step 11 over 8 steps: "..tostring(recovering).." "..tostring(event))
+        local c=f.adapter:status().counts
+        check(c.started_one_hander==1 and c.scored_one_hander==1,"started and scored once")
+        local flight=f.adapter:flight()
+        check(#flight==1 and flight[1].id==36 and flight[1].name=="One Hander Left" and flight[1].outcome=="done"
+            and math.abs(flight[1].at-H)<1e-9,"this flight's list names the pose, its start and that it was done")
+    end)
+    case("a one hander held longer is held until it is let go",function() -- case 18, guard
+        local f=fixture(check)
+        f:step(true);f:step(false);f:step(false,36)
+        local event
+        for k=1,40 do
+            local receipt=f:step(false,255,{neutral=k>24})
+            local release=f.adapter:status().visual_targets.release_left_hand
+            if k>=2 and k<=25 then check(release==1,"held off while the stick is out: step "..k) end
+            if pose_event(receipt) then event=k end
+        end
+        check(event==33,"recovers from the first step in the middle (25) over 8 steps: "..tostring(event))
+    end)
+    -- A constructed hop on the flat: the centre of mass leaves 1 m at VY0 (a full hop's 3.55 m/s) on the take-off
+    -- sample (k=0) and the wheels are back on the ground once it is below 1 m.
+    local VY0=3.55
+    local function fly(f,k,movement,options)
+        options=options or {}
+        local t=k*H
+        options.y,options.vy=options.y or 1+VY0*t-4.9*t*t,VY0-9.8*t
+        return f:step(k>0 and options.y<1,movement,options)
+    end
+    local C=Adapter.channels
+    case("a trick picked too late for the touch is not started",function() -- case 19, fails on bd2fdf1f
+        local t=24*H
+        local left=C.time_left(1,VY0,1+VY0*t-4.9*t*t,t)
+        check(math.abs(left-(1.088*2*VY0/9.8-t))<1e-9 and left<C.need.bar and left<C.need.tail,
+            "24 steps into the flight .388 s are left, short of the bar's and the tail's needs")
+        local f=fixture(check)
+        f:step(true)
+        local touched
+        for k=0,60 do
+            local movement=k==24 and 34 or k==28 and 52 or k==29 and 36 or 255
+            local receipt=fly(f,k,movement)
+            local st=f.adapter:status()
+            check(not st.rotation_reserved and st.visual_targets.barspin==0 and st.visual_targets.tailwhip==0
+                and st.visual_targets.release_left_hand==0,"nothing turns or lets go: step "..k)
+            check(receipt.authored_events==nil,"no event")
+            if k>0 and 1+VY0*k*H-4.9*(k*H)^2<1 then touched=k;break end
+        end
+        check(touched==44,"the constructed flight touches on step 44: "..tostring(touched))
+        local c=f.adapter:status().counts
+        check(c.too_late==3 and c.started_barspin==0 and c.started_tailwhip==0 and c.started_one_hander==0
+            and c.busy==0,"the bar, the tail and the pose are each counted too_late")
+    end)
+    case("a trick picked as the chop-tricks pad picks it starts and is caught in the air",function() -- case 20, guard
+        local f=fixture(check)
+        f:step(true)
+        local event
+        for k=0,43 do
+            local receipt=fly(f,k,k==17 and 34 or 255)
+            if catch_event(receipt) then event=k end
+        end
+        check(event==17+23,"started on step 17 and re-gripped on step 40, before the touch on 44: "..tostring(event))
+        local c=f.adapter:status().counts
+        check(c.started_barspin==1 and c.caught_barspin==1 and c.scored_barspin==1 and c.too_late==0,"counted")
+        local flight=f.adapter:flight()
+        check(#flight==1 and flight[1].name=="Barspin Left" and flight[1].outcome=="caught"
+            and math.abs(flight[1].at-17*H)<1e-9,"this flight's list: Barspin Left at 17 steps, caught")
+    end)
+    case("below the take-off height, or after a slow take-off, nothing is refused",function() -- case 21, guard
+        check(C.time_left(1,VY0,1-.07,.5)==nil and C.too_late(C.need.bar,1,VY0,1-.07,.5)==false,
+            "well below the take-off height the time left is unknown and the trick allowed")
+        check(C.time_left(1,VY0,1-.05,.75)~=nil,"a flat landing's last steps are still predicted")
+        check(C.time_left(nil,VY0,1,.1)==nil and C.time_left(1,VY0,0/0,.1)==nil and C.time_left(1,0,1,.1)==nil,
+            "a missing value or no upward take-off is unknown")
+        check(C.too_late(C.need.bar,1,.5,1.2,.6)==false,"a take-off slower than 1 m/s, rolling off a ledge, is not gated")
+        -- Through the preview: a hop off a ledge, the body 30 cm under its take-off height 40 steps in.
+        local f=fixture(check)
+        f:step(true);fly(f,0)
+        for k=1,40 do
+            local t=k*H
+            f:step(false,k==40 and 34 or 255,{y=k<20 and 1+VY0*t-4.9*t*t or .7,vy=VY0-9.8*t})
+        end
+        check(f.adapter:status().rotation_reserved,"the pick starts the turn")
+        -- And on the held fixture, at one height with no upward speed, every pick starts as before.
+        local g=fixture(check)
+        g:step(true);g:step(false)
+        for _=1,60 do g:step(false) end
+        g:step(false,44)
+        check(g.adapter:status().rotation_reserved and g.adapter:status().counts.too_late==0,"not gated")
+    end)
+    case("refusals the old counters missed are counted once each",function()
+        local f=fixture(check)
+        local raw,actions=f:next(false,34)
+        for _=1,2 do
+            local out=f.adapter:preview(raw,actions)
+            check(out.valid==false and out.issue=="neutral_ground_prime_required","not primed in the air")
+        end
+        check(f.adapter:counts().unprimed==1,"a pick before the ground prime is counted once, though previewed twice")
+        local before=f.adapter:counts()
+        check(rawequal(f.adapter:counts(),before) and rawequal(f.adapter:status().counts,before),
+            "the same frozen counts come back while nothing changes")
+        f:step(true);f:step(false);f:step(false,34);f:step(false)
+        f:invalidate((f:next(false)))
+        check(f.adapter:counts().invalidated==1 and not rawequal(f.adapter:counts(),before),
+            "a turn still going when support proof is lost is counted invalidated")
+    end)
     return {cases=cases,assertions=n}
 end
 return table.freeze(Tests)
@@ -381,7 +562,42 @@ function Tests.run()
     local next_row=both.tick(false)
     check(events(next_row)==nil,"paired catch edges do not replay on the next accepted step")
     both.ride:stop("constructed paired cleanup")
+    -- Input's take-off step is the adapter's take-off sample: both read the frame's contact.grounded (rule B1, no
+    -- carry). A stick already out on the take-off tick picks nothing (Input's baseline), and a pick on Input's
+    -- second air step starts the turn on that same tick, one step after the adapter's take-off sample.
+    local same=fixture();same.tick(true)
+    local takeoff=same.tick(false,"bar_left")
+    check(not takeoff.model.accepted_barspin.rotation_reserved,"a stick and LB out on the take-off tick pick nothing")
+    check(same.mapping:status().trick_counts.committed==0,"Input sends no selection on the take-off tick")
+    same.tick(false)
+    local picked=same.tick(false,"bar_left")
+    check(picked.model.accepted_barspin.rotation_reserved,"the next fresh push starts the turn on its own tick")
+    local second=fixture();second.tick(true);second.tick(false)
+    local early=second.tick(false,"bar_left")
+    check(early.model.accepted_barspin.rotation_reserved,"a pick on Input's second air step starts the turn")
+    for _=1,3 do second.tick(false) end
+    local landed=second.tick(true)
+    local flight=landed.air_tricks.last_flight
+    check(flight~=nil and flight.number==1 and flight.hop=="none" and #flight.tricks==1
+        and flight.tricks[1].name=="Barspin Left" and math.abs(flight.tricks[1].at-second.read.seconds)<1e-9
+        and flight.tricks[1].outcome=="cut" and flight.mid_turn==1 and landed.air_tricks.landed_mid_turn==1,
+        "the flight's record: Barspin Left one step after the take-off sample, cut by the touch")
+    check(table.isfrozen(landed.air_tricks) and rawequal(second.ride:status().air_tricks,landed.air_tricks),
+        "the record is frozen and shared, not copied, until the next flight")
+    -- A flight with no hop and no trick input builds no record (and so Core logs no line), after a trick flight too:
+    -- the adapter empties its list at the take-off, after Ride took the last flight's, and that empty list was read
+    -- as trick input once.
+    for _=1,6 do second.tick(false) end
+    local quiet=second.tick(true).air_tricks
+    check(quiet.flights==1 and rawequal(quiet.last_flight,flight),
+        "a quiet flight after a trick flight gives no record: flights "..tostring(quiet.flights))
+    local plain=fixture();plain.tick(true)
+    for _=1,4 do plain.tick(false) end
+    local plain_row=plain.tick(true).air_tricks
+    check(plain_row==nil or plain_row.last_flight==nil and plain_row.flights==0,"a plain flight gives no record")
+    same.ride:stop("constructed take-off cleanup");second.ride:stop("constructed take-off cleanup")
+    plain.ride:stop("constructed plain flight cleanup")
     local support=SupportInvalidationTests.run()
-    return {cases=3+support.cases,assertions=assertions+support.assertions}
+    return {cases=4+support.cases,assertions=assertions+support.assertions}
 end
 return table.freeze(Tests)

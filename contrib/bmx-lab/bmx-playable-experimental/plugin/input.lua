@@ -10,8 +10,17 @@ local defaults = {
     -- A little cubic response gives small ground corrections more room on the stick while keeping full lock.
     steer_curve = 0.3,
     hop_back_threshold = 0.72, hop_forward_threshold = 0.55, hop_lateral_limit = 0.35,
-    hop_flick_seconds = 0.30, hop_charge_seconds = 0.25, manual_threshold = 0.22,
+    -- A flick held back this long is a full hop, and the least flick hops at hop_flick_floor of it (about 0.22 m
+    -- of the full 0.61 m). At 0.25 s and a floor of 0.25 a quick flick rose about 4 cm, too little to feel.
+    hop_flick_seconds = 0.30, hop_charge_seconds = 0.12, hop_flick_floor = 0.6, manual_threshold = 0.22,
+    -- Once a flick is charging, the stick may stray this far sideways on its way forward before the hop is let go:
+    -- a thumb flicks in an arc, and at hop_lateral_limit an arc of more than about 20 degrees cancelled the hop.
+    hop_release_lateral_limit = 0.75,
     trigger_neutral = 0.05, max_sample_seconds = 0.10, modifier_threshold = 0.2,
+    -- In the air the stick at trick_threshold picks a trick. A stick held out picks again only once it has been
+    -- eased below trick_rearm, or moved into another slot. A modifier let go up to trick_modifier_pre_seconds
+    -- before the stick still counts, and a stick that found no trick waits trick_modifier_post_seconds for one.
+    trick_rearm = 0.45, trick_modifier_pre_seconds = 0.10, trick_modifier_post_seconds = 0.06,
     -- A flick hop's pull crosses the manual band in one to three frames, so a manual starts only once the stick
     -- has been in the band this long: a hop gets no nose-up kick on its way.
     manual_entry_seconds = 0.10,
@@ -41,6 +50,9 @@ local defaults = {
 -- (.01666666567) offline, six of which come to .0999999940. Compared within this much, both reach a threshold on
 -- the same step; within 1e-9 the offline world entered and carried a manual a step later than the game.
 local HELD_SLACK = 1e-6
+
+-- The air trick's modifiers, in this order: LB, RB, LT, RT.
+local MODIFIERS = 4
 
 local function finite(value)
     return type(value) == "number" and value == value and value > -math.huge and value < math.huge
@@ -72,6 +84,11 @@ local function sanitize(source)
     result.hop_lateral_limit = bounded("hop_lateral_limit", 0.10, 0.50)
     result.hop_flick_seconds = bounded("hop_flick_seconds", 0.04, 0.75)
     result.hop_charge_seconds = bounded("hop_charge_seconds", 0.02, 1.00)
+    result.hop_flick_floor = bounded("hop_flick_floor", 0.25, 1)
+    result.hop_release_lateral_limit = bounded("hop_release_lateral_limit", result.hop_lateral_limit, 0.9)
+    result.trick_rearm = bounded("trick_rearm", result.neutral_threshold + 0.05, result.trick_threshold - 0.10)
+    result.trick_modifier_pre_seconds = bounded("trick_modifier_pre_seconds", 0, 0.3)
+    result.trick_modifier_post_seconds = bounded("trick_modifier_post_seconds", 0, 0.3)
     result.manual_threshold = bounded("manual_threshold", 0.05, result.hop_back_threshold - 0.10)
     result.trigger_neutral = bounded("trigger_neutral", 0.01, 0.20)
     result.modifier_threshold = bounded("modifier_threshold", math.max(0.1, result.trigger_neutral + 0.05), 0.95)
@@ -126,10 +143,26 @@ end
 -- carry into a charge (_manual_established), and whether a landing may go into
 -- one (_land_armed), carry across it.
 function Mapper:_clear_gestures()
-    self._rear_armed, self._air_pitch_armed, self._trick_armed = false, false, false
+    self._rear_armed, self._air_pitch_armed, self._land_trick_armed = false, false, false
     self._hop_pending, self._charge_seconds, self._release_seconds = false, 0, 0
     self._manual_seconds, self._manual_side, self._manual_carry, self._manual_live = 0, nil, false, false
     self._air_turn_armed, self._air_turn_side, self._air_turn_least = false, 0, 0
+    -- The air trick's gesture (_air_trick). The first step in the air is its baseline (_trick_start). _trick_below:
+    -- the stick has been below trick_rearm since it last picked, so the next push is fresh; _trick_unspent: a fresh
+    -- push that reached trick_threshold where no trick is, so its first selecting slot is still fresh;
+    -- _trick_out: at trick_threshold or more on the last step. _trick_slot is the slot last remembered,
+    -- _trick_read_slot the slot of the latest step at trick_threshold, and _trick_last the trick picked last
+    -- (or the one the take-off's stick and chord would pick). A pending selection waits for its chord.
+    self._trick_start, self._trick_below, self._trick_unspent, self._trick_out = true, false, false, false
+    self._trick_slot, self._trick_read_slot, self._trick_last = -1, -1, catalog.none
+    self._trick_pending, self._trick_age, self._trick_kind = false, 0, "none"
+    -- How long ago a modifier was pressed with the stick not out (part way, say, from a manual held through
+    -- take-off), so the stick going out just after it is the press's (_air_trick).
+    self._trick_press_seconds = math.huge
+    -- Per modifier (LB, RB, LT, RT): on at the last step, how long since it was let go, whether it may still count
+    -- once let go (not used up by a pick since it was pressed), and whether the pending selection counts it.
+    local on, off, usable, pre = self._mod_on, self._mod_off, self._mod_usable, self._trick_pre
+    for i = 1, MODIFIERS do on[i], off[i], usable[i], pre[i] = false, math.huge, true, false end
 end
 
 function Mapper:reset()
@@ -156,9 +189,30 @@ function Mapper:configure(settings)
 end
 
 function Input.new(settings)
-    local mapper = setmetatable({ _settings = sanitize(settings), _grounded = true, _device = 0 }, Mapper)
+    local mapper = setmetatable({ _settings = sanitize(settings), _grounded = true, _device = 0,
+        -- Made once here and refilled on a reset, so a step in the air makes no table.
+        _mod_on = {}, _mod_off = {}, _mod_usable = {}, _trick_pre = {},
+        -- What the air trick did, for the ride's log. They count over the mapper's life: a reset, a lost source
+        -- or a new flight does not clear them, so a reader takes the change over a flight.
+        _count_fired = 0, _count_committed = 0, _count_no_modifier = 0, _count_unbuilt = 0, _count_same = 0,
+        _count_held = 0, _counts = nil }, Mapper)
     mapper:reset()
     return mapper
+end
+
+-- The air trick's counts: fired (a fresh push, slot change or press opened a selection), committed (a trick was
+-- sent), the selections dropped for no modifier, for no built trick there, or for the trick just picked, and
+-- held (the stick reached trick_threshold but had not been eased back since it last picked). The same frozen
+-- table comes back until a count changes.
+function Mapper:trick_counts()
+    local counts = self._counts
+    if counts == nil then
+        counts = table.freeze({ fired = self._count_fired, committed = self._count_committed,
+            no_modifier = self._count_no_modifier, unbuilt = self._count_unbuilt, same = self._count_same,
+            held = self._count_held })
+        self._counts = counts
+    end
+    return counts
 end
 
 -- The right stick on the ground. Part way back is a manual, its height set by
@@ -200,7 +254,8 @@ function Mapper:_ground(rear, seconds, out)
     if self._hop_pending then
         local carry = self._manual_carry
         self._manual_seconds = 0
-        if not aligned then
+        -- A charge starts only with the stick straight back (aligned), but goes on with it this far out of line.
+        if math.abs(rear.x) > settings.hop_release_lateral_limit then
             self._hop_pending = false
             if carry then self._rear_armed, self._manual_carry = true, false end
             return
@@ -220,7 +275,7 @@ function Mapper:_ground(rear, seconds, out)
             out.preload = self._charge_seconds / settings.hop_charge_seconds
             if rear.y >= settings.hop_forward_threshold then
                 out.hop_pressed, out.hop_kind = true, "flick"
-                out.hop_strength = clamp(out.preload, 0.25, 1)
+                out.hop_strength = clamp(out.preload, settings.hop_flick_floor, 1)
                 out.preload, self._hop_pending, self._manual_carry = 0, false, false
                 return
             end
@@ -253,21 +308,29 @@ end
 -- stick still holds from take-off, or, once the stick has been back in the
 -- middle, one it is pulled into before landing. A trick modifier, or the
 -- stick pushed over for a trick, takes that away until the middle again. Only
--- a stick that has been back in the middle in this flight selects a trick
--- (_air_trick), so one held at the top of the band since take-off, or full
--- back charging a hop, is still the manual. Taken for a trick, both were lost
--- on a single step's lost support. A nose manual is held the same way, so a
--- landing with the stick forward lands back in one.
-function Mapper:_air_manual(rear, raw)
+-- a stick that has been back in the middle in this flight counts as pushed
+-- over (_land_trick_armed), so one held at the top of the band since take-off,
+-- or full back charging a hop, is still the manual. Taken for a trick, both
+-- were lost on a single step's lost support. A trick picked on this step
+-- (committed) takes it away too, as a pick with a modifier just let go has no
+-- modifier on. A nose manual is held the same way, so a landing with the stick
+-- forward lands back in one. _land_trick_armed keeps the arming tricks had
+-- before they could be picked from a stick eased part way back: armed the way
+-- tricks are now, below trick_rearm, a manual at 0.35 pulled to the top of its
+-- band would lose the landing.
+function Mapper:_air_manual(rear, raw, committed)
     local settings = self._settings
     if rear.y > -settings.manual_threshold then self._manual_held, self._manual_established = false, false end
     if rear.y < settings.manual_threshold then self._nose_held = false end
-    if not self:_modifiers_neutral(raw) or self._trick_armed and rear.magnitude >= settings.trick_threshold then
+    if not self:_modifiers_neutral(raw) or self._land_trick_armed and rear.magnitude >= settings.trick_threshold
+        or committed then
         self._land_armed, self._manual_held, self._manual_established = false, false, false
         self._nose_held = false
     elseif rear.magnitude <= settings.neutral_threshold then
         self._land_armed = true
     end
+    if rear.magnitude <= settings.neutral_threshold then self._land_trick_armed = true
+    elseif rear.magnitude >= settings.trick_threshold then self._land_trick_armed = false end
 end
 
 function Mapper:_air_pitch(front, out)
@@ -310,35 +373,223 @@ function Mapper:_modifiers_neutral(raw)
         and raw.left_trigger <= self._settings.trigger_neutral and raw.right_trigger <= self._settings.trigger_neutral
 end
 
-function Mapper:_air_trick(rear, raw, out)
-    local settings = self._settings
-    if rear.magnitude <= settings.neutral_threshold then self._trick_armed = true; return end
-    if not self._trick_armed or rear.magnitude < settings.trick_threshold then return end
-    -- Unsupported/busy selections consume their gesture too. A modifier change
-    -- with the selecting stick still held must not create a late trick.
-    self._trick_armed = false
-    local lt, rt = raw.left_trigger > settings.modifier_threshold, raw.right_trigger > settings.modifier_threshold
-    local lb, rb = raw.left_shoulder, raw.right_shoulder
-    local set = -1
-    if lb and rt then set = 0
-    elseif rb and lt then set = 1
-    elseif lb and rb then set = 2
-    elseif lb then set = 3
-    elseif rb then set = 4
-    elseif lt and rt then set = 5
-    elseif lt then set = 6
-    elseif rt then set = 7 end
+-- The modifier set the catalog numbers its tricks by (catalog.lua), or -1 with none.
+local function chord_set(lb, rb, lt, rt)
+    if lb and rt then return 0 end
+    if rb and lt then return 1 end
+    if lb and rb then return 2 end
+    if lb then return 3 end
+    if rb then return 4 end
+    if lt and rt then return 5 end
+    if lt then return 6 end
+    if rt then return 7 end
+    return -1
+end
+
+-- The right stick's slot: 0 forward, then round to the right, 4 back. Forward and back are 60 degrees wide.
+local function slot_at(degrees)
+    degrees = degrees % 360
+    if degrees < 30 or degrees > 330 then return 0 end
+    if degrees > 150 and degrees < 210 then return 4 end
+    return math.floor((degrees + 22.5) / 45) % 8
+end
+
+local function stick_degrees(rear)
     local degrees = math.atan2(rear.x, rear.y) * 180 / math.pi
     if degrees < 0 then degrees = degrees + 360 end
-    local slot
-    if degrees < 30 or degrees > 330 then slot = 0
-    elseif degrees > 150 and degrees < 210 then slot = 4
-    else slot = math.floor((degrees + 22.5) / 45) % 8 end
-    out.movement = catalog.select(set, slot)
-    if set == 3 and slot == 4 then out.handlebar = "left"
-    elseif set == 4 and slot == 4 then out.handlebar = "right"
-    elseif set == 5 and slot == 2 then out.tailwhip = "right"
-    elseif set == 5 and slot == 6 then out.tailwhip = "left" end
+    return degrees
+end
+
+local function stick_slot(rear)
+    return slot_at(stick_degrees(rear))
+end
+
+-- A held stick counts as moved into another slot only once it is this many degrees past the edge of the slot
+-- remembered. Without it a stick and LB held through take-off at about 110 degrees, drifting a few degrees across
+-- the edge between the one hander and the barspin, picked a trick by itself, and one wobbling on that edge picked
+-- on every step (40 in 40 steps, the input review of slice 1).
+local SLOT_KEEP_DEGREES = 8
+
+local function kept_slot(degrees, remembered)
+    if remembered >= 0 and (slot_at(degrees - SLOT_KEEP_DEGREES) == remembered
+        or slot_at(degrees + SLOT_KEEP_DEGREES) == remembered) then
+        return remembered
+    end
+    return slot_at(degrees)
+end
+
+-- Slots 0, 1 and 7 never pick a trick: the forward stick left over from a hop's pop sweeps up to 40 degrees
+-- either way, so a trick there would start by itself.
+local function selecting(slot)
+    return slot >= 2 and slot <= 6
+end
+
+-- The built trick a modifier set and slot pick, with the bar or tail turn it asks for; catalog.none for the rest.
+-- A trick snaps from the slots beside it, so a stick that misses by a slot still picks it. The eight picks that
+-- were exact before (34, 44, 52, 56, 36, 42, 66, 72) are unchanged. Sets 0, 1 and 2 and both triggers straight
+-- back have no trick built.
+local function snap(set, slot)
+    if not selecting(slot) then return catalog.none, "none", "none" end
+    if set == 3 then
+        if slot == 2 or slot == 6 then return 36, "none", "none" end -- One Hander Left
+        return 34, "left", "none" -- Barspin Left
+    elseif set == 4 then
+        if slot == 2 or slot == 6 then return 42, "none", "none" end -- One Hander Right
+        return 44, "right", "none" -- Barspin Right
+    elseif set == 5 then
+        if slot <= 3 then return 52, "none", "right" end -- Tailwhip Right
+        if slot >= 5 then return 56, "none", "left" end -- Tailwhip Left
+    elseif set == 6 then return 66, "none", "none" -- One Footer Left
+    elseif set == 7 then return 72, "none", "none" end -- One Footer Right
+    return catalog.none, "none", "none"
+end
+
+-- A trigger goes on above modifier_threshold and, once on (was), stays on until it is back at trigger_neutral: a
+-- finger resting near the threshold went on and off, and each time on was a fresh press, a One Footer every six
+-- steps for as long as it rested there.
+local function modifier_on(settings, raw, i, was)
+    if i == 1 then return raw.left_shoulder end
+    if i == 2 then return raw.right_shoulder end
+    local value = i == 3 and raw.left_trigger or raw.right_trigger
+    return value > settings.modifier_threshold or was == true and value > settings.trigger_neutral
+end
+
+function Mapper:_count(name)
+    self[name] = self[name] + 1
+    self._counts = nil
+end
+
+-- The take-off step is the trick's baseline and never picks one. A stick held out then, and the modifiers on
+-- then, are not fresh: a stick and button held through take-off pick nothing by themselves, even when the stick
+-- drifts across a slot's edge into the same trick.
+function Mapper:_trick_baseline(rear, raw)
+    local settings = self._settings
+    local on, off, usable, pre = self._mod_on, self._mod_off, self._mod_usable, self._trick_pre
+    for i = 1, MODIFIERS do
+        local now = modifier_on(settings, raw, i)
+        on[i], off[i], usable[i], pre[i] = now, now and 0 or math.huge, true, false
+    end
+    self._trick_start, self._trick_pending, self._trick_unspent = false, false, false
+    local held = rear.magnitude >= settings.trick_rearm
+    self._trick_below, self._trick_out = not held, rear.magnitude >= settings.trick_threshold
+    self._trick_slot, self._trick_read_slot, self._trick_last = -1, -1, catalog.none
+    if held then
+        local slot = stick_slot(rear)
+        self._trick_slot = slot
+        if self._trick_out then self._trick_read_slot = slot end
+        self._trick_last = snap(chord_set(on[1], on[2], on[3], on[4]), slot)
+    end
+end
+
+-- A trick in the air needs a chord and the stick out (trick_threshold, in a selecting slot) at the same time,
+-- and one of them fresh: a push from below trick_rearm, the stick moved into another slot, or a modifier pressed
+-- with the stick out. So the button may come before or after the stick. A fresh event opens a pending selection;
+-- each step it reads the chord (a modifier on now, or let go no more than trick_modifier_pre_seconds before it
+-- opened and pressed since the last pick) and the latest slot the stick was out in, so a curved flick reads
+-- where it ended up. It picks once that gives a built trick, except that a single trigger waits
+-- trick_modifier_post_seconds for the other one (both are a tailwhip), and a slot change onto the trick just
+-- picked picks nothing. Otherwise it is dropped once that window has closed, or once the stick is let go below
+-- trick_rearm. A pick sends a one-step pulse, as before: movement, and handlebar or tailwhip for a spin.
+-- Before this, only a stick that had been in the middle in this flight picked, on the step it reached
+-- trick_threshold, with its modifier already down and in the exact slot; the rest was thrown away without a word.
+-- Returns whether a trick was picked on this step.
+function Mapper:_air_trick(rear, raw, out, seconds)
+    local settings = self._settings
+    if self._trick_start then self:_trick_baseline(rear, raw); return false end
+    local on, off, usable, pre = self._mod_on, self._mod_off, self._mod_usable, self._trick_pre
+    local pressed = false
+    for i = 1, MODIFIERS do
+        local now = modifier_on(settings, raw, i, on[i])
+        if now then
+            if not on[i] then pressed, usable[i] = true, true end
+            off[i] = 0
+        elseif on[i] then
+            off[i] = 0 -- let go on this step
+        else
+            off[i] = off[i] + seconds
+        end
+        on[i] = now
+    end
+    local magnitude = rear.magnitude
+    local was_out, out_now = self._trick_out, magnitude >= settings.trick_threshold
+    local gone = magnitude < settings.trick_rearm
+    self._trick_out = out_now
+    if pressed and not out_now then self._trick_press_seconds = 0
+    else self._trick_press_seconds = self._trick_press_seconds + seconds end
+    if gone then self._trick_below, self._trick_unspent = true, false end
+    local fresh
+    if out_now then
+        local degrees = stick_degrees(rear)
+        local slot = slot_at(degrees)
+        local picks = selecting(slot)
+        self._trick_read_slot = slot
+        if self._trick_below then
+            self._trick_below, self._trick_slot = false, slot
+            if picks then fresh = "push" else self._trick_unspent = true end
+        elseif kept_slot(degrees, self._trick_slot) ~= self._trick_slot then
+            self._trick_slot = slot
+            if picks then
+                fresh = self._trick_unspent and "push" or "slot"
+                self._trick_unspent = false
+            end
+        end
+        if pressed and picks and fresh ~= "push" then fresh = "press" end
+        -- A modifier pressed with the stick part way out (0.45 to 0.70), the stick then going on out within
+        -- trick_modifier_pre_seconds: the press is the fresh half. A button and then the stick picked nothing from a
+        -- stick that had not been below trick_rearm, as from a manual near the top of its band through a hop.
+        if not fresh and not was_out and picks
+            and self._trick_press_seconds <= settings.trick_modifier_pre_seconds + HELD_SLACK then
+            fresh = "press"
+        end
+        -- Pushed out again without being eased back: not fresh, and counted so a log can say so.
+        if not fresh and not was_out and picks and not self._trick_pending then self:_count("_count_held") end
+    end
+    local opened = false
+    if fresh then
+        if not self._trick_pending then
+            self._trick_pending, self._trick_age, self._trick_kind, opened = true, 0, fresh, true
+            local window = settings.trick_modifier_pre_seconds + HELD_SLACK
+            for i = 1, MODIFIERS do pre[i] = not on[i] and usable[i] and off[i] <= window end
+            self:_count("_count_fired")
+        elseif fresh ~= "slot" then
+            -- A push or a press while a slot change waits makes it fresh enough to pick the same trick again.
+            self._trick_kind = fresh
+            -- A press starts the single trigger's wait again: timed from the stick, LT three or four steps after it
+            -- and RT a step later gave a One Footer, and the Tailwhip was then refused as busy.
+            if fresh == "press" then self._trick_age, opened = 0, true end
+        end
+    end
+    if not self._trick_pending then return false end
+    if not opened then self._trick_age = self._trick_age + seconds end
+    -- A modifier on while a selection waits counts until it closes, so a trigger tapped for three steps with the
+    -- stick out is still a One Footer when the wait for the other trigger ends.
+    for i = 1, MODIFIERS do
+        if on[i] and usable[i] then pre[i] = true end
+    end
+    local set = chord_set(on[1] or pre[1], on[2] or pre[2], on[3] or pre[3], on[4] or pre[4])
+    local id, handlebar, tailwhip = snap(set, self._trick_read_slot)
+    local closed = self._trick_age >= settings.trick_modifier_post_seconds - HELD_SLACK
+    local built = id ~= catalog.none
+    local same = built and self._trick_kind == "slot" and id == self._trick_last
+    if built and not same and (closed or gone or (set ~= 6 and set ~= 7)) then
+        out.movement, out.handlebar, out.tailwhip = id, handlebar, tailwhip
+        self._trick_last, self._trick_pending, self._trick_press_seconds = id, false, math.huge
+        -- The modifiers that took part are used up: let go, they no longer count for the next pick.
+        for i = 1, MODIFIERS do
+            if on[i] or pre[i] then usable[i] = false end
+            pre[i] = false
+        end
+        self:_count("_count_committed")
+        return true
+    end
+    if same or closed or gone then
+        self._trick_pending = false
+        for i = 1, MODIFIERS do pre[i] = false end
+        if same then self:_count("_count_same")
+        elseif set == -1 then self:_count("_count_no_modifier")
+        else self:_count("_count_unbuilt") end
+    end
+    return false
 end
 
 local numeric_fields = { "left_x", "left_y", "right_x", "right_y", "pedal", "brake", "left_trigger", "right_trigger" }
@@ -448,8 +699,9 @@ local function update(self, source, context, seconds, allow_zero)
             self._manual_seconds, self._manual_carry, self._manual_live = 0, false, false
         end
     else
-        self:_air_manual(rear, raw)
-        self:_air_trick(rear, raw, out)
+        -- The trick first, so the landing's manual knows whether a trick was picked on this step.
+        local committed = self:_air_trick(rear, raw, out, seconds)
+        self:_air_manual(rear, raw, committed)
         self:_air_pitch(front, out)
         self:_air_turn(front, out)
     end

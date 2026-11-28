@@ -722,19 +722,28 @@ function Tests.run()
         -- here, and turns round when a One Footer takes it off the pedal: four ticks one way and then the other, a
         -- corner, which the plain measure above sized at 2.10 degrees once a single trigger waited four ticks for the
         -- other one (input.lua trick_modifier_post_seconds) and the footer started in that backpedal, not before it.
-        -- bd2fdf1f's files gave the same 2.10 with the footer started four ticks later. A turn that was not under
-        -- way, or one on top of a steady turn, is sized as before: this measure reads .58 degrees for that footer and
-        -- the same 1.09 for the tailwhips and 1.39 for the barspin as the plain one.
+        -- bd2fdf1f's files gave the same 2.10 with the footer started four ticks later. Only such a corner is sized
+        -- so: a step out more than three times the step in, the start of a larger turn the other way (that footer's
+        -- is 32.9 degrees against 2.10). A turn back of like size is a jump at its whole size however many ticks the
+        -- way out took: sized against the step before alone, a joint ramped out over two ticks and back read 0 at any
+        -- size (the review of 2026-11-28: bumps of 5 to 30 degrees in four to six ticks passed). This measure reads
+        -- .58 degrees for that footer and the same 1.09 for the tailwhips and 1.39 for the barspin as the plain one.
         local function fresh_reversal(d0,d1,d2)
             if d1[1]*d2[1]+d1[2]*d2[2]+d1[3]*d2[3]>=0 then return 0 end
+            local n1,n2=d1[1]^2+d1[2]^2+d1[3]^2,d2[1]^2+d2[2]^2+d2[3]^2
+            if n2<9*n1 then return math.sqrt(math.min(n1,n2)) end
             local fresh=(d1[1]-d0[1])^2+(d1[2]-d0[2])^2+(d1[3]-d0[3])^2
-            return math.sqrt(math.min(fresh,d2[1]^2+d2[2]^2+d2[3]^2))
+            return math.sqrt(math.min(fresh,n2))
         end
         local STILL={0,0,0}
         check(math.abs(fresh_reversal(STILL,{.05,0,0},{-.05,0,0})-.05)<1e-9,"a turn out and back on one tick is a jump")
-        check(math.abs(fresh_reversal({.01,0,0},{.06,0,0},{-.07,0,0})-.05)<1e-9,"and so is one on top of a steady turn")
+        check(math.abs(fresh_reversal({.01,0,0},{.06,0,0},{-.07,0,0})-.06)<1e-9,"and so is one on top of a steady turn")
         check(math.abs(fresh_reversal({.01,0,0},{-.06,0,0},{.02,0,0})-.02)<1e-9,"and one against the turn under way")
-        check(fresh_reversal({.026,0,0},{.037,0,0},{-.05,0,0})<.012,"a joint already turning which turns round is a corner")
+        check(math.abs(fresh_reversal({.04,0,0},{.04,0,0},{-.04,0,0})-.04)<1e-9,"a ramp out and back is a jump")
+        check(math.abs(fresh_reversal({.037,0,0},{.037,0,0},{-.1,0,0})-.037)<1e-9,"and so is a turn back under three times it")
+        check(math.abs(fresh_reversal(STILL,{.03,0,0},{-.57,0,0})-.03)<1e-9,"a jump into a larger turn is sized whole")
+        check(fresh_reversal({.026,0,0},{.037,0,0},{-.57,0,0})<.012,
+            "a joint already turning which starts a much larger turn the other way is a corner")
         check(fresh_reversal(STILL,{.05,0,0},{.05,0,0})==0,"a steady turn is no jump")
         local function v3(p) if typeof(p)=="vector" then return {p.x,p.y,p.z} end return {p[1],p[2],p[3]} end
         local api={skater={pose=function(_,weight)

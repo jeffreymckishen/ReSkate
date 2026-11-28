@@ -5,7 +5,7 @@
   "quota_file_count": 122,
   "expected_processes": 63,
   "expected_cases": 1671,
-  "expected_assertions": 413050,
+  "expected_assertions": 413053,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -412,10 +412,10 @@
       "sha256": "A55C3CB57DA291FECBBA2E777FDB6EA5A1C429BCA501ABC018AF45464B6D6784"
     },
     {
-      "bytes": 51586,
+      "bytes": 52491,
       "destination": "one_hander_integration_tests.lua",
       "source": "Test/one_hander_integration_tests.lua",
-      "sha256": "7E2C515185C68A3A55E740E27BC503E00C8953904FF6ADD2D8793E303A4F2B3F"
+      "sha256": "12B15163625A9B3042F163FFFD67B016B439C1DCD4E3FC3FFD017A188243FB64"
     },
     {
       "source": "Test/playable_grade_spawn_tests.lua",
@@ -1228,7 +1228,7 @@
       "expected_assertions": 60
     },
     {
-      "expected_assertions": 1095,
+      "expected_assertions": 1098,
       "suite": "one_hander_integration_tests",
       "invoked": "one_hander_integration_tests",
       "context": "flat",

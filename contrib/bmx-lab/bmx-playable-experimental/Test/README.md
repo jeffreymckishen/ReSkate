@@ -150,13 +150,22 @@ for one tick through any air trick') sized a joint's turn by the smaller of the 
 start into the cranks' backpedal to level in its fixture: the foot turns with the crank 0.6, 0.9, 1.5 and 2.1 degrees
 a tick and turns round when the footer takes it off the pedal. A probe with bd2fdf1f's input.lua, the footer started
 4 air ticks later, gave the same 2.10, so any footer that starts in that backpedal showed it before this slice too.
-Four ticks one way and then the other is a corner, not a jump on one tick, so a joint's turn is now sized against the
-turn it was already making: the smaller of the step out and the change of the step in from the step before it. That
-reads 0.58 degrees for that footer, 0 for the left one and the one handers, and the same 1.09 for the tailwhips and
-1.39 for the barspin as the plain measure; the limit stays 2 degrees, and the hips and the joints' places keep the
-plain measure (1 mm). Five checks on made-up steps hold the new one: a jump from still, one on top of a steady turn
-and one against the turn under way are sized as before, and a corner and a steady turn are not jumps. Whether a
-player sees the foot turn round on a footer started as the cranks go level only the game can show.
+Four ticks one way and then a much larger turn the other way is a corner, not a jump on one tick, so such a corner is
+now sized against the turn the joint was already making: where the step out is more than three times the step in (that
+footer's is 32.9 degrees against 2.10), the reading is the smaller of the step out and the change of the step in from
+the step before it. Every other turn back is sized as before, by the smaller of the two steps. That reads 0.58 degrees
+for that footer, 0 for the left one and the one handers, and the same 1.09 for the tailwhips and 1.39 for the barspin
+as the plain measure; the limit stays 2 degrees, and the hips and the joints' places keep the plain measure (1 mm).
+The first form of this measure, committed in b2f7013b, sized every turn back against the step before it, and a
+reviewer told to refute it did (2026-11-28, codex-reports/tricks-20261128/review1): a joint ramped out over two ticks
+or more and back read 0 at any size, and bumps of 5, 8 and 30 degrees put into a pose over four to six ticks passed
+where the plain measure failed them. With the three-times rule those fail again, and the reviewer's one-tick faults of
+2.5 and 4 degrees are caught wherever the plain measure caught them. Eight checks on made-up steps hold it: a jump from
+still, one on top of a steady turn, one against the turn under way, a ramp out and back, a turn back under three times
+the step in and a jump from still into a larger turn are all sized whole, and a corner and a steady turn are not
+jumps. Left as it was, by either measure: a fault that snaps and stays, one along a turn under way (it reads its size
+less the turn's rate) and one inside the footer's own entry of about 33 degrees a tick. Whether a player sees the foot
+turn round on a footer started as the cranks go level only the game can show.
 
 Known, and left as it is. The late gate predicts a landing at the take-off height, so a hop
 off a ledge refuses a late pick that would have fit, until the body is 0.06 m below its take-off height; trials on a
@@ -216,19 +225,96 @@ flick's strength dropped from the record (the flick record case); and the landin
 rule (r7).
 
 The counts. Before, the plan had 63 suites, 1,626 cases and 409,762 assertions, all passing and pinned. Now it has 63
-suites, 1,671 cases and 413,050 assertions: two_hop_landing_tests from 4 cases and 7,309 assertions to 35 and 7,436,
+suites, 1,671 cases and 413,053 assertions: two_hop_landing_tests from 4 cases and 7,309 assertions to 35 and 7,436,
 trick_catch_blend_tests from 9 and 368 to 20 and 1,270, ride_score_wiring_tests from 20 and 3,970 to 22 and 4,045,
 one_hander_score_tests from 4 and 51 to 4 and 76, bike_physics_tests from 70 and 5,696 to 70 and 7,817 (no new case,
-the calibration's assertions) and one_hander_integration_tests from 10 and 1,057 to 11 and 1,095 (the flight line
-case, the footer pick's waits and the five checks of the turn measure); every other suite keeps its counts, the two
+the calibration's assertions) and one_hander_integration_tests from 10 and 1,057 to 11 and 1,098 (the flight line
+case, the footer pick's waits and the eight checks of the turn measure); every other suite keeps its counts, the two
 tick_cost suites among them (18 and 88, 2 and 25). The first full run after the slice (2026-11-28, 10:31 to 10:38)
-passed 62 of 63, failing only the pose no-jump case with its plain measure. With the measure changed as above, three
-full runs (10:54 to 11:17: one before the plan was renewed and two after) each passed 63 of 63 with these counts, the
-last two with identical results. Renewed with them: the plan (Test/two_cycle_tests.json), its hash in
-Test/prepare.ps1, and Test/core_session_renewable_fixture.lua, which carries the Core's new lines. Test/README.md is
-not pinned.
+passed 62 of 63, failing only the pose no-jump case with its plain measure. With the measure's first form, three full
+runs (10:54 to 11:17) each passed 63 of 63 with 413,050 assertions, and b2f7013b pinned those. With the measure as it
+is now, three more (14:04 to 14:27: one before the plan was renewed and two after) each passed 63 of 63 with these
+counts, the last two with identical results (codex-reports/tricks-20261128/final-3). Renewed with them: the plan
+(Test/two_cycle_tests.json) and its hash in Test/prepare.ps1; Test/core_session_renewable_fixture.lua, which carries
+the Core's new lines, was renewed with b2f7013b and is unchanged since. Test/README.md is not pinned.
 
-None of it has a game trial yet.
+Game trials, 2026-11-28: thirty-four launches, t961 to t994, on one PC, read by the main session, by a reader who was
+not shown that reading and by a refuter who was given it (codex-reports/tricks-20261128/review1; the scenarios'
+offline predictions are in result-slice1.txt beside it). Twenty-five ran this slice's plugin files (b2f7013b): t961 to
+t965 and t971 to t988 with the rider placed on a plaza, t966 and t967 at the default start. t968 to t970 ran
+bd2fdf1f's files on the same plaza as the baseline. All thirty-four loaded the mod once, with 0 ERROR lines, one
+Shutdown line and no crash dump.
+
+The scenarios, each run three times unless said. A hop is R3 unless said, and every time is counted from the take-off
+sample. chop-tw-start (the stick and LB 200 to 520 ms after R3; t961, t975, t982): Barspin Left caught at 0.17, 0.22
+or 0.23, 0.28 and 0.33 s, then 'too_late 1' and no trick for the three later ones. chop-tw-order (t962, t976, t983):
+LB before the stick, with it, and 40 ms after it each gave Barspin Left caught; LB 80 ms after the stick gave
+'too_late 1, no_modifier 1'; LT, the stick, then RT gave Whip Right caught (the catalog's name for the tailwhip),
+never a One Footer; LB tapped and let go 40 ms before the stick gave Barspin Left caught. chop-tw-hold (t963, t977,
+t984): the stick held 180, 300, 500 and 700 ms each gave Barspin Left caught, and both triggers held 500 ms gave Whip
+Right caught. chop-tw-norecentre (flick hops with the stick taken straight from the pop to the trick; t971, t979,
+t986): Barspin Right at 0.07 s caught and One Hander Right at 0.07 s done, twice each. chop-tw-tap (t972, t980, t987):
+RB and the stick tapped for 80 and 140 ms gave One Hander Right done, and LT tapped 80 ms gave One Footer Left done 4
+steps later; the third hop is below. chop-tw-sides (t973, t981, t988): One Hander Left, One Hander Right, One Footer
+Left, One Footer Right done, Barspin Left caught from the back-left slot, and 'unbuilt 1' for both triggers straight
+back. chop-flickhop (t964, t978, t985): a 40 ms pull read flick 0.60 and rose 0.21 m, an 80 ms pull read 0.65, 0.66
+and 0.78 (0.25 to 0.37 m), a 120 ms pull 0.92, 0.92 and 1.00, and the 260 ms pull, the curved flick and the flick that
+strays sideways each read 1.00 and rose 0.61 m. chop-poptricks (t965, once): eight of eight tricks caught or done.
+chop-alltricks (t974, once): the eight tricks, two air-turn hops with 'no trick' and the flick at 1.00. Of the 125
+flight lines printed, 113 have every count at 0, six have too_late 1, three too_late 1 and no_modifier 1, and three
+unbuilt 1; busy, unprimed, invalidated, not started and mid-turn touch are 0 in all of them. The game log folds a line
+that repeats the one before it into 'Repeated N more times' and prints that about 5 s late, so flights are counted by
+their time stamps (claude-chop/runs/round15-20261128/tools/flights.py).
+
+Against the baseline on the same plaza and scripts: chop-flickhop's six flicks rose 0.03, 0.05, 0.10 and 0.61 m and
+then made no hop twice on bd2fdf1f's files (t970, from the rider's position rows), against 0.21, 0.25, 0.51, 0.61,
+0.61 and 0.61 m (t964). chop-tw-hold's score line read 40 in the last picture on the bike on the old files (t969) and
+80 with this slice (t963): the holds of 500 and 700 ms and the held tailwhip no longer miss their catch.
+chop-tw-start's line read 80 on both (t961, t968): its four early barspins bank on the old files too, and the
+difference there, three late picks refused where they were started and snapped at the landing, shows in no picture. A
+ride cost 3.23 to 3.50 ms a tick on the plaza with this slice (23 rides, mean 3.31) against 3.21 to 3.27 ms on the old
+files (3 rides); two rides had one tick over 8 ms (8.60 and 8.37) where the old files' longest was 6.54. Getting on
+and off at the default start was as before (t966: three Mounts rode, the board back 2.46 to 2.51 s after each ride;
+t967: two, 2.35 and 2.36 s).
+
+What did not go as predicted. One: chop-tw-tap's third hop, RB and the stick held 300 ms, printed 'One Hander Right at
+0.30 s cut' in three of three. Picked 18 steps up, the pose enters for 11 steps, is held until the stick comes back 18
+steps after the pick and recovers for 8, which ends on step 44, the step the wheels touch. The same hold picked a step
+earlier was done (t965). A pose does not let go by itself as a turn is caught by itself, and the comment in
+trick_adapter.lua that a 300 ms hold has the hand back 2 steps before the touch is not true in the game. Two: the late
+refusal is a step generous in the game. For the 3.39 m/s take-off it predicts the touch 45.16 steps up; the game flew
+44 steps (Air 0.73 s) in 18 of the 23 plaza launches and 45 (0.75 s) in five (t963, t973, t974, t975, t988, the same
+five whose ticks cost 3.39 to 3.50 ms where the others cost 3.23 to 3.33; why is not known). So the last pick it
+accepts of each kind (a bar 21 steps up, a tail 19, a pose 25) ends its re-grip or its recovery on the touch step of a
+44-step flight: the offline walk at 44 steps says such a turn prints 'caught' and scores nothing, as the Whip Right at
+0.32 s of t962 and t976 would have; the log has no score line to check that. Three: the flick's strength counts real
+frame time, so the same quick pull does not give the same hop twice (0.65 to 0.78 above). Four: one barspin started at
+0.27 s where 0.28 or 0.30 was predicted (t976: that hop left the ground 3 steps after R3, not 2). Five: in t974 four
+hops made while riding rose 0.50 to 0.79 m with the same 0.75 s in the air (the ground there is not level); the
+refusal's flat rule reads such a flight as up to 51 steps long, the limit described above. The first two are the next
+slice's first items; this slice's plugin files are left as they were trialled.
+
+Also seen. Every launch whose script ends on the bike ended with 'The ride stopped. Going back to the skateboard.'
+when the trials' virtual controller went away, on the old files as well, so that ending is the script's. In t961 alone
+the reason logged for it was 'current Core Source/Follow/body/epoch force guard refused' and not the input source's
+cleanup, on the same tick as the others (1,839 ticks into the ride): that guard is older than this slice and is one of
+two checks that can see the controller go first; no other launch since t611 shows it. The logs of eight of this
+slice's plaza launches and of the baseline's t970 end before any line about the skateboard, the script being over. Not
+tried: a real hand and a real controller, a trick off a ledge or onto a kerb, tricks from a grind or a manual, and the
+HUD's score beyond the four pictures named.
+
+The same batch ran nine launches of bd2fdf1f's files for round fourteen's open points. At the kerb (t989 to t991):
+t990 logged the kerb rule's own hold with state 401 while the mod was idle, 'Kerb hold: the rider is on the board in
+state 401, held still for 1 s ... Y goes back to the game, whose Y steps them off.', and its end '(moving)' 13.3 s
+later, both for the first time from this rule in a launch; in t989 and t991 the Return itself waited on a board held
+in state 403 and said so, and the rider was on the board about 27 s after the ride. No idle held 403 came up. On the
+merged ReSkate (t992 to t994, the first launches of bd2fdf1f there): no error line and the normal ending; in t992 the
+first Mount stopped 1.2 s after its A while taking the controller ('capture authority lost: authority_lost', with a
+62.6 ms frame gap in that second) and the next two rode; in t993 the first ride ended 'following body observation
+unavailable' while coasting and the board was back 20.6 s later, about 78 m on, and the second rode; t994 rode 1,986
+ticks to its Return. A ride ended by a lost capture is in no other trial since t611 on either ReSkate; the body-read
+ending is (t627, t648, t700, t761, t772, t865, t871). Three launches cannot say whether the merged ReSkate does either
+more often.
 
 ## A board held on a kerb in bike mode, 2026-11-28
 

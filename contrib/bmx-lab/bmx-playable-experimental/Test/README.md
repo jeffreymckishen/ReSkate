@@ -5,7 +5,7 @@
 Round thirteen changes only what the HUD's help line says in four situations, and adds log lines. How the bike rides,
 every timing, the number of tries, the looks, rays, placements and waits, the mask that keeps Y from the game, the
 Mount 0.32 s after a guard press is let go, the leak's word and the arrive press's 'The bike didn't come.' stay as they
-were. The game trials that showed each situation are named below; none of the new lines has been seen in the game.
+were. The game trials that showed each situation are named below; the trials of the new lines are at the section's end.
 
 A. A held Y under the guard (y_button.lua). In t882 a rider in bike mode held Y 4 s, and the HUD kept the guard's line,
 'Getting the bike ready: stand still.', which never said that the bike waits for Y to be let go. Now a guard press
@@ -40,7 +40,11 @@ skateboard: let go of the controls.' to a rider who had let go. Now, while the r
 way (from its Y to its answer), the line is 'The game kept you on foot. Trying again: stand still and let go of the
 controls.' (80, for both sets of controls). While that request waits for released controls, a look or Core's
 refusal the old line stays; the 4 s notice and 'Press A to get up.' still come first; a fall or any other answer
-clears it, and a Return after a new Mount starts with the ordinary line.
+clears it, and a Return after a new Mount starts with the ordinary line. A second pass: the line gives way to the
+ordinary one as soon as a request's rider reads on the board (state 100), until that request's answer. In game trial
+t895 the request after a kept one put the rider on the board, who read state 100 for about half a second before the
+switch reported the board, and by the code the first version would have kept the kept line up all that time with the
+rider already on the board (no picture caught it). An answer that keeps the rider on foot again brings it back.
 
 What the words claim that no launch has tried: that pressing Y after a stopped Return gets the board (LB + A) or asks
 for the bike (bike mode) once the controller is back, since the harness could not reconnect its pad; that a real
@@ -64,18 +68,61 @@ controller cases, the kept line on the second request, the five kept answers and
 precondition); the no_board case, both new-Mount cases and the lengths pass, as guards. In the remount routes suite
 the case where the real switch refuses five pulses for an unplugged controller now expects the controller line; it
 fails on 4fcff47b's entry file. Two mutants were checked: carrying the controller flag into a new Return fails only
-the new-Mount readiness_lost case, and never clearing the kept flag fails only the down-and-fall case.
+the new-Mount readiness_lost case, and never clearing the kept flag fails only the down-and-fall case. The second
+pass adds three two cycle entry cases, with the switch held settling for 60 ticks: t895's request after a kept one
+putting the rider on the board (the kept line on each of 30 ticks on foot, then the ordinary line on every tick to the
+skateboard, for both controls); the same with one tick of the switch's passing state between (the settle line on that
+tick); and a rider on the board, then on foot again and kept once more (the request after it has the kept line on
+every tick). All three fail on 82a32fd3's bmx_playable_entry.lua. A mutant that clears the flag on an on-foot read
+fails the first at its first tick on foot.
 
-The plan went from 63 suites, 1,551 cases and 406,449 assertions to 63 suites, 1,571 cases and 406,946
+The plan went from 63 suites, 1,551 cases and 406,449 assertions to 63 suites, 1,574 cases and 407,068
 assertions, all passing, and those counts are pinned in the plan: the button suite from 100 cases and 48,352
-assertions to 110 and 48,478, the two cycle entry suite from 144 and 7,133 to 154 and 7,504, and the remount
-routes suite stays at 116 and 2,597.
+assertions to 110 and 48,478, the two cycle entry suite from 144 and 7,133 to 157 and 7,626 (154 and 7,504 before
+the second pass), and the remount routes suite stays at 116 and 2,597.
 
 trial_sum.py (runs\round9-20261125\tools) now prints 'Return after ride N: pad gone (harness): ...' for a Return one
 of whose own TRIAL_GEAR rows ended failed with one of the three refusals; on the round-nine logs it tags t662, t781,
 t848 and t885's second Return, and not t830, t886, t633, t663 or t782.
 
-None of it has a game trial yet.
+Game trials of the first pass (82a32fd3), 2026-11-27: twenty-one launches, t887 to t907, on one PC. The candidate ran
+with the trials' logger on the play ReSkate (t887 to t896, t898 to t901, t907) and on the one with the hook fix (t897,
+t906), and the first pass's final files ran without a logger on the play ReSkate (t902, t905) and on the merged one
+(t903, t904). Every launch loaded the mod, logged no ERROR line, reached the game's normal ending line and left no
+dump. All four lines were seen whole on screen.
+
+A. With Y held 5 s on foot the picture 0.2 to 0.8 s after the press shows the guard's line and the next, about 3.5 s
+after it, 'Let go of Y to get on the bike.' (t887, t890; also t888 and t889); held 5 s on the board it is 'Let go of
+Y to step off the board for the bike.' (t887, t890). The change at 1 s falls between pictures. The request began 0.31
+to 0.33 s after Y was up, as before.
+
+B. Held 7 s, the press was dropped 5.99 s after it began, with 'Y was held too long. Let go of Y, then press Y
+again.' logged and on screen for its 4 s (t888). Let go at 5.8 s, it was dropped 0.2 s later with the same word,
+which there asks for a Y already let go (t889). A 240 ms tap after each brought the bike.
+
+C. With the trials' controller unplugged half a second into a Return (a script that ends at the Return chord, the
+game left open 14 s more), five requests were refused in 1.5 s, the Return stopped as before, and the line stayed on
+screen: 'Check the controller is connected, then press Y to ride.' in bike mode (t891) and '... for your board.'
+with bike mode off (t892). It also happened by itself on the final files, when a script ran out during a ride (t902).
+The controller never comes back in these launches, so pressing Y once it is reconnected, a short dropout and a real
+controller remain untried.
+
+D, by chance. At a Return on level ground the game kept a still rider on foot twice and the third request got the
+board (t895). The two pictures taken during the second request show 'The game kept you on foot. Trying again: stand
+still and let go of the controls.', and the three before them the ordinary line. In each kept request the game had
+done nothing for 3.75 to 4.6 s before the script's own presses made the rider jump; such a jump is not read as down,
+so the line would follow a player's own jump too. That launch's log is where the second pass's fault was found. No
+launch reached a Return on the hill.
+
+What did not change: ordinary 240 ms Y taps in bike mode did what they did before (t896, t897, t898, t902, t903,
+t907: no let-go line, no Y reaching the game, the y section of a riding tick 0.038 to 0.043 ms as on c25), and the
+scenarios c25 was accepted on matched it in Mount, Return and tick-cost figures (t899 to t901, t904 to t906). What
+went wrong was traffic or older behaviour: riders knocked off, or Mounts refused, beside a bus, cars and trucks (t893,
+t894, t896, t897, t899, t902), and a step-off stopped with 'That didn't finish.' when the SDK revoked its Y pulse
+(t905, as t637). In t894 a Mount chord pressed by a rider knocked down on the skateboard showed round twelve's 'Press
+A to get up, then press Y.': that line's first launch after a real fall. Not tried: bike mode off for A, B and D;
+A, B and D on the merged ReSkate; the second pass's files. The review, with what it could not check, is
+claude-chop/runs/round13-20261127/review-v/result.txt.
 
 ## HUD lines, 2026-11-27
 

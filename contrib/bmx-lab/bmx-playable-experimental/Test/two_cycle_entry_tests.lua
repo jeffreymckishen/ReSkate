@@ -2523,6 +2523,62 @@ function Tests.run()
                 "kept, then "..row[1]..": the third request under way is not told as kept: "..tostring(h.entry:status().phase).." "..h.toggles.." "..under3.." "..kept3)
         end
     end)
+    -- t895: the request after a kept one put the rider on the board, and they read state 100 for about half a second
+    -- before the switch reported it. From that read to the skateboard the HUD has the ordinary line, not the kept one.
+    -- The switch is held settling for 60 ticks here, so the rider reads on the board well before the answer.
+    local function on_board_line(f,name)
+        local ticks,wrong=0,{}
+        for _=1,400 do
+            f.tick();local s=f.entry:status();if s.phase~="returning" then break end
+            ticks+=1;local help=f.entry:help_line();if help~=RETURNING then wrong[#wrong+1]=tostring(help) end
+        end
+        local s=f.entry:status()
+        check(s.phase=="skateboard" and f.toggles==2 and ticks>0 and #wrong==0,
+            name..": on the board before the answer, the ordinary line to the skateboard: "..tostring(s.phase).." "..f.toggles.." "..ticks.." "..table.concat(wrong," | "))
+    end
+    case("t895: the request after a kept one puts the rider on the board: the ordinary line from that read until the skateboard",function()
+        for _,controls in {"lb_a","y"} do
+            local f=refused({"keep","give"},nil,controls);f.settle_ticks=60
+            to_request(f,2)
+            -- Every tick of a long request with the rider on foot keeps the kept line: only a read on the board clears it.
+            for i=1,30 do
+                f.tick();local s=f.entry:status();local help=f.entry:help_line()
+                check(s.stock_attempted and s.phase=="returning" and help==RETURN_KEPT,controls..": on foot, tick "..i.." of the second request: "..tostring(help))
+            end
+            f.stock=100
+            on_board_line(f,controls)
+        end
+    end)
+    case("t895, with the switch's passing state between: the settle line on that tick, then the ordinary line on the board",function()
+        for _,controls in {"lb_a","y"} do
+            local f=refused({"keep","give"},nil,controls);f.settle_ticks=60
+            local s=to_request(f,2);f.tick(5);s=f.entry:status()
+            check(s.stock_attempted and f.entry:help_line()==RETURN_KEPT,controls..": the second request under way on foot: "..tostring(f.entry:help_line()))
+            f.stock=403;f.tick();s=f.entry:status()
+            check(s.stock_attempted and s.phase=="returning" and f.entry:help_line()=="Waiting for the rider to settle.",
+                controls..": neither on the board nor on foot: "..tostring(f.entry:help_line()))
+            f.stock=100
+            on_board_line(f,controls)
+        end
+    end)
+    case("a rider on the board, then on foot again, and kept once more: the request after it has the kept line again",function()
+        local f=refused({"keep","keep","give"});f.settle_ticks=60
+        local s=to_request(f,2);f.tick(5)
+        check(f.entry:help_line()==RETURN_KEPT,"the second request under way on foot: "..tostring(f.entry:help_line()))
+        f.stock=100;f.tick(3)
+        check(f.entry:status().stock_attempted and f.entry:help_line()==RETURNING,"on the board during it: "..tostring(f.entry:help_line()))
+        f.stock=504
+        s=to_request(f,2,true)
+        check(f.toggles==2 and not s.stock_attempted and s.phase=="returning" and said(f,"The game kept the rider on foot after the Return's Y")==2,
+            "on foot again, the second request ends kept on foot: "..f.toggles.." "..tostring(s.phase).." "..stand_log(f))
+        local under,wrong=0,{}
+        for _=1,400 do
+            f.tick();s=f.entry:status();if s.phase~="returning" then break end
+            if s.stock_attempted and f.toggles==3 then under+=1;if f.entry:help_line()~=RETURN_KEPT then wrong[#wrong+1]=tostring(f.entry:help_line()) end end
+        end
+        check(s.phase=="skateboard" and f.toggles==3 and under>0 and #wrong==0,
+            "the third request under way on foot has the kept line: "..tostring(s.phase).." "..f.toggles.." "..under.." "..table.concat(wrong," | "))
+    end)
     case("a Return after a new Mount says the ordinary line on its first try, though the last Return ended kept on foot",function()
         local f=refused({"keep","give"})
         local s=settle(f,4000)

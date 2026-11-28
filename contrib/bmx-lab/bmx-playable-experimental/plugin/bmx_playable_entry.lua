@@ -1957,6 +1957,10 @@ function Entry.new(R,Runtime,Survey,options)
         end
         -- A request's rider seen down while it was under way, so its answer is not told as one the game kept on foot.
         if return_down and stock_attempted then stand.down_seen=true end
+        -- A request after a kept one that puts the rider on the board is no longer one the game kept on foot. In t895
+        -- the rider read state 100 for half a second before the switch reported the board, and the HUD said they were
+        -- kept on foot while they stood on it. Only the HUD reads kept, and an answer that keeps them on foot sets it again.
+        if observed==100 and stock_attempted and stand then stand.kept=false end
         -- Only a tick that the game could take the switch at both ends counts toward the limit. Time in another
         -- window or a menu, when no Y may be sent, does not run out a Return that is waiting to send one. A gap
         -- between ticks, as when the game stops ticking out of focus, counts as no more than 250 ms.

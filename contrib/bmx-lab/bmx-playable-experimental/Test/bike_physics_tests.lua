@@ -745,22 +745,33 @@ function T.run()
         -- back, as their authored events count them. With the 1 m hop's .55 s tail and .45 s bar both landed mid-turn.
         local C=require("./trick_adapter").channels
         local twelfth=math.rad(30)
+        -- Slice 2: the turn's re-grip and a held pose's let-go read the flight as the preview does, from the take-off
+        -- sample (the first step off the ground) and each step's measured height (trick_adapter.lua regrip, let_go).
         local function trick(r,kind,pick)
             local bar,tail,hand,foot=C.Model.new(),C.Model.new(),C.OneHand.new(),C.OneFoot.new()
             local stepped,started,finished,steepest,turned=true,false,nil,0,0
+            local y0,vy0=r.off and r.heights[r.off],r.off and r.rising[r.off]
             for step=1,#r.grounded do
                 local grounded=r.grounded[step]
                 local picked=step==pick
                 local neutral=not (step>=pick and step<pick+11)
                 local free=not hand.active and not foot.active
-                local next_bar=C.Model.advance(bar,h,grounded,picked and kind=="barspin" and "left" or "none",neutral,C.bar_seconds,free)
-                local next_tail=C.Model.advance(tail,h,grounded,picked and kind=="tailwhip" and "right" or "none",neutral,C.tail_seconds,free)
+                local air=bar.airborne and not grounded and r.off~=nil
+                local elapsed=air and (step-r.off)*h or nil
+                local regrip=air and (bar.rotating or tail.rotating) and C.regrip(y0,vy0,r.heights[step],elapsed) or nil
+                local let_go=air and (hand.active or foot.active) and C.too_late(C.need.let_go,y0,vy0,r.heights[step],elapsed)
+                local next_bar=C.Model.advance(bar,h,grounded,picked and kind=="barspin" and "left" or "none",neutral,C.bar_seconds,free,
+                    regrip)
+                local next_tail=C.Model.advance(tail,h,grounded,picked and kind=="tailwhip" and "right" or "none",neutral,C.tail_seconds,
+                    free,regrip)
                 if not next_bar or not next_tail then stepped=false;break end
                 local can_pose=not next_bar.rotating and not next_bar.waiting and next_bar.release==0
                     and not next_tail.rotating and not next_tail.waiting and next_tail.release==0
                 local takeoff=not bar.airborne and next_bar.airborne
-                local next_hand=C.OneHand.advance(hand,h,grounded,takeoff,picked and kind=="one hander",neutral,can_pose and not foot.active,"left")
-                local next_foot=C.OneFoot.advance(foot,h,grounded,takeoff,picked and kind=="one footer",neutral,can_pose and not hand.active,"left")
+                local next_hand=C.OneHand.advance(hand,h,grounded,takeoff,picked and kind=="one hander",neutral,
+                    can_pose and not foot.active,"left",let_go)
+                local next_foot=C.OneFoot.advance(foot,h,grounded,takeoff,picked and kind=="one footer",neutral,
+                    can_pose and not hand.active,"left",let_go)
                 if kind=="barspin" or kind=="tailwhip" then
                     local before,after=kind=="barspin" and bar or tail,kind=="barspin" and next_bar or next_tail
                     started=started or after.rotating
@@ -796,9 +807,11 @@ function T.run()
             end
         end
         -- The late refusal (trick_adapter.lua time_left and its needs), against these same stepped flights: a pick is
-        -- allowed if and only if the trick finishes in the air, or it is refused at most one step before the last
+        -- allowed if and only if the trick finishes in the air, or it is refused at most two steps before the last
         -- pick that does, and a pick 19 or 20 steps after R3 is never refused. The adapter reads the take-off sample
-        -- (the first step off the ground) and each pick step's measured centre of mass and frame time.
+        -- (the first step off the ground) and each pick step's measured centre of mass and frame time. Slice 2 made
+        -- that one step two: the margin went from half a step to 2 for the game's 44-step flights, which these
+        -- flights (45 steps at 3.39 m/s, as predicted) do not have.
         local function gate(r,kind,pick)
             local need=kind=="barspin" and C.need.bar or kind=="tailwhip" and C.need.tail or C.need.pose
             local left=C.time_left(r.heights[r.off],r.rising[r.off],r.heights[pick],(pick-r.off)*h)
@@ -816,7 +829,8 @@ function T.run()
                     local allowed,fits=gate(r,kind,pick),finishes(r,kind,pick)
                     local where=string.format("%s: a %s picked %d steps after R3",what,kind,late)
                     check(not allowed or fits,where.." is allowed but does not finish in the air")
-                    check(allowed or not fits or not finishes(r,kind,pick+1),where.." finishes but is refused")
+                    check(allowed or not fits or not finishes(r,kind,pick+1) or not finishes(r,kind,pick+2),
+                        where.." finishes but is refused")
                     if full and (late==19 or late==20) then check(allowed,where.." is refused") end
                 end
             end
@@ -2478,6 +2492,46 @@ function T.run()
             check(M.length(M.sub(more(one,two),M.tensor(body,M.mul(one.balance_torque,h),true)))<1e-9,
                 string.format("on the rear wheel alone the rider's %.0f N*m is taken twice: %.6f rad/s more",M.length(one.balance_torque),M.length(more(one,two))))
         end
+    end)
+    -- Slice 2, item c, step 1: after a full hop from 4 m/s (R3 on step 40), a second hop made on the k-th step either
+    -- wheel is on the ground again, through this file's delayed command path (a command acts on the step after it
+    -- is made, as in the game) and through its immediate one. Returns the second flight's rise, from the measured
+    -- centre of mass on the step its command was made, as full_hop measures it, or nil when it was not applied.
+    local function second_hop(k,immediate)
+        local flat=Ground.plane(0,0)
+        local measured,pops,ground,air,start,top=nil,{},0,false,nil,-math.huge
+        run({steps=200,speed=4,immediate=immediate,controls=function(step,body)
+            measured=body
+            if step==40 then return {hop=true} end
+            if #pops~=1 then return {} end
+            local samples=contacts(flat,body,0)
+            local on=false
+            for i=1,2 do on=on or samples[i].contact.status=="hit" and Forces.eligible_support(body,samples[i],.005,.10) end
+            if not on then air=true elseif air then ground+=1 end
+            return air and ground==k and {hop=true} or {}
+        end,each=function(step,body,out)
+            if out.valid and out.hop_applied then
+                pops[#pops+1]=step
+                if #pops==2 then start=measured.center_of_mass[2] end
+            end
+            if #pops==2 then top=math.max(top,body.center_of_mass[2]) end
+        end})
+        return start and top-start or nil
+    end
+    case(function() -- A second hop made on the first grounded step after a landing rises fully on the delayed path.
+        -- Measured for slice 2's decision (input.lua hop_early_seconds sends on the first grounded update): this file's
+        -- delayed path and two_hop_landing_tests' pipeline both integrate a command a step after it is made, and there
+        -- the first grounded step rises fully. The brief's 3.5 cm on the first step came from sim_world's immediate
+        -- integration, where the landing's downward speed cancels the pop before the contact solver adds anything.
+        -- Here: delayed 0.521, 0.582 and 0.600 m on steps 1, 2 and 3; immediate 0.445, 0.525 and 0.583 m.
+        local delayed,immediate={},{}
+        for k=1,3 do delayed[k],immediate[k]=second_hop(k),second_hop(k,true) end
+        local function show(t) return string.format("%s, %s, %s",tostring(t[1]),tostring(t[2]),tostring(t[3])) end
+        check(delayed[1] and delayed[2] and delayed[3] and immediate[1] and immediate[2] and immediate[3],
+            "every second hop is applied: "..show(delayed).."; "..show(immediate))
+        check(delayed[1]>=.5 and delayed[2]>=delayed[1] and delayed[3]>=delayed[2] and delayed[3]<=.65,
+            "on the delayed path the first grounded step's hop rises fully: "..show(delayed))
+        check(immediate[1]<delayed[1],"integrated at once it rises less: "..show(immediate))
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

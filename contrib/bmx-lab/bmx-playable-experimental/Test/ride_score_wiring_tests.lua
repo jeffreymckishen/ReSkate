@@ -357,8 +357,9 @@ local function fixture(options)
         if f.started then f.advance() end
         f.started=true;f.clear=not grounded
         f.pad.right_x=selection=="hand" and -1 or 0
-        -- "back" and "forward" move the right stick alone, for a flick hop.
-        f.pad.right_y=(selection=="bar" or selection=="back") and -1 or selection=="forward" and 1 or 0
+        -- "back" and "forward" move the right stick alone, for a flick hop; "manual" holds it part way back.
+        f.pad.right_y=(selection=="bar" or selection=="back") and -1 or selection=="forward" and 1
+            or selection=="manual" and -.53 or 0
         f.pad.buttons.lb=selection=="bar" or selection=="hand";f.pad.buttons.rb=false
         f.pad.left_trigger=0;f.pad.right_trigger=0
         local result=f.observe()
@@ -620,6 +621,98 @@ function Tests.run()
             "the record: a flick at the least strength, 0.6, and no trick: "..tostring(flight and flight.hop_strength))
         check(flight.rise>.15 and flight.rise<.3,string.format("the least flick rises about 0.21 m: %.3f",flight.rise))
         f.ride:stop("constructed flick record cleanup")
+    end)
+    -- Slice 2: the record's new fields through the real Mapping and Ride. A trick put on with the pop (input.lua
+    -- trick_early_seconds), a manual pulled into in the air (live on the touchdown), and R3 pressed five steps before
+    -- a touch (hop_early_seconds), each its own flight; the adapter's released reads 0 where it has no such count.
+    case("slice 2's flight record: an early trick, a landing manual and an early hop",function()
+        local f=fixture({integrated_body=true})
+        for _=1,8 do f.tick() end
+        local last
+        -- Ticks pad(i) from the pop (i=1) until 60 ticks after the first touch; returns that touch's tick and the new
+        -- flight records in order.
+        local function fly(pad)
+            local air,touch,records=false,nil,{}
+            for i=1,200 do
+                local selection,quick=pad(i)
+                local row=f.tick(nil,selection,quick)
+                check(not row.stop_requested,"the ride goes on at tick "..i)
+                if not f.last_contact.grounded then air=true elseif air and not touch then touch=i end
+                local flight=row.air_tricks and row.air_tricks.last_flight
+                if flight and not rawequal(flight,last) then last=flight;records[#records+1]=flight end
+                if touch and i>=touch+60 and #records>0 and f.last_contact.grounded then break end
+            end
+            return touch,records
+        end
+        local _,a=fly(function(i) if i==1 then return "bar",true end return i<=6 and "bar" or nil end)
+        check(#a==1 and a[1].hop=="quick" and a[1].early==1 and #a[1].tricks==1 and a[1].tricks[1].name=="Barspin Left"
+            and a[1].hop_early==0 and a[1].land_manual==0 and a[1].released==0,
+            "LB and the stick with R3: a Barspin Left counted early: "..#a.." "..tostring(a[1] and a[1].early).." "
+            ..tostring(a[1] and a[1].hop_early).." "..tostring(a[1] and a[1].land_manual).." "..tostring(a[1] and a[1].released))
+        local touch,b=fly(function(i)
+            if i==1 then return nil,true end
+            return i>=20 and i<=60 and "manual" or nil
+        end)
+        check(touch and #b==1 and b[1].land_manual==1 and b[1].early==0 and b[1].hop_early==0 and #b[1].tricks==0,
+            "the stick part way back in the air lands into the manual: "..tostring(b[1] and b[1].land_manual))
+        local _,c=fly(function(i) return nil,i==1 or i==touch-5 end)
+        check(#c==2 and c[1].hop_early==0 and c[2].hop=="quick" and type(c[2].hop_early)=="number"
+            and c[2].hop_early>.07 and c[2].hop_early<.1 and c[2].land_manual==0 and c[2].early==0,
+            "R3 five steps before the touch: a second flight from an early hop: "..#c.." "..tostring(c[2] and c[2].hop_early))
+        check(c[2].rise>.5 and c[2].up>3,string.format("the early hop is a full one: rise %.3f m, up %.3f m/s",c[2].rise,c[2].up))
+        f.ride:stop("constructed slice 2 record cleanup")
+    end)
+    -- Slice 2's integration: the adapter's released count and its "late" outcome (trick_adapter.lua NEED.let_go and
+    -- the touch's re-grip mark) through the real Mapping, Ride and integrated body. Flies one R3 hop with pad(air)
+    -- on each tick, air counting the steps in the air so far; push, if given, takes push[2] m/s off the upward speed
+    -- before air step push[1], a test stand-in for touching down on something higher than the take-off predicts.
+    -- Returns the touch's air step count, the flight's record and the last Ride row.
+    local function slice2_fly(f,pad,push)
+        local air,steps,record,row=0,nil,nil,nil
+        local before=f.ride:status().air_tricks
+        local last=before and before.last_flight
+        for i=1,200 do
+            if push and air==push[1] then
+                local v=f.body_model.linear_velocity
+                f.body_model.linear_velocity={v[1],v[2]-push[2],v[3]}
+            end
+            row=f.tick(nil,pad(air),i==1)
+            if not f.last_contact.grounded then air+=1 elseif air>0 and not steps then steps=air end
+            local flight=row.air_tricks and row.air_tricks.last_flight
+            if flight and not rawequal(flight,last) then last=flight;record=flight end
+            if steps and air>0 and i>=steps+60 then break end
+        end
+        return steps,record,row
+    end
+    case("a one hander held into the touch on a real hop lets go by itself, is done and counted released",function()
+        local f=fixture({integrated_body=true})
+        for _=1,8 do f.tick() end
+        -- Held from 18 steps up, as the game's 3 of 3 cut launches, and on past the touch.
+        local steps,r,row=slice2_fly(f,function(air) return air>=18 and air<70 and "hand" or nil end)
+        check(steps and steps>=44 and steps<=45 and not row.stop_requested,"a full R3 hop: "..tostring(steps))
+        check(r~=nil and r.released==1 and #r.tricks==1 and r.tricks[1].name=="One Hander Left" and r.tricks[1].outcome=="done",
+            "the record: One Hander Left done, released 1: "..tostring(r and r.released).." "
+            ..tostring(r and r.tricks[1] and r.tricks[1].outcome))
+        local c=row.model.accepted_barspin.counts
+        check(c.started_one_hander==1 and c.scored_one_hander==1 and c.released==1,"the adapter's counts")
+        f.ride:stop("constructed released pose cleanup")
+    end)
+    case("a barspin whose re-grip the touch cut reaches the record as late",function()
+        local f=fixture({integrated_body=true})
+        for _=1,8 do f.tick() end
+        local function bar(air) return air>=20 and air<22 and "bar" or nil end
+        local steps,r=slice2_fly(f,bar)
+        check(steps==45 and r~=nil and #r.tricks==1 and r.tricks[1].outcome=="caught",
+            "unpushed, the bar picked 20 steps up is caught in the air: "..tostring(steps).." "
+            ..tostring(r and r.tricks[1] and r.tricks[1].outcome))
+        -- Half a metre a second off at step 24 lands it on step 43, inside the 4-step re-grip the prediction gave.
+        local cut,late,row=slice2_fly(f,bar,{24,.5})
+        check(cut==43 and late~=nil and not rawequal(late,r) and #late.tricks==1 and late.tricks[1].name=="Barspin Left"
+            and late.tricks[1].outcome=="late","the touch cut the re-grip: the record says late, the Core's \"caught late\": "
+            ..tostring(cut).." "..tostring(late and late.tricks[1] and late.tricks[1].outcome))
+        local c=row.model.accepted_barspin.counts
+        check(c.caught_barspin==2 and c.scored_barspin==1 and not row.stop_requested,"caught twice, scored once")
+        f.ride:stop("constructed late barspin cleanup")
     end)
     case("held_off_differential",function()
         -- With the held ledger off (models.held_score=false) the same ride gives the same air points every step, the

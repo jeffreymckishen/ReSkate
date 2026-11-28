@@ -1,5 +1,267 @@
 # Closed experimental entry checkpoint
 
+## Timing forgiveness: finishing in the air, landing manuals, early tricks and early hops, 2026-11-28
+
+Slice 2 of the controls work gives the rider's timing some slack at both ends of a flight, and makes everything the
+late refusal lets start finish and score in the air. It changes trick_adapter.lua, input.lua, ride_input_mapping.lua,
+ride_runtime.lua (the flight record, and one read after the touch step's adopt) and bike_runtime_core.lua (the flight
+line's words), and the suites that cover them. No physics changes, no SDK or C++ change, and nothing about getting on
+and off the bike. The design is codex-reports/tricks-20261128/review1/designer/slice2-brief.md as the skeptic beside
+it corrected it and as the main session's decisions (codex-reports/round16-20261128/decisions.md) chose: items a, e,
+b1 and c of the brief, with the edge review's prototype for a. Items g (time to touch from the wheel rays), b2 (a
+trick held while another finishes), d (lip grace), f (peg hop retry) and the flick across a landing are not in it.
+
+Why. Round fifteen's twenty-five launches of slice 1 (above) showed three things. A full R3 hop (take-off sample 3.39
+m/s up) is in the air 44 steps in most launches and 45 in some, and the late refusal predicts 45.16 steps
+(FLIGHT_STRETCH 1.088), so it was a step generous on a 44-step flight. A one hander held 300 ms from a pick 18 steps
+up was cut on the touch step, 3 of 3 (t972, t980, t987): a pose let go only when the stick came back. And the last
+pick the refusal accepted of each kind (a bar 21 steps up, a tail 19, a pose 25) ended its re-grip or recovery on the
+touch step of a 44-step flight, which prints 'caught' and scores nothing. Beside those, input pressed a little early
+was thrown away: R3 in the air did nothing, a button and the stick put on with the pop picked nothing (the take-off
+step was their baseline), and a manual pulled into in the air waited out its 0.10 s entry again on the ground, five
+steps of nothing after the touch.
+
+A. Everything the refusal lets start finishes and scores in the air (trick_adapter.lua). The step counts below are of
+1/60 s steps; NEED's figures are steps of time left by the flat rule (Runtime.channels.time_left).
+- The margin. TOUCH_MARGIN_STEPS 2 (was half a step): the predicted touch must be at least 2 steps past the step a
+  trick ends on. That covers a touch one whole step before the predicted touch's step, whatever the prediction's
+  fraction. The decisions file said 1.5 (A2), with NEED.let_go 10.5 steps (A1), sized for the 44-step flight under a
+  45.16-step prediction. The adapter reviewer showed that 1.5 covers a touch a step before the predicted step only
+  when the prediction's fraction is under .5: on flat flights from 1.6 to 4.5 m/s with the touch on that step, every
+  speed whose prediction was 1.62 steps or more past the touch failed, the last pick of each kind ending its re-grip
+  or recovery on the touch step and a held pose cut at every pick; the 3.39 m/s hop passed only by its fraction, .16.
+  The main session took 2 after the workflow ended. Nothing moves at 3.39 m/s.
+- A short re-grip near the touch. On a gated flight (take-off sample at least LATE_GATE_TAKEOFF_SPEED 1.0 m/s up), on
+  the step a bar or tail comes round, its re-grip lasts clamp(floor(steps left - TOUCH_MARGIN_STEPS), REGRIP_LEAST 2,
+  REGRIP_STEPS 4) steps, each a quarter of CATCH_BLEND (0.015 s; 4 steps is CATCH_BLEND's 0.06 s). The release shrinks
+  to 0 over that length. An ungated flight, or one the flat rule cannot predict, keeps the 4-step re-grip.
+  Model.advance takes the length as an eighth argument. The needs are now bar 23 steps (19 turn + 2 re-grip + 2),
+  tail 25 (21 + 2 + 2) and pose 21 (11 entry + 8 recovery + 2). At 3.39 m/s the last picks accepted are a bar
+  22 steps up, a tail 20 and a pose 24, on 44- and 45-step flights alike, and every accepted pick's catch or recovery
+  event comes on an air step.
+- A held pose lets go by itself. OneHand.advance (OneFoot is the same table) takes a ninth argument, let_go_due. The
+  preview reads it on every air step a pose is going, with the flat rule: too_late(NEED.let_go), NEED.let_go 11
+  steps (8 recovery + 1 so it ends on an air step + 2). The pose then recovers by the ordinary path, so it is 'done'
+  and scores as one let go by the stick. At 3.39 m/s it lets go on step 35 and the hand is back on 43. Not the brief's
+  9.5 steps, which leaned on the ray estimate. A new pose field, released, is set when the recovery begins, true only
+  if neither the stick nor an earlier tap let go; it is reset at every pose start as well as in OneHand.new (the
+  skeptic's A-1: a field set earlier in the flight survives a start's clone). The adapter's counts gain released,
+  bumped on the step that recovery starts. The comment that said a 300 ms hold has the hand back 2 steps before the
+  touch, which the game showed untrue, now says so.
+- An honest word. At the touch, a turn caught whose re-grip had not ended is marked 'late' in the adapter's flight
+  list (it stayed 'caught'). Interface: counts.released, and flight entries' outcome one of 'cut', 'caught', 'late',
+  'done'.
+Must not happen: an ungated flight let go or given a short re-grip (trick_catch_blend case 18, the held fixture, keeps
+released 0); a pose let go by the stick counted released; an accepted pick that ends on the touch step; a re-grip
+under 2 steps.
+
+E. The landing manual is live on the touchdown step (input.lua). In the air, armed (the stick has been in the middle
+since the hop, _land_armed), with no modifier on, nothing picked on the step and the stick within hop_lateral_limit
+sideways, Input times how long the stick has stayed in the manual's band (back between manual_threshold and
+hop_back_threshold, or forward past manual_threshold), and on which side. At the touch, a band held
+manual_entry_seconds 0.10 s or more is live on the landing step as if entered on the ground, on its side (back: the
+manual, forward: the nose manual), and counted land_manual once, on the first grounded update with time. A landing
+first seen in Mapping's zero-second projection (_held_ground) makes it live there and counts it on the next update
+with time. Not onto the pegs alone, where no wheel can manual, and not counted when an R3 hop on the touchdown takes
+the landing instead. Must not happen: a flick's pull through the band (1 to 3 frames) giving a nose-up kick; a landing
+manual after LB or a pick; both manuals at once.
+
+B1. A trick pressed up to 0.15 s before take-off (input.lua, trick_early_seconds 0.15, bounded 0 to 0.3, 0 turns it
+off). On the ground Input keeps each modifier's state and how long ago it was pressed, and how long ago the stick was
+pushed out to trick_threshold from below trick_rearm. At take-off, with the stick out in a selecting slot and a
+modifier on now, a press or push no older than trick_early_seconds (the take-off step's own seconds counted, or a
+native step when the take-off is first seen at zero seconds) opens a selection there, counted fired and early; it
+picks on a later step by the air's rules (a single trigger still waits for the other, a let-go stick still drops it).
+The touch takes the ground's modifier state from the last step in the air, before this update, so a modifier held
+through a touch is not fresh at the next take-off and one pressed on the touch step is. Held ten ground steps (0.167
+s) a press is still the take-off's own and picks nothing, as in slice 1. Must not happen: a flick hop picking (its
+take-off stick is forward); a stick pushed early with no modifier opening a selection; the Return chord picking.
+
+C. R3 pressed in the last 0.10 s of a flight hops on the touchdown (input.lua hop_early_seconds 0.10, bounded 0 to
+0.2, 0 turns it off; ride_input_mapping.lua; ride_runtime.lua; bike_runtime_core.lua). First the experiment the
+skeptic asked for: a hop made on the first grounded step after a landing rises fully when the command acts a step
+after it is made, as in the game: on the first three grounded steps bike_physics_tests' delayed path rises 0.521,
+0.582 and 0.600 m (0.445, 0.525 and 0.583 m integrated at once) and two_hop_landing_tests' pipeline 0.527, 0.584 and
+0.600 m (the figures are in the tests' comments; both tests assert only that the rise is at least 0.5 m). The brief's
+3.5 cm came from sim_world's immediate integration with a different landing. So the hop is sent on the first
+grounded update with time, and the brief's wait for a second step is dropped. The rules:
+- R3 pressed in the air with no modifier on, at least HOP_EARLY_AIR_SECONDS 0.10 s after the wheels left, is kept and
+  ages. A press sooner is late for the take-off (the lip grace, not in this slice), not early for a landing: off a 25
+  degree kicker at 6 m/s, R3 pressed 2 steps past the lip popped from the lip's top as a wheel touched it again, and
+  the bike went over (ride_fall_tests). A modifier on while it waits drops it, so a trick's chord is never also a hop.
+- It has exactly one chance: at a landing on the wheels, no more than hop_early_seconds old with that update's time
+  and no modifier on, it is sent on the first grounded update with time if it is then no older than hop_early_seconds
+  plus 2 native steps (HOP_EARLY_GROUND_SECONDS, for a landing first seen in a zero-second projection), with no
+  modifier, not on the pegs and not on the front wheel alone; otherwise it is dropped there. Any take-off drops it
+  too. A zero-second projection never sends it.
+- On the front wheel alone (Ride's front_only, from the rear wheel's sample), as in a nose-first landing, it is
+  dropped: off a 35 degree, 0.5 m kicker at 6 m/s the bike came down 39 degrees nose down on its front wheel, and a
+  hop sent there threw it over the bars (tilt 155 degrees, the Ride stop).
+- A press on the touch step pops there as today, on a kerb's top too; a press with the early hop on one update is one
+  hop.
+- Mapping's pending hop carries early (its age). While an early hop's command is pending, any fresh R3 press, on the
+  touchdown or after it, is dropped as an owned hop's press is, not the hop_pending_conflict that stopped the ride.
+The early hop's age goes through Ride (s.hop_popped_early) into the record.
+
+The record and the line. Ride's flight record gains hop_early (the early hop's age; 0 for an ordinary R3 or flick
+hop, nil only on a flight with no hop), land_manual
+and early (Input's counts over the flight) and released (the adapter's). Ride makes the record on the touch step
+before the adapter adopts that step, and that adopt is where a turn still re-gripping is marked 'late', so on the same
+step, after the adopt, Ride reads the adapter's list again and takes it whole when it has as many entries and is not
+the same table (flight_touch, found while joining the two sides: without it a turn the adapter called late went to the
+log as 'caught'). The line gains ' early' after 'hop R3' when hop_early is above 0, '; landing manual N' at the end
+when land_manual is above 0, and prints the outcome 'late' as 'caught late'. Both words take no room from the tricks:
+the line's limit grows by their length, so a slice 1 record keeps its 220 characters. An example from the tests:
+'[BMX] Air 0.75 s, rise 0.61 m, up 3.55 m/s, hop R3 early: Barspin Left at 0.33 s caught late; refused: too_late 0,
+no_modifier 0, unbuilt 0, same 0, busy 0, unprimed 0, invalidated 0; not started 0; mid-turn touch 0; landing manual
+1' (on one line). released and early are in the record, not in the line.
+
+Settings. trick_early_seconds 0.15 (0 to 0.3) and hop_early_seconds 0.10 (0 to 0.2) are entries of Input's defaults
+table with sanitize bounds. HOP_EARLY_GROUND_SECONDS (2/60), HOP_EARLY_AIR_SECONDS (0.10) and NATIVE_SECONDS (1/60)
+are constants in input.lua; TOUCH_MARGIN_STEPS (2), REGRIP_LEAST (2) and REGRIP_STEPS (4) in trick_adapter.lua.
+Nothing is turned off.
+
+What does not change: forces.lua and all physics; the hop impulse and its identity rules; the turn times, the 0.18 s
+entry and 0.12 s recovery, and the 4-step re-grip on an ungated flight; busy requests dropped, not queued; the priming
+rule; the ground manual band and its 0.10 s entry on the ground; the catalog; getting on and off; main.lua and the
+mod's README.md.
+
+The tests, by suite. Each mutant named was run and made its suite fail (those that hang on the margin were run
+again with it at 2: NEED.let_go a step short, the refusal or re-grip margin at 0.5, the re-grip always 4 steps, and
+TOUCH_MARGIN_STEPS 2.5).
+- trick_catch_blend_tests (adapter): 'a pose held into the touch lets go by itself and is done in the air' (picks on
+  step 18 held, touch at 44 and 45: the event on 43, released 1, done; mutant NEED.let_go a step short, 10 steps: no
+  event); 'a one footer held through the touch is done too' (mutant: the foot not given let_go_due); 'a pose let go by
+  the stick before the let-go point is not counted released', which also covers a tap and a held pose in one flight, 2
+  scored and released 1 (mutant: every recovery counted released), and a tap during the entry with the stick back
+  over from then to the touch, back on step 37, released 0 and done (the review's m3, released ignoring the tap's
+  let-go: released 1); 'a pose held after a measured take-off under 1 m/s is not let go by itself' (0.8 m/s, held from
+  step 2 to the touch on 44: no event, released 0, 'cut'; the review's m8, the let-go ignoring the take-off gate: let
+  go, the event on 21 and released 1); case 18 gains counts.released==0 (mutant: let_go_due on every air step); 'every
+  pick the refusal accepts finishes in the air on 44- and 45-step flights' walks picks 1 to 30
+  for a bar, a tail, a tapped and a held pose (mutants: a re-grip always 4 steps, a re-grip margin of 0.5); 'a turn
+  caught near the touch re-grips in 2, 3 or 4 steps by the time left' (bars on 20, 21 and 22 come round on 39, 40 and
+  41 and are caught 4, 3 and 2 steps later; mutant: margin 0.5); 'a turn caught whose re-grip the touch cut is late',
+  a bar on 24 and a tail on 22 on case 19's 3.55 m/s flight, caught, not scored, 'late' (mutant: no late mark, and the
+  fix pass's m6, the tail never marked late).
+- one_hander_integration_tests: the pose no-jump case runs each turn (tail_left, tail_right, bar_left) on gated
+  flights timed for 3- and 2-step re-grips too (the take-off sample's speed is built so the predicted touch is the
+  re-grip plus 2.5 steps after the turn comes round: the margin and half a step, a construction value), checks the
+  catch falls 4, 3 or 2 steps after the turn comes round (it does: tails round on air step 23 and caught on 27, 26 and
+  25, the bar round on 21 and caught on 25, 24 and 23), and measures with the unchanged limits: hips 0 m, position 0
+  m, rotation 1.09 degrees for the tails and 1.39 for the bar at every length (mutant: a re-grip always 4 steps). The
+  fix pass added that a re-grip's release falls at most one step's share a tick, (1/60)/(n*0.015): 0.278, 0.370 and
+  0.556 for 4, 3 and 2 steps, on all nine runs, because the reversal measures cannot see a one-way ramp (its m7, the
+  hands snapping back on the first re-grip tick, passed before). The Core line case gains the early hop, the landing
+  manual, 'caught late', a long list keeping the suffix, zeros printing nothing, and both words with a trick whole.
+- two_hop_landing_tests (Input and Mapping): e1 to e6 (the landing manual: live on the landing step, a band too short
+  waits as before, the nose band, LB on the last air step, a landing first seen in the zero-second projection counted
+  once, none onto the pegs alone); b0 to b8, b2ms and r6b (early tricks: RB and the stick with R3, nine ground steps
+  still counting, and in b2ms in Mapping's whole milliseconds (16, 17, 17, ... ms, 150 ms with the take-off's, which
+  is 0.15000000000000002 s in doubles: the review's mutant of the window without HELD_SLACK picks nothing there, where
+  b2's float steps let it pass), LB held long with the stick pushed 3 steps before, LT early waiting for RT, a flick
+  with LB two steps before the pop picking nothing, a stick pushed early with no modifier, a stick and LB held from
+  the air through a short touch, the window at 0, a take-off first seen at zero seconds, and LB pressed on a one-step
+  touch picking); c0 to c13 (the early hop: five steps before the touch hops on the first grounded update, seven
+  dropped and six still hopping, a modifier dropping it, held 30 ground steps hopping once, a press on the touch step
+  and a kerb's top, the zero-second landing, the pegs and rolled off, the window at 0, the first 0.10 s of a flight,
+  Mapping's early, R3 again on the touchdown being no conflict, the delayed-pipeline experiment and a second full hop,
+  the front wheel alone, and a landing manual an R3 hop takes not counted).
+- bike_physics_tests: the second hop made on the first, second and third grounded step after a landing, through the
+  delayed and the immediate path (the experiment above); the late-gate calibration steps the channels with the re-grip
+  and the let-go as the preview does (mutant: TOUCH_MARGIN_STEPS 2.5).
+- ride_fall_tests: R3 just before a nose-first landing off the 35 degree kicker does nothing, as before.
+- ride_score_wiring_tests, through the real Mapping, Ride and integrated body: 'slice 2's flight record: an early
+  trick, a landing manual and an early hop'; 'a one hander held into the touch on a real hop lets go by itself, is
+  done and counted released' (held from 18 steps up past the touch on a 45-step flight: released 1, One Hander Left
+  done; mutant: released dropped from the record); 'a barspin whose re-grip the touch cut reaches the record as late'
+  (a bar picked 20 steps up is caught on the plain 45-step flight; with 0.5 m/s taken off the upward speed at step 24,
+  a stand-in for landing on something higher, it touches on 43 inside its re-grip and the record says 'late', caught
+  twice and scored once; mutants: Ride not reading the list after the touch step's adopt, or never taking it).
+No suite runs the real Core over a real Ride's record, so 'caught late' in the line is tested from a constructed
+record (one_hander_integration_tests) and the record's 'late' from the real Ride (ride_score_wiring_tests).
+
+Existing cases that changed, and why.
+- two_hop_landing_tests, 'After a flick hop the stick back in the middle in the air arms a landing', lb=false branch:
+  zero==5 became zero==0 ('the manual on the landing step'): ten air steps in the band are past the entry, and that
+  wait is what item e removes.
+- two_hop_landing_tests r6 ('a selection open at the landing does not carry into the next flight'): its ground time
+  went from one step to 12 (0.2 s), keeping its assertion; under b1 LB pressed on a one-step touch and taken off with
+  is a press 0.017 s before take-off and picks, which r6b now checks.
+- trick_catch_blend_tests case 19 ('a trick picked too late for the touch is not started'): the bar's pick moved from
+  step 24 to 25 (the time-left check now at 25 steps, 0.372 s). With the need at 23 steps a bar on 24 of that flight
+  (23.3 left) is now started; the A4 case shows it comes out 'late' (it comes round on 43 with a 2-step re-grip and
+  the wheels touch on 44). At 25 (22.3 left) it is still refused. The tail at 28 and the pose at 29 are unchanged.
+- bike_physics_tests, the late-gate calibration: a pick that finishes may now be refused up to two steps before the
+  last pick that does (was one). This loosens that check's tolerance, named here for the main session's sign-off. Its
+  flights are 45 steps at 3.39 m/s, as predicted, and the margin of 2 steps is for the game's 44-step ones (a touch a
+  whole step before the predicted step), so on them the gate refuses up to two picks that would still have finished,
+  by design. One step was tried again with the margin at 2 for the hops called full (check_gate's full argument) and
+  fails: it holds on the R3 hops from two wheels at 0, 3, 5 and 7 m/s, but not on the hops from a manual, where a
+  barspin picked 25 steps after R3 at 2.5 m/s (m=1.0) is refused and finishes, and so does one a step later. So the
+  two steps stay for all its flights. Its other checks are unchanged: no allowed pick fails to finish, and a pick 19
+  or 20 steps after R3 is never refused. The helper trick() that both checks measure against now steps the adaptive
+  re-grip and the let-go as the preview does, so what 'finishes' means models the shorter re-grip too.
+No other existing case changed. ride_score_wiring_tests' fixture gained a 'manual' selection value (the right stick
+part way back, -0.53) that only the new slice 2 case uses. No limit other than check_gate's tolerance was loosened.
+
+Known. The margin is no longer left at 1.5: with 2 steps every flat flight the reviewer and the fix pass probed, 1.6
+to 4.5 m/s, finishes everything accepted with the touch on the predicted step or the one before, and NEED.let_go at 11
+steps ends the let-go recovery in the air whatever the prediction's fraction (at 10.5 it ended on the touch step when
+the fraction was 0.5 or more and the touch came a step early). At 3.39 m/s nothing moved: bar 22, tail 20, pose 24,
+the let-go on step 35, re-grips of 4, 3 and 2 steps on 39, 40 and 41. The 3.39 m/s flights of trick_catch_blend_tests
+and bike_physics_tests cannot tell 1.5 from 2, so trick_catch_blend_tests has a case for it, 'every accepted pick
+finishes in the air when the touch comes a step before the predicted step': every pick step of a bar, a tail, a
+tapped and a held pose at 2.0, 3.0, 3.5 and 4.2 m/s (predictions ending in .64, .97, .63 and .95 of a step), the touch
+one step before the predicted step. With the margin back at 1.5 it fails ('2.0 m/s, touch on 25: a bar picked 2 steps
+up: its event comes on an air step and scores: nil'), and so do one_hander_integration_tests' gated flights, which
+are built for 2. The two mutants of the review that passed, the released mark ignoring the
+entry's tap and the let-go ignoring the take-off speed gate, are now killed by the new a3 check and the 0.8 m/s case,
+and the window without HELD_SLACK by b2ms. What remains known:
+- Even 2 steps do not cover t974's flights at speed (3.86 m/s up, predicted 51.4 steps, flew 45), and a landing
+  higher than the take-off (a deck, a kerb) still ends a turn inside its re-grip; that turn now says 'caught late'
+  instead of 'caught'.
+- A 2-step tail re-grip turns a joint up to 50.2 degrees in one tick (the reviewer's measure); whether that reads as a
+  snap only the game can show.
+- A touch step whose command is not admitted keeps the record made before it, so a late turn there still prints
+  'caught'.
+- When a landing is first seen in Mapping's zero-second projection (a body step with no input frame), Input counts
+  land_manual on the next update with time, after Ride built that flight's record, so '; landing manual 1' would show
+  on the next flight's line. How often the game has such a step is not known; the trials are to show it.
+- An early hop dropped for the front wheel alone (front_only), the pegs or a modifier is dropped with no count and no
+  line.
+- released and early show only in the record, not in the game log.
+
+Not in this slice: g, the time to touch from the wheel rays, next with a ledge or kerb placement; b2 (dropped: the
+arming rule defeats it); d, f and the flick across a landing.
+
+README.md sentences this makes untrue (README.md itself is not edited in this pass):
+- Line 171: 'In the air, hold a button and push the right stick all the way over for a trick'. A button and the stick
+  put on up to 0.15 s before take-off, held out through it, now pick too.
+- Lines 178-179: 'held longer, the wheels touch with the hand or foot off.' On a hop a pose held on now lets go by
+  itself in time and the hand or foot is back before the wheels touch; only a flight that left the ground slower than
+  1.0 m/s still lands with it off.
+Not untrue but now more than it says: line 149 ('Hold the stick part way back as the bike lands and it lands into a
+manual') and lines 163-164 (the nose manual): pulled into for 0.10 s in the air, the manual starts on the touchdown
+step itself. Line 129 ('Click the right stick to hop') says nothing of R3 in the air, which now hops on the touchdown
+when pressed in the last 0.10 s of a flight. Lines 174-177, made untrue by slice 1, stay as slice 1's notes list them;
+the window there ('started within about a third of a second') is now 22 steps (0.37 s) for a barspin and 20 (0.33 s)
+for a tailwhip.
+
+The counts.
+Before, the plan had 63 suites, 1,671 cases and 413,053 assertions, all passing and pinned. Now it has 63 suites,
+1,716 cases and 502,848 assertions: two_hop_landing_tests 35 cases and 7,436 assertions to 67 and 12,537,
+trick_catch_blend_tests 20 and 1,270 to 28 and 84,896 (its walks of every pick step make most of them),
+ride_score_wiring_tests 22 and 4,045 to 25 and 4,379, one_hander_integration_tests 11 and 1,098 to 11 and 1,823,
+bike_physics_tests 70 and 7,817 to 71 and 7,820, and ride_fall_tests 113 and 40,316 to 114 and 40,322; every other
+suite keeps its counts, the two tick_cost suites among them (18 and 88, 2 and 25). Three full runs (2026-11-28, 17:29
+to 17:52) each passed 63 of 63 with identical counts, the last two with identical results
+(codex-reports/round16-20261128/final-1), and those counts are pinned in the plan: Test/two_cycle_tests.json, its
+hash in Test/prepare.ps1, and Test/core_session_renewable_fixture.lua, which carries the Core's flight line, are
+renewed with this change. Test/README.md is not pinned.
+
+None of it has a game trial yet.
+
 ## Forgiving air tricks and a usable flick hop, 2026-11-28
 
 Slice 1 of the controls work changes how the air tricks and the flick hop read the pad, and adds a count of what

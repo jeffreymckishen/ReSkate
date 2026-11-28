@@ -382,6 +382,8 @@ function Tests.run()
             if pose_event(receipt) then event=k end
         end
         check(event==33,"recovers from the first step in the middle (25) over 8 steps: "..tostring(event))
+        -- Slice 2: the held fixture is not gated, so the adapter never lets a pose go by itself on it.
+        check(f.adapter:status().counts.released==0,"an ungated flight never lets go")
     end)
     -- A constructed hop on the flat: the centre of mass leaves 1 m at VY0 (a full hop's 3.55 m/s) on the take-off
     -- sample (k=0) and the wheels are back on the ground once it is below 1 m.
@@ -393,16 +395,18 @@ function Tests.run()
         return f:step(k>0 and options.y<1,movement,options)
     end
     local C=Adapter.channels
+    -- Slice 2 moved the bar's pick here from step 24 to 25: its need is now 19 + 2 re-grip steps + 2 (23 steps),
+    -- and 24 steps in 23.3 are left on this flight, so a bar there is started (it is caught late, below).
     case("a trick picked too late for the touch is not started",function() -- case 19, fails on bd2fdf1f
-        local t=24*H
+        local t=25*H
         local left=C.time_left(1,VY0,1+VY0*t-4.9*t*t,t)
         check(math.abs(left-(1.088*2*VY0/9.8-t))<1e-9 and left<C.need.bar and left<C.need.tail,
-            "24 steps into the flight .388 s are left, short of the bar's and the tail's needs")
+            "25 steps into the flight .372 s are left, short of the bar's and the tail's needs")
         local f=fixture(check)
         f:step(true)
         local touched
         for k=0,60 do
-            local movement=k==24 and 34 or k==28 and 52 or k==29 and 36 or 255
+            local movement=k==25 and 34 or k==28 and 52 or k==29 and 36 or 255
             local receipt=fly(f,k,movement)
             local st=f.adapter:status()
             check(not st.rotation_reserved and st.visual_targets.barspin==0 and st.visual_targets.tailwhip==0
@@ -451,6 +455,198 @@ function Tests.run()
         for _=1,60 do g:step(false) end
         g:step(false,44)
         check(g.adapter:status().rotation_reserved and g.adapter:status().counts.too_late==0,"not gated")
+    end)
+    -- Slice 2 (round sixteen). Round fifteen's full hop: up 3.39 m/s on the take-off sample, the wheels back 44 steps
+    -- after it in most launches (t972) and 45 in some; the adapter predicts the touch 45.16 steps up. The constructed
+    -- flight comes back under the take-off height between steps touch-1 and touch.
+    local GAME_VY=3.39
+    -- One flight on a fresh adapter: picks[k] is the movement sent on step k, held(k) whether the stick is out on a
+    -- step with no pick. Returns the step of the catch event and of the first pose event, and the adapter. vy is the
+    -- take-off sample's upward speed, GAME_VY unless given; the flight touches on step touch whatever it is.
+    local function game_flight(touch,picks,held,watch,vy)
+        local up=vy or GAME_VY
+        local g_eff=2*up/((touch-.5)*H)
+        local f=fixture(check)
+        f:step(true)
+        local catch,pose,touched
+        for k=0,60 do
+            local t=k*H
+            local y=1+up*t-g_eff/2*t*t
+            local grounded=k>0 and y<1-1e-9
+            local receipt=f:step(grounded,picks[k] or 255,{y=y,vy=up-g_eff*t,neutral=not (held and held(k))})
+            if catch_event(receipt) then check(catch==nil,"one catch event");catch=k end
+            if pose_event(receipt) then pose=pose or k end
+            if watch then watch(k,f.adapter:status(),grounded) end
+            if grounded then touched=k;break end
+        end
+        check(touched==touch,"the constructed flight touches on step "..touch..": "..tostring(touched))
+        return catch,pose,f.adapter
+    end
+    case("a pose held into the touch lets go by itself and is done in the air",function() -- A1, fails on cae80884
+        -- The edge review's prototype case (One Hander Right) and the brief's a1 (Left): picked 18 steps up and held
+        -- to the end. The pose lets go 35 steps up (10.16 steps left, under 11) and is back on step 43.
+        for _,touch in ipairs({44,45}) do
+            for _,id in ipairs({42,36}) do
+                local field=id==42 and "release_right_hand" or "release_left_hand"
+                local back
+                local _,event,adapter=game_flight(touch,{[18]=id},function(k) return k>=18 end,function(k,st)
+                    if k==43 then back=st.visual_targets[field] end
+                end)
+                local what=string.format("%d held from step 18, touch on %d",id,touch)
+                check(event==43,what..": let go by itself on step 35 and back on step 43: "..tostring(event))
+                check(back==0,what..": the hand is back on the event step")
+                local c=adapter:status().counts
+                check(c.started_one_hander==1 and c.scored_one_hander==1 and c.released==1 and c.too_late==0,
+                    what..": started, let go by the adapter and scored once")
+                local flight=adapter:flight()
+                check(#flight==1 and flight[1].id==id and flight[1].outcome=="done",what..": this flight's list says done")
+            end
+        end
+    end)
+    case("a one footer held through the touch is done too",function() -- A1 a2, fails if only the hand gets let_go_due
+        for _,touch in ipairs({44,45}) do
+            local _,event,adapter=game_flight(touch,{[21]=66},function(k) return k>=21 end)
+            check(event==43,"picked 21 steps up and held, back on step 43: "..tostring(event))
+            local c=adapter:status().counts
+            check(c.started_one_footer==1 and c.scored_one_footer==1 and c.released==1,"let go by the adapter and scored")
+            check(adapter:flight()[1].outcome=="done","done")
+        end
+    end)
+    case("a pose let go by the stick before the let-go point is not counted released",function() -- A1 a3
+        -- Picked 18 steps up, holding from step 29, the stick back on step 30: recovered by the stick, back on 38.
+        local _,event,adapter=game_flight(44,{[18]=36},function(k) return k>=18 and k<30 end)
+        check(event==38,"recovers from the stick on step 30, back on 38: "..tostring(event))
+        local c=adapter:status().counts
+        check(c.scored_one_hander==1 and c.released==0,"scored, not counted released: "..tostring(c.released))
+        check(adapter:flight()[1].outcome=="done","done")
+        -- A tap during the entry (the stick in the middle on steps 19 to 22), then the stick back over from step 23
+        -- to the touch: the entry's end finds the stick out, but the tap let go, so the recovery is the rider's.
+        local _,tapped,again=game_flight(44,{[18]=36},function(k) return k==18 or k>=23 end)
+        local e=again:status().counts
+        check(tapped==37 and e.scored_one_hander==1 and e.released==0,string.format(
+            "a tap, then the stick back over: back on step %s, not counted released: %s",tostring(tapped),tostring(e.released)))
+        check(again:flight()[1].outcome=="done","the tap is done: "..tostring(again:flight()[1].outcome))
+        -- A tap early in the flight, then a second pose held to the end: only the second is let go by the adapter
+        -- (the skeptic's A-1, a field left from the first pose).
+        local _,_,two=game_flight(44,{[1]=36,[22]=42},function(k) return k>=22 end)
+        local d=two:status().counts
+        check(d.started_one_hander==2 and d.scored_one_hander==2 and d.released==1,
+            "two poses scored, the held one counted released: "..tostring(d.scored_one_hander).." "..tostring(d.released))
+        local flight=two:flight()
+        check(#flight==2 and flight[1].outcome=="done" and flight[2].outcome=="done","both done")
+    end)
+    case("a pose held after a measured take-off under 1 m/s is not let go by itself",function() -- A1 a4
+        -- A take-off sample rising at 0.8 m/s, as off a ledge, is under the gate's 1 m/s. The flat rule would put its
+        -- touch 10.7 steps up, under the let-go's need from the first step, but the gate is off on it: the pose is held
+        -- into the touch as on an ungated flight, so it is cut and nothing is counted released.
+        local _,event,adapter=game_flight(44,{[2]=36},function(k) return k>=2 end,nil,.8)
+        local c=adapter:status().counts
+        check(event==nil and c.started_one_hander==1 and c.too_late==0 and c.released==0 and c.scored_one_hander==0,
+            string.format("held to the touch, never let go: event %s, released %s",tostring(event),tostring(c.released)))
+        local flight=adapter:flight()
+        check(#flight==1 and flight[1].id==36 and flight[1].outcome=="cut",
+            "this flight's list says cut: "..tostring(flight[1] and flight[1].outcome))
+    end)
+    case("every pick the refusal accepts finishes in the air on 44- and 45-step flights",function() -- A2 and A3
+        -- Every pick step of a bar, a tail and a pose (tapped, and held to the end) on round fifteen's full hop. The
+        -- last accepted step of each kind is the same on both flights: bar 22, tail 20, pose 24 (slice 1 accepted
+        -- 21, 19 and 25, whose re-grip or recovery ended on the touch step of a 44-step flight).
+        local kinds={{name="bar",id=34,last=22,count="started_barspin",score="scored_barspin"},
+            {name="tail",id=52,last=20,count="started_tailwhip",score="scored_tailwhip"},
+            {name="tapped pose",id=36,last=24,count="started_one_hander",score="scored_one_hander"},
+            {name="held pose",id=42,last=24,count="started_one_hander",score="scored_one_hander",held=true}}
+        for _,kind in ipairs(kinds) do
+            for _,touch in ipairs({44,45}) do
+                local last=0
+                for p=1,30 do
+                    local catch,pose,adapter=game_flight(touch,{[p]=kind.id},kind.held and function(k) return k>=p end or nil)
+                    local c=adapter:status().counts
+                    local where=string.format("a %s picked %d steps up, touch on %d",kind.name,p,touch)
+                    local event=(kind.id==36 or kind.id==42) and pose or catch
+                    if c[kind.count]==1 then
+                        check(last==p-1,where..": accepted after a refused step")
+                        last=p
+                        check(event~=nil and event<touch and c[kind.score]==1,
+                            where..": its event comes on an air step and scores: "..tostring(event))
+                    else
+                        check(c.too_late==1 and event==nil,where..": refused as too_late")
+                    end
+                end
+                check(last==kind.last,string.format("a %s is accepted up to %d steps up and refused from %d, touch on %d: %s",
+                    kind.name,kind.last,kind.last+1,touch,tostring(last)))
+            end
+        end
+    end)
+    case("every accepted pick finishes in the air when the touch comes a step before the predicted step",function()
+        -- The margin of two steps (TOUCH_MARGIN_STEPS), at take-off speeds whose predicted touch ends in .5 of a step
+        -- or more: 2.0 m/s (26.64 steps), 3.0 (39.97), 3.5 (46.63) and 4.2 (55.95), each touching one step before the
+        -- predicted step as round fifteen's 3.39 m/s hop did (45.16 predicted, 44 flown). At 1.5 steps, which covers
+        -- that hop, the last turns accepted here re-gripped on the touch step and a held pose was cut at every pick.
+        local kinds={{name="bar",id=34,count="started_barspin",score="scored_barspin"},
+            {name="tail",id=52,count="started_tailwhip",score="scored_tailwhip"},
+            {name="tapped pose",id=36,count="started_one_hander",score="scored_one_hander"},
+            {name="held pose",id=42,count="started_one_hander",score="scored_one_hander",held=true}}
+        for _,vy in ipairs({2,3,3.5,4.2}) do
+            local predicted=C.time_left(1,vy,1,0)/H
+            local touch=math.floor(predicted)-1
+            check(predicted%1>=.5,string.format("%.1f m/s: the predicted touch ends in .5 of a step or more: %.2f",vy,predicted))
+            for _,kind in ipairs(kinds) do
+                local last=0
+                for p=1,touch-1 do
+                    local held=kind.held and function(k) return k>=p end or nil
+                    local catch,pose,adapter=game_flight(touch,{[p]=kind.id},held,nil,vy)
+                    local c=adapter:status().counts
+                    local where=string.format("%.1f m/s, touch on %d: a %s picked %d steps up",vy,touch,kind.name,p)
+                    local event=(kind.id==36 or kind.id==42) and pose or catch
+                    if c[kind.count]==1 then
+                        check(last==p-1,where..": accepted after a refused step")
+                        last=p
+                        check(event~=nil and event<touch and c[kind.score]==1,
+                            where..": its event comes on an air step and scores: "..tostring(event))
+                    else
+                        check(c.too_late==1 and event==nil,where..": refused as too_late")
+                    end
+                end
+                check(last>=1,string.format("%.1f m/s, touch on %d: a %s picked one step up is accepted",vy,touch,kind.name))
+            end
+        end
+    end)
+    case("a turn caught near the touch re-grips in 2, 3 or 4 steps by the time left",function() -- A3
+        check(C.regrip(1,GAME_VY,1,39*H)==C.catch_blend and math.abs(C.regrip(1,GAME_VY,1,40*H)-.045)<1e-12
+            and math.abs(C.regrip(1,GAME_VY,1,41*H)-.03)<1e-12 and math.abs(C.regrip(1,GAME_VY,1,44*H)-.03)<1e-12
+            and C.regrip(1,GAME_VY,1,10*H)==C.catch_blend,"6.16 steps left: 4; 5.16: 3; 4.16 and fewer: 2; early: 4")
+        check(C.regrip(1,.5,1,41*H)==C.catch_blend and C.regrip(1,GAME_VY,.9,41*H)==C.catch_blend
+            and C.regrip(nil,GAME_VY,1,41*H)==C.catch_blend,"an ungated or unknown flight keeps the 4-step re-grip")
+        -- Through the preview on the 44-step flight: bars picked 20, 21 and 22 steps up come round on 39, 40 and 41.
+        for _,row in ipairs({{20,4},{21,3},{22,2}}) do
+            local around,release
+            local catch=game_flight(44,{[row[1]]=34},nil,function(k,st)
+                if k>row[1] and not around and not st.rotation_reserved then around=k;release=st.visual_targets.barspin_release end
+            end)
+            check(around==row[1]+19 and release==1,"comes round 19 steps after its pick, hands off: "..tostring(around))
+            check(catch==around+row[2],string.format("picked %d steps up, re-gripped in %d steps: caught %s, event %s",
+                row[1],row[2],tostring(around),tostring(catch)))
+        end
+        -- The held fixture, ungated: the catch comes 4 steps after the turn comes round, as in case 13.
+        local f=fixture(check)
+        local around,event=bar_trace(f,math.huge,30)
+        check(around==19 and event==23,"ungated: round on 19, re-gripped on 23: "..tostring(around).." "..tostring(event))
+    end)
+    case("a turn caught whose re-grip the touch cut is late",function() -- A4
+        -- Case 19's flight predicts the touch 47.3 steps up and touches on 44: a bar picked 24 steps up is started,
+        -- comes round on 43 with a 2-step re-grip, and the wheels touch before it ends. A tail picked 22 steps up
+        -- comes round on 43 too and is marked the same way.
+        for _,t in ipairs({{id=34,pick=24,name="barspin"},{id=52,pick=22,name="tailwhip"}}) do
+            local f=fixture(check)
+            f:step(true)
+            for k=0,44 do fly(f,k,k==t.pick and t.id or 255) end
+            local c=f.adapter:status().counts
+            check(c["started_"..t.name]==1 and c["caught_"..t.name]==1 and c["scored_"..t.name]==0,
+                t.name..": caught, not scored")
+            local flight=f.adapter:flight()
+            check(#flight==1 and flight[1].id==t.id and flight[1].outcome=="late",t.name..": this flight's list says late: "
+                ..tostring(flight[1] and flight[1].outcome))
+        end
     end)
     case("refusals the old counters missed are counted once each",function()
         local f=fixture(check)

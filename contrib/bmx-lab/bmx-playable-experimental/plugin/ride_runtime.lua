@@ -2174,14 +2174,15 @@ local function air_tricks_view(s,last)
         last_flight=last or (s.air_tricks and s.air_tricks.last_flight)})
 end
 local function flight_step(s,sample,body,grounded)
+    s.flight_touched=nil
     local y=body.center_of_mass[2]
     if not grounded then
         if s.air_time0==nil then
             s.air_time0,s.air_vy0,s.air_top=sample.time,body.linear_velocity[2],y
             local popped=s.hop_popped_time
             if popped and sample.time-popped>=0 and sample.time-popped<=HOP_TAKEOFF_SECONDS+1e-9 then
-                s.air_hop_kind,s.air_hop_strength=s.hop_popped_kind,s.hop_popped_strength
-            else s.air_hop_kind,s.air_hop_strength=nil,nil end
+                s.air_hop_kind,s.air_hop_strength,s.air_hop_early=s.hop_popped_kind,s.hop_popped_strength,s.hop_popped_early
+            else s.air_hop_kind,s.air_hop_strength,s.air_hop_early=nil,nil,nil end
             s.hop_popped_time=nil
             s.air_counts0,s.air_flight0=adapter_read(s)
         elseif y>s.air_top then s.air_top=y end
@@ -2222,9 +2223,27 @@ local function flight_step(s,sample,body,grounded)
             too_late=too_late,no_modifier=count_change(input,before,"no_modifier"),
             unbuilt=count_change(input,before,"unbuilt"),same=count_change(input,before,"same"),busy=busy,
             unprimed=unprimed,invalidated=count_change(counts,counts0,"invalidated"),not_started=not_started,
-            mid_turn=mid and 1 or 0}))
+            mid_turn=mid and 1 or 0,
+            -- Slice 2: the early hop's age (input.lua hop_early_seconds), the landing manuals and early tricks Input
+            -- counted, and the poses the adapter let go by themselves; a count a side does not have reads 0.
+            hop_early=s.air_hop_early,land_manual=count_change(input,before,"land_manual"),
+            early=count_change(input,before,"early"),released=count_change(counts,counts0,"released")}))
+        s.flight_touched=s.air_tricks.last_flight
     elseif mid then air_tricks_view(s) end
     s.air_time0,s.air_counts0,s.air_flight0=nil,nil,nil
+end
+-- The record is made before the adapter adopts the touch step, and that adopt marks a turn still re-gripping
+-- "late" (trick_adapter.lua). Read after it on the same step, the list is taken whole: without this a turn the
+-- adapter called late went to the log as "caught". A touch step whose command was not admitted keeps the record.
+local function flight_touch(s)
+    local last=s.flight_touched
+    s.flight_touched=nil
+    if last==nil or not s.air_tricks or not rawequal(s.air_tricks.last_flight,last) then return end
+    local _,tricks=adapter_read(s)
+    if type(tricks)~="table" or rawequal(tricks,last.tricks) or #tricks~=#last.tricks then return end
+    local record=table.clone(last)
+    record.tricks=tricks
+    air_tricks_view(s,freeze(record))
 end
 local function observe(s,source_frame,raw,context)
     if not ACTIVATION_QUALIFIED or s.stopped then return end
@@ -2396,19 +2415,25 @@ local function observe(s,source_frame,raw,context)
     -- kernel copy what they change), so it is frozen in place.
     enriched.contact,enriched.support=freeze(contact),detached(contact.support)
     frame=freeze(enriched)
+    -- The front wheel alone on the ground, as in a nose-first landing: Input drops an early hop there (input.lua
+    -- hop_early_seconds). Off a 35 degree, 0.5 m kicker at 6 m/s the bike comes down 39 degrees nose down on its
+    -- front wheel, and a hop sent there threw it over the bars (tilt 155 degrees, the Ride stop).
+    local rear_sample=contact.samples[2]
+    local front_only=contact.grounded==true and not (type(rear_sample)=="table" and type(rear_sample.contact)=="table"
+        and Forces.eligible_support(frame.body,rear_sample,.005,.10))
     if input_frame then
         table.remove(s.input_queue,1)
         s.input_consumed+=1
         metrics_report(s,model_source)
         local mapped=invoke(s,s.mapping.observe,s.mapping,input_frame,{grounded=contact.grounded,hop_supported=peg_supported,
-            focused=true,menu_open=false,rotation_reserved=false})
+            front_only=front_only,focused=true,menu_open=false,rotation_reserved=false})
         if not mapped[1] or mapped.n~=2 or not mapped.current or s.stopped or type(mapped[2])~="table" then
             stop(s,"input mapping unavailable");return
         end
         s.model_source=detached(model_source)
     end
     local controlled=invoke(s,s.mapping.controls,s.mapping,{physics_epoch=sample.epoch,h=sample.seconds,
-        grounded=contact.grounded,hop_supported=peg_supported,rotation_reserved=false})
+        grounded=contact.grounded,hop_supported=peg_supported,front_only=front_only,rotation_reserved=false})
     local controls=controlled[1] and controlled.n==2 and controlled[2] or nil
     if not controlled.current or s.stopped then return end
     if type(controls)~="table" or controls.valid~=true or controls.submission_allowed~=true then
@@ -2431,7 +2456,7 @@ local function observe(s,source_frame,raw,context)
         -- Refresh the same pure action projection after local retirement. No
         -- source observation, body step, force receipt or native hop is made.
         local refreshed=invoke(s,s.mapping.controls,s.mapping,{physics_epoch=sample.epoch,h=sample.seconds,
-            grounded=contact.grounded,hop_supported=peg_supported,rotation_reserved=false})
+            grounded=contact.grounded,hop_supported=peg_supported,front_only=front_only,rotation_reserved=false})
         local next_controls=refreshed[1] and refreshed.n==2 and refreshed[2] or nil
         if not refreshed.current or s.stopped or type(next_controls)~="table" or next_controls.valid~=true
             or next_controls.submission_allowed~=true or next_controls.physics_epoch~=sample.epoch
@@ -2789,6 +2814,7 @@ local function observe(s,source_frame,raw,context)
             end
             pose.barspin=target.barspin;pose.tailwhip=target.tailwhip
             s.barspin_presentation=freeze(value);s.barspin_state=s.accepted_barspin:status()
+            flight_touch(s)
             score_queue(s,frame,value)
             s.barspin_issue="predictive_accepted"
             s.barspin_candidate,s.barspin_preview=nil,nil
@@ -2797,6 +2823,7 @@ local function observe(s,source_frame,raw,context)
         -- The hop this admitted command pops, R3 or a flick and its strength, for the flight line.
         if model.hop_applied==true and type(controls.hop)=="table" then
             s.hop_popped_kind,s.hop_popped_strength,s.hop_popped_time=controls.hop.kind,controls.hop.strength,sample.time
+            s.hop_popped_early=controls.hop.early
         end
         -- The accepted step's manual, which the next step's look ahead reads.
         s.manual_active=model.manual_active==true

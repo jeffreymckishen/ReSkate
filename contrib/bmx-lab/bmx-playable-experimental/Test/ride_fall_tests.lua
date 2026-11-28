@@ -3707,6 +3707,21 @@ function T.run()
             end
         end
     end)
+    case(function() -- R3 just before a nose-first landing does nothing, as before slice 2's early hop.
+        -- Off a 35 degree, 0.5 m kicker at 6 m/s with no pop the bike takes off on step 79 and comes down on step 103,
+        -- 39 degrees nose down on its front wheel alone. R3 pressed on steps 98 to 103 (up to 0.10 s before the touch)
+        -- was sent there as an early hop (input.lua hop_early_seconds) and threw the bike over the bars: tilt 155.4
+        -- degrees, the Ride stop. On the front wheel alone it is dropped (ride_runtime.lua front_only).
+        local ground=kicker(35,.5)
+        for press=98,103 do
+            local hopped=false
+            local st=ride(ground,World.place(World.terrain.flat(),{speed=6}),200,function(i,b,st)
+                return {r3=i>=press and i<press+3,a=not st.took_off and along(b)<6}
+            end,function(i,b,out,w) local c=w.by_serial[w.serial] if c and c.impulse then hopped=true end end)
+            check(not st.stop and st.landed and not hopped,
+                string.format("R3 on step %d, off the 35 degree kicker at 6 m/s: no hop, rides on: %s",press,tostring(st.stop)))
+        end
+    end)
     case(function() -- Stalled on a kicker's face with full lock, the bike rolls back down it as it did before the nose-up lean.
         -- No hop: full lock as the nose comes within a twentieth of a second of a 35 degree, 1.3 m kicker's lip at
         -- 5 m/s, held until the bike is off the kicker. It stops on the face and rolls back down, and at the foot its

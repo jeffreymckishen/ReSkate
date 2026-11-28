@@ -24,15 +24,18 @@ local LATE_GATE_TAKEOFF_SPEED = 1.0
 local Model = {}
 local TAU, BAR_SECONDS, TAIL_SECONDS, CATCH_BLEND = 2 * math.pi, .31, .34, .06
 local function smooth(t) return t * t * (3 - 2 * t) end
+-- regrip is the length of the re-grip blend the turn was caught with: CATCH_BLEND, or shorter near the touch.
 function Model.new(primed)
     return {primed=primed==true,airborne=false,air_seconds=0,armed=false,rotating=false,
-        caught=false,direction=0,elapsed=0,blend_remaining=0,origin=0,angle=0,release=0}
+        caught=false,direction=0,elapsed=0,blend_remaining=0,regrip=CATCH_BLEND,origin=0,angle=0,release=0}
 end
 -- neutral is read on the ground only, for the prime. In the air Input's edge is the only gate: it sends a selection
 -- as a one-step pulse on a fresh push, slot or press (input.lua _air_trick), so the adapter no longer waits for the
 -- stick to have been back in the middle as well. Before, a pick from a stick that had not been in the middle since
 -- the last sample was thrown away here without a word.
-function Model.advance(previous,seconds,grounded,request,neutral,duration,allowed)
+-- regrip: the seconds of re-grip a turn coming round on this step is caught with (the adapter's choice from the
+-- time left, Runtime.preview); nil is CATCH_BLEND, as before.
+function Model.advance(previous,seconds,grounded,request,neutral,duration,allowed,regrip)
     -- Only the adapter supplies these checked scalars and existing duration.
     local turn_seconds=duration or BAR_SECONDS
     local c=table.clone(previous)
@@ -50,7 +53,7 @@ function Model.advance(previous,seconds,grounded,request,neutral,duration,allowe
     if c.air_seconds>15 then return nil,"authored_air_time_exceeded" end
     if c.caught and c.blend_remaining>0 then
         c.blend_remaining=math.max(0,c.blend_remaining-seconds)
-        c.release=c.blend_remaining/CATCH_BLEND
+        c.release=c.blend_remaining/c.regrip
     end
     if request=="none" then c.armed=true end
     if request~="none" then
@@ -72,7 +75,8 @@ function Model.advance(previous,seconds,grounded,request,neutral,duration,allowe
         if progress>=1 then
             -- Caught by itself as it comes round, whatever the stick does. With the stick in the middle this is the
             -- step the old catch fell on too. This is an authored catch phase only, never a physical completion.
-            c.rotating,c.caught,c.blend_remaining,c.release=false,true,CATCH_BLEND,1
+            local blend=regrip or CATCH_BLEND
+            c.rotating,c.caught,c.blend_remaining,c.regrip,c.release=false,true,blend,blend,1
         end
     end
     return c
@@ -80,19 +84,25 @@ end
 -- Closed authored motions.lua entries36/42: One Hander Left/Right, release masks1/2,
 -- pose enter .18s/recover .12s, no bar/tail/crank/bike rotation. This is one
 -- presentation channel, not the full catalog or a physical completion model.
--- These still fit a full hop unchanged: picked 19 steps after R3 and let go as
--- the hand comes off (180 ms), the hand is back 9 steps before the touch. Held,
--- the stick can stay over for 18 steps (.3 s) and the hand is still back 2 steps
--- before the touch. The chop-tricks pad's 480 ms hold lands with the hand off.
+-- A pose picked 19 steps after R3 and let go as the hand comes off (180 ms) is
+-- back well before the touch. Held, this comment said the stick could stay over
+-- for .3 s with the hand still back 2 steps before the touch; the game showed
+-- no margin: full hops touched 44 steps after the take-off sample in most of
+-- round fifteen's launches, and a 300 ms hold picked 18 steps up recovered on
+-- the touch step and was cut (t972, t980, t987). So a pose still held lets go
+-- by itself when the predicted touch nears (let_go_due, NEED.let_go).
 local ONE_HAND=table.freeze({id=36,right_id=42,enter_seconds=.18,recover_seconds=.12})
 -- A tap plays the whole pose: a stick let go during the entry (let_go) still enters all the way, then recovers.
 -- Before, it recovered from where it was and scored nothing, so a quick tap showed a twitch of the hand.
+-- released: this recovery began because the adapter let go for the rider, not the stick (the released count).
 local OneHand={}
 function OneHand.new()
-    return {armed=false,active=false,holding=false,recovering=false,let_go=false,elapsed=0,
+    return {armed=false,active=false,holding=false,recovering=false,let_go=false,released=false,elapsed=0,
         recover_elapsed=0,progress=0,phase=0,release=0}
 end
-function OneHand.advance(previous,seconds,grounded,takeoff,request,neutral,allowed,side)
+-- let_go_due: the adapter's prediction that the wheels touch too soon for a pose still held to recover in the air
+-- (NEED.let_go). A held pose then lets go by itself, as if the stick came back, and still counts as done.
+function OneHand.advance(previous,seconds,grounded,takeoff,request,neutral,allowed,side,let_go_due)
     local m=table.clone(previous)
     if grounded then return OneHand.new() end
     if takeoff then
@@ -106,7 +116,7 @@ function OneHand.advance(previous,seconds,grounded,takeoff,request,neutral,allow
             -- Latch the selected hand until its accepted recovery or reset.
             -- An opposite busy selection is consumed without changing sides.
             m.side=side
-            m.active,m.holding,m.recovering,m.let_go=true,false,false,false
+            m.active,m.holding,m.recovering,m.let_go,m.released=true,false,false,false,false
             m.elapsed,m.recover_elapsed,m.progress,m.phase,m.release=0,0,0,0,0
             return m -- Selection arrived at the end of this accepted sample.
         end
@@ -127,7 +137,10 @@ function OneHand.advance(previous,seconds,grounded,takeoff,request,neutral,allow
         if m.progress>=1 then m.holding=true end
         if neutral then m.let_go=true end
     end
-    if m.holding and (neutral or m.let_go) then m.holding,m.recovering,m.recover_elapsed=false,true,0 end
+    if m.holding and (neutral or m.let_go or let_go_due==true) then
+        -- Counted released only when neither the stick now nor a tap during the entry let go.
+        m.holding,m.recovering,m.recover_elapsed,m.released=false,true,0,not (neutral or m.let_go)
+    end
     return m
 end
 table.freeze(OneHand)
@@ -171,15 +184,30 @@ local function time_left(y0,vy0,y,elapsed)
         and elapsed>=0 and elapsed<math.huge) then return nil end
     return FLIGHT_STRETCH*2*vy0/GRAVITY-elapsed
 end
--- How long each kind needs from its pick to the touch, at the native step of 1/60 s: the turn and its re-grip, or
--- the pose's entry and recovery, each ends on the first step at or past its time, and the step it ends on must be
--- in the air. Bar 19 + 4 steps, tail 21 + 4, pose 11 + 8, then half a step: the predicted touch is within half a
--- step of the measured one, so a trick that fits is allowed and one that does not is refused.
+-- How long each kind needs from its pick to the touch, at the native step of 1/60 s: the turn and its shortest
+-- re-grip, or the pose's entry and recovery, each ends on the first step at or past its time, and the step it ends
+-- on must be in the air. Bar 19 + 2 steps, tail 21 + 2, pose 11 + 8, then TOUCH_MARGIN_STEPS. That margin was half
+-- a step, from bike_physics_tests' flights; in round fifteen the game's full hops (take-off sample 3.39 m/s up,
+-- predicted touch 45.16 steps after it) touched after 44 steps in most launches and 45 in some, so the last pick
+-- of each kind it let start re-gripped or recovered on the touch step and scored nothing. Two steps cover a touch
+-- one whole step before the predicted one's step, whatever the prediction's fraction: 1.5 covered that hop (its
+-- fraction is .16) but not a take-off speed whose prediction ends in .5 or more, where the last picks finished on
+-- the touch step again and a held pose let go a step late at every pick (round sixteen's review, flat flights from
+-- 1.6 to 4.5 m/s). On the 3.39 m/s hop 1.5 and 2 accept the same picks.
 local STEP = 1/60
+local TOUCH_MARGIN_STEPS = 2
+-- A turn caught near the touch re-grips in fewer steps so that its re-grip still ends in the air (Runtime.preview):
+-- the steps left by the flat rule less TOUCH_MARGIN_STEPS, from REGRIP_LEAST to REGRIP_STEPS (CATCH_BLEND's 4). A
+-- re-grip of n steps lasts n quarters of CATCH_BLEND, so it ends on its n-th step as CATCH_BLEND ends on its 4th.
+local REGRIP_LEAST, REGRIP_STEPS = 2, 4
 local function steps(seconds) return math.ceil(seconds/STEP-1e-6) end
-local NEED = table.freeze({bar=(steps(BAR_SECONDS)+steps(CATCH_BLEND)+.5)*STEP,
-    tail=(steps(TAIL_SECONDS)+steps(CATCH_BLEND)+.5)*STEP,
-    pose=(steps(ONE_HAND.enter_seconds)+steps(ONE_HAND.recover_seconds)+.5)*STEP})
+-- let_go: a pose still held lets go by itself on the first step the predicted touch is nearer than its recovery
+-- (8 steps), one step more (the step it is read on is the first under it) and TOUCH_MARGIN_STEPS. On round
+-- fifteen's full hop it lets go 35 steps up and is back on step 43.
+local NEED = table.freeze({bar=(steps(BAR_SECONDS)+REGRIP_LEAST+TOUCH_MARGIN_STEPS)*STEP,
+    tail=(steps(TAIL_SECONDS)+REGRIP_LEAST+TOUCH_MARGIN_STEPS)*STEP,
+    pose=(steps(ONE_HAND.enter_seconds)+steps(ONE_HAND.recover_seconds)+TOUCH_MARGIN_STEPS)*STEP,
+    let_go=(steps(ONE_HAND.recover_seconds)+1+TOUCH_MARGIN_STEPS)*STEP})
 -- Whether a start needing need seconds is too late, on a flight that took off at height y0 rising at vy0, now at y
 -- and elapsed seconds after its take-off sample. Only a measured hop is gated: anything unknown, or a take-off
 -- slower than LATE_GATE_TAKEOFF_SPEED, allows it.
@@ -187,6 +215,16 @@ local function too_late(need,y0,vy0,y,elapsed)
     if not LATE_REFUSAL or type(vy0)~="number" or not (vy0>=LATE_GATE_TAKEOFF_SPEED) then return false end
     local left=time_left(y0,vy0,y,elapsed)
     return left~=nil and left<need
+end
+-- The seconds of re-grip for a turn coming round now, on the same flight data: CATCH_BLEND on a flight the late
+-- refusal does not gate or cannot predict, else the steps left by the flat rule less TOUCH_MARGIN_STEPS, kept from
+-- REGRIP_LEAST to REGRIP_STEPS.
+local function regrip(y0,vy0,y,elapsed)
+    if not LATE_REFUSAL or type(vy0)~="number" or not (vy0>=LATE_GATE_TAKEOFF_SPEED) then return CATCH_BLEND end
+    local left=time_left(y0,vy0,y,elapsed)
+    if left==nil then return CATCH_BLEND end
+    local n=math.clamp(math.floor(left/STEP-TOUCH_MARGIN_STEPS),REGRIP_LEAST,REGRIP_STEPS)
+    return n*CATCH_BLEND/REGRIP_STEPS
 end
 -- Optional accepted-step successor; the legacy observed-step trick adapter is
 -- untouched. Only Ride's qualified ray-support record is admitted. This owns
@@ -335,10 +373,11 @@ end
 -- What the adapter did with the requests it was sent, for the ride's log. They count over the adapter's life:
 -- started, caught (the turn came round) and scored (its authored catch or pose recovery event) per channel, and
 -- the requests refused: too_late (the late refusal), busy (another trick still going), unprimed (no neutral ground
--- prime yet) and invalidated (a trick still going when actor or peg support proof was lost and reset it).
+-- prime yet) and invalidated (a trick still going when actor or peg support proof was lost and reset it). released
+-- counts the held poses the adapter let go by itself for the touch (NEED.let_go).
 local COUNTS=table.freeze({"started_barspin","started_tailwhip","started_one_hander","started_one_footer",
     "caught_barspin","caught_tailwhip","scored_barspin","scored_tailwhip","scored_one_hander","scored_one_footer",
-    "too_late","busy","unprimed","invalidated"})
+    "too_late","busy","unprimed","invalidated","released"})
 local STARTED=table.freeze({[34]="started_barspin",[44]="started_barspin",[52]="started_tailwhip",
     [56]="started_tailwhip",[36]="started_one_hander",[42]="started_one_hander",[66]="started_one_footer",
     [72]="started_one_footer"})
@@ -355,8 +394,8 @@ function Runtime.new()
     local support_unknown,support_issue=false,nil
     -- The tricks started since the channels last took off, oldest first, each frozen {id, name (the catalog's),
     -- at (seconds after the take-off sample), outcome}: "cut" until the turn is caught ("caught") or the pose
-    -- recovers in the air ("done"). A new frozen list is made only when one starts or ends, and the same one is
-    -- kept on the ground after it.
+    -- recovers in the air ("done"); a turn caught whose re-grip had not ended when the wheels touched is "late".
+    -- A new frozen list is made only when one starts or ends, and the same one is kept on the ground after it.
     local flight=NO_FLIGHT
     local count,counts,unprimed_serial={},nil,nil
     for _,name in ipairs(COUNTS) do count[name]=0 end
@@ -366,10 +405,10 @@ function Runtime.new()
         if counts==nil then counts=table.freeze(table.clone(count)) end
         return counts
     end
-    local function flight_mark(a,b,outcome)
+    local function flight_mark(a,b,outcome,from)
         for i=#flight,1,-1 do
             local e=flight[i]
-            if (e.id==a or e.id==b) and e.outcome=="cut" then
+            if (e.id==a or e.id==b) and e.outcome==(from or "cut") then
                 local list=table.clone(flight)
                 list[i]=table.freeze({id=e.id,name=e.name,at=e.at,outcome=outcome})
                 flight=table.freeze(list);return
@@ -429,18 +468,21 @@ function Runtime.new()
         local foot_request=fresh and action.one_foot_request
         local any=request~="none" or tail_request~="none" or hand_request or foot_request
         -- The late refusal reads the flight from the take-off sample's centre of mass and upward speed, kept while
-        -- this adapter's channels stay in the air. Only a step that carries a request reads it.
+        -- this adapter's channels stay in the air. A step that carries a request reads it, a step a turn may come
+        -- round on reads it for the re-grip, and a step a pose is going reads it for the let-go.
         local y=frame.body.center_of_mass[2]
         local y0,vy0=air_y0,air_vy0
         if not state.airborne then y0,vy0=y,frame.body.linear_velocity[2] end
         local gate=any and state.airborne and not support.grounded
-        local elapsed=gate and air_started and frame.time-air_started
+        local air=state.airborne and not support.grounded and air_started~=nil
+        local elapsed=air and frame.time-air_started or nil
         local bar_late=gate and request~="none" and too_late(NEED.bar,y0,vy0,y,elapsed)
         local tail_late=gate and tail_request~="none" and too_late(NEED.tail,y0,vy0,y,elapsed)
         local pose_late=gate and (hand_request or foot_request) and too_late(NEED.pose,y0,vy0,y,elapsed)
+        local turn_regrip=air and (state.rotating or tail_state.rotating) and regrip(y0,vy0,y,elapsed) or nil
         local free=not hand_state.active and not foot_state.active
         local next_state,model_issue=Model.advance(state,frame.seconds,support.grounded,request,action.neutral,BAR_SECONDS,
-            free and not bar_late)
+            free and not bar_late,turn_regrip)
         if not next_state then
             -- Each refused selection is counted once, though backpressure can show its observation again.
             if any and model_issue=="neutral_ground_prime_required" and unprimed_serial~=action.observation_serial then
@@ -449,17 +491,19 @@ function Runtime.new()
             return reject(model_issue)
         end
         local next_tail,tail_issue=Model.advance(tail_state,frame.seconds,support.grounded,tail_request,action.tail_neutral,
-            TAIL_SECONDS,free and not tail_late)
+            TAIL_SECONDS,free and not tail_late,turn_regrip)
         if not next_tail then return reject(tail_issue) end
         local can_pose=not next_state.rotating and next_state.release==0
             and not next_tail.rotating and next_tail.release==0
         local takeoff=not state.airborne and next_state.airborne
+        -- Read on every air step a pose is going, request or not, from the same flight as the late refusal.
+        local let_go_due=air and (hand_state.active or foot_state.active) and too_late(NEED.let_go,y0,vy0,y,elapsed)
         local hand_allowed=can_pose and not foot_state.active
         local next_hand=OneHand.advance(hand_state,frame.seconds,support.grounded,
-            takeoff,hand_request,action.tail_neutral,hand_allowed and not pose_late,action.one_hand_side)
+            takeoff,hand_request,action.tail_neutral,hand_allowed and not pose_late,action.one_hand_side,let_go_due)
         local foot_allowed=can_pose and not hand_state.active
         local next_foot=OneFoot.advance(foot_state,frame.seconds,support.grounded,
-            takeoff,foot_request,action.tail_neutral,foot_allowed and not pose_late,action.one_foot_side)
+            takeoff,foot_request,action.tail_neutral,foot_allowed and not pose_late,action.one_foot_side,let_go_due)
         -- What this step did with its request, for the counts adopt keeps: the catalog id started, or why not.
         local started,refused
         if gate then
@@ -492,7 +536,9 @@ function Runtime.new()
         draft={token=candidate,revision=revision,frame=frame,action=action,state=next_state,tail_state=next_tail,
             hand_state=next_hand,foot_state=next_foot,result=out,air_started=next_air,
             y0=next_air and y0 or nil,vy0=next_air and vy0 or nil,started=started,refused=refused,
-            caught_bar=next_state.caught and not state.caught,caught_tail=next_tail.caught and not tail_state.caught}
+            caught_bar=next_state.caught and not state.caught,caught_tail=next_tail.caught and not tail_state.caught,
+            released=next_hand.recovering and not hand_state.recovering and next_hand.released
+                or next_foot.recovering and not foot_state.recovering and next_foot.released}
         return out,candidate
     end
     function object:invalidate_support(raw,reason)
@@ -534,6 +580,11 @@ function Runtime.new()
         local chosen=draft
         local events=authored_events(state,tail_state,hand_state,foot_state,chosen,accepted_sequence)
         if chosen.state.airborne and not state.airborne then flight=NO_FLIGHT end
+        if state.airborne and not chosen.state.airborne then
+            -- The wheels touched while a caught turn still re-gripped: it was caught, but too late to score.
+            if state.caught and state.blend_remaining>0 then flight_mark(34,44,"late","caught") end
+            if tail_state.caught and tail_state.blend_remaining>0 then flight_mark(52,56,"late","caught") end
+        end
         state,tail_state,hand_state,foot_state,accepted,consumed,sequence=chosen.state,chosen.tail_state,chosen.hand_state,chosen.foot_state,chosen.frame,chosen.action.observation_serial,accepted_sequence
         air_started,air_y0,air_vy0=chosen.air_started,chosen.y0,chosen.vy0;revision+=1;draft=nil
         local started=chosen.started
@@ -547,6 +598,7 @@ function Runtime.new()
             end
         end
         if chosen.refused then bump(chosen.refused) end
+        if chosen.released then bump("released") end
         if chosen.caught_bar then bump("caught_barspin");flight_mark(34,44,"caught") end
         if chosen.caught_tail then bump("caught_tailwhip");flight_mark(52,56,"caught") end
         if events then
@@ -588,8 +640,8 @@ function Runtime.new()
 end
 -- The pure channels and their turn times, for bike_physics_tests to time each
 -- trick against a full hop's flight, and the late refusal's own prediction and
--- test. They hold no ride's state and grant nothing.
+-- test, and the re-grip it chooses. They hold no ride's state and grant nothing.
 Runtime.channels=table.freeze({Model=Model,OneHand=OneHand,OneFoot=OneFoot,
     bar_seconds=BAR_SECONDS,tail_seconds=TAIL_SECONDS,time_left=time_left,too_late=too_late,need=NEED,
-    late_refusal=LATE_REFUSAL,takeoff_speed=LATE_GATE_TAKEOFF_SPEED})
+    regrip=regrip,catch_blend=CATCH_BLEND,late_refusal=LATE_REFUSAL,takeoff_speed=LATE_GATE_TAKEOFF_SPEED})
 return table.freeze(Runtime)

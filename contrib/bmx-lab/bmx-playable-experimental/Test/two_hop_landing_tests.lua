@@ -152,13 +152,14 @@ function Tests.run()
                 playstation=false,buttons=buttons}}}
     end
     -- A fresh Mapping primed on a neutral pad. step(pad, grounded) observes one frame and returns its force
-    -- controls and actions; a hop it mints is retired at once, as an accepted command would be.
+    -- controls and actions; a hop it mints is retired at once, as an accepted command would be, unless keep is
+    -- given (its command not yet owned), and the hop itself comes fourth.
     local function driver()
         local mapping,serial,hops=Mapping.new(),1,0
         local primed=mapping:observe(pad_frame(serial,{}),{grounded=true,focused=true,menu_open=false,rotation_reserved=false})
         check(primed.valid and primed.active,"a neutral pad primes the manual's Mapping")
         local d={mapping=mapping}
-        function d.step(pad,grounded)
+        function d.step(pad,grounded,keep)
             if grounded==nil then grounded=true end
             serial+=1
             local row=mapping:observe(pad_frame(serial,pad),{grounded=grounded,focused=true,menu_open=false,rotation_reserved=false})
@@ -166,8 +167,8 @@ function Tests.run()
             local c=mapping:controls({physics_epoch=newproxy(),h=h,grounded=grounded,rotation_reserved=false})
             check(c.valid and c.submission_allowed,"the manual's controls are sent: "..tostring(c.issue))
             local hop=c.hop
-            if hop then hops+=1;check(mapping:retire_hop(hop.id,"accepted"),"the hop is retired") end
-            return c.force_controls,c.actions,hop~=nil
+            if hop and not keep then hops+=1;check(mapping:retire_hop(hop.id,"accepted"),"the hop is retired") end
+            return c.force_controls,c.actions,hop~=nil,hop
         end
         function d.hops() return hops end
         return d
@@ -262,7 +263,9 @@ function Tests.run()
                 if c.manual==0 and not first then zero+=1 elseif not first then first=c.manual end
             end
             if lb then check(first==nil,"with LB held in the air, no manual until the stick has been in the middle")
-            else check(zero==5 and first and math.abs(first-band)<.001,"a manual .10 s after landing: "..zero.." "..tostring(first)) end
+            -- Ten air steps in the band are past the manual's entry, so it is live on the landing step (input.lua
+            -- _air_manual); slice 1 waited out the entry again on the ground, five steps of nothing.
+            else check(zero==0 and first and math.abs(first-band)<.001,"the manual on the landing step: "..zero.." "..tostring(first)) end
         end
     end
     do -- The forward band writes the nose manual, and the stage passes it as the nose manual.
@@ -595,8 +598,8 @@ function Tests.run()
     -- stick's: 0 forward, 90 right, 180 back, 270 left. Each case is named after the offline case of the trick
     -- brief it covers: c for the brief's numbered cases, g for the guards added to it.
     local catalog=require("./catalog")
-    local function rider()
-        local m=Input.new()
+    local function rider(settings)
+        local m=Input.new(settings)
         local r={m=m}
         -- One step. pad: deg (with mag, the raw length, 1 by default) or x/y for the right stick, and lb, rb, lt, rt
         -- and r3. Returns the actions and the trick picked on the step, or nil.
@@ -910,7 +913,9 @@ function Tests.run()
     case("r6 a selection open at the landing does not carry into the next flight",function()
         local r=rider()
         r.air();r.air({deg=180});r.air({deg=180})
-        r.ground({deg=180,lb=true})
+        -- 0.2 s on the ground: LB pressed on the touch step and taken off with one step later is a press just
+        -- before take-off and picks (r6b, input.lua trick_early_seconds).
+        for _=1,12 do r.ground({deg=180,lb=true}) end
         local rows={}
         for i=1,8 do rows[i]={deg=180,lb=true} end
         local picks=fly(rows,r,{deg=180,lb=true})
@@ -924,6 +929,507 @@ function Tests.run()
         local manual=0
         for _=1,12 do manual=math.max(manual,(r.ground({y=-raw_of(.35)})).manual) end
         check(manual==0,"the stick then part way back lands into no manual: "..manual)
+    end)
+    -- Slice 2, item e: a manual pulled into in the air is live on the touchdown step (input.lua _air_manual).
+    -- R3 hop, five neutral air steps, then rows in the air; returns the actions of the first count ground steps.
+    local function landing(rows,count,pad)
+        local r=rider()
+        r.ground({r3=true})
+        for _=1,5 do r.air() end
+        for _,row in ipairs(rows) do r.air(row) end
+        local out={}
+        for i=1,count do out[i]=r.ground(pad) end
+        return out,r
+    end
+    local function band_rows(n,y,last)
+        local rows={}
+        for i=1,n do rows[i]={y=y} end
+        if last then for key,value in pairs(last) do rows[n][key]=value end end
+        return rows
+    end
+    case("e1 pulled into the manual for 0.10 s in the air, it is live on the landing step",function()
+        local y=-raw_of(.45)
+        local out,r=landing(band_rows(6,y),1,{y=y})
+        check(math.abs(out[1].manual-level(y))<.001 and out[1].nose_manual==0,"the manual on the first ground step: "..out[1].manual)
+        check(r.m:trick_counts().land_manual==1,"counted once: "..r.m:trick_counts().land_manual)
+    end)
+    case("e2 pulled 4 steps before the touch, it waits on the ground as before",function()
+        local y=-raw_of(.45)
+        local out,r=landing(band_rows(4,y),6,{y=y})
+        local zero=0
+        for i=1,5 do if out[i].manual==0 then zero+=1 end end
+        check(zero==5 and math.abs(out[6].manual-level(y))<.001,"five ground steps of nothing, the manual on the sixth: "..zero)
+        check(r.m:trick_counts().land_manual==0,"no landing manual counted")
+    end)
+    case("e3 the nose band lands into the nose manual at once",function()
+        local y=raw_of(.45)
+        local out,r=landing(band_rows(6,y),1,{y=y})
+        check(math.abs(out[1].nose_manual-level(y))<.001 and out[1].manual==0,
+            "the nose manual on the first ground step: "..out[1].nose_manual)
+        check(r.m:trick_counts().land_manual==1,"counted once")
+    end)
+    case("e4 LB on the last air step takes it away",function()
+        local y=-raw_of(.45)
+        local out,r=landing(band_rows(6,y,{lb=true}),6,{y=y})
+        local any=0
+        for i=1,6 do if out[i].manual~=0 or out[i].nose_manual~=0 then any+=1 end end
+        check(any==0 and r.m:trick_counts().land_manual==0,"no manual on the first six ground steps: "..any)
+    end)
+    case("e5 a landing first seen in Mapping's zero-second projection counts once",function()
+        -- Ride re-projects the held pad at zero seconds when the body comes down between two pad frames
+        -- (ride_input_mapping.lua _held_ground): the landing happens there, and the next frame finds none.
+        local d=driver()
+        local _,_,hopped=d.step({r3=true})
+        check(hopped,"R3 hops")
+        for _=1,5 do d.step({},false) end
+        for _=1,10 do d.step({right_y=-.53},false) end
+        local held=d.mapping:controls({physics_epoch=newproxy(),h=h,grounded=true,rotation_reserved=false})
+        check(held.valid and math.abs(held.force_controls.manual-band)<.001,
+            "the projection lands into the manual: "..tostring(held.force_controls and held.force_controls.manual))
+        local c=d.step({right_y=-.53},true)
+        local counts=d.mapping:status().trick_counts
+        check(math.abs(c.manual-band)<.001 and counts.land_manual==1,
+            "the first real grounded update sends it, counted once: "..c.manual.." "..counts.land_manual)
+    end)
+    -- Slice 2, item b1: a modifier pressed, or the stick pushed out, up to 0.15 s before take-off picks a trick
+    -- (input.lua trick_early_seconds). Each input takes a rider and returns the picks of its last flight.
+    local early_inputs={
+        b1=function(r)
+            r.ground({deg=90,rb=true,r3=true});r.ground({deg=90,rb=true})
+            return (fly({{deg=90,rb=true}},r,{deg=90,rb=true}))
+        end,
+        b2=function(r)
+            for _=1,9 do r.ground({deg=180,lb=true}) end
+            return (fly({{deg=180,lb=true}},r,{deg=180,lb=true}))
+        end,
+        b3=function(r)
+            for _=1,30 do r.ground({lb=true}) end
+            for _=1,3 do r.ground({deg=180,lb=true}) end
+            return (fly({{deg=180,lb=true}},r,{deg=180,lb=true}))
+        end,
+        b4=function(r)
+            for _=1,3 do r.ground({deg=90,lt=true}) end
+            return (fly({{deg=90,lt=true},{deg=90,lt=true,rt=true},{deg=90,lt=true,rt=true}},r,{deg=90,lt=true}))
+        end,
+        b4a=function(r)
+            for _=1,3 do r.ground({deg=90,lt=true}) end
+            return (fly({{deg=90,lt=true,rt=true},{deg=90,lt=true,rt=true}},r,{deg=90,lt=true}))
+        end,
+        b5=function(r)
+            for _=1,6 do r.ground({y=-1}) end
+            for _=1,2 do r.ground({y=-1,lb=true}) end
+            local pop=r.ground({y=1,lb=true})
+            check(pop.hop_pressed and pop.hop_kind=="flick","the flick pops with LB on")
+            return (fly({{lb=true},{lb=true},{lb=true},{},{}},r,{y=1,lb=true}))
+        end,
+        r6b=function(r)
+            r.air();r.air({deg=180});r.air({deg=180})
+            r.ground({deg=180,lb=true})
+            return (fly({{deg=180,lb=true},{deg=180,lb=true}},r,{deg=180,lb=true}))
+        end,
+    }
+    local function early(name,settings)
+        local r=rider(settings)
+        return early_inputs[name](r),r.m:trick_counts()
+    end
+    case("b1 RB and the stick put on with R3 pick on the first air step",function()
+        local picks,c=early("b1")
+        check(only(picks,2,42) and c.early==1 and c.fired==1,"a One Hander Right on the step after take-off: "..list(picks).." "..c.early)
+    end)
+    case("b2 nine ground steps before take-off still counts",function()
+        local picks,c=early("b2")
+        check(only(picks,2,34) and c.early==1,"LB and the stick put on 0.15 s before take-off: a Barspin Left: "..list(picks))
+    end)
+    case("b2ms nine ground steps of Mapping's whole milliseconds before take-off still count",function()
+        -- Mapping passes whole milliseconds. The eight ground steps after the press (its own step adds nothing) and
+        -- the take-off's 16 ms sum to 0.15000000000000002 s in doubles, over trick_early_seconds: only HELD_SLACK
+        -- keeps the press in the window. b2's float 1/60 steps sum to 0.149999991 s and cannot show it.
+        local m=Input.new()
+        local function step(on,grounded,ms)
+            return m:update({available=true,right_y=on and -1 or 0,left_shoulder=on},{grounded=grounded},ms/1000)
+        end
+        for _=1,3 do step(false,true,17) end
+        for _,ms in ipairs({16,17,17,16,17,17,16,17,17}) do step(true,true,ms) end
+        step(true,false,16)
+        local a=step(true,false,17)
+        local c=m:trick_counts()
+        check(a.movement==34 and c.early==1,string.format("LB and the stick put on 150 ms before take-off: a Barspin Left: %s, early %d",
+            tostring(a.movement),c.early))
+    end)
+    case("b3 LB held long, the stick pushed 3 steps before take-off",function()
+        local picks,c=early("b3")
+        check(only(picks,2,34) and c.early==1,"the push is the fresh half: a Barspin Left: "..list(picks))
+    end)
+    case("b4 LT early with the stick right waits for RT",function()
+        local picks,c=early("b4")
+        check(only(picks,3,52) and c.early==1,"RT on the third air step: a Tailwhip Right, never 66: "..list(picks))
+        picks=early("b4a")
+        check(only(picks,2,52),"RT on the second air step: a Tailwhip Right: "..list(picks))
+    end)
+    case("b5 a flick with LB pressed two steps before the pop picks nothing",function()
+        local picks,c=early("b5")
+        check(none(picks) and c.early==0 and c.fired==0,"the take-off's stick is forward: "..list(picks))
+    end)
+    case("r6b LB pressed on a one-step touch, taken off with on the next, picks",function()
+        local picks,c=early("r6b")
+        check(only(picks,2,34) and c.early==1,"the press on the touch step is fresh: a Barspin Left: "..list(picks))
+    end)
+    case("b6 the stick pushed early with no modifier opens nothing",function()
+        local r=rider()
+        for _=1,3 do r.ground({deg=180}) end
+        local picks=fly({{deg=180},{deg=180},{deg=180},{deg=180},{deg=180}},r,{deg=180})
+        local c=r.m:trick_counts()
+        check(none(picks) and c.fired==0 and c.no_modifier==0 and c.early==0,
+            "no selection, so no no_modifier count on an ordinary hop: "..c.fired.." "..c.no_modifier)
+    end)
+    case("b7 a stick and LB held from the air through a short touch are not fresh",function()
+        local r=rider()
+        local first=fly({{deg=180,lb=true},{deg=180,lb=true}},r)
+        check(only(first,2,34),"the first flight's Barspin Left: "..list(first))
+        for _=1,3 do r.ground({deg=180,lb=true}) end
+        local picks=fly({{deg=180,lb=true},{deg=180,lb=true},{deg=180,lb=true}},r,{deg=180,lb=true})
+        check(none(picks) and r.m:trick_counts().early==0,"held through three ground steps, nothing picks: "..list(picks))
+    end)
+    case("b0 trick_early_seconds 0 picks what slice 1 picked",function()
+        local off={trick_early_seconds=0}
+        for _,name in ipairs({"b1","b2","b3","b5","r6b"}) do
+            local picks,c=early(name,off)
+            check(none(picks) and c.early==0,name.." with the rule off picks nothing: "..list(picks))
+        end
+        -- RT pressed with the stick out is a fresh press in the air, as in slice 1 (c9).
+        local picks,c=early("b4",off)
+        check(only(picks,3,52) and c.early==0,"b4 with the rule off: only the press's Tailwhip Right: "..list(picks))
+        picks,c=early("b4a",off)
+        check(only(picks,2,52) and c.early==0,"b4a with the rule off: only the press's Tailwhip Right: "..list(picks))
+        -- A take-off first seen at zero seconds (Mapping's held projection): off is off there too, and on, a press of
+        -- the last ground step picks (b8: that take-off counts a native step).
+        for _,settings in ipairs({off,{}}) do
+            local r=rider(settings)
+            r.ground({deg=180,lb=true})
+            r.m:update_observation({available=true,right_y=-1,left_shoulder=true},{grounded=false},0)
+            local _,id=r.air({deg=180,lb=true})
+            local want=settings.trick_early_seconds==nil and 34 or nil
+            check(id==want and r.m:trick_counts().early==(want and 1 or 0),
+                "a take-off seen at zero seconds, the rule "..(want and "on" or "off")..": "..tostring(id))
+        end
+    end)
+    -- Slice 2, item c: R3 pressed in the air no more than 0.10 s before the touch hops on the first grounded update
+    -- (input.lua hop_early_seconds). late_press: a full R3 hop, 30 neutral air steps, then R3 (with the press's other
+    -- fields) on the air step `before` steps ahead of the touch, then pad on the air steps left; returns the rider.
+    local function late_press(before,settings,press,pad)
+        local r=rider(settings)
+        r.ground({r3=true})
+        for _=1,30 do r.air() end
+        local first={r3=true}
+        for key,value in pairs(press or {}) do first[key]=value end
+        r.air(first)
+        for _=2,before do r.air(pad) end
+        return r
+    end
+    -- The hops on count ground steps (pad on each), and the early age of the first.
+    local function ground_hops(r,count,pad)
+        local hops,first=0,nil
+        for i=1,count do
+            local a=r.ground(pad)
+            if a.hop_pressed then hops+=1;first=first or {step=i,a=a} end
+        end
+        return hops,first
+    end
+    case("c1 R3 five steps before the touch hops on the first grounded update",function()
+        local r=late_press(5)
+        local a=r.ground()
+        check(a.hop_pressed and a.hop_kind=="quick" and a.hop_strength==1 and a.preload==0 and math.abs(a.hop_early-5*h)<1e-6,
+            "the touch step hops, R3 at full strength, 5 steps early: "..tostring(a.hop_pressed).." "..a.hop_early)
+        local more=ground_hops(r,10)
+        check(more==0 and r.m:trick_counts().hop_early==1,"once: "..more.." more")
+    end)
+    case("c2 seven steps before the touch it is dropped, six still hops",function()
+        local hops=ground_hops(late_press(7),10)
+        check(hops==0,"0.117 s before the touch: no hop in 10 ground steps: "..hops)
+        local six,first=ground_hops(late_press(6),10)
+        check(six==1 and first.step==1,"0.100 s before: the touch step hops: "..six)
+    end)
+    case("c3 a modifier with the press, while it waits, or at the touch drops it",function()
+        local with=ground_hops(late_press(4,nil,{lb=true}),10)
+        local r=late_press(3)
+        r.air({rt=true});r.air() -- five steps before the touch in all
+        local waits=ground_hops(r,10)
+        -- LB on at the touch, let go on the next step: no hop then or later (it does not wait for LB).
+        r=late_press(4)
+        local touch=r.ground({lb=true})
+        local after=ground_hops(r,30)
+        check(with==0 and waits==0 and not touch.hop_pressed and after==0,
+            "LB with R3, RT pressed after it, LB at the touch: "..with.." "..waits.." "..tostring(touch.hop_pressed).." "..after)
+    end)
+    case("c4 R3 held from the press through 30 ground steps hops once",function()
+        local r=late_press(4,nil,{},{r3=true})
+        local hops,first=ground_hops(r,30,{r3=true})
+        check(hops==1 and first.step==1,"one hop, on the touch step: "..hops)
+    end)
+    case("c5 a press on the touch step pops there as today, on a kerb's top too",function()
+        -- late_press(30): its press is long past the window by the touch.
+        local hops,first=ground_hops(late_press(30),1,{r3=true})
+        check(hops==1 and first.a.hop_early==0,"R3 on the touch step with no press before it pops at once, not early")
+        -- A one-step touch (a kerb's top): R3 on it pops there, and is not kept for the next touch.
+        local r=late_press(30)
+        local top=r.ground({r3=true})
+        for _=1,10 do r.air() end
+        local next_touch=ground_hops(r,10)
+        check(top.hop_pressed and top.hop_early==0 and next_touch==0,"the kerb's top pops, nothing at the next touch: "..next_touch)
+        -- R3 just before a one-step touch: its one chance is the touch; it is not kept for the next one.
+        r=late_press(3)
+        top=r.ground()
+        for _=1,10 do r.air() end
+        next_touch=ground_hops(r,10)
+        check(top.hop_pressed and top.hop_early>0 and next_touch==0,"the early hop on the kerb's top only: "..next_touch)
+    end)
+    case("c6 a landing first seen at zero seconds sends nothing there and hops on the next update",function()
+        local r=late_press(5)
+        local held=r.m:update_observation({available=true},{grounded=true},0)
+        local a=r.ground()
+        check(not held.hop_pressed and a.hop_pressed and math.abs(a.hop_early-5*h)<1e-6,
+            "the projection sends none, the next update hops: "..tostring(held.hop_pressed).." "..a.hop_early)
+        -- Past hop_early_seconds plus 2 steps by its chance, ground time counted, it is dropped.
+        r=late_press(7)
+        r.m:update_observation({available=true},{grounded=true},0)
+        r.m:update({available=true},{grounded=true},3*h)
+        check(ground_hops(r,10)==0 and r.m:trick_counts().hop_early==0,"0.10 s at the touch, 0.15 s by its chance: no hop")
+    end)
+    case("c7 a landing onto pegs drops it, rolled off onto the ground too",function()
+        local r=late_press(3)
+        local peg=r.m:update({available=true},{grounded=true,peg=true},h)
+        for _=1,5 do r.m:update({available=true},{grounded=true,peg=true},h) end
+        local hops=ground_hops(r,10)
+        check(not peg.hop_pressed and hops==0,"no hop on the pegs or after: "..hops)
+    end)
+    case("c0 hop_early_seconds 0 behaves as slice 1",function()
+        local off={hop_early_seconds=0}
+        local hops={ground_hops(late_press(5,off),10),ground_hops(late_press(6,off),10),
+            ground_hops(late_press(4,off,{},{r3=true}),30,{r3=true})}
+        -- R3 on the last air step, the landing seen at zero seconds: within any slack, so off must be off there too.
+        local r=late_press(1,off)
+        r.m:update_observation({available=true},{grounded=true},0)
+        hops[4]=ground_hops(r,10)
+        local pop,first=ground_hops(late_press(30,off),1,{r3=true})
+        check(hops[1]+hops[2]+hops[3]+hops[4]==0 and pop==1 and first.a.hop_early==0,
+            "no early hop with the rule off, and the touch step's press pops: "..table.concat(hops," ").." "..pop)
+    end)
+    case("c11 a press in a flight's first 0.10 s is not kept",function()
+        -- Off a kicker's lip a wheel can touch its top again a few steps later: R3 pressed 2 steps past the lip popped
+        -- there and the bike went over (ride_fall_tests). Late for the take-off, it is not early for a landing.
+        local function soon(air_before)
+            local r=rider()
+            r.ground({r3=true})
+            for _=1,air_before do r.air() end
+            r.air({r3=true});r.air();r.air()
+            return ground_hops(r,10)
+        end
+        check(soon(2)==0 and soon(5)==1,"on the third air step nothing, on the sixth a hop: "..soon(2).." "..soon(5))
+    end)
+    case("c9 the pending hop carries early through Mapping, and an R3 hop none",function()
+        local d=driver()
+        local _,_,_,first=d.step({r3=true})
+        check(first and first.early==0,"R3 on the ground: early 0")
+        for _=1,30 do d.step({},false) end
+        d.step({r3=true},false)
+        for _=1,4 do d.step({},false) end
+        local c,_,_,hop=d.step({},true)
+        check(hop and hop.kind=="quick" and hop.early>.07 and hop.early<.1 and c.hop_event_id==hop.id,
+            "the early hop's event: "..tostring(hop and hop.early))
+    end)
+    case("c10 R3 again on the touchdown while the early hop is not owned is no conflict",function()
+        -- Mapping stops on a second press while a hop waits for its owner (ride_input_mapping.lua hop_pending_conflict).
+        -- A rider re-hopping presses R3 again on the touchdown: twice, then once more after letting go.
+        local d=driver()
+        d.step({r3=true})
+        for _=1,30 do d.step({},false) end
+        d.step({r3=true},false)
+        for _=1,4 do d.step({},false) end
+        local _,_,_,hop=d.step({},true,true)
+        check(hop and hop.early>0,"the early hop waits for its owner")
+        for _,pad in ipairs({{r3=true},{r3=true},{},{r3=true}}) do
+            local _,_,_,still=d.step(pad,true,true)
+            check(still and still.id==hop.id,"the same hop still waits")
+        end
+        local status=d.mapping:status()
+        check(status.hop_counter==2 and status.valid and status.issue~="hop_pending_conflict",
+            "one early hop and no stop: "..status.hop_counter.." "..tostring(status.issue))
+        check(d.mapping:retire_hop(hop.id,"accepted"),"its owner retires it")
+        d.step({})
+        local _,_,hopped=d.step({r3=true})
+        check(hopped and d.mapping:status().hop_counter==3,"a fresh press after it hops")
+    end)
+    -- Step 1 of item c and c8, through the delayed two-step pipeline of the first case: Mapping, the fold, Stage, and a
+    -- command integrated on the update after it is made. A full R3 hop from 4 m/s on update 8; press(info) gives R3 on
+    -- each later update, info.ground counting the grounded updates since the first flight's touch. Returns the hops
+    -- applied (update made, early, rise from the body's height on that update), the touch's update and the mapping.
+    local function pipeline(press,settings)
+        local stager,mapping=Stage.new(),Mapping.new(settings)
+        local b,wh=World.place(terrain,{speed=4})
+        check(mapping:observe(frame(1,false),{grounded=true,focused=true,menu_open=false,rotation_reserved=false}).valid,
+            "the pipeline's Mapping primes")
+        local prev,integrated,touch,air,ground,hops=nil,nil,nil,false,0,{}
+        for step=1,240 do
+            if integrated then check(mapping:retire_hop(integrated,"accepted"),"the pipeline retires its hop");integrated=nil end
+            local samples=contacts(b)
+            local grounded=supported(b,samples)
+            if #hops==1 and not grounded then air=true end
+            if #hops==1 and air and grounded then ground+=1;touch=touch or step end
+            local r3=step==8 or #hops==1 and press({step=step,ground=ground})==true
+            local row=mapping:observe(frame(step+1,r3),{grounded=grounded,focused=true,menu_open=false,rotation_reserved=false})
+            check(row.valid,"the pipeline's frame is observed: "..tostring(row.issue))
+            local controls=mapping:controls({physics_epoch=newproxy(),h=h,grounded=grounded,rotation_reserved=false})
+            check(controls.valid,"the pipeline's controls: "..tostring(controls.issue))
+            local inflight={}
+            if prev then
+                inflight[1]={age=1,force=prev.force,torque=prev.torque}
+                if prev.hop_applied then inflight[1].impulse=prev.hop_impulse;inflight[1].impulse_id=prev.hop_event_id end
+            end
+            local forecast,folded=InFlight.fold(h,tuning.gravity,inflight,b,samples)
+            check(forecast~=nil and stager:admit_measured(b),"the pipeline's fold and envelope")
+            local model,candidate=stager:preview(h,forecast,wh,folded,controls.force_controls)
+            check(model.valid,"the pipeline's Stage: "..tostring(model.issue))
+            stager:_adopt(candidate)
+            if model.hop_applied then
+                check(mapping:claim_hop(model.hop_event_id),"the pipeline's hop is owned")
+                hops[#hops+1]={step=step,early=controls.hop.early,y=b.center_of_mass[2],top=-math.huge}
+            end
+            local applied=prev or {force={0,0,0},torque={0,0,0},hop_impulse={0,0,0}}
+            b=World.integrate(b,applied,tuning.gravity,h)
+            if applied.hop_applied then integrated=applied.hop_event_id end
+            local last=hops[#hops]
+            if last then last.top=math.max(last.top,b.center_of_mass[2]) end
+            prev,wh=model,model.wheels
+        end
+        for _,hop in ipairs(hops) do hop.rise=hop.top-hop.y end
+        return hops,touch,mapping
+    end
+    case("c8 step 1: a second hop made on the first grounded update rises fully in the delayed pipeline",function()
+        -- Measured for the slice 2 decision: from 4 m/s a full hop rises 0.610 m, and a second R3 on the first, second
+        -- and third grounded update after its landing 0.527, 0.584 and 0.600 m. sim_world's immediate integration gave
+        -- 0.035 m on the first (the brief); this pipeline and the game integrate a command an update later.
+        local rises={}
+        for k=1,3 do
+            local hops=pipeline(function(i) return i.ground==k end)
+            check(#hops==2 and hops[1].rise>.59,"the full hop and a second one: "..#hops)
+            rises[k]=hops[2].rise
+        end
+        check(rises[1]>=.5 and rises[2]>=.5 and rises[3]>=.5,
+            string.format("the second hop rises %.3f, %.3f and %.3f m",rises[1],rises[2],rises[3]))
+    end)
+    case("c8 R3 five updates before the touch gives a second full hop, sent on the touch's update",function()
+        local _,touch=pipeline(function() return false end)
+        check(touch~=nil,"the first flight lands")
+        local hops,_,mapping=pipeline(function(i) return i.step==touch-5 end)
+        check(#hops==2 and hops[2].step==touch and hops[2].early>.07 and hops[2].early<.1,
+            "the early hop is made on the touch's update: "..#hops.." "..tostring(hops[2] and hops[2].step).." "..touch)
+        check(hops[2].rise>=.5 and mapping:status().trick_counts.hop_early==1,
+            string.format("and rises %.3f m, counted once",hops[2].rise))
+    end)
+    -- The review of slice 2's input side: the front wheel alone, the landing manual's count, a take-off first seen
+    -- at zero seconds, and a landing onto the pegs.
+    case("c12 the early hop is dropped on the front wheel alone, in Input and through Mapping",function()
+        -- Off a 35 degree kicker at 6 m/s the bike comes down nose first on its front wheel, and an early hop sent
+        -- there threw it over the bars (ride_fall_tests). The landing on the front wheel alone, then both wheels.
+        local r=late_press(3)
+        local front=r.m:update({available=true},{grounded=true,front_only=true},h)
+        local hops=ground_hops(r,10)
+        check(not front.hop_pressed and hops==0 and r.m:trick_counts().hop_early==0,"no hop on the front wheel or after: "..hops)
+        -- Both wheels at the touch, seen at zero seconds; the front wheel alone on the update that has the chance.
+        r=late_press(3)
+        r.m:update_observation({available=true},{grounded=true},0)
+        local a=r.m:update({available=true},{grounded=true,front_only=true},h)
+        check(not a.hop_pressed and ground_hops(r,10)==0,"the front wheel alone on its chance: no hop")
+        -- seen(rows, first, gap, before): a fresh Mapping, a full R3 hop, 30 neutral air steps, R3 on the air step
+        -- `before` (4) ahead of the touch; then first(mapping) at the touch, if given, as Ride's controls()
+        -- projection; then the rows, each {pad, context}, the first `gap` serials after the last. Returns the hops
+        -- minted after the first.
+        local function seen(rows,first,gap,before)
+            local mapping,serial=Mapping.new(),1
+            local function ctx(c)
+                local t={grounded=true,focused=true,menu_open=false,rotation_reserved=false}
+                for k,v in pairs(c or {}) do t[k]=v end
+                return t
+            end
+            local function obs(pad,c,skip)
+                serial+=skip or 1
+                return mapping:observe(pad_frame(serial,pad),ctx(c))
+            end
+            obs({},nil)
+            local row=obs({r3=true},nil)
+            mapping:retire_hop(row.hop.id,"accepted")
+            for _=1,30 do obs({},{grounded=false}) end
+            obs({r3=true},{grounded=false})
+            for _=2,before or 4 do obs({},{grounded=false}) end
+            if first then first(mapping) end
+            local count=0
+            for i,each in ipairs(rows) do
+                local o=obs(each[1],each[2],i==1 and gap or 1)
+                if o.hop then count+=1;mapping:retire_hop(o.hop.id,"accepted") end
+            end
+            return count
+        end
+        local function rows(pad,c,n) local t={} for i=1,n do t[i]={i==1 and pad or {},c} end return t end
+        local function project(c) return function(m)
+            m:controls({physics_epoch=newproxy(),h=h,grounded=c.grounded,hop_supported=c.hop_supported,
+                front_only=c.front_only,rotation_reserved=false})
+        end end
+        check(seen(rows({},nil,10))==1,"the plain landing hops once")
+        check(seen(rows({},{front_only=true},1))==0 and seen(rows({},nil,10),project({grounded=true,front_only=true}))==0,
+            "the front wheel alone, observed or projected: none")
+        local peg=rows({},{grounded=false,hop_supported=true},3)
+        for _=1,8 do peg[#peg+1]={{},nil} end
+        check(seen(peg)==0 and seen(rows({},nil,10),project({grounded=false,hop_supported=true}))==0,
+            "onto the pegs, observed or projected, then the wheels: none")
+        check(seen(rows({lb=true},nil,10),project({grounded=true}))==0,"LB on the update that has the chance: none")
+        check(seen(rows({},nil,10),project({grounded=true}),2,6)==1,"0.10 s at the touch, 0.133 s by its chance: one hop")
+    end)
+    case("c13 a landing manual an R3 hop takes on the touchdown is not counted",function()
+        -- land(press, touch, projected): R3 four air steps before the touch (press) or on the touch (touch), the stick
+        -- in the manual's band for the last 19 air steps; projected: the landing first seen at zero seconds.
+        local function land(press,touch,projected)
+            local r=rider()
+            r.ground({r3=true})
+            for _=1,20 do r.air() end
+            for _=1,15 do r.air({y=-.53}) end
+            r.air({y=-.53,r3=press})
+            for _=1,3 do r.air({y=-.53}) end
+            if projected then r.m:update_observation({available=true,right_y=-.53},{grounded=true},0) end
+            local a=r.ground({y=-.53,r3=touch})
+            return a,r.m:trick_counts()
+        end
+        local a,c=land(true,false)
+        check(a.hop_pressed and c.land_manual==0 and c.hop_early==1,"the early hop takes it: "..c.land_manual)
+        a,c=land(true,false,true)
+        check(a.hop_pressed and c.land_manual==0 and c.hop_early==1,"seen at zero seconds, the early hop takes it: "..c.land_manual)
+        a,c=land(false,true)
+        check(a.hop_pressed and c.land_manual==0 and c.hop_early==0,"R3 pressed on the touch takes it: "..c.land_manual)
+        a,c=land(false,false)
+        check(not a.hop_pressed and a.manual>0 and c.land_manual==1,"with no R3 the manual is counted: "..c.land_manual)
+    end)
+    case("b8 a take-off first seen at zero seconds counts a native step",function()
+        -- Counted as none, LB and the stick put on ten ground steps (0.167 s) before such a take-off still picked.
+        local function takeoff(k)
+            local r=rider()
+            for _=1,k do r.ground({deg=180,lb=true}) end
+            r.m:update_observation({available=true,right_y=-1,left_shoulder=true},{grounded=false},0)
+            local _,id=r.air({deg=180,lb=true})
+            return id,r.m:trick_counts().early
+        end
+        local nine,e9=takeoff(9)
+        local ten,e10=takeoff(10)
+        check(nine==34 and e9==1 and ten==nil and e10==0,
+            "nine ground steps pick, ten do not, as on a take-off with time: "..tostring(nine).." "..tostring(ten))
+    end)
+    case("e6 a landing onto the pegs alone makes no landing manual",function()
+        local y=-raw_of(.45)
+        local r=rider()
+        r.ground({r3=true})
+        for _=1,5 do r.air() end
+        for _=1,6 do r.air({y=y}) end
+        local peg=r.m:update({available=true,right_y=y},{grounded=true,peg=true},h)
+        local c=r.m:trick_counts()
+        check(peg.manual==0 and peg.nose_manual==0 and c.land_manual==0,"no manual on the pegs, none counted: "..peg.manual)
     end)
     for _,row in ipairs(cases) do row[2]();trick_cases+=1 end
 

@@ -689,6 +689,47 @@ function Tests.run()
         k.tick(17)
         check(#k.logs==4 and k.logs[4]:find("rise 0.21 m, up 2.13 m/s, hop flick 0.60: no trick; refused:",1,true)~=nil,
             "a flick names its strength: "..tostring(k.logs[4]))
+        -- Slice 2: an early R3 hop (input.lua hop_early_seconds) says so, a landing manual ends the line, and a turn
+        -- caught but still re-gripping at the touch (trick_adapter.lua, outcome "late") prints "caught late".
+        local zeros={too_late=0,no_modifier=0,unbuilt=0,same=0,busy=0,unprimed=0,invalidated=0,not_started=0,mid_turn=0}
+        local function record(fields)
+            local r=table.clone(zeros)
+            for key,value in pairs(fields) do r[key]=value end
+            return table.freeze({last_flight=table.freeze(r)})
+        end
+        local refused="; refused: too_late 0, no_modifier 0, unbuilt 0, same 0, busy 0, unprimed 0, invalidated 0; not started 0; "
+            .."mid-turn touch 0"
+        k.air_tricks=record({air=.75,rise=.61,up=3.55,hop="quick",hop_early=.07,early=1,released=0,
+            tricks=table.freeze({table.freeze({id=34,name="Barspin Left",at=.33,outcome="late"})})})
+        k.tick(17)
+        check(#k.logs==5 and k.logs[5]=="[BMX] Air 0.75 s, rise 0.61 m, up 3.55 m/s, hop R3 early: Barspin Left at 0.33 s caught late"
+            ..refused and #k.logs[5]<=220,"the early hop and the late catch: "..tostring(k.logs[5]))
+        k.air_tricks=record({air=.75,rise=.61,up=3.55,hop="quick",land_manual=1,tricks=table.freeze({})})
+        k.tick(17)
+        check(#k.logs==6 and k.logs[6]=="[BMX] Air 0.75 s, rise 0.61 m, up 3.55 m/s, hop R3: no trick"..refused.."; landing manual 1",
+            "the landing manual ends the line: "..tostring(k.logs[6]))
+        -- Absent or zero, neither is printed; a flick is never early, and the suffix keeps its place at the end, the
+        -- tricks giving way: with it a 220-character line has room for no 31-character trick here, only "+30 more".
+        local long={}
+        for i=1,30 do long[i]={name="Tailwhip Right",at=i/10,outcome="caught"} end
+        k.air_tricks=table.freeze({last_flight=table.freeze({air=.43,rise=.21,up=2.13,hop="flick",hop_strength=.6,hop_early=.05,
+            tricks=long,too_late=0,no_modifier=0,unbuilt=0,same=0,busy=0,unprimed=0,invalidated=0,not_started=0,mid_turn=0,
+            land_manual=2})})
+        k.tick(17)
+        check(#k.logs==7 and #k.logs[7]<=220 and k.logs[7]:find("hop flick 0.60: +30 more; refused",1,true)~=nil
+            and k.logs[7]:sub(-18)=="; landing manual 2",
+            "a flick with an age is not early, and the suffix survives a long list: "..tostring(k.logs[7]))
+        k.air_tricks=table.freeze({last_flight=table.freeze({air=.75,rise=.61,up=3.55,hop="quick",hop_early=0,
+            tricks=table.freeze({}),land_manual=0})})
+        k.tick(17)
+        check(#k.logs==8 and k.logs[8]:find("hop R3: no trick;",1,true)~=nil and k.logs[8]:sub(-18)=="; mid-turn touch ?",
+            "zero early and no landing manual print nothing: "..tostring(k.logs[8]))
+        -- Both slice 2 words take no room from the tricks: in 220 characters this Barspin printed as "+1 more".
+        k.air_tricks=record({air=.75,rise=.61,up=3.55,hop="quick",hop_early=.07,land_manual=1,
+            tricks=table.freeze({table.freeze({id=34,name="Barspin Left",at=.33,outcome="late"})})})
+        k.tick(17)
+        check(#k.logs==9 and k.logs[9]=="[BMX] Air 0.75 s, rise 0.61 m, up 3.55 m/s, hop R3 early: Barspin Left at 0.33 s "
+            .."caught late"..refused.."; landing manual 1","both words and the trick whole: "..tostring(k.logs[9]))
     end)
     -- Every air trick through the real Ride, the unchanged Core's pose step and the real poser, tick by tick: no
     -- posed joint goes out and comes back on a single tick. A reversal is a tick whose step in and step out point
@@ -753,11 +794,37 @@ function Tests.run()
         local tricks={{"tail_left",11,"tailwhip_release"},{"tail_right",11,"tailwhip_release"},
             {"one_foot_left",18,"release_left_foot"},{"one_foot_right",18,"release_right_foot"},
             {"one_hand_left",18,"release_left_hand"},{"one_hand_right",18,"release_right_hand"},{"bar_left",11,"barspin_release"}}
+        -- Slice 2: a turn caught near the touch re-grips in 3 or 2 steps, not 4 (trick_adapter.lua regrip). Each turn is
+        -- also run on a gated flight whose take-off sample rises so that the predicted touch is that re-grip and 2.5
+        -- steps after the step it comes round on (found from the ungated run): the margin of 2 and half a step, so the
+        -- steps left less the margin round down to the re-grip. It is measured by the same limits.
+        local runs={}
         for _,t in ipairs(tricks) do
-            local name,hold,field=t[1],t[2],t[3]
+            runs[#runs+1]=t
+            if t[3]=="tailwhip_release" or t[3]=="barspin_release" then
+                runs[#runs+1]={t[1],t[2],t[3],3};runs[#runs+1]={t[1],t[2],t[3],2}
+            end
+        end
+        local rounds={}
+        for _,t in ipairs(runs) do
+            local selection,hold,field,regrip=t[1],t[2],t[3],t[4]
+            local name=selection
             local r=fixture()
+            -- The gated flight: the body is held at its height, rising at vy0 on every air step; only the take-off
+            -- sample's upward speed and the time since it are read for the re-grip.
+            if regrip then
+                local vy0=(rounds[selection]+regrip+2.5)*(1/60)*9.8/(2*1.088)
+                local sample=r.sample
+                function r.sample()
+                    local raw=sample()
+                    if r.clear then raw.velocity=vector.create(0,vy0,0) end
+                    return raw
+                end
+                name=string.format("%s with a %d-step re-grip",name,regrip)
+            end
             local poser=MP.new(api);check(poser:mount(0).ok,name..": the poser mounts")
             local rows,peak,now={},0,0
+            local air,around,caught=-1,nil,nil
             local function record(row)
                 now+=1/60
                 local input=capture(row.presentation_pose)
@@ -770,12 +837,28 @@ function Tests.run()
                     joints[id]={position=p.position and v3(p.position) or nil,rotation=p.rotation and {p.rotation[1],p.rotation[2],p.rotation[3],p.rotation[4]} or nil}
                 end
                 rows[#rows+1]={hips=v3(out.plan.targets.hips),joints=joints,release=input.articulation[field] or 0}
+                -- Air steps after the take-off sample: the step the turn came round on and the step of its catch event.
+                if r.clear then air+=1 end
+                if row.model.accepted_barspin.rotation_reserved then around=nil elseif around==nil and peak==1 then around=air end
+                for _,e in ipairs(row.presentation_trick and row.presentation_trick.authored_events or {}) do
+                    if e.kind=="authored_channel_catch" then caught=air end
+                end
             end
             for _=1,3 do record(r.tick(true)) end
             for _=1,2 do record(r.tick(false)) end
-            for _=1,hold do record(r.tick(false,name)) end
+            for _=1,hold do record(r.tick(false,selection)) end
             for _=1,40 do record(r.tick(false)) end
             check(peak==1 and rows[#rows].release==0,name..": the trick lets go all the way and comes back: "..peak)
+            if field=="tailwhip_release" or field=="barspin_release" then
+                check(around~=nil and caught==around+(regrip or 4),string.format("%s: comes round on air step %s, caught on %s",
+                    name,tostring(around),tostring(caught)))
+                if not regrip then rounds[selection]=around end
+                -- The re-grip is a one-way ramp, which the reversal measures below cannot see: a shorter one must still
+                -- let the hands or feet back over all its steps, never by more than one step's share of its length a tick.
+                local most,limit=0,(1/60)/((regrip or 4)*.015)
+                for i=2,#rows do most=math.max(most,rows[i-1].release-rows[i].release) end
+                check(most<=limit+1e-6,string.format("%s: the re-grip lets go at most %.3f a tick: %.3f",name,limit,most))
+            end
             local hips,position,rotation,where=0,0,0,"none"
             for i=2,#rows-1 do
                 local a,b,c=rows[i-1],rows[i],rows[i+1]

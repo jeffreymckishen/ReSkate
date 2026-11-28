@@ -131,13 +131,13 @@ end
 -- A body ground transition is not another source observation. Re-project the
 -- last admitted held state at zero input time; keep source/time high-water
 -- marks and the receipt-owned pending hop unchanged.
-function Mapper:_held_ground(grounded)
+function Mapper:_held_ground(grounded, peg, front_only)
     if not self._valid or not self._active or not self._raw or not self._source or self._needs_prime
         or self._blocked or self._uncertain or self._exhausted then return false end
-    local actions = self._mapper:update_observation(self._raw, { grounded = grounded }, 0)
+    local actions = self._mapper:update_observation(self._raw, { grounded = grounded, peg = peg, front_only = front_only }, 0)
     -- A held projection cannot deliver a new gesture edge, even if the input
     -- policy changes in future. Only observe() may mint a lifetime hop ID.
-    actions.hop_pressed, actions.hop_strength, actions.hop_kind = false, 0, "none"
+    actions.hop_pressed, actions.hop_strength, actions.hop_kind, actions.hop_early = false, 0, "none", 0
     self._grounded, self._actions, self._active = grounded, actions, actions.active
     self._issue = actions.active and "none" or "neutral_required"
     return actions.active
@@ -162,6 +162,9 @@ function Mapper:observe(frame, context)
     -- Measured peg support can start a hop gesture without claiming that a
     -- tyre landed. Wheel support still decides manuals and landing scores.
     local supported = context.grounded or context.hop_supported == true
+    -- On the pegs alone, or on the front wheel alone (Ride's front_only, a nose-first landing), Input drops an
+    -- early hop (input.lua hop_early_seconds).
+    local peg, front_only = supported and not context.grounded, context.grounded and context.front_only == true
     if not context.focused then return self:_refuse("focus_lost") end
     if context.menu_open then return self:_refuse("menu_open") end
     if type(frame.lease_handle) ~= "userdata" or not integer(frame.generation, 0, 9007199254740991)
@@ -184,7 +187,7 @@ function Mapper:observe(frame, context)
             return self:_refuse("inconsistent_observation")
         end
         self._rotation_reserved = context.rotation_reserved
-        if self._grounded ~= supported and not self:_held_ground(supported) then
+        if self._grounded ~= supported and not self:_held_ground(supported, peg, front_only) then
             self._grounded = supported
             return self:_refuse("ground_context_changed")
         end
@@ -217,16 +220,20 @@ function Mapper:observe(frame, context)
     end
     self._grounded, self._rotation_reserved = supported, context.rotation_reserved
     local raw = raw_input(current)
-    local actions = self._mapper:update_observation(raw, { grounded = supported }, self._needs_prime and 0 or elapsed)
+    local actions = self._mapper:update_observation(raw, { grounded = supported, peg = peg, front_only = front_only },
+        self._needs_prime and 0 or elapsed)
     self._needs_prime, self._raw, self._actions = false, raw, actions
     self._valid, self._active, self._issue = true, actions.active, actions.active and "none" or "neutral_required"
     if actions.hop_pressed then
         if self._pending then
-            if self._receipt_hop == self._pending.id then
+            -- An early hop (input.lua hop_early_seconds) is sent on the touchdown, where a rider re-hopping presses
+            -- R3 again before its command is owned. That press is the same hop's: dropped as an owned one's is,
+            -- not a conflict that stops the ride.
+            if self._receipt_hop == self._pending.id or (self._pending.early or 0) > 0 then
                 -- The accepted command still owns its original event. Drop
                 -- only this new press; its held state remains consumed, so an
                 -- ACK cannot turn the same physical press into another hop.
-                actions.hop_pressed, actions.hop_strength, actions.hop_kind = false, 0, "none"
+                actions.hop_pressed, actions.hop_strength, actions.hop_kind, actions.hop_early = false, 0, "none", 0
                 self._issue = "hop_press_suppressed"
                 return self:_observation(true, self._issue, true)
             end
@@ -238,8 +245,9 @@ function Mapper:observe(frame, context)
             return self:_refuse("hop_event_counter_exhausted")
         end
         self._hop_counter = self._hop_counter + 1
+        -- early: how long before this update R3 was pressed in the air for an early hop, 0 for any other.
         self._pending = { id = self._hop_counter, strength = actions.hop_strength, kind = actions.hop_kind,
-            source = copy(current), observation_serial = current.observation_serial,
+            early = actions.hop_early, source = copy(current), observation_serial = current.observation_serial,
             observed_ms = current.observed_ms }
     end
     return self:_observation(true, self._issue, true)
@@ -255,7 +263,8 @@ function Mapper:controls(context)
         return out
     end
     local supported = context.grounded or context.hop_supported == true
-    if self._grounded ~= supported and not self:_held_ground(supported) then
+    if self._grounded ~= supported and not self:_held_ground(supported, supported and not context.grounded,
+        context.grounded and context.front_only == true) then
         self._grounded = supported
         self:_invalidate("ground_context_changed")
         out.issue = self._issue
@@ -342,6 +351,7 @@ function Mapper:retire_hop(id, disposition)
     -- claims native application nor resets continuous input or source clocks.
     if disposition == "accepted" or disposition == "suppressed" then
         self._actions.hop_pressed, self._actions.hop_strength, self._actions.hop_kind = false, 0, "none"
+        self._actions.hop_early = 0
         if self._blocked then self._blocked = nil; self:_invalidate("awaiting_fresh_observation") end
     elseif disposition == "cancelled" then
         self:_invalidate("hop_cancelled")

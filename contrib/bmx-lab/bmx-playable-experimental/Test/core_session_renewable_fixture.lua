@@ -1531,18 +1531,28 @@ local function flight_number(v,format) return finite(v) and string.format(format
 local function flight_count(v) return finite(v) and v>=0 and v%1==0 and string.format("%d",v) or "?" end
 local function flight_line(f)
     local hop=f.hop=="quick" and "hop R3" or f.hop=="flick" and "hop flick "..flight_number(f.hop_strength,"%.2f") or "no hop"
+    -- Slice 2: a hop sent from R3 pressed just before the touch (input.lua hop_early_seconds), and the landing manuals
+    -- Input made live on the touchdown; neither is printed when absent, so a slice 1 record prints as before.
+    local early=f.hop=="quick" and finite(f.hop_early) and f.hop_early>0
+    if early then hop=hop.." early" end
+    local manual=finite(f.land_manual) and f.land_manual>0 and "; landing manual "..flight_count(f.land_manual) or ""
     local head=string.format("[BMX] Air %s s, rise %s m, up %s m/s, %s: ",flight_number(f.air,"%.2f"),
         flight_number(f.rise,"%.2f"),flight_number(f.up,"%.2f"),hop)
     local tail="; refused: too_late "..flight_count(f.too_late)..", no_modifier "..flight_count(f.no_modifier)
         ..", unbuilt "..flight_count(f.unbuilt)..", same "..flight_count(f.same)..", busy "..flight_count(f.busy)
         ..", unprimed "..flight_count(f.unprimed)..", invalidated "..flight_count(f.invalidated)
-        .."; not started "..flight_count(f.not_started).."; mid-turn touch "..flight_count(f.mid_turn)
+        .."; not started "..flight_count(f.not_started).."; mid-turn touch "..flight_count(f.mid_turn)..manual
     local tricks=type(f.tricks)=="table" and f.tricks or {}
-    local room=FLIGHT_LINE_LIMIT-#head-#tail
+    -- Slice 2's words take no room from the tricks: with both, a Barspin caught late after an early hop did not fit
+    -- in 220 characters and printed as "+1 more". A slice 1 record keeps its 220.
+    local limit=FLIGHT_LINE_LIMIT+(early and #" early" or 0)+#manual
+    local room=limit-#head-#tail
     local parts,used={},0
     for i,e in ipairs(tricks) do
         local name=type(e)=="table" and type(e.name)=="string" and e.name or "?"
-        local outcome=type(e)=="table" and (e.outcome=="caught" or e.outcome=="done" or e.outcome=="cut") and e.outcome or "?"
+        -- "late": caught, its re-grip not ended when the wheels touched (trick_adapter.lua).
+        local outcome=type(e)=="table" and (e.outcome=="caught" or e.outcome=="done" or e.outcome=="cut") and e.outcome
+            or type(e)=="table" and e.outcome=="late" and "caught late" or "?"
         local part=name.." at "..flight_number(type(e)=="table" and e.at,"%.2f").." s "..outcome
         local more=i<#tricks and #(", +"..(#tricks-i).." more") or 0
         if used+(#parts>0 and 2 or 0)+#part+more>room then
@@ -1550,7 +1560,7 @@ local function flight_line(f)
         end
         parts[#parts+1]=part;used+=(#parts>1 and 2 or 0)+#part
     end
-    return (head..(#parts>0 and table.concat(parts,", ") or "no trick")..tail):sub(1,FLIGHT_LINE_LIMIT)
+    return (head..(#parts>0 and table.concat(parts,", ") or "no trick")..tail):sub(1,limit)
 end
 local function log_flight(view)
     local f=type(view)=="table" and rawget(view,"last_flight") or nil

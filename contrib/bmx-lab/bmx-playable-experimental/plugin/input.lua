@@ -21,6 +21,10 @@ local defaults = {
     -- eased below trick_rearm, or moved into another slot. A modifier let go up to trick_modifier_pre_seconds
     -- before the stick still counts, and a stick that found no trick waits trick_modifier_post_seconds for one.
     trick_rearm = 0.45, trick_modifier_pre_seconds = 0.10, trick_modifier_post_seconds = 0.06,
+    -- A modifier pressed, or the stick pushed out, on the ground no more than this before take-off, both held out
+    -- at take-off, opens the trick's selection there: pressed as the rider pops, they picked nothing, the take-off
+    -- being their baseline. 0 turns it off. Held ten ground steps (0.167 s) they are still the take-off's own.
+    trick_early_seconds = 0.15,
     -- A flick hop's pull crosses the manual band in one to three frames, so a manual starts only once the stick
     -- has been in the band this long: a hop gets no nose-up kick on its way.
     manual_entry_seconds = 0.10,
@@ -44,12 +48,27 @@ local defaults = {
     -- AIR_TURN_TOUCH), 0.033 or 0.034 s in Mapping's whole milliseconds, and not three. Armed afresh there, a stick
     -- held from before the hop was not armed for the rest of the flight.
     air_turn_touch_seconds = 0.04,
+    -- R3 pressed in the air no more than this before the wheels touch, the touch's own step counted, hops on the
+    -- first grounded update with time: thrown away there, a re-hop pressed a little early did nothing. It has that
+    -- one chance; with a modifier on, onto pegs, or older than this plus 2 steps by then, it is dropped. 0 turns it off.
+    hop_early_seconds = 0.10,
 }
 
 -- Held time is a sum of steps: whole milliseconds from Mapping, or the native step of 1/60 s in float32
 -- (.01666666567) offline, six of which come to .0999999940. Compared within this much, both reach a threshold on
 -- the same step; within 1e-9 the offline world entered and carried a manual a step later than the game.
 local HELD_SLACK = 1e-6
+
+-- The early hop's ground time allowance (hop_early_seconds): 2 native steps, for a landing first seen in a
+-- zero-second projection and taken up by the next update.
+local HOP_EARLY_GROUND_SECONDS = 2 / 60
+-- The native step, for a take-off first seen in a zero-second projection (trick_early_seconds): the body left the
+-- ground at least a step after the last update with time, so a press is that much older than the update says.
+local NATIVE_SECONDS = 1 / 60
+-- An early hop's press must come at least this long after the wheels left. One sooner is late for the take-off (the lip
+-- grace, not in slice 2), not early for a landing: off a 25 degree kicker at 6 m/s, R3 pressed 2 steps past the lip
+-- popped from the lip's top as a wheel touched it again, and the bike went over (ride_fall_tests).
+local HOP_EARLY_AIR_SECONDS = 0.10
 
 -- The air trick's modifiers, in this order: LB, RB, LT, RT.
 local MODIFIERS = 4
@@ -89,6 +108,7 @@ local function sanitize(source)
     result.trick_rearm = bounded("trick_rearm", result.neutral_threshold + 0.05, result.trick_threshold - 0.10)
     result.trick_modifier_pre_seconds = bounded("trick_modifier_pre_seconds", 0, 0.3)
     result.trick_modifier_post_seconds = bounded("trick_modifier_post_seconds", 0, 0.3)
+    result.trick_early_seconds = bounded("trick_early_seconds", 0, 0.3)
     result.manual_threshold = bounded("manual_threshold", 0.05, result.hop_back_threshold - 0.10)
     result.trigger_neutral = bounded("trigger_neutral", 0.01, 0.20)
     result.modifier_threshold = bounded("modifier_threshold", math.max(0.1, result.trigger_neutral + 0.05), 0.95)
@@ -100,6 +120,7 @@ local function sanitize(source)
     result.air_turn_wind_seconds = bounded("air_turn_wind_seconds", 0, 1)
     result.air_turn_push = bounded("air_turn_push", 0.1, 1)
     result.air_turn_touch_seconds = bounded("air_turn_touch_seconds", 0, 0.2)
+    result.hop_early_seconds = bounded("hop_early_seconds", 0, 0.2)
     return result
 end
 
@@ -107,7 +128,7 @@ function Input.actions()
     return {
         active = false, hop_pressed = false, hop_kind = "none", steer = 0, front_weight = 0, rear_weight = 0,
         pedal = 0, brake = 0, preload = 0, hop_strength = 0, manual = 0, nose_manual = 0, manual_held = false,
-        manual_held_amount = 0, nose_manual_held = false, nose_manual_held_amount = 0,
+        manual_held_amount = 0, nose_manual_held = false, nose_manual_held_amount = 0, hop_early = 0,
         handlebar = "none", tailwhip = "none", air_pitch = 0, air_yaw = 0, movement = catalog.none,
     }
 end
@@ -176,6 +197,22 @@ function Mapper:reset()
     self._steer_least, self._steer_pushed_seconds = 0, math.huge
     -- The air turn's arming as the bike last came down, and how long it has been on the ground since.
     self._air_turn_kept, self._ground_seconds = nil, 0
+    -- How long the stick has been in the landing manual's band in the air, and on which side (-1 back, 1 forward,
+    -- 0 none). Not a gesture: it has to reach the landing (update).
+    self._air_band_seconds, self._air_band_side = 0, 0
+    -- The trick's modifiers and stick on the ground (_ground_trick): on at the last step, and how long ago each was
+    -- pressed, or the stick pushed out, with math.huge for none since the last touch.
+    local on, age = self._gmod_on, self._gmod_age
+    for i = 1, MODIFIERS do on[i], age[i] = false, math.huge end
+    self._gpush_age, self._gstick_below = math.huge, true
+    -- The early hop (hop_early_seconds): how long ago R3 was pressed in the air, math.huge for none, and whether a
+    -- landing has given it its one chance, taken on the first grounded update with time. Not a gesture either.
+    self._hop_early_age, self._hop_early_chance = math.huge, false
+    -- How long the wheels have been off the ground since they last left it (0 on the ground).
+    self._air_seconds = 0
+    -- A landing made the manual live (update) and the first grounded update with time has not yet said whether it
+    -- is sent: an R3 hop there takes the landing instead, and then no landing manual is counted.
+    self._land_manual_new = false
     self:_clear_gestures()
 end
 
@@ -191,25 +228,28 @@ end
 function Input.new(settings)
     local mapper = setmetatable({ _settings = sanitize(settings), _grounded = true, _device = 0,
         -- Made once here and refilled on a reset, so a step in the air makes no table.
-        _mod_on = {}, _mod_off = {}, _mod_usable = {}, _trick_pre = {},
+        _mod_on = {}, _mod_off = {}, _mod_usable = {}, _trick_pre = {}, _gmod_on = {}, _gmod_age = {},
         -- What the air trick did, for the ride's log. They count over the mapper's life: a reset, a lost source
         -- or a new flight does not clear them, so a reader takes the change over a flight.
         _count_fired = 0, _count_committed = 0, _count_no_modifier = 0, _count_unbuilt = 0, _count_same = 0,
-        _count_held = 0, _counts = nil }, Mapper)
+        _count_held = 0, _count_land_manual = 0, _count_early = 0, _count_hop_early = 0, _counts = nil }, Mapper)
     mapper:reset()
     return mapper
 end
 
 -- The air trick's counts: fired (a fresh push, slot change or press opened a selection), committed (a trick was
 -- sent), the selections dropped for no modifier, for no built trick there, or for the trick just picked, and
--- held (the stick reached trick_threshold but had not been eased back since it last picked). The same frozen
--- table comes back until a count changes.
+-- held (the stick reached trick_threshold but had not been eased back since it last picked). land_manual: a
+-- landing went into the manual the stick was pulled into in the air; early: a selection opened at take-off by a
+-- modifier or stick put on just before it (also counted in fired); hop_early: a hop sent from R3 pressed just
+-- before a landing (hop_early_seconds). The same frozen table comes back until a count changes.
 function Mapper:trick_counts()
     local counts = self._counts
     if counts == nil then
         counts = table.freeze({ fired = self._count_fired, committed = self._count_committed,
             no_modifier = self._count_no_modifier, unbuilt = self._count_unbuilt, same = self._count_same,
-            held = self._count_held })
+            held = self._count_held, land_manual = self._count_land_manual, early = self._count_early,
+            hop_early = self._count_hop_early })
         self._counts = counts
     end
     return counts
@@ -317,12 +357,15 @@ end
 -- forward lands back in one. _land_trick_armed keeps the arming tricks had
 -- before they could be picked from a stick eased part way back: armed the way
 -- tricks are now, below trick_rearm, a manual at 0.35 pulled to the top of its
--- band would lose the landing.
-function Mapper:_air_manual(rear, raw, committed)
+-- band would lose the landing. The time the stick has stayed in the band since, armed and with nothing else on,
+-- is the manual's entry: one in it manual_entry_seconds by the touch is live on the landing step, where it
+-- waited out the entry again on the ground.
+function Mapper:_air_manual(rear, raw, committed, seconds)
     local settings = self._settings
     if rear.y > -settings.manual_threshold then self._manual_held, self._manual_established = false, false end
     if rear.y < settings.manual_threshold then self._nose_held = false end
-    if not self:_modifiers_neutral(raw) or self._land_trick_armed and rear.magnitude >= settings.trick_threshold
+    local neutral = self:_modifiers_neutral(raw)
+    if not neutral or self._land_trick_armed and rear.magnitude >= settings.trick_threshold
         or committed then
         self._land_armed, self._manual_held, self._manual_established = false, false, false
         self._nose_held = false
@@ -331,6 +374,14 @@ function Mapper:_air_manual(rear, raw, committed)
     end
     if rear.magnitude <= settings.neutral_threshold then self._land_trick_armed = true
     elseif rear.magnitude >= settings.trick_threshold then self._land_trick_armed = false end
+    local side = 0
+    if self._land_armed and neutral and not committed and math.abs(rear.x) <= settings.hop_lateral_limit then
+        if rear.y <= -settings.manual_threshold and rear.y > -settings.hop_back_threshold then side = -1
+        elseif rear.y >= settings.manual_threshold then side = 1 end
+    end
+    if side == 0 then self._air_band_seconds, self._air_band_side = 0, 0
+    elseif side == self._air_band_side then self._air_band_seconds = self._air_band_seconds + seconds
+    else self._air_band_seconds, self._air_band_side = seconds, side end
 end
 
 function Mapper:_air_pitch(front, out)
@@ -461,8 +512,11 @@ end
 
 -- The take-off step is the trick's baseline and never picks one. A stick held out then, and the modifiers on
 -- then, are not fresh: a stick and button held through take-off pick nothing by themselves, even when the stick
--- drifts across a slot's edge into the same trick.
-function Mapper:_trick_baseline(rear, raw)
+-- drifts across a slot's edge into the same trick. But a modifier pressed, or the stick pushed out, on the ground
+-- no more than trick_early_seconds before (_ground_trick, the take-off step's own seconds counted) is fresh, with
+-- the stick out in a selecting slot and a modifier on now: that opens a selection here, which picks on a later step
+-- by the air's rules (a single trigger still waits for the other, a let-go stick still drops it).
+function Mapper:_trick_baseline(rear, raw, seconds)
     local settings = self._settings
     local on, off, usable, pre = self._mod_on, self._mod_off, self._mod_usable, self._trick_pre
     for i = 1, MODIFIERS do
@@ -478,6 +532,46 @@ function Mapper:_trick_baseline(rear, raw)
         self._trick_slot = slot
         if self._trick_out then self._trick_read_slot = slot end
         self._trick_last = snap(chord_set(on[1], on[2], on[3], on[4]), slot)
+    end
+    -- 0 turns it off.
+    if settings.trick_early_seconds <= 0 or not self._trick_out or not selecting(self._trick_slot)
+        or chord_set(on[1], on[2], on[3], on[4]) == -1 then return end
+    local window = settings.trick_early_seconds + HELD_SLACK
+    -- A take-off first seen at zero seconds counts a native step: counted as none, a press ten ground steps
+    -- before it (0.167 s) still picked, where a take-off seen on an update with time refused it.
+    local taken = seconds > 0 and seconds or NATIVE_SECONDS
+    local early = self._gpush_age + taken <= window
+    for i = 1, MODIFIERS do
+        if on[i] and self._gmod_age[i] + taken <= window then early = true end
+    end
+    if not early then return end
+    self._trick_pending, self._trick_age, self._trick_kind = true, 0, "push"
+    -- The modifiers on now take part, as those on when a selection opens in the air do.
+    for i = 1, MODIFIERS do pre[i] = on[i] end
+    self:_count("_count_fired")
+    self:_count("_count_early")
+end
+
+-- The trick's modifiers and stick on the ground, for the take-off (_trick_baseline): an off-to-on press, or the
+-- stick pushed out to trick_threshold from below trick_rearm, starts its age; held, it grows; let go, it has none.
+-- A touch takes the state from the last step in the air with no age (update), so what was held there is not fresh
+-- and a press on the touch step itself is.
+function Mapper:_ground_trick(rear, raw, seconds)
+    local settings = self._settings
+    local on, age = self._gmod_on, self._gmod_age
+    for i = 1, MODIFIERS do
+        local now = modifier_on(settings, raw, i, on[i])
+        if not now then age[i] = math.huge
+        elseif not on[i] then age[i] = 0
+        else age[i] = age[i] + seconds end
+        on[i] = now
+    end
+    if rear.magnitude < settings.trick_rearm then
+        self._gstick_below, self._gpush_age = true, math.huge
+    elseif rear.magnitude >= settings.trick_threshold and self._gstick_below then
+        self._gstick_below, self._gpush_age = false, 0
+    else
+        self._gpush_age = self._gpush_age + seconds
     end
 end
 
@@ -495,7 +589,7 @@ end
 -- Returns whether a trick was picked on this step.
 function Mapper:_air_trick(rear, raw, out, seconds)
     local settings = self._settings
-    if self._trick_start then self:_trick_baseline(rear, raw); return false end
+    if self._trick_start then self:_trick_baseline(rear, raw, seconds); return false end
     local on, off, usable, pre = self._mod_on, self._mod_off, self._mod_usable, self._trick_pre
     local pressed = false
     for i = 1, MODIFIERS do
@@ -598,6 +692,11 @@ local boolean_fields = { "available", "focused", "menu_open", "quick_hop", "left
 local function update(self, source, context, seconds, allow_zero)
     local raw = Input.raw(source)
     local grounded = context == nil or context.grounded == nil or context.grounded
+    -- Supported by the pegs alone (Mapping's hop_supported), not by a wheel.
+    local peg = context ~= nil and context.peg == true
+    -- On the front wheel alone, as in a nose-first landing (Mapping's front_only): an early hop sent there threw the
+    -- bike over the bars off a 35 degree kicker at 6 m/s (ride_fall_tests), so it is dropped as on the pegs.
+    local front_only = context ~= nil and context.front_only == true
     local valid = type(grounded) == "boolean" and finite(raw.device) and raw.device % 1 == 0
         and raw.device >= 0 and raw.device <= 4294967295
     for _, field in ipairs(numeric_fields) do valid = valid and finite(raw[field]) end
@@ -644,7 +743,24 @@ local function update(self, source, context, seconds, allow_zero)
         if known and not grounded then self._land_armed = self._manual_held or self._nose_held end
         local kept = known and grounded and { armed = self._air_turn_armed, side = self._air_turn_side,
             least = self._air_turn_least } or nil
+        if known and grounded then
+            -- The ground's trick state starts from the air's last step, before _clear_gestures takes it: a modifier
+            -- or stick held through the touch is not fresh at the next take-off, one pressed on this step is.
+            local on, age, air = self._gmod_on, self._gmod_age, self._mod_on
+            for i = 1, MODIFIERS do on[i], age[i] = air[i], math.huge end
+            self._gstick_below, self._gpush_age = self._trick_below, math.huge
+        end
+        local band, band_side = self._air_band_seconds, self._air_band_side
+        self._air_band_seconds, self._air_band_side = 0, 0
+        -- The early hop's one chance comes with a landing on the wheels, the press then no more than
+        -- hop_early_seconds old with this update's time and no modifier on. Otherwise, and on any take-off, the
+        -- press is dropped: on pegs or with LB held it would wait, to fire later from a rail or once LB was let go.
+        local early = self._hop_early_age + seconds <= self._settings.hop_early_seconds + HELD_SLACK
+        self._hop_early_chance = known and grounded and early and not peg and not front_only
+            and self:_modifiers_neutral(raw)
+        if not self._hop_early_chance then self._hop_early_age = math.huge end
         self:_clear_gestures()
+        self._land_manual_new = false
         if not grounded then
             local touch = self._air_turn_kept
             if known and touch and self._ground_seconds <= self._settings.air_turn_touch_seconds + HELD_SLACK then
@@ -671,10 +787,22 @@ local function update(self, source, context, seconds, allow_zero)
             self._rear_armed = self._land_armed
             self._manual_live = self._manual_held or self._nose_held
             self._manual_side = self._manual_held and -1 or self._nose_held and 1 or nil
+            -- A manual the stick was pulled into in the air, in the band its entry time by the touch, is live on
+            -- this step as if entered on the ground. It used to wait out manual_entry_seconds again there, five
+            -- steps of nothing after the wheels touched. Seen first in a zero-second projection (Mapping's
+            -- _held_ground) it is live there, and counted once, on the first grounded update with time if an R3 hop
+            -- there has not taken it. Not onto the pegs alone: no wheel is there to manual on.
+            if self._land_armed and not self._manual_live and band_side ~= 0 and not peg
+                and band >= self._settings.manual_entry_seconds - HELD_SLACK then
+                self._manual_live, self._manual_side = true, band_side
+                self._manual_seconds = self._settings.manual_entry_seconds
+                self._land_manual_new = true
+            end
         end
         self._context_known, self._grounded = true, grounded
     end
     if grounded then self._ground_seconds = self._ground_seconds + seconds end
+    self._air_seconds = grounded and 0 or self._air_seconds + seconds
     local out = Input.actions()
     local quick_hop_pressed = raw.quick_hop and not self._quick_hop_held
     self._quick_hop_held = raw.quick_hop
@@ -689,19 +817,45 @@ local function update(self, source, context, seconds, allow_zero)
     end
     out.pedal, out.brake = grounded and trigger(pedal) or 0, trigger(brake)
     if grounded then
+        self:_ground_trick(rear, raw, seconds)
         self:_ground(rear, seconds, out)
-        if quick_hop_pressed then
-            -- R3 pops at once, from a manual too: this step sends none.
+        -- The early hop's chance (hop_early_seconds), taken on the first grounded update with time, sent or dropped
+        -- there. A zero-second projection never sends it: Mapping takes no hop from one (_held_ground).
+        local early = false
+        if self._hop_early_chance then
+            self._hop_early_age = self._hop_early_age + seconds
+            if seconds > 0 then
+                early = not peg and not front_only and self:_modifiers_neutral(raw)
+                    and self._hop_early_age <= self._settings.hop_early_seconds + HOP_EARLY_GROUND_SECONDS + HELD_SLACK
+                if early then out.hop_early = self._hop_early_age; self:_count("_count_hop_early") end
+                self._hop_early_age, self._hop_early_chance = math.huge, false
+            end
+        end
+        if quick_hop_pressed or early then
+            -- R3 pops at once, from a manual too: this step sends none. A fresh press with the early hop is one hop.
             out.hop_pressed, out.hop_strength, out.preload, out.hop_kind = true, 1, 0, "quick"
             out.manual, out.nose_manual = 0, 0
             self._hop_pending, self._rear_armed = false, false
             self._charge_seconds, self._release_seconds = 0, 0
             self._manual_seconds, self._manual_carry, self._manual_live = 0, false, false
         end
+        if self._land_manual_new and seconds > 0 then
+            if self._manual_live then self:_count("_count_land_manual") end
+            self._land_manual_new = false
+        end
     else
+        -- R3 pressed in the air with no modifier on is kept for the landing (hop_early_seconds), and ages; a
+        -- modifier on while it waits drops it, so a trick's chord is never also a hop. A press in the flight's first
+        -- HOP_EARLY_AIR_SECONDS is not kept.
+        if quick_hop_pressed and self._settings.hop_early_seconds > 0 and self:_modifiers_neutral(raw)
+            and self._air_seconds >= HOP_EARLY_AIR_SECONDS - HELD_SLACK then
+            self._hop_early_age = 0
+        elseif self._hop_early_age < math.huge then
+            self._hop_early_age = self:_modifiers_neutral(raw) and self._hop_early_age + seconds or math.huge
+        end
         -- The trick first, so the landing's manual knows whether a trick was picked on this step.
         local committed = self:_air_trick(rear, raw, out, seconds)
-        self:_air_manual(rear, raw, committed)
+        self:_air_manual(rear, raw, committed, seconds)
         self:_air_pitch(front, out)
         self:_air_turn(front, out)
     end

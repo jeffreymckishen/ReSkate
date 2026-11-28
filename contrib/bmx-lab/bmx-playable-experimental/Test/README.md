@@ -3,8 +3,8 @@
 ## HUD lines, 2026-11-27
 
 In four places the HUD's help line named something that was not what held the rider up. Only texts and one early
-refusal change; how the bike rides, every timing and the Mount and Return steps stay as they were. None of it has a
-game trial yet.
+refusal change; how the bike rides, every timing and the Mount and Return steps stay as they were. The game trials
+are at the end of this section; the items say what was known before them.
 
 A. The slope refusal over something raised (mount_surface.lua). The plane is fitted to the six required floor rays
 only. In t816 and t822 the front ones landed on a stopped car (t816: a taxi's bonnet on a level road), the fit tilted
@@ -22,9 +22,10 @@ still give the old line.
 
 C. The later ride's terrain retry (Entry's help_line). After a later ride's ground refusal the next Mount waits for
 every control at rest (second_quiet) and said only 'Getting the bike ready: stand still.'. It now says what the same
-ride's first try said, 'Getting the bike ready here: stand still and let go of the controls.' (68). This item has no
-launch behind it: no launch pressed Mount again after a later-ride ground refusal (t814 to t853 reached that refusal
-seven times), so the retry's wait has never run in the game. The lines such as t814:819-820 are LB held alone with A
+ride's first try said, 'Getting the bike ready here: stand still and let go of the controls.' (68). This item had no
+launch behind it when it was written: no launch had pressed Mount again after a later-ride ground refusal (t814 to
+t853 reached that refusal seven times), so the retry's wait had never run in the game; t857 and t859 below are its
+first runs. The lines such as t814:819-820 are LB held alone with A
 kept from the game, not a chord, and no Mount followed them. In bike mode y_button.lua's own line for the press stays
 'Getting the bike ready: stand still.' and the HUD now changes to the let-go line when the retry starts.
 
@@ -47,6 +48,56 @@ with bf56ae39's files except D's quiet-guard case and the checks added to the 35
 change. The t822 shape (case 18) is pinned at its measured fit: 61.34 degrees with a 286 mm residual, under the
 broken limit of 300 mm. The plan went from 63 suites, 1,540 cases and 405,620 assertions to 63 suites, 1,551 cases and
 406,449 assertions, all passing, and those counts are pinned in the plan.
+
+Game trials, 2026-11-27: thirty launches, t857 to t886, on one PC, on the play ReSkate, the same with the hook fix
+(eleven launches, the sets whose names begin p3) and, for the final files, the merged one (t880, t883).
+Every launch loaded the mod, logged no ERROR line, reached the game's normal ending line and left no dump. All four
+lines were seen whole on screen, in pictures at 2560 x 1440. Two of them could only be staged: trial-only copies of
+the mod gave the mod's own code its input, so those launches show the words for that input and not that the game
+produces it.
+
+A, staged. A copy raised floor rays 7, 13 and 14 of a later ride's first survey by 1.15 m, the shape of t816. The
+judge refused at 36.5 degrees with the new words, and the 93 characters fit on one line (t857, t859; with bike mode
+on, t882). No launch had a real car under the survey, and none a real bank, so 'a bank the whole ring agrees with
+keeps the old words' rests on the cases. A bank where one outer ray finds nothing gets the new words too.
+
+C. The retry's wait ran in the game for the first time. With the chord held 4 s after the staged refusal the phase
+stayed preparing for 4.6 s with the new line on screen, then the survey passed on the game's own answers and the
+third Mount rode with attempts still at 2 (t857, t859). In bike mode a held Y is kept by y_button.lua's own press,
+which waits for Y to be up for 0.3 s and shows 'Getting the bike ready: stand still.' meanwhile (one picture, near
+the end of a 4 s hold; the rest is read from the code). The Mount began once Y had been let go and its wait took
+0.6 s (t882), so there the new line shows only that long and no picture has it. For the hold itself the HUD still
+does not say to let go, and a Y held past 6 s is dropped with no word: older behaviour, left for another change.
+
+D, staged. A copy asked the game for a wipeout 2.5 s after the Return (through skater.control, a permission the mod
+does not have). The chord pressed lying down logged 'Mount cannot start: rider is down at an on-foot Mount from the
+skateboard phase', showed 'Press A to get up, then press Y.' (t858, t860) or '... then hold LB and press A.' (t881,
+bike mode off), charged no attempt and started nothing. The chord's A stood the rider up, as expected, and the next
+Y or chord rode. A crash during a ride and the BMX page's Mount button were not tried. In t867 a Mount pressed
+upright on a rolling board, whose step-off the game then turned into a fall, took the older path ('That didn't
+finish.'), as it should: the new refusal is only for a rider already down at the press.
+
+B. With a launch's first chord held 8 s the request waited 7.8 s with 'Let go of the controls to get on the bike.'
+on screen, and the bike came when the chord was let go (t877, t878; the final files in t879 and, on the merged
+ReSkate, t880). Held 1 s, the wait is the 0.8 s it was (t861 to t864: 802 to 818 ms), too short for a picture. The
+same line is returned for the two or three frames any chord's A is still down when the request is reached, where
+the menu line was before.
+
+What did not change was looked for in twenty launches on the scenarios c24 was accepted on (t861 to t876, and the
+final files in t879, t880, t883 and t884): Mount and Return timings are c24's, and a riding tick costs what it did,
+the help line's share 0.003 ms. On the slope copy both Mounts from a board rolling at 2 m/s rode (t885, t886);
+batch t's four 'chop-slope' launches (t867, t868, t873, t874) had no placement and ran on level road. The slope
+copy is the c23 placed copy with this round's three plugin files, not the final package. What went wrong in these
+launches is older behaviour or traffic, not this change. A taxi drove into the bike and carried the rider off, and
+the Return asked for the board though its look found no ground under a rider standing on the bonnet (t865). On the
+hill, with a taxi stopped in front, the game ignored the Return's Y three times (as its first Y in t830), the taxi
+then pushed the rider 5.6 m, two more requests were refused, and the Return ended blocked with 'That didn't finish.
+Press Y to ride again.' (t885; eight of the nine Returns found at that spot reached the board). One second Mount
+was refused 'Something is too close to the bike' (t868, as t853). Rides also ended at a lamp post on the heading the
+staged wipeout had left (t858), at a taxi (t859), at something not looked up (t872) and knocked down with a taxi
+beside the rider (t882); t871 stopped as t865 did and got the board back. Single long ticks: 17.4 ms (t869), 17.2 ms
+(t882) and 9.7 ms (t883, merged), as 16.8 ms in t810 on an earlier mod. The reviews, with what they could not
+check, are claude-chop/runs/round12-20261127/review-t/result.txt and review-u/result.txt.
 
 ## First-ride Mount pressed while moving, 2026-11-26
 

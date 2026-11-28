@@ -117,7 +117,35 @@ passing in three full runs with identical counts and results, and those counts a
 from 110 cases and 48,478 assertions to 142 and 49,141; every other suite keeps its counts. Test/README.md is not
 pinned.
 
-None of this pass has a game trial yet.
+Game trials, 2026-11-28: fifteen launches, t946 to t960, read by a reviewer and by a refuter given the main reading.
+t946 to t958 ran this pass's first files (92abcea1), t959 and t960 the files with 401 in step_seen (bd2fdf1f). With
+bike mode on, three launches ended a finished Return with the board held still in state 401 while the mod was idle:
+t946, t948 and t952. In each the hold line and 'Y given back to the game.' were logged on the same tick about 1 s
+after the board's first still read (07:06:09.668, 07:13:42.389 and 07:27:54.523: 0.02 m/s, moved 0.001 to 0.004 m, 62
+reads), the pictures show the HUD line while the board was held and none before or after, the scripted Y at 44 s
+reached the game, the hold ended '(moving)' at 0.75 to 0.86 m/s about 0.26 s after that Y's press (the step-off itself
+beginning), and 504 followed 184 to 233 ms later. The Y at 48 s then started a Mount. It rode in t946, which is t932's
+stuck rider put right. In t948 and t952 the ground check refused it ('Something is too close to the bike. Step away
+from it and try again.': the board had been held beside a bin and a newspaper box), so there the rider is free but has
+to walk away first. Those three launches ran the first files, so the line they showed for 401 was the neutral one. The
+step-off line that 401 has since bd2fdf1f has not been shown by this rule in a launch: neither t959 nor t960 reached an
+idle hold. Its words were on the screen in t959, from Entry: there, with bike mode on for the first time, a Return was
+still waiting when the kerb took the board, Entry's sliding and held lines were logged and shown, the game's Y stepped
+the rider off, the Return finished and the next Mount rode (t955 did the same with bike mode off). No 'Kerb hold' line
+was written in any other launch: t949, with bike mode off, had an idle 403 slide and hold and logged nothing of the Y
+rule or the kerb rule, and the rest had no hold. Not seen in any launch: an idle held 403 with bike mode on (t934's
+case, which rests on the cases and on t936 and t940), the moving word and its log line, a hold logged with Y down, and
+any end of a hold other than '(moving)'. The scenario written for the moving word (a Y at 24 s) never met a board
+sliding with Y kept. In t948 and t952 the Return was still waiting, Y was the game's, and the game's own Y stepped the
+rider off a board sliding at 6.4 to 6.6 m/s (on foot, not ragdolled; the Return then placed them on the board again,
+which rolled on into the 401 hold): so the game's Y does step a rider off in mid-slide, at least while a Return waits.
+In t956 the board was rolling at 3.6 m/s in state 100, and that Y started Mount 2, which rode. The other launches:
+t950's board rolled 69 m after the Return, the longest seen, and its Mounts were refused where it stopped; rides came
+off in traffic or at a kerb in t953, t954, t957 (bike mode off) and t960, and t958's skateboarder slammed into a truck
+on the slope before the second Mount, none of them in a phase where the window is counted. Get-offs took 2245 to 2962
+ms against 2176 to 3162 ms in batch w, and the button's part of a ride's tick cost was 0.038 to 0.041 ms against 0.037
+to 0.038 ms (the busy phase's end line is put together each tick; it could be skipped when no window is open). All
+fifteen loaded the mod once with 0 ERROR lines, no 'Stopped:' line and a normal Shutdown line.
 
 ## A revoked step-off and the kerb's lines, 2026-11-28
 

@@ -2410,11 +2410,13 @@ function T.run()
         check(w.calls==calls+1 and w.mask==0 and w.y:notice()==HELD_STEP and lines_with(w,"Kerb hold")==1,"40 more ticks: nothing more")
     end)
     -- K2.
-    case(function() -- A held 401, 701 or 402: Y goes back the same way, with the neutral line.
+    case(function() -- A held 401, 701 or 402: Y goes back the same way. 701 and 402 get the neutral line; 401, where
+        -- the game's Y was seen to step the rider off (t946, t948, t952), gets the same line as 403.
         for _,state in {401,701,402} do
             local w=kerb_world(state)
             given_back(w)
-            check(w.y:notice()==HELD_GAME,"the neutral line in "..state..": "..tostring(w.y:notice()))
+            local want=state==401 and HELD_STEP or HELD_GAME
+            check(w.y:notice()==want,(state==401 and "the step-off line in " or "the neutral line in ")..state..": "..tostring(w.y:notice()))
             check(lines_with(w,"Kerb hold: the rider is on the board in state "..state..",")==1,"logged in "..state)
         end
     end)

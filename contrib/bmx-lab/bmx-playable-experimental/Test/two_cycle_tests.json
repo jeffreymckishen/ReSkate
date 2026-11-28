@@ -444,8 +444,8 @@
     {
       "source": "plugin/y_button.lua",
       "destination": "y_button.lua",
-      "bytes": 47494,
-      "sha256": "9E27461601F1C6CBFA27CC6E473C988D7373F41ECCE9A619BAFFF12AF30C3234"
+      "bytes": 47731,
+      "sha256": "F595D5C8769F8409F4130519A1E555D41D6202D69CB26EB98ACD9C3B51F2C9DA"
     },
     {
       "source": "Test/pedal_brake_priority_tests.lua",
@@ -656,8 +656,8 @@
     {
       "source": "Test/y_button_tests.lua",
       "destination": "y_button_tests.lua",
-      "bytes": 174311,
-      "sha256": "04233D2DC33F64609EAD1FA4F46924A204C0F2111C7875402E7F5449874D21C3"
+      "bytes": 174535,
+      "sha256": "C87414B66BA218C532ADD294637DF499CB4DB6A2733B7E497374DEB319ED808C"
     },
     {
       "source": "plugin/mount_surface.lua",
@@ -944,8 +944,8 @@
     },
     {
       "source": "plugin/y_button.lua",
-      "bytes": 47494,
-      "sha256": "9E27461601F1C6CBFA27CC6E473C988D7373F41ECCE9A619BAFFF12AF30C3234"
+      "bytes": 47731,
+      "sha256": "F595D5C8769F8409F4130519A1E555D41D6202D69CB26EB98ACD9C3B51F2C9DA"
     },
     {
       "source": "plugin/mount_surface.lua",

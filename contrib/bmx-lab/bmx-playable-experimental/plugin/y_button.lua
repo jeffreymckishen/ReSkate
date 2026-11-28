@@ -103,11 +103,13 @@ local IDLE={idle=true,skateboard=true,preflight_refused=true,blocked=true,spent=
 -- STAND.still_* (bmx_playable_entry.lua), and a gap of more than GAP_MS restarts the count. A 402 was once held 37 s
 -- (t145), and the 402 and 701 flickers seen (t938, t635, t668) lasted 0.67 s or less and ended by themselves, so a
 -- second of stillness passes them by. The slide and the hold read the same state, so only speed and position tell them
--- apart. A Y mid-slide has never been tried in a launch, and this module never hands one to the game: a Y pressed while
--- the board moves is told to wait (moving). The game's Y in a held 401, 402 or 701 has never been seen, so those get
--- the neutral line (held_game). A hold ends on a fast kerb-state read, not a state change: t936 read 403 at 0.323 m/s
--- before 504, and t940 403 at 5.393 m/s, then one still read at a new spot, then 504.
-local KERB=table.freeze({ms=1000,samples=10,mps=.10,move_m=.05,step_seen=table.freeze({[403]=true}),
+-- apart. With Y kept, a Y mid-slide has never been tried in a launch, and this module never hands one to the game: a Y
+-- pressed while the board moves is told to wait (moving). The game's own Y also steps a rider off a held 401: in t946,
+-- t948 and t952, this rule's first launches, 504 came about 0.2 s after the read that ended the hold. In a held 402 or
+-- 701 it has never been seen, so those get the neutral line (held_game). A hold ends on a fast kerb-state read, not a
+-- state change: t936 read 403 at 0.323 m/s before 504, t940 403 at 5.393 m/s, then one still read at a new spot, then
+-- 504, and t946, t948 and t952 read 401 at 0.75 to 0.86 m/s before 504.
+local KERB=table.freeze({ms=1000,samples=10,mps=.10,move_m=.05,step_seen=table.freeze({[401]=true,[403]=true}),
     held_step="Your board is held on a kerb or ledge. Press Y to step off it.",
     held_game="Your board is held on a kerb or ledge. Y is the game's own here: try it to step off.",
     moving="Your board is moving on a kerb or ledge. Press Y once it has stopped for a second."})

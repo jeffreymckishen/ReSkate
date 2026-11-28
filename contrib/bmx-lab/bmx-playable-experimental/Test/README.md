@@ -40,8 +40,9 @@ during a hold. Y is never given to the game mid-slide: a moving board never coun
 
 The HUD. While a window is held, counted on the last step, with Y not kept and given back by a kerb window (this one, or
 an earlier one with Y not kept since), the HUD shows 'Your board is held on a kerb or ledge. Press Y to step off it.'
-(62 characters) in 403, the one state where the game's Y has been seen to step the rider off, and 'Your board is held on
-a kerb or ledge. Y is the game's own here: try it to step off.' (84) in any other kerb state. It comes after a pending
+(62 characters) in 401 and 403, the states where the game's Y has been seen to step the rider off (401 since t946, t948
+and t952, where the first files of this pass still showed it the neutral line), and 'Your board is held on a kerb or
+ledge. Y is the game's own here: try it to step off.' (84) in any other kerb state. It comes after a pending
 press's line and before a told word, and since main.lua shows it ahead of Entry's line it also covers Entry's 'Press Y
 to ride again.' from an LB + A in the hold. With Y already the game's for another reason (a Return that ended on 402,
 say) nothing is shown or logged. A Y pressed with Y kept, the mod idle and the rider on the board in a kerb state above
@@ -87,8 +88,8 @@ the game's step-off, an arrive press that brings the board out, then the step-of
 0.10 m/s, drifting more than 5 cm) never holds, and a change count that steps during a hold restarts the window each
 time; a Y there is still silent. Neither has been seen in a launch.
 
-What no launch has shown: the game's Y in a held 401, 402 or 701; a Y pressed mid-slide; a stall a player holds still on
-purpose; an idle held 402 or 701.
+What no launch has shown: the game's Y in a held 402 or 701; a Y pressed mid-slide with Y kept; a stall a player holds
+still on purpose; an idle held 402 or 701.
 
 The cases are constructed, in the button suite: 32 new cases, and the fixture's telemetry gives speed, position,
 watch.changes and teleport_pending, nil or false by default, so every existing case reads no window. The real chain case

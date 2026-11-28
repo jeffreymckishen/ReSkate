@@ -54,9 +54,10 @@ function T.run()
     -- A ride, then an explicit Return that reaches the board, with the controls of `kind` named. The pulse ReSkate
     -- gives Core is wrapped: w.asks counts every call of it, refused or not, and each answer queued in w.refuse is
     -- given in place of the next call's, in order. w.pulse_n counts the pulses the fixture accepted: the Ys.
-    local function back_on_board(kind)
+    local function back_on_board(kind,return_modes)
         local lines={}
         local w=Chain.new({create=reusing_sdk,log=function(line) lines[#lines+1]=line end,wrap_owner=answering})
+        w.pulse_modes={}
         local base=w.R.input.pulse
         w.asks,w.refuse=0,{}
         w.R.input.pulse=function(...)
@@ -69,6 +70,8 @@ function T.run()
             return base(...)
         end
         w.mount_and_ride();w.ride_ms(500)
+        -- return_modes: the modes of the Return's own pulses, in order (remount_chain_fixture's w.pulse_modes).
+        for i,mode in ipairs(return_modes or {}) do w.pulse_modes[w.pulse_n+i]=mode end
         check(w.entry:set_controls(kind),"controls: "..kind)
         check(w.entry:return_to_skateboard(),"Return accepted")
         for _=1,4000 do w.tick();local p=w.entry:status().phase;if p=="skateboard" or p=="blocked" then break end end
@@ -318,6 +321,122 @@ function T.run()
                 .." "..(w.asks-asks))
             next_press_rides(name,w,lines)
         end
+    end)
+    -- t905 (22:38:22.170): the second Mount's step-off was accepted, and the SDK revoked its Y before any press
+    -- (revoked, clock_unavailable, press 0, mask 256); the switch ended no_confirmed_report_pair and the Mount stopped
+    -- "Stopped: Fresh target and equipment ACK required", blocked. Here remount_chain_fixture's pulse modes give the
+    -- step-off's pulses `modes`, in order, and `answers` go to its pulse calls as in press() (false: the SDK's own).
+    local REVOKED_AGAIN=STEP_AGAIN.." the SDK ended its Y before any press (revoked, mask 256), state 100; no Y was sent."
+    local BLOCKED={lb_a="That didn't finish. Hold LB and press A to ride again.",y="That didn't finish. Press Y to ride again."}
+    local function revoked_press(name,kind,modes,answers)
+        local w,lines=back_on_board(kind or "lb_a")
+        for i,mode in ipairs(modes) do w.pulse_modes[w.pulse_n+i]=mode end
+        for _,a in ipairs(answers or {}) do w.refuse[#w.refuse+1]=a end
+        local asks,ys=w.asks,w.pulse_n
+        check(chord(w) and w.entry:status().phase=="stepping_off",name..": the Mount from the board steps off")
+        return w,lines,asks,ys
+    end
+    -- The pulses after `ys` that published a press.
+    local function presses(w,ys)
+        local count=0
+        for i=ys+1,w.pulse_n do if w.pulses[i].pressed then count+=1 end end
+        return count
+    end
+    -- Stopped as today: blocked with Core's answer, the Mount given back, `ys` pulses with `pressed` presses, not
+    -- asked again, and the next press rides with one Y.
+    local function stopped_as_today(name,w,lines,asks,ys,pulses,pressed,kind)
+        local p=until_ends(w)
+        local s=w.entry:status()
+        check(p=="blocked" and s.detail==STEP_STOP and told(lines,"Stopped: "..STEP_STOP) and s.attempts_used==1
+            and w.pulse_n-ys==pulses and w.asks-asks==pulses and presses(w,ys)==pressed and times_logged(lines,STEP_AGAIN)==0,
+            name..": stops as today: "..tostring(p).." "..tostring(s.detail).." "..(w.pulse_n-ys).." pulses, "
+            ..presses(w,ys).." presses, "..times_logged(lines,STEP_AGAIN).." ask-agains")
+        check(w.entry:help_line()==BLOCKED[kind or "lb_a"],name..": the HUD's blocked line: "..tostring(w.entry:help_line()))
+        next_press_rides(name,w,lines)
+    end
+    case(function() -- 1. t905: revoked before any press, asked again once, and the second pulse rides.
+        for _,kind in ipairs({"y","lb_a"}) do
+            local name="t905 "..kind
+            local w,lines,asks,ys=revoked_press(name,kind,{"revoked","neutral"})
+            local p=until_ends(w)
+            local s=w.entry:status()
+            check(p=="riding" and s.attempts_used==2,name..": the Mount rides, charged once: "..tostring(p).." "..tostring(s.detail)
+                .." "..tostring(s.attempts_used))
+            check(w.pulse_n-ys==2 and w.asks-asks==2 and presses(w,ys)==1 and w.pulses[ys+1].pressed~=true,
+                name..": two pulses, one press, from the second: "..(w.pulse_n-ys).." "..presses(w,ys))
+            check(times_logged(lines,REVOKED_AGAIN)==1 and times_logged(lines,STEP_AGAIN)==1,name..": the ask-again is logged once")
+            check(times_logged(lines,"Stopped:")==0,name..": nothing stopped")
+        end
+    end)
+    case(function() -- 2. Revoked twice: asked again once, then blocked with the existing line, refunded, no press.
+        for _,kind in ipairs({"y","lb_a"}) do
+            local name="revoked twice "..kind
+            local w,lines,asks,ys=revoked_press(name,kind,{"revoked","revoked"})
+            local p=until_ends(w)
+            local s=w.entry:status()
+            check(p=="blocked" and s.detail==STEP_STOP and told(lines,"Stopped: "..STEP_STOP) and s.attempts_used==1,
+                name..": blocked with Core's answer and refunded: "..tostring(p).." "..tostring(s.detail).." "..s.attempts_used)
+            check(w.pulse_n-ys==2 and w.asks-asks==2 and presses(w,ys)==0,name..": two pulses, no press: "..(w.pulse_n-ys))
+            check(times_logged(lines,REVOKED_AGAIN)==1 and times_logged(lines,STEP_AGAIN)==1,name..": asked again once")
+            check(w.entry:help_line()==BLOCKED[kind] and #BLOCKED[kind]<=93,name..": the existing blocked line: "
+                ..tostring(w.entry:help_line()))
+            next_press_rides(name,w,lines)
+        end
+    end)
+    case(function() -- 3. Revoked after a press: never asked again; a second Y could put the rider back on the board.
+        local w,lines,asks,ys=revoked_press("revoked after a press",nil,{"revoked_after"})
+        stopped_as_today("revoked after a press",w,lines,asks,ys,1,1)
+    end)
+    case(function() -- 3b. Revoked for the clock after a press: the press count alone refuses it (the round fourteen review).
+        local w,lines,asks,ys=revoked_press("revoked for the clock after a press",nil,{"revoked_after"})
+        w.revoke_reason="clock_unavailable"
+        stopped_as_today("revoked for the clock after a press",w,lines,asks,ys,1,1)
+    end)
+    case(function() -- 4. Revoked before a press for the pad touched in the warmup (interference): the player's own input.
+        local w,lines,asks,ys=revoked_press("revoked for interference",nil,{"revoked_touch"})
+        stopped_as_today("revoked for interference",w,lines,asks,ys,1,0)
+    end)
+    case(function() -- 5. Revoked before a press, but at the decision the rider is not on the board or a menu is open.
+        local rows={{"revoked, on foot at the decision",function(w) w.stock=504 end},
+            {"revoked, down at the decision",function(w) w.stock,w.ragdoll=300,true end},
+            {"revoked, a menu at the decision",function(w) w.game_menu=true end},
+            {"revoked, another window at the decision",function(w) w.focused=false end}}
+        for _,row in ipairs(rows) do
+            local w,lines,asks,ys=revoked_press(row[1],nil,{"revoked"})
+            local stopped=at_stop(w,row[2])
+            local p=until_ends(w)
+            local s=w.entry:status()
+            check(stopped()~=nil and p=="blocked" and s.detail==STEP_STOP and s.attempts_used==1 and w.pulse_n-ys==1
+                and presses(w,ys)==0 and times_logged(lines,STEP_AGAIN)==0,
+                row[1]..": not asked again, stops as today: "..tostring(p).." "..tostring(s.detail).." "..(w.pulse_n-ys))
+            next_press_rides(row[1],w,lines)
+        end
+    end)
+    case(function() -- 6. An expired pulse (held: the pad kept it warming to its deadline) still stops as today.
+        local w,lines,asks,ys=revoked_press("expired",nil,{"held"})
+        stopped_as_today("expired",w,lines,asks,ys,1,0)
+    end)
+    case(function() -- 7. Revoked, then the ask-again's own request refused busy: no second ask-again, no Y.
+        local name="revoked then busy"
+        local w,lines,asks,ys=revoked_press(name,nil,{"revoked"},{false,refusal("busy")})
+        local p=until_ends(w)
+        local s=w.entry:status()
+        check(p=="skateboard" and s.attempts_used==1 and w.pulse_n-ys==1 and w.asks-asks==2 and presses(w,ys)==0,
+            name..": back on the skateboard, refunded, no press: "..tostring(p).." "..(w.pulse_n-ys).." "..(w.asks-asks))
+        check(times_logged(lines,REVOKED_AGAIN)==1 and times_logged(lines,STEP_AGAIN)==1,name..": asked again only once")
+        check(told(lines,"Stopped: ReSkate refused the step-off's Y request (busy); no Y was sent."),name..": the log says why")
+        check(w.entry:help_line()==BUSY.lb_a,name..": the HUD's busy line: "..tostring(w.entry:help_line()))
+        next_press_rides(name,w,lines)
+    end)
+    case(function() -- 8. The same revoke on a Return goes through the Return's own retry, not the step-off's.
+        local w,lines=back_on_board("lb_a",{"revoked"})
+        check(w.pulse_n==2 and w.pulses[1].mode=="revoked" and w.pulses[1].pressed~=true and w.pulses[2].pressed==true,
+            "Return revoked: its own retry asked again and pressed: "..w.pulse_n)
+        check(times_logged(lines,STEP_AGAIN)==0 and times_logged(lines,"Stopped:")==0,"Return revoked: no step-off trace, nothing stopped")
+        local asks,ys=w.asks,w.pulse_n
+        check(chord(w),"Return revoked: the next Mount starts")
+        check(until_ends(w)=="riding" and w.entry:status().attempts_used==2 and w.pulse_n-ys==1 and w.asks-asks==1,
+            "Return revoked: the next Mount rides with one Y")
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

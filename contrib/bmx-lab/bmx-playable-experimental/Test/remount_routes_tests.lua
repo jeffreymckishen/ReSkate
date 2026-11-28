@@ -649,6 +649,8 @@ function T.run()
             w.on_tick=nil
             check(rode and w.entry:status().attempts_used==2,kind..":65s of unknown stock state does not spend the ordinary45s")
             check(shown["Waiting for the rider to settle."] and not shown[WAITING],kind..": unknown state is not positive fall evidence")
+            check(not shown["Your board is sliding along a kerb or ledge. Going back waits for it to stop."]
+                and not shown["Your board is held on a kerb or ledge. Press Y to step off it."],kind..": 403 before any Y is not a rider on a kerb")
             check(settled and w.pulses[1] and w.pulses[1].at>=settled,kind..": no stock input before known state and confirmed cleanup")
         end
     end)

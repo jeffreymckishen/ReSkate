@@ -287,14 +287,27 @@ function M.new(options)
     -- held: a non-neutral pad keeps warming to the 1000 ms expiry with no press (c22 shape).
     -- refuse: the SDK refuses the pulse outright, the shape of a disconnected virtual pad.
     -- never: the receipt stays warming for ever (constructed worst case, no real pulse does this).
+    -- revoked: warms, then the SDK revokes it before any press for its clock (t905 22:38:22.170: revoked,
+    -- clock_unavailable, press 0, mask 256), w.revoke_ms (120) after the request. revoked_touch: the same, but for the
+    -- pad touched in the warmup (interference, mask 131072). revoked_after: presses, then is revoked with press 37,
+    -- neutral 0 and mask 1280 (unavailable), as 19 of 21 revokes in t611 to t917 came after a press; constructed with
+    -- no state change, so only the receipt tells it apart; w.revoke_reason, when set, is its reason instead.
+    -- w.pulse_modes[n], when set, is pulse n's mode.
     local function receipt(p)
         local age=w.now-p.at
         local status,reason,terminal,press,neutral,debt,claim="warming","none",false,"0","0",false,false
-        local mask=0
+        local mask,stage=0,"none"
         if p.cancelled_at and not p.pressed then
             status,reason,terminal,claim="cancelled","cancelled",true,true
         elseif p.mode=="held" then
             if age>=1000 then status,reason,terminal,claim,mask="expired","deadline",true,true,65536 end
+        elseif p.mode=="revoked" or p.mode=="revoked_touch" then
+            if age>=(w.revoke_ms or 120) then
+                status,terminal,claim,stage="revoked",true,true,"tick_ready"
+                if p.mode=="revoked" then reason,mask="clock_unavailable",256 else reason,mask="interference",131072 end
+            end
+        elseif p.mode=="revoked_after" then
+            if p.pressed then status,reason,terminal,press,claim,mask,stage="revoked",w.revoke_reason or "unavailable",true,"37",true,1280,"tick_ready" end
         elseif p.mode=="never" then
             status="warming"
         elseif p.pressed then
@@ -309,7 +322,7 @@ function M.new(options)
             source_identity="observed_stream",publication_scope="process_outer_xinput_buffer",consumption="unobserved",
             semantic_completion="unobserved",terminal=terminal,report_debt=debt,claim_released=claim,actor_retired=p.retired==true,
             orphaned=false,quarantined=false,original_result_known=true,original_result=0,first_rejection_mask=mask,
-            first_rejection_stage="none",press_candidates=press,press_publications=press,neutral_publications=neutral,
+            first_rejection_stage=stage,press_candidates=press,press_publications=press,neutral_publications=neutral,
             original_failures="0",contentions="0",warmup_deferrals="0"}
     end
     function api.pulse(slot,button)
@@ -319,7 +332,7 @@ function M.new(options)
             log("pulse refused by constructed SDK");return nil,"source_unavailable"
         end
         w.pulse_n+=1
-        local p={h=newproxy(),n=w.pulse_n,at=w.now,mode=w.pulse_mode,reads=0}
+        local p={h=newproxy(),n=w.pulse_n,at=w.now,mode=w.pulse_modes and w.pulse_modes[w.pulse_n] or w.pulse_mode,reads=0}
         w.pulses[w.pulse_n]=p;w.pulse=p
         log("pulse "..p.n.." requested mode="..p.mode)
         if w.on_pulse then w.on_pulse(p) end
@@ -674,9 +687,10 @@ function M.new(options)
             complete_capture()
         end
         local p=w.pulse
-        if p and p.mode~="held" and p.mode~="never" and not p.pressed and not p.cancelled_at and w.now-p.at>=w.press_ms then
+        if p and p.mode~="held" and p.mode~="never" and p.mode~="revoked" and p.mode~="revoked_touch" and not p.pressed
+            and not p.cancelled_at and w.now-p.at>=w.press_ms then
             p.pressed=true;log("pulse "..p.n.." pressed")
-            p.flip_at=w.now+w.flip_ms
+            if p.mode~="revoked_after" then p.flip_at=w.now+w.flip_ms end
         end
         if p and p.flip_at and w.now>=p.flip_at then
             p.flip_at=nil

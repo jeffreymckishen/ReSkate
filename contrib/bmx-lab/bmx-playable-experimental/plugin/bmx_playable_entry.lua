@@ -256,14 +256,17 @@ end
 -- bounds the whole wait for the teleport; settle_ms and settle_samples are the rider read the same way (on the board,
 -- held in a stall on it, or standing on foot) for that long before the Return goes on; a stall read so long ends the
 -- Return on the skateboard (return_step). looks: the most looks a Return makes. move_m and turn_rad:
--- a rider who moves or turns more than this since a look is not placed from it. Of these numbers the game has shown
+-- a rider who moves or turns more than this since a look is not placed from it. still_ms, still_samples and still_mps,
+-- with move_m: a rider on the board at a kerb or ledge after the Return's Y, read so for still_ms, is told so on the HUD,
+-- and one held there no faster than still_mps within move_m, over still_samples reads, is told to press Y (t915, t930:
+-- the slide reached 7 m/s, the hold read 0.01 to 0.035 m/s). They change only words. Of these numbers the game has shown
 -- only what t101 measured above; ring_m, the eight places and reach_m are the ones its rays were cast at.
 local PENDING_UNSEEN_MS=600
 local STAND=table.freeze({ring_m=.60,rays=12,level_m=.08,step_m=.45,top_m=2.0,depth_m=.5,reach_m=1.05,
     under_up_m=.30,under_down_m=1.50,over_min_m=.90,over_max_m=1.00,root_m=.950,far_m=1.65,
     cross_m=.25,cross_step_m=.15,sides=table.freeze({0,.125,-.125,.25,-.25}),
     move_m=.05,turn_rad=math.rad(5),queue_ms=PENDING_UNSEEN_MS,wait_ms=6000,settle_ms=250,settle_samples=3,
-    gap_ms=250,looks=8,
+    gap_ms=250,looks=8,still_ms=1000,still_samples=10,still_mps=.10,
     directions=table.freeze({0,45,-45,90,-90,135,-135,180}),paths=table.freeze({.30,.55,.80,1.05,1.30,1.55,1.80}),
     spokes=table.freeze({table.freeze({1.0,0}),table.freeze({.55,15})}),up_m=.30,
     board_along=table.freeze({-.42,-.28,-.14,0,.14,.28,.42}),board_across=table.freeze({-.28,-.14,0,.14,.28}),flat_m=.03})
@@ -831,9 +834,20 @@ function Entry.new(R,Runtime,Survey,options)
             -- The fourth answer: the rider held in a stall on the board, state 402 (t142 and t145: state=402
             -- previous=100, the board lying across a kerb's lip under the game's "BS Nose Blunt Stall"), not
             -- ragdolled, not in the air, no teleport pending. Only return_step reads it.
-            local stall=w~=nil and w.skater==true and watch~=nil and watch.valid==true and watch.state==402
+            -- The fifth answer, the reading itself: the rider on the board at a kerb or ledge, any state 400 to 499 or
+            -- 701 (402 among them) with the same guard, and a speed, a position and the state-change counter to tell a
+            -- slide from a hold. In t915 and its replay t930 a Return's Y left the rider on the board at a kerb's lip,
+            -- reading 403 through about 10 s of sliding 40 m down the kerb at up to 7 m/s and then a held stall (0.01
+            -- to 0.035 m/s, the position constant to the millimetre, watch.changes constant), so the number alone does
+            -- not tell them apart. Only return_step and the HUD read it; the Return waits on it as on any other state.
+            -- 402 is the one kerb state the Return ends on by itself (the fourth answer), so it is never told to press Y.
+            local guard=w~=nil and w.skater==true and watch~=nil and watch.valid==true
                 and watch.ragdoll_known==true and watch.ragdoll==false and w.airborne==false and w.teleport_pending==false
-            detail="Waiting for the rider to settle.";return nil,nil,get_up,stall
+            local stall=guard and watch.state==402
+            local s,p=guard and watch.state,guard and w.position
+            local ledge=guard and type(s)=="number" and (s>=400 and s<=499 or s==701) and finite(w.speed)
+                and type(watch.changes)=="number" and typeof(p)=="vector" and finite(p.x) and finite(p.z) and w or nil
+            detail="Waiting for the rider to settle.";return nil,nil,get_up,stall,ledge
         end
         -- The second answer: the game still has the rider down, ragdolled or in the air, which Core's switch refuses
         -- until it is over (bike_admission.lua upright, bike_runtime_core.lua request_stock_toggle).
@@ -1934,12 +1948,42 @@ function Entry.new(R,Runtime,Survey,options)
         -- Capture can owe held controls long after a fall. Observe the rider even
         -- while that cleanup is pending, so its ordinary Return clock and prompt
         -- do not keep the pre-fall state. This read grants no effect or stock input.
-        local observed,down,get_up,stall=state();if generation~=version or cancelled or unloaded then return end
+        local observed,down,get_up,stall,ledge=state();if generation~=version or cancelled or unloaded then return end
         -- A stall is counted from this read, every tick, so a rider held in one is known by the end of the tick.
         if stall and started then
             if not return_stall or started-return_stall.last>STAND.gap_ms then return_stall={first=started,last=started,n=1}
             elseif started>return_stall.last then return_stall.last=started;return_stall.n+=1 end
         else return_stall=nil end
+        -- For the HUD and the log only: how long the rider has been on the board at a kerb or ledge after the Return's
+        -- Y (stand.ledge), and how long held still there (stand.held: the same state and state-change count, no faster
+        -- than still_mps, within move_m of where the window began). In t918 and t920 A and the stick did nothing in such a
+        -- hold and the game's Y stepped the rider off at once; in t930 that Y let the Return go on by itself. Before the
+        -- Y the rider is on foot, so such a read is not a rider on a kerb. Nothing here changes what the Return does.
+        -- A 402 hold starts no still window: the stall rule below ends the Return on the board by itself once the
+        -- switch has settled, so a 402 held line could only show inside the settle, telling the rider to press a Y
+        -- that would step them off a Return about to finish there (the round fourteen review). It still slides.
+        if stand and started and stock_attempted and ledge then
+            local l,h=stand.ledge,stand.held
+            if not l or started-l.last>STAND.gap_ms then l={first=started,last=started};stand.ledge=l
+            elseif started>l.last then l.last=started end
+            if not l.said and started-l.first>=STAND.still_ms then
+                l.said=true
+                trace(string.format("Return: the rider is on the board in state %d at %.2f m/s for 1 s (not ragdolled, not in the air); the Return waits for them.",
+                    ledge.watch.state,ledge.speed))
+            end
+            local p=ledge.position
+            if h and ledge.speed<=STAND.still_mps and ledge.watch.state==h.state and ledge.watch.changes==h.changes
+                and math.sqrt((p.x-h.at.x)^2+(p.z-h.at.z)^2)<=STAND.move_m and started-h.last<=STAND.gap_ms then
+                if started>h.last then h.last=started;h.n+=1 end
+            elseif ledge.speed<=STAND.still_mps and ledge.watch.state~=402 then
+                h={first=started,last=started,n=1,state=ledge.watch.state,changes=ledge.watch.changes,at=p};stand.held=h
+            else h=nil;stand.held=nil end
+            if h and not h.said and started-h.first>=STAND.still_ms and h.n>=STAND.still_samples then
+                h.said=true
+                trace(string.format("Return: the rider is on the board in state %d, held still for 1 s (%.2f m/s, moved %.3f m); the game's Y steps them off, and the Return waits for that.",
+                    h.state,ledge.speed,math.sqrt((p.x-h.at.x)^2+(p.z-h.at.z)^2)))
+            end
+        elseif stand then stand.ledge,stand.held=nil,nil end
         -- Held: read in a stall on this tick's read and on every tick for settle_ms over settle_samples reads.
         local function stall_held()
             return return_stall~=nil and return_stall.last==started and started-return_stall.first>=STAND.settle_ms
@@ -2326,6 +2370,13 @@ function Entry.new(R,Runtime,Survey,options)
     -- reason ReSkate does not name.
     -- An answer that is not a known refusal (pulse raised, or a handle came back) is the adapter's unknown outcome,
     -- which keeps its duty (retained) and is never one of these.
+    -- t905 (22:38:22.170): the second Mount's step-off was accepted, but the SDK revoked its Y before any
+    -- press (status revoked, reason clock_unavailable, press_publications 0, first_rejection_mask 256), the switch ended
+    -- no_confirmed_report_pair and the Mount stopped blocked with no Y sent. t637 had the same revoke on a Return, whose
+    -- own retry asked again and rode. So that receipt is asked again too, once and under the same guards: the SDK's
+    -- clock is a moment's state, like busy. Only it counts: in t611 to t917, 19 of 21 revokes came after a press (mask
+    -- 1280 or 131072), and a second Y after a press could put the rider back on the board; reason interference before a
+    -- press is the player touching the pad in the warmup, and an expired or cancelled pulse is not the SDK's clock.
     local STEP_REFUSED_AGAIN={busy=true,client_tick_stale=true,rate_limited=true}
     -- The reason ReSkate gave when it refused the step-off's request, read from the switch's status (equipment_runtime.lua
     -- status, request_result), or nil when its request was not refused that way.
@@ -2400,8 +2451,16 @@ function Entry.new(R,Runtime,Survey,options)
             local refused=e and step_attempt and e.attempt==step_attempt+1 and step_refusal(e) or nil
             if refused then trace("Step-off's Y request refused by ReSkate: "..refused.."; no Y was sent.") end
             local again=refused~=nil and STEP_REFUSED_AGAIN[refused]==true and out[3]==STEP_STOP
+            -- t905: this step-off's request, its receipt ended and acknowledged, revoked by the SDK's clock before any
+            -- press was published (the comment at STEP_REFUSED_AGAIN). A missing count is not proof of none.
+            local tr=e and plain(e.terminal_receipt) and e.terminal_receipt or nil
+            local dropped=e~=nil and step_attempt~=nil and e.attempt==step_attempt+1 and e.phase=="done"
+                and e.outcome=="failed" and e.reason=="no_confirmed_report_pair" and e.retained==false
+                and e.acknowledged==true and tr~=nil and tr.terminal==true and tr.status=="revoked"
+                and tr.reason=="clock_unavailable" and tr.press_publications=="0" and tr.claim_released==true
+                and tr.report_debt==false and tr.quarantined==false
             local unsent=e and step_attempt and (e.attempt==step_attempt
-                or e.attempt==step_attempt+1 and (e.reason=="baseline_changed" or again))
+                or e.attempt==step_attempt+1 and (e.reason=="baseline_changed" or again)) or dropped
             if not step_retried and out[3]==STEP_STOP and unsent then
                 local plain_play=environment(false)
                 if generation~=version or cancelled or unloaded then return end
@@ -2410,6 +2469,8 @@ function Entry.new(R,Runtime,Survey,options)
                     step_retried=true;step_retry={at=now,why=out[3],refused=again and refused or nil}
                     second_prepare_pending=true;reset_second_quiet()
                     trace("Step-off asked for again, once: "..(again and "ReSkate refused its request ("..refused..")"
+                        or dropped and "the SDK ended its Y before any press (revoked, mask "
+                        ..tostring(tr.first_rejection_mask)..")"
                         or "the stock switch ended before its Y ("
                         ..(e.attempt==step_attempt and "its arm ended" or "baseline_changed")..")")..", state "
                         ..tostring(read).."; no Y was sent.")
@@ -2940,7 +3001,16 @@ function Entry.new(R,Runtime,Survey,options)
         returning="Going back to the skateboard: let go of the controls.",
         -- A Return asking again after the game kept a still rider on foot (t830, t885): they had already let go, so the
         -- line says what happened. It names no button, so it serves both sets of controls. 80 characters.
-        return_kept="The game kept you on foot. Trying again: stand still and let go of the controls."}
+        return_kept="The game kept you on foot. Trying again: stand still and let go of the controls.",
+        -- A Return's Y that left the rider on the board at a kerb's lip (t915 and its replay t930): about 10 s sliding
+        -- 40 m down the kerb, then held there still. The Return waits for both, so the slide's line says only that. 77
+        -- characters.
+        return_sliding="Your board is sliding along a kerb or ledge. Going back waits for it to stop.",
+        -- The hold (t915, t930): A and the stick did nothing (t918), and the game's Y stepped the rider off at once (t918,
+        -- t920), after which the Return went on by itself (t930). The Y is the game's own there (y_button.lua gives the
+        -- game its Y while the phase is returning), so the line serves both sets of controls. Never for 402, which the
+        -- Return ends on the board by itself (return_step). 62 characters.
+        return_held="Your board is held on a kerb or ledge. Press Y to step off it."}
     function object:help_line()
         local mount_blocked=blocked_mount_help()
         if notice and not mount_blocked then
@@ -2952,7 +3022,14 @@ function Entry.new(R,Runtime,Survey,options)
         -- lying until a button is pressed: in crash1 (2026-11-04) the rider was still down after four minutes with the
         -- controller at rest, and in getup1 one A tap stood them up and the Return went on. So the line says to press A.
         if phase=="returning" and return_down then
-            return return_get_up and "Press A to get up." or "Waiting for the rider to settle."
+            if return_get_up then return "Press A to get up." end
+            -- A rider on the board at a kerb or ledge after the Return's Y, for a second (return_step's stand.ledge and
+            -- stand.held): under that the old line stays, as 103 lasts 70 to 80 ms and 402 and 701 flicker up to about
+            -- 0.28 s at a kerb's lip (t635, t668).
+            local h,l=stand and stand.held,stand and stand.ledge
+            if h and h.last-h.first>=STAND.still_ms and h.n>=STAND.still_samples then return HELP.return_held end
+            if l and l.last-l.first>=STAND.still_ms then return HELP.return_sliding end
+            return "Waiting for the rider to settle."
         end
         -- Only while the request after a kept one is under way (stock_attempted, from its Y to its answer): while it
         -- waits for released controls, a look or Core's refusal, the let-go line below is the true one.

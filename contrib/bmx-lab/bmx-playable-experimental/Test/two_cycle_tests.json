@@ -4,8 +4,8 @@
   "flat_file_count": 121,
   "quota_file_count": 122,
   "expected_processes": 63,
-  "expected_cases": 1574,
-  "expected_assertions": 407068,
+  "expected_cases": 1594,
+  "expected_assertions": 409099,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -23,8 +23,8 @@
     {
       "source": "Test/two_cycle_entry_tests.lua",
       "destination": "two_cycle_entry_tests.lua",
-      "bytes": 333680,
-      "sha256": "E51C423D8A31D27F693677FCA4BFC7845FC83224175256DFDB8E1670C16A1A9E"
+      "bytes": 351512,
+      "sha256": "6922608B8D79D1483545CE15F2F88317278A75578A60C6EF261CB57856B416B7"
     },
     {
       "source": "Test/two_cycle_handoff_tests.lua",
@@ -137,8 +137,8 @@
     {
       "source": "plugin/bmx_playable_entry.lua",
       "destination": "bmx_playable_entry.lua",
-      "bytes": 230239,
-      "sha256": "19AA37D12C3913CAA528E7C92EFF651FE4F25CCC0DCB4806F1E7E1590A2C25D2"
+      "bytes": 237698,
+      "sha256": "C4F2F2E1D0D3A4D4AAFF78BB1DD1D761473121C89A59E056D287C01CBFBE1958"
     },
     {
       "source": "plugin/ride_r1_record.lua",
@@ -564,14 +564,14 @@
     {
       "source": "Test/remount_chain_fixture.lua",
       "destination": "remount_chain_fixture.lua",
-      "bytes": 44764,
-      "sha256": "C5870C6C946514FFBF7100372E3350F13CF0039C51BA339DF4CB8A0FE5749A68"
+      "bytes": 46072,
+      "sha256": "5DB9831233EAE2AC22EAE5FABADA0E83F87D6ADCA45F2D3EED29E675A37DA0F3"
     },
     {
       "source": "Test/remount_routes_tests.lua",
       "destination": "remount_routes_tests.lua",
-      "bytes": 227233,
-      "sha256": "D868F5EB1CBF9C85A0E34F4816AA5F92B8F8C2BAD2EB96B0370B0D8CED6530DF"
+      "bytes": 227491,
+      "sha256": "5AAAA35266DDA13021737088757428EF50EDC2161100E818F5ED1CFF8C4ADF7E"
     },
     {
       "source": "Test/uncreated_spawn_remount_tests.lua",
@@ -613,8 +613,8 @@
     {
       "source": "Test/step_refused_tests.lua",
       "destination": "step_refused_tests.lua",
-      "bytes": 19298,
-      "sha256": "CDE86056369B55850B8689DD045995FA37440177E7DD66BABDC29FC2FB227F6E"
+      "bytes": 27909,
+      "sha256": "C19D339DE15A6D39E958A2012A594F26249FD63D7F1099644A018F2BB366CFED"
     },
     {
       "source": "Test/kerb_replay_tests.lua",
@@ -789,8 +789,8 @@
     },
     {
       "source": "plugin/bmx_playable_entry.lua",
-      "bytes": 230239,
-      "sha256": "19AA37D12C3913CAA528E7C92EFF651FE4F25CCC0DCB4806F1E7E1590A2C25D2"
+      "bytes": 237698,
+      "sha256": "C4F2F2E1D0D3A4D4AAFF78BB1DD1D761473121C89A59E056D287C01CBFBE1958"
     },
     {
       "source": "plugin/board_drop.lua",
@@ -1042,8 +1042,8 @@
       "suite": "two_cycle_entry_tests",
       "invoked": "two_cycle_entry_tests",
       "context": "flat",
-      "expected_cases": 157,
-      "expected_assertions": 7626
+      "expected_cases": 168,
+      "expected_assertions": 9542
     },
     {
       "suite": "two_cycle_handoff_tests",
@@ -1358,7 +1358,7 @@
       "invoked": "remount_routes_tests",
       "context": "flat",
       "expected_cases": 116,
-      "expected_assertions": 2597
+      "expected_assertions": 2599
     },
     {
       "suite": "uncreated_spawn_remount_tests",
@@ -1399,8 +1399,8 @@
       "suite": "step_refused_tests",
       "invoked": "step_refused_tests",
       "context": "flat",
-      "expected_cases": 9,
-      "expected_assertions": 488
+      "expected_cases": 18,
+      "expected_assertions": 601
     },
     {
       "suite": "kerb_replay_tests",

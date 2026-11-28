@@ -1,5 +1,82 @@
 # Closed experimental entry checkpoint
 
+## A revoked step-off and the kerb's lines, 2026-11-28
+
+Round fourteen changes two things in Entry (bmx_playable_entry.lua): a step-off whose Y the SDK revoked for its clock
+before any press is asked for again, and a Return waiting on a rider at a kerb or ledge says so on the HUD. How the bike
+rides, every timing, the number of tries, the looks, rays, placements and waits, what the Return does at a kerb (it
+waits there as before, and the 402 stall rule still ends it on the skateboard), the button file and every existing HUD
+line stay as they were.
+
+A. A step-off revoked before any press (step_off). In t905 (22:38:22.170) the second Mount's step-off was accepted, but
+the SDK revoked its Y before any press: status revoked, reason clock_unavailable, press_publications 0,
+first_rejection_mask 256. The switch ended no_confirmed_report_pair and the Mount stopped blocked with no Y sent. t637
+had the same revoke on a Return, whose own retry asked again and rode. Now a step-off is asked for again, once per Mount
+and through the existing ask-again path with its guards and timings, when the switch's status for the step-off's request
+reads phase done, outcome failed, reason no_confirmed_report_pair, not retained and acknowledged, and its terminal
+receipt reads terminal, status revoked, reason clock_unavailable, press_publications '0' (a missing count is not proof
+of none), claim released, no report debt and not quarantined. The ask-again's trace reads 'Step-off asked for again,
+once: the SDK ended its Y before any press (revoked, mask N), state S; no Y was sent.', with the receipt's first
+rejection mask and the rider's state. It is a log line; no HUD string was added or changed. Only that receipt counts: in
+t611 to t917, 19 of the 21 revokes came after a press (mask 1280 or 131072), and those still stop as today, since a
+second Y after a press could put the rider back on the board. A revoke for interference before a press (the player
+touching the pad in the warmup), an expired or cancelled pulse, a rider on foot, down, in a menu or without focus at the
+decision, and a second revoke all stop as today, with the existing blocked line and the Mount refunded. A failed
+ask-again ends as the baseline_changed ask-again does.
+
+B. A Return's rider at a kerb or ledge (state, return_step, help_line). In t915 a Return's Y left the rider on the board
+at a kerb's lip, reading 403 through a 34 m slide and then a held stall, and the HUD said 'Waiting for the rider to
+settle.' for 40 s. In the recon launches t918 and t920 the game's own Y at that kerb did the same twice: a 40 m slide in
+10 s, then held with speed 0.01 to 0.035 m/s and a position constant to the millimetre; A and the stick did nothing, and
+Y stepped the rider off at once. In the replay t930 the mod's own Return at that kerb did the same; a Y pressed with
+bike mode on reached the game (y_button.lua gives the game its Y while the phase is returning), the rider stepped off,
+and the Return went on by itself to the skateboard within a second. Now, after the Return's Y, a rider on the board in
+any state 400 to 499 or 701, skater, the watch valid, known not ragdolled, not in the air, no teleport pending, with a
+finite speed, a state-change count and a vector position with finite x and z, is a kerb read. Kerb reads for 1 s
+(STAND.still_ms, gaps of no more than 250 ms) show 'Your board is sliding along a kerb or ledge. Going back waits for it
+to stop.' (77 characters). A hold, the same state and state-change count at no more than 0.10 m/s (still_mps) within
+0.05 m (move_m) of where it began, over 1 s and at least 10 reads (still_samples), shows 'Your board is held on a kerb
+or ledge. Press Y to step off it.' (62). Under 1 s the old line stays, as 103 lasts 70 to 80 ms and 402 and 701 flicker
+up to about 0.28 s at a kerb's lip (t635, t668). The 4 s notice and 'Press A to get up.' still come first, and any other
+read clears both spans. 402 is never held: the stall rule ends that Return on the board by itself once the switch
+settles, so a held line could only show inside the settle, where its Y would step the rider off a Return about to finish
+(the round fourteen review); a 402 still gets the sliding line. Each span logs once: 'Return: the rider is on the board
+in state %d at %.2f m/s for 1 s (not ragdolled, not in the air); the Return waits for them.' and 'Return: the rider is
+on the board in state %d, held still for 1 s (%.2f m/s, moved %.3f m); the game's Y steps them off, and the Return waits
+for that.'. An earlier plan to end the Return while the rider is held was dropped: t930 showed today's Return finishes
+properly once the rider steps off.
+
+What no launch has shown: the step-off's ask-again itself, since the revoke cannot be caused; a kerb state other than
+403 held still; and whether stepping off mid-slide is safe, which is why the sliding line does not name Y. The kerb
+lines need the real telemetry's speed, position and watch.changes in a kerb state, which the SDK source says it carries.
+
+The cases are constructed. The remount chain fixture has three opt-in revoke modes (revoked, revoked_touch,
+revoked_after, the last with an opt-in reason) and a per-pulse mode list. The step refused suite has nine new cases:
+t905 for both sets of controls (revoked, then a second pulse rides, charged once); revoked twice (asked again once, then
+blocked and refunded); revoked after a press; revoked for the clock after a press, which the press count alone refuses;
+revoked for interference; revoked before a press with the rider on foot, down, in a menu or without focus; an expired
+pulse; revoked, then the ask-again refused busy (no second ask-again); and a Return's revoked first pulse, which goes
+through the Return's own retry. On 0031a075's bmx_playable_entry.lua three fail: t905, revoked twice, and revoked then
+busy (it needs the ask-again the old file never makes); the other six pass, as guards. The two cycle entry suite has
+eleven new cases: t930's slide then hold for 403; the lines for 401, 404 and 701 with both sets of controls; 402 inside
+the Return's switch settle (the sliding line, never the held one, then the stall rule ends the Return on the board); the
+game's Y stepping the held rider off, compared line for line with a Return without the new reads; t930's timing with the
+switch's settle already ended; guards on a slow slide, interrupted holds, a counter step, a drift and a read gap; guards
+on readings that are not a rider at a kerb (ragdolled, unknown ragdoll, in the air, a teleport pending, missing or bad
+fields, other states, before the Return's Y); nine reads over 1 s; a fast read with the position unchanged; a non-kerb
+state after the held line; and the lengths. On 0031a075's file six fail: t930's slide and hold, the other kerb states,
+the 402 case (at its sliding line), the step-off comparison (its first half), t930's timing, and the non-kerb state
+after the held line; the five guard and length cases pass. Five mutants were checked, each failing a new case: dropping
+the press count test, holding 402, dropping still_samples, dropping the speed bound on a continuing hold, and not
+clearing the spans. The remount routes suite adds one assertion to its 65 s non-stock case that neither new line shows.
+
+The plan went from 63 suites, 1,574 cases and 407,068 assertions to 63 suites, 1,594 cases and 409,099 assertions, all
+passing in three full runs with identical counts and results, and those counts are pinned in the plan: the step refused
+suite from 9 cases and 488 assertions to 18 and 601, the two cycle entry suite from 157 and 7,626 to 168 and 9,542, and
+the remount routes suite from 116 and 2,597 to 116 and 2,599.
+
+None of it has a game trial yet.
+
 ## Held Y and stopped Returns, 2026-11-27
 
 Round thirteen changes only what the HUD's help line says in four situations, and adds log lines. How the bike rides,

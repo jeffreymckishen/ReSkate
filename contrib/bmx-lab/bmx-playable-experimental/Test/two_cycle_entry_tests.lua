@@ -2561,6 +2561,253 @@ function Tests.run()
             on_board_line(f,controls)
         end
     end)
+    -- Round fourteen, t915 and its replay t930: a Return's Y left the rider on the board at a kerb's lip, reading 403
+    -- for 25 to 40 s, about 10 s sliding 40 m down the kerb at up to 7 m/s, then held (0.01 to 0.035 m/s, the position
+    -- and watch.changes constant). The HUD said the settle line throughout. In t918 and t920 the game's Y stepped such
+    -- a rider off at once, and in t930 the Return then went on by itself. Only the words change: most of these cases
+    -- hold the Return's switch settling (f.settle_ticks) while the rider reads a kerb state, and count no further
+    -- request; one lets the switch end first, as in t915 and t930 (their slide and hold outlasted its 6 s settle).
+    do
+        local K={SLIDING="Your board is sliding along a kerb or ledge. Going back waits for it to stop.",
+            HELD="Your board is held on a kerb or ledge. Press Y to step off it.",SETTLE="Waiting for the rider to settle.",
+            AT="Return: the rider is on the board in state ",STILL=", held still for 1 s ("}
+        -- Opt-in: the telemetry also gives speed (f.speed), position (f.tpos, a vector apart from f.position so the
+        -- Return's looks and placement read the rider as before) and watch.changes (f.changes). Each nil leaves it out.
+        function K.reads(f)
+            local read=f.R.skater.telemetry
+            f.R.skater.telemetry=function()
+                local t=read()
+                if type(t)=="table" then
+                    if f.speed~=nil then t.speed=f.speed end
+                    if f.tpos~=nil then t.position=f.tpos end
+                    if f.changes~=nil and type(t.watch)=="table" then t.watch.changes=f.changes end
+                end
+                return t
+            end
+            f.speed,f.tpos,f.changes=0,vector.create(0,.5,0),7
+        end
+        -- A Return whose first Y has gone, its switch held settling until f.settle_ticks is lowered.
+        function K.kerb(controls,plain)
+            local f=refused({"keep","give"},nil,controls)
+            if not plain then K.reads(f) end
+            f.settle_ticks=1e9
+            local s=to_request(f,1)
+            check(s.stock_attempted and s.phase=="returning" and f.toggles==1,"the Return's Y has gone: "..tostring(s.phase).." "..f.toggles)
+            return f
+        end
+        -- n ticks of the rider in state st at speed v, the position moving dx along x a tick; the HUD lines seen, and
+        -- the time of each tick, in order.
+        function K.ride(f,n,st,v,dx,lines)
+            lines=lines or {}
+            for _=1,n do
+                f.stock=st;f.speed=v
+                if f.tpos then local p=f.tpos;f.tpos=vector.create(p.x+(dx or 0),p.y,p.z) end
+                f.tick();lines[#lines+1]={at=f.now,help=f.entry:help_line()}
+            end
+            return lines
+        end
+        function K.count(lines,help) local n=0;for _,l in lines do if l.help==help then n+=1 end end;return n end
+        function K.list(lines) local out={};for _,l in lines do out[#out+1]=tostring(l.help) end;return table.concat(out," | ") end
+        -- The slide, then the hold, of one kerb state: the old line under 1 s, the sliding line from 1 s, the held line
+        -- once the still reads have lasted 1 s over 10 reads; each trace once; the Return still waiting on its one Y.
+        function K.slide_then_hold(f,st,name)
+            local slide=K.ride(f,90,st,6,.1)
+            local first=slide[1].at
+            for i,l in slide do
+                local want=l.at-first<1000 and K.SETTLE or K.SLIDING
+                check(l.help==want,name..": slide tick "..i.." ("..(l.at-first).." ms): "..tostring(l.help))
+            end
+            local hold=K.ride(f,90,st,.02,0)
+            local still=hold[1].at
+            for i,l in hold do
+                local want=l.at-still<1000 and K.SLIDING or K.HELD
+                check(l.help==want,name..": hold tick "..i.." ("..(l.at-still).." ms): "..tostring(l.help))
+            end
+            local s=f.entry:status()
+            check(said(f,string.format("%s%d at 6.00 m/s for 1 s (not ragdolled, not in the air); the Return waits for them.",K.AT,st))==1
+                and said(f,string.format("%s%d, held still for 1 s (0.02 m/s, moved 0.000 m); the game's Y steps them off, and the Return waits for that.",K.AT,st))==1,
+                name..": each trace once: "..said(f,K.AT))
+            check(s.phase=="returning" and s.return_requested==true and s.stock_attempted and f.toggles==1,
+                name..": the Return waits on its one Y: "..tostring(s.phase).." "..f.toggles)
+        end
+        case("t930: a Return's Y leaves the rider sliding along a kerb, then held there: the sliding line, then press Y",function()
+            local f=K.kerb()
+            local early=K.ride(f,5,103,0,0)
+            check(K.count(early,K.SETTLE)==5,"103 for 80 ms: the old line: "..K.list(early))
+            K.slide_then_hold(f,403,"403")
+            -- Still held for 10 s more: the same line, no further trace, no Y from the mod.
+            local more=K.ride(f,625,403,.03,0)
+            check(K.count(more,K.HELD)==625 and said(f,K.AT)==2 and f.toggles==1 and f.entry:status().return_requested==true,
+                "held for 10 s more: the held line, nothing else: "..said(f,K.AT).." "..f.toggles)
+        end)
+        case("the sliding and held lines for kerb states 401, 404 and 701, with either set of controls",function()
+            for _,controls in {"lb_a","y"} do
+                for _,st in {401,404,701} do K.slide_then_hold(K.kerb(controls),st,controls.." "..st) end
+            end
+        end)
+        -- 402 is the one kerb state the Return ends on by itself once the switch has settled, so it slides but is never
+        -- told to press Y (round fourteen's review: a held line there could only show inside the settle, and was false).
+        case("402 inside the Return's switch settle: the sliding line, never the held one, then the stall rule ends the Return on the board",function()
+            for _,controls in {"lb_a","y"} do
+                local f=K.kerb(controls)
+                local name=controls.." 402"
+                local slide=K.ride(f,90,402,6,.1)
+                local first=slide[1].at
+                for i,l in slide do
+                    local want=l.at-first<1000 and K.SETTLE or K.SLIDING
+                    check(l.help==want,name..": slide tick "..i.." ("..(l.at-first).." ms): "..tostring(l.help))
+                end
+                local hold=K.ride(f,90,402,.02,0)
+                check(K.count(hold,K.SLIDING)==90 and K.count(hold,K.HELD)==0 and said(f,K.STILL)==0
+                    and said(f,string.format("%s402 at 6.00 m/s for 1 s (not ragdolled, not in the air); the Return waits for them.",K.AT))==1,
+                    name..": held still, the sliding line and no held one: "..K.list(hold).." "..said(f,K.AT))
+                local s=f.entry:status()
+                check(s.phase=="returning" and s.stock_attempted and f.toggles==1,name..": the Return waits on its one Y: "..tostring(s.phase).." "..f.toggles)
+                -- The switch ends with the rider still held in the stall: the existing 402 rule, as before.
+                f.settle_ticks=0
+                local s=settle(f,400)
+                check(s.phase=="skateboard" and f.toggles==1
+                    and said(f,"Return: the rider is on the board, held in a stall (state 402, not ragdolled, not in the air) for ")==1,
+                    controls..": the 402 rule ends the Return on the board: "..tostring(s.phase).." "..f.toggles.." "..stand_log(f))
+            end
+        end)
+        case("t930: the game's Y steps the held rider off: the held line goes on that tick and the Return goes on as before",function()
+            for _,controls in {"lb_a","y"} do
+                -- The same Return twice: one whose telemetry gives speed, position and changes, one as before.
+                local f,g=K.kerb(controls),K.kerb(controls,true)
+                local seen=0
+                for _,x in {f,g} do
+                    K.ride(x,5,103,0,0);K.ride(x,90,403,6,.1)
+                    for _,l in K.ride(x,90,403,.02,0) do if l.help==K.HELD then seen+=1 end end
+                end
+                check(seen>0,controls..": the held line was shown before the step-off: "..seen)
+                local fl,gl=K.ride(f,1,504,0,0),K.ride(g,1,504,0,0)
+                check(fl[1].help~=K.HELD and fl[1].help==gl[1].help,controls..": stepped off: the held line is gone on that tick: "..tostring(fl[1].help).." / "..tostring(gl[1].help))
+                -- The switch ends; from here every line, request and trace is the one the Return has without the new reads.
+                f.settle_ticks,g.settle_ticks=0,0
+                local fh,gh={},{}
+                for _=1,900 do
+                    for _,x in {f,g} do
+                        if x.entry:status().phase=="returning" then
+                            x.tick();local into=x==f and fh or gh;into[#into+1]=tostring(x.entry:help_line()).." "..x.toggles
+                        end
+                    end
+                    if f.entry:status().phase~="returning" and g.entry:status().phase~="returning" then break end
+                end
+                local function trimmed(x) local out={};for _,l in x.lines do if not l:find(K.AT,1,true) then out[#out+1]=l end end;return table.concat(out,"\n") end
+                local fs,gs=f.entry:status(),g.entry:status()
+                check(fs.phase=="skateboard" and gs.phase=="skateboard" and f.toggles==g.toggles and f.placements==g.placements
+                    and #f.sent==#g.sent and table.concat(fh,"|")==table.concat(gh,"|") and trimmed(f)==trimmed(g),
+                    controls..": the rest of the Return is today's: "..tostring(fs.phase).." "..tostring(gs.phase).." "..f.toggles.." "..g.toggles
+                        .." "..f.placements.." "..g.placements.." "..stand_log(f))
+                check(said(f,K.AT)==2 and said(g,K.AT)==0,controls..": the two traces, only with the new reads")
+            end
+        end)
+        case("kerb guards: a slow slide, interrupted holds, a counter step, a drift, a read gap: never the held line too soon",function()
+            -- 403 at 0.4 to 0.8 m/s for 20 s: sliding, never held.
+            local f=K.kerb()
+            local lines={}
+            for i=1,1250 do K.ride(f,1,403,.4+.1*(i%5),.01,lines) end
+            check(K.count(lines,K.HELD)==0 and said(f,K.STILL)==0,"a slow slide is never held: "..K.count(lines,K.HELD))
+            -- Still 0.9 s, a moving read, still 0.9 s: never held.
+            f=K.kerb()
+            lines=K.ride(f,57,403,.02,0);K.ride(f,1,403,6,.1,lines);K.ride(f,57,403,.02,0,lines)
+            check(K.count(lines,K.HELD)==0 and said(f,K.STILL)==0,"two short holds are not one: "..K.list(lines))
+            -- watch.changes steps 0.64 s in: 1 s from the first still read, but not from the step, is not held.
+            f=K.kerb()
+            lines=K.ride(f,41,403,.02,0);f.changes+=1;K.ride(f,61,403,.02,0,lines)
+            check(K.count(lines,K.HELD)==0,"a counter step restarts the hold: "..K.list(lines))
+            -- A 6 cm drift at 0.04 m/s, 0.48 s in: 1 s from the first still read, but not from the drift, is not held.
+            f=K.kerb()
+            lines=K.ride(f,30,403,.04,0);K.ride(f,1,403,.04,.06,lines);K.ride(f,61,403,.04,0,lines)
+            check(K.count(lines,K.HELD)==0,"a 6 cm drift restarts the hold: "..K.list(lines))
+            -- A read gap over 250 ms restarts both spans.
+            f=K.kerb()
+            lines=K.ride(f,50,403,6,.1);f.now+=300;K.ride(f,40,403,6,.1,lines)
+            check(K.count(lines,K.SLIDING)==0,"a read gap restarts the slide's second: "..K.list(lines))
+            f=K.kerb()
+            lines=K.ride(f,50,403,.02,0);f.now+=300;K.ride(f,40,403,.02,0,lines)
+            check(K.count(lines,K.HELD)==0 and K.count(lines,K.SLIDING)==0,"a read gap restarts the hold: "..K.list(lines))
+        end)
+        case("kerb guards: a reading that is not a rider on the board at a kerb keeps the old lines",function()
+            local rows={{"ragdolled",function(f) f.ragdoll=true end,"Press A to get up."},
+                {"ragdoll unknown",function(f) local read=f.R.skater.telemetry;f.R.skater.telemetry=function() local t=read();t.watch.ragdoll_known=false;return t end end},
+                {"airborne",function(f) f.airborne=true end},{"teleport pending",function(f) f.pending=true end},
+                {"no speed",function(f) local read=f.R.skater.telemetry;f.R.skater.telemetry=function() local t=read();t.speed=nil;return t end end},
+                {"no position",function(f) f.tpos=nil end},{"no changes",function(f) f.changes=nil end},
+                {"position not a vector",function(f) local read=f.R.skater.telemetry;f.R.skater.telemetry=function() local t=read();t.position={x=0,y=0,z=0};return t end end},
+                {"speed not finite",function(f) local read=f.R.skater.telemetry;f.R.skater.telemetry=function() local t=read();t.speed=0/0;return t end end}}
+            for _,row in rows do
+                local f=K.kerb();row[2](f)
+                local lines=K.ride(f,90,403,6,.1);K.ride(f,90,403,.02,0,lines)
+                local want=row[3] or K.SETTLE
+                check(K.count(lines,want)==180 and said(f,K.AT)==0 and f.toggles==1,row[1]..": "..K.list(lines))
+            end
+            for _,st in {200,201,602,700,0,300,103,100} do
+                if st~=100 then
+                    local f=K.kerb()
+                    local lines=K.ride(f,90,st,.02,0)
+                    local want=st==300 and "Press A to get up." or K.SETTLE
+                    check(K.count(lines,want)==90 and said(f,K.AT)==0,"state "..st..": "..K.list(lines))
+                end
+            end
+            -- After the held line, a fall (300) or a ragdoll: the get-up line wins.
+            for _,fall in {function(f) f.stock=300 end,function(f) f.ragdoll=true end} do
+                local f=K.kerb()
+                local lines=K.ride(f,70,403,.02,0)
+                fall(f);f.speed=.02;f.tick()
+                check(f.entry:help_line()=="Press A to get up.","the get-up line wins after the held line: "..tostring(f.entry:help_line()))
+            end
+            -- Before the Return's Y, a 403 read is the rider on foot, not on a kerb: the old line.
+            local f=refused({"keep","give"});K.reads(f);f.settle_ticks=1e9
+            local lines=K.ride(f,90,403,.02,0)
+            check(not f.entry:status().stock_attempted and f.toggles==0 and K.count(lines,K.SETTLE)==90 and said(f,K.AT)==0,
+                "before the Y: the old line: "..K.list(lines))
+        end)
+        case("t930's timing: the switch has ended its settle while the rider reads 403: the sliding and held lines, then the Y steps them off",function()
+            for _,controls in {"lb_a","y"} do
+                local f=refused({"down"},nil,controls);K.reads(f);f.down_ticks=1e9;f.settle_ticks=5
+                to_request(f,1)
+                K.ride(f,20,403,6,.1)
+                local st=f.entry:status()
+                local e=f.latest and f.latest.equipment
+                check(st.stock_attempted and st.phase=="returning" and e and e.phase=="done",
+                    controls..": the switch is done, the Return waits: "..tostring(st.phase).." "..tostring(st.stock_attempted).." "..tostring(e and e.phase))
+                local lines=K.ride(f,90,403,6,.1)
+                local hold=K.ride(f,90,403,.02,0)
+                check(K.count(lines,K.SLIDING)>0 and K.count(hold,K.HELD)>0 and f.toggles==1,
+                    controls..": after the settle, the lines: "..K.count(lines,K.SLIDING).." "..K.count(hold,K.HELD).." "..f.toggles)
+                -- The game's Y steps them off: the Return goes on and asks again with its own Y.
+                local after=K.ride(f,1,504,0,0)
+                check(after[1].help~=K.HELD,controls..": the held line is gone on 504: "..tostring(after[1].help))
+                for _=1,600 do if f.toggles>=2 or f.entry:status().phase~="returning" then break end;f.stock=504;f.tick() end
+                check(f.toggles==2 or f.entry:status().phase~="returning",controls..": the Return went on: "..f.toggles.." "..tostring(f.entry:status().phase))
+                -- On the next request, the old spans do not show.
+                check(f.entry:help_line()~=K.HELD and f.entry:help_line()~=K.SLIDING,controls..": no stale line: "..tostring(f.entry:help_line()))
+            end
+        end)
+        case("kerb guards: nine reads over 1 s are not held (still_samples)",function()
+            local f=K.kerb("lb_a")
+            local lines={}
+            for _=1,9 do f.now+=109;K.ride(f,1,403,.02,0,lines) end
+            check(K.count(lines,K.HELD)==0,"nine sparse reads: "..K.list(lines))
+        end)
+        case("kerb guards: a fast read with the position unchanged restarts the hold (still_mps on a continuing window)",function()
+            local f=K.kerb("lb_a")
+            local lines=K.ride(f,30,403,.02,0);K.ride(f,1,403,.5,0,lines);K.ride(f,40,403,.02,0,lines)
+            check(K.count(lines,K.HELD)==0,"a fast read: "..K.list(lines))
+        end)
+        case("after the held line, a non-kerb state the rider is down in shows the old line, not a stale one",function()
+            local f=K.kerb("lb_a")
+            K.ride(f,90,403,.02,0)
+            check(f.entry:help_line()==K.HELD,"held first: "..tostring(f.entry:help_line()))
+            local l=K.ride(f,1,200,.02,0)
+            check(l[1].help==K.SETTLE,"200 after the held line: "..tostring(l[1].help))
+        end)
+        case("the sliding and held lines fit the HUD's 93 characters",function()
+            check(#K.SLIDING==77 and #K.HELD==62 and #K.SLIDING<=93 and #K.HELD<=93,"lengths: "..#K.SLIDING.." "..#K.HELD)
+        end)
+    end
     case("a rider on the board, then on foot again, and kept once more: the request after it has the kept line again",function()
         local f=refused({"keep","keep","give"});f.settle_ticks=60
         local s=to_request(f,2);f.tick(5)

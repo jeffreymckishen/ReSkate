@@ -4,8 +4,8 @@
   "flat_file_count": 121,
   "quota_file_count": 122,
   "expected_processes": 63,
-  "expected_cases": 1594,
-  "expected_assertions": 409099,
+  "expected_cases": 1626,
+  "expected_assertions": 409762,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -444,8 +444,8 @@
     {
       "source": "plugin/y_button.lua",
       "destination": "y_button.lua",
-      "bytes": 36271,
-      "sha256": "9C41F88EF1694A1D678195ECCD2E14E0D387B0861E9ECEEF9B79031A3BE659AE"
+      "bytes": 47494,
+      "sha256": "9E27461601F1C6CBFA27CC6E473C988D7373F41ECCE9A619BAFFF12AF30C3234"
     },
     {
       "source": "Test/pedal_brake_priority_tests.lua",
@@ -656,8 +656,8 @@
     {
       "source": "Test/y_button_tests.lua",
       "destination": "y_button_tests.lua",
-      "bytes": 151509,
-      "sha256": "DB56477B68312550F539526C89BDD0EFF3999876B8C32EAAD00823AD4971CED3"
+      "bytes": 174311,
+      "sha256": "04233D2DC33F64609EAD1FA4F46924A204C0F2111C7875402E7F5449874D21C3"
     },
     {
       "source": "plugin/mount_surface.lua",
@@ -944,8 +944,8 @@
     },
     {
       "source": "plugin/y_button.lua",
-      "bytes": 36271,
-      "sha256": "9C41F88EF1694A1D678195ECCD2E14E0D387B0861E9ECEEF9B79031A3BE659AE"
+      "bytes": 47494,
+      "sha256": "9E27461601F1C6CBFA27CC6E473C988D7373F41ECCE9A619BAFFF12AF30C3234"
     },
     {
       "source": "plugin/mount_surface.lua",
@@ -1413,8 +1413,8 @@
       "suite": "y_button_tests",
       "invoked": "y_button_tests",
       "context": "flat",
-      "expected_cases": 110,
-      "expected_assertions": 48478
+      "expected_cases": 142,
+      "expected_assertions": 49141
     },
     {
       "suite": "grind_contact_tests",

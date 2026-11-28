@@ -93,6 +93,25 @@ local QUIET_MS,FOOT_QUIET_MS,QUIET_SAMPLES,GAP_MS=300,600,10,250
 local NOTICE_MS=4000
 -- Where the mod is idle: nothing is being prepared, surveyed, mounted, ridden, stepped off or returned.
 local IDLE={idle=true,skateboard=true,preflight_refused=true,blocked=true,spent=true}
+-- A board the game holds on a kerb or ledge while the mod is idle. In t932 (401) and t934 (403) (2026-11-28, bike mode
+-- on, after a finished Return) the board slid about 38 m and was then held still for about 44 s, reading 0.01 to
+-- 0.04 m/s at one spot with the state and its change count unchanged. Y stayed kept from the game to the end of the
+-- launch, and each Y pressed there did nothing and said nothing: the rider was stuck. A and the stick do nothing in such
+-- a hold (t918). The game's own Y steps a rider off a held 403: 504 came about 0.2 s after the press in t918, t920,
+-- t930, t936 and t940. So a board held still on the board in a kerb state (400 to 499, or 701) for ms over samples
+-- reads gives Y back to the game, which then steps the rider off as with bike mode off. The numbers are Entry's
+-- STAND.still_* (bmx_playable_entry.lua), and a gap of more than GAP_MS restarts the count. A 402 was once held 37 s
+-- (t145), and the 402 and 701 flickers seen (t938, t635, t668) lasted 0.67 s or less and ended by themselves, so a
+-- second of stillness passes them by. The slide and the hold read the same state, so only speed and position tell them
+-- apart. A Y mid-slide has never been tried in a launch, and this module never hands one to the game: a Y pressed while
+-- the board moves is told to wait (moving). The game's Y in a held 401, 402 or 701 has never been seen, so those get
+-- the neutral line (held_game). A hold ends on a fast kerb-state read, not a state change: t936 read 403 at 0.323 m/s
+-- before 504, and t940 403 at 5.393 m/s, then one still read at a new spot, then 504.
+local KERB=table.freeze({ms=1000,samples=10,mps=.10,move_m=.05,step_seen=table.freeze({[403]=true}),
+    held_step="Your board is held on a kerb or ledge. Press Y to step off it.",
+    held_game="Your board is held on a kerb or ledge. Y is the game's own here: try it to step off.",
+    moving="Your board is moving on a kerb or ledge. Press Y once it has stopped for a second."})
+local function kerb_state(n) return type(n)=="number" and (n==701 or n>=400 and n<=499) end
 -- The rider is then back in the state the game's Y took them to, where a press waits for the game's Y again.
 local LEAK="The game got the Y, as it can on some controllers. Press Y again."
 -- A guard press dropped at PRESS_LIMIT_MS with Y still down, or after LET_GO was due: the 6 s runs from the press
@@ -126,6 +145,10 @@ local SECOND_Y="The game took a second Y. Stand still, then press Y again."
 local BUTTONS={"up","down","left","right","start","back","left_stick","right_stick","lb","rb","a","b","x","y"}
 local function plain(v) return type(v)=="table" and getmetatable(v)==nil end
 local function finite(v) return type(v)=="number" and v==v and math.abs(v)<math.huge end
+-- Numbers for the kerb hold's log lines, which can never raise: step() runs outside a pcall (main.lua), so an error in
+-- a format would repeat on every tick and freeze the mask.
+local function int(v) return finite(v) and tostring(math.floor(v)) or tostring(v) end
+local function speed_text(v) return finite(v) and string.format("%.2f m/s",v) or "a speed that could not be read" end
 local function call(fn,...)
     if type(fn)~="function" then return table.pack(false,"required method unavailable") end
     return table.pack(pcall(fn,...))
@@ -178,6 +201,11 @@ function Y.new(R,bike,key)
     -- own line for the rest of its 4 s, and asked for Y while the mod's own step-off ran.
     local pending,retry_start=nil,nil
     local notice,notice_until=nil,0
+    -- kerb: the window of still reads on the board in a kerb state while the mod is idle (KERB), with first, last, n,
+    -- state, changes, x, z, held, said ("up" or "down": log line (a) was written with Y kept), given (this window gave
+    -- Y back) and idle_at (the step that last counted it). kerb_released: a kerb window gave Y back and Y has not been
+    -- kept since, so a hold that stirs and holds again still shows the line. stepped_at: the last step's clock.
+    local kerb,kerb_released,stepped_at=nil,false,nil
     -- The log gets the first hide and the first give-back while Entry stays in one phase, and how many more there were
     -- at the first change after it leaves it (or at unload), so a rider bailing again and again between rides does not
     -- fill it.
@@ -208,6 +236,7 @@ function Y.new(R,bike,key)
             return false
         end
         applied=mask
+        if has(mask,Y_BIT) then kerb_released=false end
         if last_phase~=log_phase then log_unlogged();log_phase,logged=last_phase,{} end
         if has(was,Y_BIT)~=has(mask,Y_BIT) then
             local kept=has(mask,Y_BIT)
@@ -240,7 +269,9 @@ function Y.new(R,bike,key)
         return out[1] and out.n==2 and plain(out[2]) and plain(out[2].buttons) and out[2] or nil
     end
     -- Where the rider is; whether they are down (ragdolled, or that cannot be told); and whether they stand: upright,
-    -- not ragdolled, on the ground and not being placed.
+    -- not ragdolled, on the ground and not being placed. From the same reads, for a board held on a kerb (KERB): board,
+    -- Entry's ledge guard (bmx_playable_entry.lua), which leaves skater.get's airborne out on purpose; and the speed,
+    -- the position's x and z and the state's change count, each nil when it is missing or not a finite number.
     rider=function()
         local w=call(R.skater and R.skater.telemetry)
         local a=call(R.skater and R.skater.get)
@@ -249,8 +280,11 @@ function Y.new(R,bike,key)
         if not watch or not finite(watch.state) then return nil end
         local p=a[1] and a.n==2 and plain(a[2]) and a[2] or nil
         local down=watch.ragdoll_known~=true or watch.ragdoll~=false
-        return {state=watch.state,down=down,standing=t.skater==true and watch.valid==true and not down
-            and t.airborne==false and t.teleport_pending==false and p~=nil and p.airborne==false}
+        local board=t.skater==true and watch.valid==true and not down and t.airborne==false and t.teleport_pending==false
+        local at=typeof(t.position)=="vector" and finite(t.position.x) and finite(t.position.z) and t.position or nil
+        return {state=watch.state,down=down,standing=board and p~=nil and p.airborne==false,board=board,
+            speed=finite(t.speed) and t.speed or nil,x=at and at.x or nil,z=at and at.z or nil,
+            changes=type(watch.changes)=="number" and watch.changes or nil}
     end
     local function status()
         local out=call(bike.status,bike)
@@ -354,18 +388,23 @@ function Y.new(R,bike,key)
     -- input leases, captures and pulses, and goes to the log. It goes back when the rider reaches the other stock
     -- state, where a press needs the game's Y, or goes down. A guarded press keeps the mask it was pressed under until
     -- it ends; one waiting for the rider to arrive needs the game to have Y.
-    local function wanted(s)
+    -- r0: the rider as step_y read them this tick, if it did, and with asked true, start0 the next start it read: Entry's
+    -- next_start_state reads telemetry once a ride is done with on-foot Mounts open, so it is asked once a tick, as
+    -- before the kerb rule. Idle with a board held on a kerb (KERB), Y goes back; it is kept again only by the rule
+    -- above, once the rider stands where the next ride starts.
+    local function wanted(s,r0,asked,start0)
         if broken or s==nil then return 0 end
         if pending then return pending.kind=="guard" and bit32.band(applied,Y_BIT) or 0 end
         local where
         if idle(s) then
-            where=next_start()
+            if asked then where=start0 else where=next_start() end
             if where~=nil and retry_start then where=retry_start end
         elseif s.hold_state==100 or s.hold_state==504 then where=s.hold_state end
         if where==nil then return 0 end
-        local r=rider()
+        local r=r0 or rider()
         if not r then return 0 end
         if not has(applied,Y_BIT) then return r.standing and r.state==where and Y_BIT or 0 end
+        if idle(s) and kerb and kerb.held then return 0 end
         return not r.down and r.state~=OTHER[where] and Y_BIT or 0
     end
     -- Whether the chord's A should be kept from the game now. Entry must be idle with no Recover or Return owed,
@@ -397,6 +436,9 @@ function Y.new(R,bike,key)
         return r~=nil and not r.down and ((s.hold_state==100 and r.state==100)
             or (masked and s.hold_state==504 and r.state==504)) and A_BIT or 0
     end
+    -- Whether a held window's end goes to the log: one whose hold was logged with Y kept, or that holds while Y is the
+    -- game's because a kerb window gave it back. A hold where Y was never kept changed nothing, and logs nothing.
+    local function kerb_logged(k) return k~=nil and k.held and (k.said~=nil or kerb_released) end
     function object:enabled() return enabled end
     -- The switch on the BMX page. The key is written only when it changes, and switching off clears it.
     function object:set_enabled(on)
@@ -408,7 +450,11 @@ function Y.new(R,bike,key)
         end
         enabled=on
         call(bike.set_controls,bike,on and "y" or "lb_a")
-        if not on then pending=nil;retry_start=nil;notice=nil;set_mask(bit32.band(applied,A_BIT)) end
+        if not on then
+            if kerb_logged(kerb) then trace("Kerb hold ended: bike mode off.") end
+            kerb,kerb_released=nil,false
+            pending=nil;retry_start=nil;notice=nil;set_mask(bit32.band(applied,A_BIT))
+        end
         return true
     end
     -- The bmx_y bind's press. It reaches here with or without the mask: a bind does not take the press from the game.
@@ -433,6 +479,18 @@ function Y.new(R,bike,key)
         end
         if s.phase=="fallen" then return false end
         local r=rider()
+        -- A Y while the board slides or grinds on a kerb with Y kept: the game gets nothing, and before t932 nothing
+        -- said so. The rider is told to wait for the stop, after which Y goes back to the game (KERB). A pad the SDK
+        -- reads natively passes this Y to the game anyway, so nothing is told there and the press is today's.
+        if r and r.board and kerb_state(r.state) and r.speed and r.speed>KERB.mps and has(applied,Y_BIT) and idle(s) then
+            local read=pad()
+            if not (read and read.playstation==true) then
+                trace(string.format("Y pressed with the rider on the board in state %s at %s; the board is not held, so Y stays kept and the game gets nothing.",
+                    int(r.state),speed_text(r.speed)))
+                tell(KERB.moving,now)
+                return true
+            end
+        end
         if not r or not r.standing then return false end
         -- A pad outside the mask must get one native Y to finish. Keep the
         -- leaked press's target for this retry, rather than alternating targets
@@ -459,17 +517,83 @@ function Y.new(R,bike,key)
     -- Another BMX control was pressed: a Y press being carried out is dropped, so the two do not both ask Entry. The
     -- mask stays as it is, since Entry waits for Y to come back before it hands the game's input on. A word told for an
     -- earlier press goes too: it asked for Y, and Entry's own line answers this control.
-    function object:drop_press() pending=nil;retry_start=nil;notice=nil end
+    -- A held kerb window stays: it is about the board, not the press, and its line is still true.
+    function object:drop_press()
+        pending=nil;retry_start=nil;notice=nil
+        if kerb and not kerb.held then kerb=nil end
+    end
+    -- The kerb window ends: why is the log line, written only for a window whose hold was logged (kerb_logged). kerb is
+    -- cleared before anything is formatted.
+    local function kerb_end(why)
+        local k=kerb;kerb=nil
+        if why and kerb_logged(k) then trace(why) end
+    end
+    -- The end of a held window on this tick's read r, with its cause. A read missing a field names no cause.
+    local function kerb_over(now,r)
+        local k=kerb;kerb=nil
+        if not kerb_logged(k) then return end
+        if not r then trace("Kerb hold ended: the rider could not be read.");return end
+        local reason=""
+        if not r.board then reason=" (not on the board)"
+        elseif not kerb_state(r.state) or r.state~=k.state or r.changes~=nil and r.changes~=k.changes then reason=" (state changes)"
+        elseif r.speed and r.speed>KERB.mps then reason=" (moving)"
+        elseif not (r.speed and r.x and r.z and r.changes) then reason=""
+        elseif not (now>k.last and now-k.last<=GAP_MS) then reason=" (a gap in the reads)"
+        elseif math.sqrt((r.x-k.x)^2+(r.z-k.z)^2)>KERB.move_m then reason=" (moved)" end
+        -- A hold logged with Y down ("once it is let go") can end before Y is let go, as a hold ends in the game on a
+        -- fast read (t936, t940): Y was never given back then, and the line must not say it is the game's.
+        local tail=has(applied,Y_BIT) and "; Y was never given back and is still kept."
+            or "; Y stays the game's until they stand where the next ride starts."
+        trace(string.format("Kerb hold ended after %s ms: the rider reads state %s at %s%s%s",
+            int(now-k.first),int(r.state),speed_text(r.speed),reason,tail))
+    end
+    -- One read of the window while the mod is idle with a Mount able to start and no press pending. y is the Y bit
+    -- kept now and read the pad. A read counts while the rider is on the board in a kerb state at KERB.mps or less with
+    -- every field present; any other read ends the window, so with no readings this is today's rule.
+    local function kerb_step(now,r,y,read)
+        local counts=r~=nil and r.board and kerb_state(r.state) and r.speed~=nil and r.x~=nil and r.z~=nil
+            and r.changes~=nil and r.speed<=KERB.mps
+        local k=kerb
+        if counts and k and r.state==k.state and r.changes==k.changes and now>k.last and now-k.last<=GAP_MS
+            and math.sqrt((r.x-k.x)^2+(r.z-k.z)^2)<=KERB.move_m then
+            k.last=now;k.n+=1;k.idle_at=now
+        else
+            if k then kerb_over(now,r) end
+            if not counts then return end
+            kerb={first=now,last=now,n=1,state=r.state,changes=r.changes,x=r.x,z=r.z,held=false,said=nil,given=false,idle_at=now}
+            k=kerb
+        end
+        if k.held or now-k.first<KERB.ms or k.n<KERB.samples then return end
+        k.held=true
+        -- Logged only with Y kept: a hold while Y is already the game's changes nothing.
+        if not has(y,Y_BIT) then return end
+        k.said=read and read.buttons.y==true and "down" or "up"
+        trace(string.format("Kerb hold: the rider is on the board in state %s, held still for 1 s (%s, moved %.3f m, %s reads) while the mod is idle; %s",
+            int(r.state),speed_text(r.speed),math.sqrt((r.x-k.x)^2+(r.z-k.z)^2),int(k.n),
+            k.said=="down" and "Y goes back to the game once it is let go." or "Y goes back to the game, whose Y steps them off."))
+    end
     -- Bike mode's part of the step: the Y bit to keep now, where y is the one kept. Bike mode off, a menu or the game
     -- out of front give Y back at once, as before.
     local function step_y(y,read)
-        if not enabled then pending=nil;return 0 end
+        if not enabled then pending=nil;kerb=nil;return 0 end
         local now=clock()
-        if not now or not in_front() then pending=nil;return 0 end
+        if not now then pending=nil;kerb_end("Kerb hold ended: the clock could not be read.");return 0 end
+        if not in_front() then pending=nil;kerb_end("Kerb hold ended: menu or game not in front.");return 0 end
+        stepped_at=now
         local s=status()
         if pending then
             advance(now,s,read)
             if not pending then s=status() end
+        end
+        -- A board held on a kerb is counted only where the mod is idle with a Mount able to start (where Y can be
+        -- kept) and no press is pending; a phase that read no rider before reads none now.
+        local r,asked,start=nil,false,nil
+        if not idle(s) then kerb_end("Kerb hold ended: the mod is busy (phase "..tostring(s and s.phase)..").")
+        elseif pending then kerb_end("Kerb hold ended: a Y press is being carried out.")
+        else
+            asked,start=true,next_start()
+            if start==nil then kerb_end("Kerb hold ended: no Mount can start now.")
+            else r=rider();kerb_step(now,r,y,read) end
         end
         -- A word for a press that did not bring the bike is about the mod being idle. Once Entry is busy its own line
         -- says what is under way.
@@ -480,12 +604,22 @@ function Y.new(R,bike,key)
             -- who went down after it was told (a bail while skating on after NO_BIKE, say) was asked for Y for the rest
             -- of its 4 s, over Entry's "Press A to get up.". By advance()'s rule for a waiting press, a rider who reads
             -- down ends it here, and one who cannot be read keeps it.
-            local r=rider()
-            if r and r.down then notice=nil;retry_start=nil end
+            r=r or rider()
+            if r and r.down then notice=nil;retry_start=nil
+            -- The moving word is true only while the board moves on a kerb with no hold: a board rolled off, stopped
+            -- or held is past it, and kept up it came back over the stand-at-start lines once a hold ended.
+            elseif notice==KERB.moving and (kerb and kerb.held or r and (not r.board or not kerb_state(r.state)
+                or r.speed and r.speed<=KERB.mps)) then notice=nil end
         end
-        local mask=wanted(s)
+        local mask=wanted(s,r,asked,start)
         -- An unreadable pad is taken as Y up for giving Y back, since it is most likely gone, but not for hiding it.
-        if mask~=y and (read and read.buttons.y==false or mask==0 and read==nil) then return mask end
+        if mask~=y and (read and read.buttons.y==false or mask==0 and read==nil) then
+            if kerb and kerb.held and has(y,Y_BIT) and not has(mask,Y_BIT) then
+                if kerb.said=="down" then trace("Kerb hold: Y let go; Y goes back to the game.") end
+                kerb.given,kerb_released=true,true
+            end
+            return mask
+        end
         return y
     end
     -- Each tick, after Entry's step. Each bit follows its own rule, and the combined mask goes out once, if it changed.
@@ -512,6 +646,13 @@ function Y.new(R,bike,key)
             end
             return PENDING[pending.kind][pending.start]
         end
+        -- A board held on a kerb with Y the game's because a kerb window gave it back. It covers Entry's "Press Y to
+        -- ride again." from an LB + A in the hold, and a told word. Where Y was never kept nothing is shown: nothing
+        -- changed for the rider there.
+        if enabled and not unloaded and kerb and kerb.held and kerb.idle_at==stepped_at and not has(applied,Y_BIT)
+            and (kerb.given or kerb_released) then
+            return KERB.step_seen[kerb.state] and KERB.held_step or KERB.held_game
+        end
         if not notice then return nil end
         local now=clock()
         if now and now<notice_until then return notice end
@@ -523,7 +664,7 @@ function Y.new(R,bike,key)
     end
     function object:unload()
         if unloaded then return end
-        unloaded=true;pending=nil
+        unloaded=true;pending=nil;kerb=nil
         if applied~=0 then call(R.input and R.input.game_buttons,0,0,false);applied=0 end
         log_unlogged()
     end

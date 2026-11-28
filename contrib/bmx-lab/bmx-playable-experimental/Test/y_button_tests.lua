@@ -71,9 +71,10 @@ local function world(options)
         w.mask=hidden;w.events[#w.events+1]="mask "..hidden;w.masks[#w.masks+1]=hidden
         return true
     end
+    -- speed, pos (a vector) and changes are nil unless a case sets them, so only the kerb cases read a held board.
     function R.skater.telemetry()
-        return {skater=true,airborne=w.airborne,teleport_pending=false,
-            watch={valid=true,state=w.state,ragdoll_known=true,ragdoll=w.ragdoll,wipeouts=0}}
+        return {skater=true,airborne=w.airborne,teleport_pending=w.teleport_pending==true,speed=w.speed,position=w.pos,
+            watch={valid=true,state=w.state,ragdoll_known=true,ragdoll=w.ragdoll,wipeouts=0,changes=w.changes}}
     end
     function R.skater.get() return {airborne=w.airborne} end
     function R.storage.get(k) return copy(w.records[k]) end
@@ -2367,6 +2368,390 @@ function T.run()
         check(w.entry:mount(),"the menu's Mount on the board")
         check(w.until_true(function() return w.phase()=="riding" or w.phase()=="blocked" end,1500) and w.phase()=="riding","rides")
         check(w.mask_calls==0 and w.said("kept from the game")==0 and w.said("given back")==0,"never a game_buttons call, never a line about a kept button")
+    end)
+    ---------------- A board the game holds on a kerb (KERB in y_button.lua) ----------------
+    -- t932 and t934 (2026-11-28): after a finished Return the board slid into a kerb and the game held it there, still,
+    -- with Y kept from the game to the end of the launch. The game's own Y steps a rider off a held 403 (t918 to t940).
+    local HELD_STEP="Your board is held on a kerb or ledge. Press Y to step off it."
+    local HELD_GAME="Your board is held on a kerb or ledge. Y is the game's own here: try it to step off."
+    local MOVING="Your board is moving on a kerb or ledge. Press Y once it has stopped for a second."
+    local ENDS="; Y stays the game's until they stand where the next ride starts."
+    -- Bike mode on, idle on the board at 100 with Y kept, then the board in state (403 by default) on the board, held
+    -- still at one spot with the change count 6.
+    local function kerb_world(state,options)
+        local w=on(options)
+        check(w.mask==Y_BIT,"Y kept on the board before the hold")
+        w.state,w.airborne,w.speed,w.pos,w.changes=state or 403,false,.03,vector.create(10,1,20),6
+        return w
+    end
+    -- The hold qualifies on its 64th read (1008 ms after the first); Y up, it goes back on that tick.
+    local function given_back(w)
+        local calls=w.calls
+        w.tick(64)
+        check(w.mask==0 and w.calls==calls+1 and w.held_changes==0,"held 1 s: Y given back once")
+    end
+    local function last_line(w,text)
+        for i=#w.lines,1,-1 do if string.find(w.lines[i],text,1,true) then return w.lines[i] end end
+        return nil
+    end
+    -- K1.
+    case(function() -- A board held still in 403 while idle: Y goes back to the game after 1 s, and the line says Y steps off.
+        local w=kerb_world()
+        local calls=w.calls
+        w.tick(62)
+        check(w.mask==Y_BIT and w.calls==calls and w.y:notice()==nil,"992 ms: still kept, no line")
+        w.tick(2)
+        check(w.mask==0 and w.calls==calls+1 and w.held_changes==0,"within two more ticks: given back, once, with Y up")
+        check(w.y:notice()==HELD_STEP,"the held line: "..tostring(w.y:notice()))
+        check(lines_with(w,"Kerb hold:")==1 and lines_with(w,"[BMX] Kerb hold: the rider is on the board in state 403, held "
+            .."still for 1 s (0.03 m/s, moved 0.000 m, 64 reads) while the mod is idle; Y goes back to the game, whose Y steps them off.")==1,
+            "one hold line: "..tostring(last_line(w,"Kerb hold")))
+        w.tick(40)
+        check(w.calls==calls+1 and w.mask==0 and w.y:notice()==HELD_STEP and lines_with(w,"Kerb hold")==1,"40 more ticks: nothing more")
+    end)
+    -- K2.
+    case(function() -- A held 401, 701 or 402: Y goes back the same way, with the neutral line.
+        for _,state in {401,701,402} do
+            local w=kerb_world(state)
+            given_back(w)
+            check(w.y:notice()==HELD_GAME,"the neutral line in "..state..": "..tostring(w.y:notice()))
+            check(lines_with(w,"Kerb hold: the rider is on the board in state "..state..",")==1,"logged in "..state)
+        end
+    end)
+    -- K3.
+    case(function() -- A slide on a kerb, fast and then slow, never gives Y back and says nothing.
+        local w=kerb_world()
+        local calls=w.calls
+        w.speed=5
+        for i=1,625 do w.pos=vector.create(10+.08*i,1,20);w.tick() end
+        w.speed=.5
+        for i=1,125 do w.pos=vector.create(60+.008*i,1,20);w.tick() end
+        check(w.mask==Y_BIT and w.calls==calls and w.y:notice()==nil and lines_with(w,"Kerb hold")==0,"no change, no line, no log")
+    end)
+    -- K4.
+    case(function() -- A board creeping past 5 cm, or a change count that steps, starts the second again.
+        local w=kerb_world()
+        local calls=w.calls
+        for i=1,100 do w.pos=vector.create(10+math.min(i-1,60)*.001,1,20);w.tick() end
+        check(w.mask==Y_BIT and w.calls==calls,"drifted 6 cm: not given back at 1 s")
+        w.tick(20)
+        check(w.mask==0 and w.calls==calls+1 and w.y:notice()==HELD_STEP,"given back 1 s after the drift restarted it")
+        local x=kerb_world()
+        calls=x.calls
+        x.tick(37);x.changes=7;x.tick(53)
+        check(x.mask==Y_BIT and x.calls==calls,"the count stepped at 600 ms: not given back at 1 s")
+        x.tick(15)
+        check(x.mask==0 and x.calls==calls+1,"given back 1 s after the step")
+    end)
+    -- K5.
+    case(function() -- A gap of 300 ms in the reads starts the second again.
+        local w=kerb_world()
+        local calls=w.calls
+        w.tick(30);w.now+=300;w.tick(20)
+        check(w.mask==Y_BIT and w.calls==calls and w.y:notice()==nil,"1 s from the first read, across the gap: still kept")
+    end)
+    -- K6.
+    case(function() -- Y held down through the hold: kept until it is let go, then given back with its own log line.
+        local w=kerb_world()
+        local calls=w.calls
+        w.pad.buttons.y=true;w.tick(80)
+        check(w.mask==Y_BIT and w.holding() and w.calls==calls and w.y:notice()==nil and w.held_changes==0,"held: still kept, no line")
+        check(lines_with(w,"Y goes back to the game once it is let go.")==1 and lines_with(w,"Kerb hold:")==1,"the hold logged, to wait for Y up")
+        w.pad.buttons.y=false;w.tick()
+        check(w.mask==0 and w.calls==calls+1 and w.held_changes==0,"let go: given back")
+        check(lines_with(w,"[BMX] Kerb hold: Y let go; Y goes back to the game.")==1 and w.y:notice()==HELD_STEP,"its line and the held line")
+    end)
+    -- The game's Y stepping the rider off a held 403, as in t936 and t940: a fast 403 read first, then 504.
+    local function stepped_off(w)
+        w.speed=.5;w.pos=vector.create(10.2,1,20);w.tick()
+        check(w.y:notice()==nil and lines_with(w,"Kerb hold ended after")==1,"the hold ends on the fast read")
+        check(string.find(last_line(w,"Kerb hold ended") or "","the rider reads state 403 at 0.50 m/s (moving)"..ENDS,1,true)~=nil,
+            "(moving): "..tostring(last_line(w,"Kerb hold ended")))
+        w.state,w.speed=504,0
+    end
+    -- K7.
+    case(function() -- On-foot Mounts open: after the game's Y, Y is kept again on foot, and the next Y is a guard press.
+        local w=kerb_world()
+        given_back(w)
+        check(w.press(100)==false and w.y:status().pending==nil and w.mounts==0,"a Y in the hold is the game's")
+        stepped_off(w);w.start=504;w.tick()
+        check(w.y:notice()==nil and w.mask==Y_BIT,"standing at 504: kept again after one tick with Y up")
+        check(w.press(100)==true and w.y:status().pending=="guard","a guard press")
+        w.tick(25)
+        check(w.mounts==1,"and the bike is asked for")
+    end)
+    -- K8.
+    case(function() -- On-foot Mounts closed: Y stays off at 504; the next Y brings the board out, then the bike.
+        local w=kerb_world()
+        given_back(w)
+        stepped_off(w);w.tick(10)
+        check(w.mask==0 and w.y:notice()==nil,"at 504 with the ride starting on the board: Y stays the game's")
+        check(w.press(100)==true and w.y:status().pending=="arrive","an arrive press")
+        w.state=100;w.tick(30)
+        check(w.mounts==1,"the board out and still: the bike is asked for")
+    end)
+    case(function() -- A direct jump from the held 403 to 504 ends the hold with (state changes).
+        local w=kerb_world()
+        given_back(w)
+        w.state,w.changes=504,7;w.tick()
+        check(string.find(last_line(w,"Kerb hold ended") or "","the rider reads state 504 at 0.03 m/s (state changes)"..ENDS,1,true)~=nil
+            and lines_with(w,"Kerb hold ended")==1,"(state changes): "..tostring(last_line(w,"Kerb hold ended")))
+        check(w.y:notice()==nil and w.mask==0,"no line; Y stays the game's at 504 with the ride starting on the board")
+    end)
+    -- K9.
+    case(function() -- The game lets the board go into 100: the hold ends and Y is kept again once they stand there.
+        local w=kerb_world()
+        given_back(w)
+        local calls=w.calls
+        w.state,w.speed=100,.5;w.tick()
+        check(w.y:notice()==nil and w.mask==Y_BIT and w.calls==calls+1,"kept again, one more call")
+    end)
+    -- K10.
+    case(function() -- A hold that slides again after the give-back: Y stays the game's until the rider stands at the start.
+        local w=kerb_world()
+        given_back(w)
+        local calls=w.calls
+        w.speed=2
+        for i=1,60 do w.pos=vector.create(10+.03*i,1,20);w.tick() end
+        check(w.mask==0 and w.calls==calls and w.y:notice()==nil,"Y stays the game's, no line")
+        check(lines_with(w,"at 2.00 m/s (moving)")==1,"the hold's end logged")
+    end)
+    -- K11.
+    case(function() -- A Y pressed mid-slide with Y kept is told to wait for the stop; the game gets nothing.
+        local w=kerb_world()
+        local calls=w.calls
+        w.speed=5;w.tick(5)
+        check(w.press(100)==true and w.y:status().pending==nil and w.calls==calls and w.mounts==0,"answered, nothing pending")
+        check(lines_with(w,"[BMX] told: "..MOVING)==1 and lines_with(w,"[BMX] Y pressed with the rider on the board in state 403 at "
+            .."5.00 m/s; the board is not held, so Y stays kept and the game gets nothing.")==1,"both lines")
+        w.tick(230)
+        check(w.y:notice()==MOVING and w.mask==Y_BIT,"the word stays up while the board slides")
+        w.tick(20)
+        check(w.y:notice()==nil,"for 4 s")
+    end)
+    -- K12.
+    case(function() -- No word for a Y with Y already the game's, or with the board in the air.
+        local w=on({state=402})
+        check(w.mask==0,"a Return that ended on 402: Y not kept")
+        w.state,w.airborne,w.speed,w.pos,w.changes=403,false,5,vector.create(0,0,0),6;w.tick()
+        check(w.press(100)==false and lines_with(w,"told:")==0 and w.y:notice()==nil,"the mask off: today's press")
+        local x=kerb_world()
+        x.speed,x.airborne=5,true;x.tick()
+        check(x.press(100)==false and lines_with(x,"told:")==0 and x.y:notice()==nil,"in the air: today's press")
+    end)
+    case(function() -- A pad the SDK reads natively passes Y to the game, so a Y mid-slide is not told to wait there.
+        local w=kerb_world()
+        w.pad.playstation=true;w.speed=5;w.tick(3)
+        check(w.press(100)==false and lines_with(w,"told:")==0 and lines_with(w,"Y pressed with")==0 and w.y:notice()==nil,
+            "today's silent press")
+    end)
+    -- K13.
+    case(function() -- Bike mode off: the rider is never read while idle, and nothing is said or kept.
+        local w=world()
+        local telemetry,reads=w.R.skater.telemetry,0
+        w.R.skater.telemetry=function() reads+=1;return telemetry() end
+        w.state,w.speed,w.pos,w.changes=403,.03,vector.create(10,1,20),6;w.tick(190)
+        check(reads==0 and w.y:notice()==nil and w.mask==0 and w.calls==0 and #w.lines==0,"nothing read, kept or logged: "..reads)
+    end)
+    -- K14.
+    case(function() -- A rider down, or being placed, is not on the board: no window.
+        local w=kerb_world()
+        w.ragdoll=true;w.tick(120)
+        check(w.y:notice()==nil and lines_with(w,"Kerb hold")==0 and w.mask==0,"down: today's give-back, no line")
+        local x=kerb_world()
+        x.teleport_pending=true;x.tick(120)
+        check(x.y:notice()==nil and lines_with(x,"Kerb hold")==0 and x.mask==Y_BIT,"placed: kept as today, no line")
+    end)
+    -- K15.
+    case(function() -- The mod busy: no window; the mask follows today's rule.
+        for _,set in {function(w) w.phase="returning" end,function(w) w.return_requested=true end} do
+            local w=kerb_world()
+            set(w);w.tick(190)
+            check(w.mask==0 and w.y:notice()==nil and lines_with(w,"Kerb hold")==0,"returning: given back as today, no line")
+        end
+    end)
+    case(function() -- Known gap: a hold that begins while a Mount's step-off waits on the board keeps Y kept, as today.
+        local w=kerb_world()
+        local calls=w.calls
+        w.phase,w.hold="stepping_off",100;w.tick(190)
+        check(w.mask==Y_BIT and w.calls==calls and w.y:notice()==nil and lines_with(w,"Kerb hold")==0,"kept, no window, no line")
+    end)
+    -- K16.
+    case(function() -- A menu in the hold: Y stays the game's, the line goes, and comes back 1 s after the menu closes.
+        local w=kerb_world()
+        given_back(w)
+        local calls=w.calls
+        w.game_menu=true;w.tick()
+        check(w.mask==0 and w.y:notice()==nil and lines_with(w,"[BMX] Kerb hold ended: menu or game not in front.")==1,"the menu")
+        w.tick(30);w.game_menu=false;w.tick(63)
+        check(w.y:notice()==nil,"closed: no line in the first second")
+        w.tick(1)
+        check(w.y:notice()==HELD_STEP and w.mask==0 and w.calls==calls and lines_with(w,"Kerb hold:")==1,"then the line, with no new log")
+    end)
+    -- K17.
+    case(function() -- A guard press when the board enters 403: dropped quietly, then the second counts from the drop.
+        local w=kerb_world(100)
+        w.speed,w.pos,w.changes=nil,nil,nil
+        w.pad.buttons.y=true
+        check(w.y:press()==true and w.y:status().pending=="guard","a guard press")
+        w.pad.buttons.y=false
+        w.state,w.speed,w.pos,w.changes=403,.03,vector.create(10,1,20),6;w.tick()
+        local calls=w.calls
+        check(w.y:status().pending==nil and lines_with(w,"told:")==0 and w.mask==Y_BIT,"dropped with no word")
+        w.tick(62)
+        check(w.mask==Y_BIT,"992 ms after the drop: kept")
+        w.tick(2)
+        check(w.mask==0 and w.calls==calls+1 and w.y:notice()==HELD_STEP,"given back 1 s after the drop")
+    end)
+    -- K18.
+    case(function() -- Unload in the hold: nothing kept, no line.
+        local w=kerb_world()
+        given_back(w)
+        w.y:unload()
+        check(w.mask==0 and w.y:notice()==nil,"nothing left")
+    end)
+    -- K19.
+    case(function() -- 402 and 701 flickers that end by themselves, still or slow: no change.
+        for _,speed in {.03,.3} do
+            local w=kerb_world(402)
+            local calls=w.calls
+            w.speed=speed;w.tick(17);w.state=701;w.tick(6);w.state=100;w.tick(60)
+            check(w.mask==Y_BIT and w.calls==calls and w.y:notice()==nil and lines_with(w,"Kerb hold")==0,"no change at "..speed)
+        end
+    end)
+    case(function() -- A held window, then one read with no speed: one end line, no error, and the next tick as usual.
+        local w=kerb_world()
+        given_back(w)
+        w.speed=nil;w.tick()
+        check(lines_with(w,"Kerb hold ended")==1 and last_line(w,"Kerb hold ended")
+            =="[BMX] Kerb hold ended after 1024 ms: the rider reads state 403 at a speed that could not be read"..ENDS,
+            "one end line: "..tostring(last_line(w,"Kerb hold ended")))
+        check(w.mask==0 and w.y:notice()==nil,"the hold over")
+        w.speed=.03;w.tick()
+        check(w.mask==0 and w.y:notice()==nil and lines_with(w,"Kerb hold ended")==1,"the next tick as usual")
+        w.tick(63)
+        check(w.y:notice()==HELD_STEP and w.mask==0 and lines_with(w,"Kerb hold:")==1,"held again: the line, Y still the game's")
+    end)
+    case(function() -- The moving word goes once the board rolls off into 100, and once the board is held.
+        local w=kerb_world()
+        w.speed=5;w.tick(3)
+        check(w.press(100)==true and w.y:notice()==MOVING,"told to wait")
+        w.state,w.speed=100,0;w.tick()
+        check(w.y:notice()==nil and w.mask==Y_BIT,"standing at 100 within 4 s: the word goes")
+        local x=kerb_world()
+        x.speed=5;x.tick(3)
+        check(x.press(100)==true and x.y:notice()==MOVING,"told to wait")
+        x.speed=.03;given_back(x)
+        check(x.y:notice()==HELD_STEP,"held: the held line")
+        stepped_off(x);x.tick()
+        check(x.y:notice()==nil,"stepped off within 4 s: no word left over")
+    end)
+    case(function() -- No Mount can start: no window, no read, no line.
+        local w=on({start=false})
+        local telemetry,reads=w.R.skater.telemetry,0
+        w.R.skater.telemetry=function() reads+=1;return telemetry() end
+        w.state,w.speed,w.pos,w.changes=403,.03,vector.create(10,1,20),6;w.tick(190)
+        check(reads==0 and w.mask==0 and w.y:notice()==nil and lines_with(w,"Kerb hold")==0,"nothing: "..reads)
+        local x=kerb_world()
+        x.start=nil;x.tick(190)
+        check(x.mask==0 and x.y:notice()==nil and lines_with(x,"Kerb hold")==0,"Y given back for no Mount, not for the hold")
+    end)
+    case(function() -- Ten realistic grinds and a short stall: on the board, fast and moving, then 0.8 s still. No change.
+        local w=on()
+        local calls=w.calls
+        for i=1,10 do
+            w.state,w.airborne,w.speed,w.changes=403,false,3+i%5,2*i
+            for j=1,40 do w.pos=vector.create(i*100+w.speed*.016*j,1,0);w.tick() end
+            w.state,w.speed,w.changes=100,2,2*i+1;w.tick(10)
+        end
+        w.state,w.speed,w.pos,w.changes=403,.03,vector.create(5,1,5),30;w.tick(50)
+        w.state,w.changes=100,31;w.tick(10)
+        check(w.mask==Y_BIT and w.calls==calls and w.y:notice()==nil and lines_with(w,"Kerb hold")==0,"no call, no line, no log")
+    end)
+    case(function() -- A second of stillness needs ten reads too: seven reads 192 ms apart do not hold, the tenth does.
+        local w=kerb_world()
+        local calls=w.calls
+        for _=1,7 do w.now+=176;w.tick() end
+        check(w.mask==Y_BIT and w.calls==calls and lines_with(w,"Kerb hold")==0,"seven reads over 1152 ms: not held")
+        w.tick(2)
+        check(w.mask==Y_BIT and w.calls==calls,"nine reads: not held")
+        w.tick()
+        check(w.mask==0 and w.calls==calls+1 and w.y:notice()==HELD_STEP,"the tenth read: held, Y given back")
+    end)
+    case(function() -- A hold while Y is the game's for another reason: no held line, no log, no call.
+        local w=on({state=402})
+        check(w.mask==0,"a Return that ended on 402: Y not kept")
+        w.state,w.airborne,w.speed,w.pos,w.changes=403,false,.03,vector.create(10,1,20),6;w.tick(190)
+        check(w.y:notice()==nil and lines_with(w,"Kerb hold")==0 and w.calls==0,"Y never kept: no held line, no log")
+    end)
+    case(function() -- Each way a given-back hold ends has its own line, word for word, once.
+        local function ended(w,line,why)
+            check(lines_with(w,"Kerb hold ended")==1 and last_line(w,"Kerb hold ended")==line,why..": "..tostring(last_line(w,"Kerb hold ended")))
+        end
+        local w=kerb_world()
+        given_back(w)
+        w.y:set_enabled(false);w.tick(10)
+        ended(w,"[BMX] Kerb hold ended: bike mode off.","bike mode off")
+        check(w.mask==0 and w.y:notice()==nil,"bike mode off: Y the game's, no line")
+        local before=lines_with(w,"Kerb hold")
+        w.y:set_enabled(true);w.tick(130)
+        check(lines_with(w,"Kerb hold")==before and w.mask==0 and w.y:notice()==nil,"on again: Y never kept since, nothing said")
+        local held="[BMX] Kerb hold ended after 1024 ms: the rider reads state 403 at 0.03 m/s"
+        for _,row in {{function(x) x.airborne=true end,held.." (not on the board)"..ENDS,"not on the board"},
+            {function(x) x.pos=vector.create(10.2,1,20) end,held.." (moved)"..ENDS,"moved"},
+            {function(x) x.now+=300 end,"[BMX] Kerb hold ended after 1324 ms: the rider reads state 403 at 0.03 m/s (a gap in the reads)"..ENDS,"a gap"},
+            {function(x) x.phase="returning" end,"[BMX] Kerb hold ended: the mod is busy (phase returning).","busy"},
+            {function(x) x.start=nil end,"[BMX] Kerb hold ended: no Mount can start now.","no Mount"},
+            {function(x) local f=x.R.skater.telemetry;x.R.skater.telemetry=function() x.R.skater.telemetry=f;return nil end end,
+                "[BMX] Kerb hold ended: the rider could not be read.","not read"},
+            {function(x) local f=x.R.time.now;x.R.time.now=function() x.R.time.now=f;return nil end end,
+                "[BMX] Kerb hold ended: the clock could not be read.","no clock"}} do
+            local x=kerb_world()
+            given_back(x)
+            row[1](x);x.tick()
+            ended(x,row[2],row[3])
+        end
+    end)
+    case(function() -- A hold logged with Y down that ends before Y is let go never says Y is the game's.
+        local w=kerb_world()
+        local calls=w.calls
+        w.pad.buttons.y=true;w.tick(80)
+        check(lines_with(w,"Y goes back to the game once it is let go.")==1,"the hold logged, to wait for Y up")
+        w.speed,w.pos=.5,vector.create(10.2,1,20);w.tick()
+        check(lines_with(w,"Kerb hold ended")==1 and last_line(w,"Kerb hold ended")=="[BMX] Kerb hold ended after 1280 ms: the rider reads "
+            .."state 403 at 0.50 m/s (moving); Y was never given back and is still kept.","the end line: "..tostring(last_line(w,"Kerb hold ended")))
+        w.pad.buttons.y=false;w.tick(5)
+        check(w.mask==Y_BIT and w.calls==calls and w.y:notice()==nil and lines_with(w,"Kerb hold: Y let go")==0,"let go: still kept, as it said")
+    end)
+    case(function() -- Entry's next start is asked once a tick while idle, held or not: it reads telemetry in the real Entry.
+        local w=kerb_world()
+        local next_start,asks=w.bike.next_start_state,0
+        w.bike.next_start_state=function(...) asks+=1;return next_start(...) end
+        w.tick(10)
+        check(asks==10,"idle, counting: once a tick: "..asks)
+        given_back(w)
+        asks=0;w.tick(10)
+        check(asks==10 and w.y:notice()==HELD_STEP,"held, Y the game's: once a tick: "..asks)
+    end)
+    -- K20.
+    case(function() -- The real chain: after a Return, the board held in 403: LB + A, and the HUD shows the held line.
+        local w=chain(check)
+        w.first_ride_and_back()
+        -- The chain's telemetry has speed but no position or change count; added here, as the game reads them.
+        local telemetry=w.R.skater.telemetry
+        w.R.skater.telemetry=function(...)
+            local t=telemetry(...)
+            t.position=vector.create(3,.5,4);t.watch.changes=w.changes or 6
+            return t
+        end
+        w.stock,w.speed=403,.03
+        w.tick(64)
+        check(w.mask==0 and w.y:notice()==HELD_STEP,"given back, the held line: "..tostring(w.y:notice()).." "..w.mask)
+        w.chord(240,240)
+        -- Entry's own line for the chord asks for Y (words.board), and the button's line covers it on the HUD.
+        check(w.entry:help_line()=="Press Y to ride again." and w.phase()=="skateboard","LB + A: Entry's words.board: "..tostring(w.entry:help_line()))
+        check(w.y:notice()==HELD_STEP and w.hud()==HELD_STEP,"LB + A in the hold: the HUD shows the held line: "..tostring(w.hud()))
+        check(w.said("Kerb hold: the rider is on the board in state 403")==1,"logged")
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

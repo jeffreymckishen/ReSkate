@@ -1,5 +1,123 @@
 # Closed experimental entry checkpoint
 
+## A board held on a kerb in bike mode, 2026-11-28
+
+Round fourteen's second pass changes only y_button.lua: in bike mode, a board the game holds still on a kerb or ledge
+while the mod is idle gives Y back to the game, whose Y steps the rider off. How the bike rides, Entry, the guard and
+arrive presses, the A rule, every timing outside this rule and every existing HUD line stay as they were.
+
+What was found. In t932 (state 401; the game showed 'Fakie FS 50-50 Grind', then 'Fakie FS Axle Stall') and t934 (state
+403; 'Fakie FS Nose Grind', then 'Fakie FS 5-0 Stall'), with bike mode on and after a finished Return, Y was kept from
+the game from entry=skateboard (04:28:50.827 and 04:36:18.056) to the shutdown. The board slid about 38 m in about 10 s,
+peaking at 6.8 m/s, and was then held still for about 44 s. The scripted Y at 44 s and 48 s and the Return chord at 58 s
+did nothing, and nothing was logged. In t936, with bike mode off, the game's own Y stepped the rider off the same hold
+at 04:44:08.409, and LB + A then mounted on foot. The cause was wanted() and press() as they were: once Y was kept,
+wanted() kept it for any rider not down and not in the other stock state, so a held 401 or 403 kept it, and press()
+returned false with no word for a rider not standing. A and the stick do nothing in such a hold (t918), and the game's Y
+steps a rider off a held 403 in about 0.2 s (t918, t920, t930, t936, t940). The state number and its change count do not
+change between the slide and the hold, so only speed and position tell them apart.
+
+The reading. The window (KERB) is counted only while bike mode is on, the clock reads, the game is in front with no
+menu, Entry is idle (idle, skateboard, preflight_refused, blocked or spent, with no Recover or Return owed), no Y press
+is being carried out and a Mount can start (Entry's next start is 100 or 504). There the rider is read once a tick, from
+the same telemetry as before. A read counts when the rider is on the board (skater, the watch valid, known not
+ragdolled, not in the air, no teleport pending: Entry's ledge guard, which leaves skater.get's airborne out), in a kerb
+state (400 to 499, or 701), with a finite speed, a vector position with finite x and z and a state-change count, at 0.10
+m/s or less. A counting read continues the window when it has the same state and change count, lies within 0.05 m of
+where the window began and comes no more than 250 ms (GAP_MS) after the last read; any other counting read starts a new
+window, and a read that does not count ends it. The window is held after 1 s and at least 10 reads. The numbers are
+Entry's STAND.still_ms, still_samples, still_mps and move_m. 402 and 701 are included here, unlike in Entry's Return
+rule, since no Return is under way; the 402 and 701 flickers seen at a kerb's lip lasted 0.67 s or less (t938, t635,
+t668). Elsewhere no window runs, so bike mode off, a busy phase and a phase with no Mount able to start read no
+telemetry they did not read before, and Entry's next start is still asked once a tick (in the real Entry it reads
+telemetry).
+
+When Y goes back and when it is kept again. While a window is held and Entry is idle, wanted() gives Y back. As with
+every mask change the give-back is made only with the real Y read up (an unreadable pad counts as up for a give-back),
+so a Y held down through the hold stays kept until it is let go. Y is kept again only by the existing rule, once the
+rider stands in the state the next ride starts from (100, or 504 with on-foot Mounts open), so the mask cannot flap
+during a hold. Y is never given to the game mid-slide: a moving board never counts.
+
+The HUD. While a window is held, counted on the last step, with Y not kept and given back by a kerb window (this one, or
+an earlier one with Y not kept since), the HUD shows 'Your board is held on a kerb or ledge. Press Y to step off it.'
+(62 characters) in 403, the one state where the game's Y has been seen to step the rider off, and 'Your board is held on
+a kerb or ledge. Y is the game's own here: try it to step off.' (84) in any other kerb state. It comes after a pending
+press's line and before a told word, and since main.lua shows it ahead of Entry's line it also covers Entry's 'Press Y
+to ride again.' from an LB + A in the hold. With Y already the game's for another reason (a Return that ended on 402,
+say) nothing is shown or logged. A Y pressed with Y kept, the mod idle and the rider on the board in a kerb state above
+0.10 m/s is told 'Your board is moving on a kerb or ledge. Press Y once it has stopped for a second.' (82) for the 4 s
+notice; the game gets nothing and nothing else changes. That word goes once the rider reads off the board or out of a
+kerb state, at 0.10 m/s or less, or once a window is held. A pad the SDK reads natively (playstation true) is not told:
+the mask does not reach it, so its Y reaches the game and the press is today's silent false.
+
+The log lines, each with '[BMX] '. (a) Once, when a window becomes held with Y kept: 'Kerb hold: the rider is on the
+board in state S, held still for 1 s (V m/s, moved M m, N reads) while the mod is idle; Y goes back to the game, whose Y
+steps them off.' with Y up or the pad unreadable, or ending '; Y goes back to the game once it is let go.' with Y down.
+A window that becomes held while Y is already the game's logs nothing. (b) When such a hold gives Y back once Y comes
+up: 'Kerb hold: Y let go; Y goes back to the game.'. (c) When a held window ends on a read: 'Kerb hold ended after T ms:
+the rider reads state S at V m/s<reason>; Y stays the game's until they stand where the next ride starts.', or, for a
+hold logged with Y down that ends before Y is let go, '...<reason>; Y was never given back and is still kept.'. The
+reason is ' (not on the board)', then ' (state changes)' (the state or change count differs, or the state leaves the
+kerb states), then ' (moving)' (a kerb-state read on the board above 0.10 m/s), then none for a read missing a field,
+then ' (a gap in the reads)', then ' (moved)' (a counting read farther than 0.05 m from where the window began), the
+first that applies. A missing speed is written 'at a speed that could not be read'. In the game a hold ends on a fast
+kerb-state read, not a state change: t936 read 403 at 0.323 m/s before 504, and t940 403 at 5.393 m/s, then one still
+read at a new spot (a fresh window that never holds), then 504. The other ends are 'Kerb hold ended: the rider could not
+be read.', 'Kerb hold ended: the clock could not be read.', 'Kerb hold ended: menu or game not in front.', 'Kerb hold
+ended: the mod is busy (phase P).', 'Kerb hold ended: a Y press is being carried out.', 'Kerb hold ended: no Mount can
+start now.' and 'Kerb hold ended: bike mode off.' (from the switch only); an unload ends a window with no line. An end
+line is written only for a window whose hold was logged with Y kept, or that holds while Y is the game's because a kerb
+window gave it back. The moving press logs 'Y pressed with the rider on the board in state S at V m/s; the board is not
+held, so Y stays kept and the game gets nothing.' and then 'told: ...'. The existing 'Y given back to the game.' and 'Y
+kept from the game for the bike.' are unchanged and still folded per phase. No log line can raise: the numbers are
+written without a format that needs a number (the distance moved alone uses one, and is made only of finite reads),
+and the window is cleared before any line is formatted, since y_button's step runs outside a pcall in main.lua.
+
+What does not change: the A rule (wanted_a), the mask-off branch of wanted(), the rule that the mask changes only with Y
+up, press() outside the moving branch, the guard and arrive presses, Entry, main.lua and the mod's README.md.
+
+Left as it is, and known. An LB + A in the hold's first second still tells Entry's 'Press Y to ride again.' and logs it;
+once the window is held and Y given back, the HUD shows the held line over it. The Return chord after a finished Return
+is still refused (stock_attempted stays true). A hold that begins while a Mount's step-off waits on the board (phase
+stepping_off, hold state 100) runs no window and keeps Y kept, as before. A hold that slides again after the give-back
+leaves Y with the game until the rider stands where the next ride starts, as with bike mode off; this has never been
+seen (the holds lasted 13 to 44 s, until a Y). A natively read pad gets the give-back, which is harmless there, and its
+Y reaches the game as before. With on-foot Mounts closed (the source default) the bike takes three presses from a hold:
+the game's step-off, an arrive press that brings the board out, then the step-off for the bike. A slow creep (0.05 to
+0.10 m/s, drifting more than 5 cm) never holds, and a change count that steps during a hold restarts the window each
+time; a Y there is still silent. Neither has been seen in a launch.
+
+What no launch has shown: the game's Y in a held 401, 402 or 701; a Y pressed mid-slide; a stall a player holds still on
+purpose; an idle held 402 or 701.
+
+The cases are constructed, in the button suite: 32 new cases, and the fixture's telemetry gives speed, position,
+watch.changes and teleport_pending, nil or false by default, so every existing case reads no window. The real chain case
+wraps the chain fixture's telemetry inside y_button_tests.lua; remount_chain_fixture.lua is unchanged. On 1fa5295e's
+y_button.lua twenty fail: a held 403; a held 401, 701 and 402; a creep and a change count stepping; Y held through the
+hold; the game's Y with on-foot Mounts open and closed, each ending '(moving)'; a direct 403 to 504 ending '(state
+changes)'; a release into 100; a slide after the give-back; a moving press; a menu in the hold; a guard press dropped as
+the board enters 403; an unload; a read with no speed (one end line, no error, the next tick as usual); the moving word
+cleared at 100 and by a hold; ten reads needed; each end line word for word; a hold logged with Y down that ends before
+Y is let go; Entry's next start asked once a tick (at its give-back part); and the real chain, where after LB + A the
+HUD shows the held line. Twelve pass, as guards: a fast then slow slide; a 300 ms gap; presses with Y already the game's
+or in the air; a natively read pad; bike mode off (no telemetry read); a rider down or being placed; a busy phase; the
+step-off wait's known gap (Y kept, no window, no line); 402 and 701 flickers; no Mount able to start (no read, no line);
+ten realistic grinds (on the board, 3 to 7 m/s, moving) and a 0.8 s stall; and a hold with Y already the game's for
+another reason. Fourteen mutants were checked, each failing a new case: giving Y back with Y down, dropping the speed
+bound, the drift bound, the ten-read rule, the gap check or the change-count check, counting in busy phases, showing the
+held line without a kerb give-back, never clearing the moving word, telling a natively read pad, formatting a missing
+speed with the window still set (it raises), keeping Y again at once after a give-back, leaving 402 out, and showing the
+line only for this window's give-back. The ten-read rule's and the give-back's mutants passed every case until the
+review added the cases that now fail them. Undoing the review fixes (the end line's tail with Y still kept, and Entry's
+next start asked once a tick) fails the two cases written for them.
+
+The plan went from 63 suites, 1,594 cases and 409,099 assertions to 63 suites, 1,626 cases and 409,762 assertions, all
+passing in three full runs with identical counts and results, and those counts are pinned in the plan: the button suite
+from 110 cases and 48,478 assertions to 142 and 49,141; every other suite keeps its counts. Test/README.md is not
+pinned.
+
+None of this pass has a game trial yet.
+
 ## A revoked step-off and the kerb's lines, 2026-11-28
 
 Round fourteen changes two things in Entry (bmx_playable_entry.lua): a step-off whose Y the SDK revoked for its clock
@@ -75,7 +193,23 @@ passing in three full runs with identical counts and results, and those counts a
 suite from 9 cases and 488 assertions to 18 and 601, the two cycle entry suite from 157 and 7,626 to 168 and 9,542, and
 the remount routes suite from 116 and 2,597 to 116 and 2,599.
 
-None of it has a game trial yet.
+Game trials, 2026-11-28: fourteen launches, t932 to t945, read by two reviewers. In t933, t937 and t941 a staging made
+for the trials only cancelled the first Y pulse of the second ride's step-off before it pressed and showed the mod its
+receipt as revoked for the SDK's clock (mask 256). The step-off was asked for again once and the Mount rode, with a
+step-off of 2619, 2902 and 3237 ms against about 1800 to 2140 ms for an ordinary one. No launch from t611 on had used
+the ask-again path before. The staging changes only what the mod reads, so a real clock_unavailable revoke (seen once,
+t905) and a second revoke after the ask-again are still untried in the game. In t940 (bike mode off) a Return's Y left
+the rider on the board at the kerb. The sliding line was logged at 1.30 m/s 1 s after the first 403 read and the held
+line 1 s after the board stopped (04:58:02.653 and 04:58:12.836), and the pictures show each line while it was true. The
+game's Y then stepped the rider off (504 at 04:58:26.387), and the Return finished by itself with a placement
+(entry=skateboard at 04:58:26.970). The held line with bike mode on, and a held 402 during a Return, were not exercised.
+In t932, t934 and t936 the Return finished on state 100 before the game slid the board 38 m into a held kerb stall, so
+these lines never showed there (that case is the section above's). The get-off times of about 2.5 s against about 2.2 s
+(t935 against t945) follow the phase of the game's 500 ms placement step within a launch, and they show on the play
+beta's files too (t910 long, t905 both). t941's second ride came off (it hit something at 4.2 m/s) and its Return took
+15.9 s; t939's first Return was disturbed by a traffic car (3162 ms); t944's step-off on the slope ended in a slam. None
+of these points at this round. All fourteen loaded the mod once with 0 ERROR lines, no 'Stopped:' line and a normal
+Shutdown line.
 
 ## Held Y and stopped Returns, 2026-11-27
 

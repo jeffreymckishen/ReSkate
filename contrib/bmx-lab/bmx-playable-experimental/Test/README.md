@@ -120,9 +120,29 @@ scenarios c25 was accepted on matched it in Mount, Return and tick-cost figures 
 went wrong was traffic or older behaviour: riders knocked off, or Mounts refused, beside a bus, cars and trucks (t893,
 t894, t896, t897, t899, t902), and a step-off stopped with 'That didn't finish.' when the SDK revoked its Y pulse
 (t905, as t637). In t894 a Mount chord pressed by a rider knocked down on the skateboard showed round twelve's 'Press
-A to get up, then press Y.': that line's first launch after a real fall. Not tried: bike mode off for A, B and D;
-A, B and D on the merged ReSkate; the second pass's files. The review, with what it could not check, is
-claude-chop/runs/round13-20261127/review-v/result.txt.
+A to get up, then press Y.': that line's first launch after a real fall. Not tried in these launches: D with bike
+mode off (A and B do not exist there: Y is the game's own); A, B and D on the merged ReSkate; the second pass's
+files. The review, with what it could not check, is claude-chop/runs/round13-20261127/review-v/result.txt.
+
+Game trials of the second pass's files (58a10f8b), 2026-11-28: ten launches, t908 to t917: the final files without a
+logger on the play ReSkate (t908, t910, t917) and on the merged one (t909, t911, t916), with the logger (t912) and on
+the slope copy (t913 to t915). All loaded the mod, logged no ERROR line, ended normally and left no dump. On the
+final files a Y held 5 s showed both let-go lines and both Mounts rode (t908). On the merged ReSkate a Y held 7 s
+showed the let-go line and then 'Y was held too long. Let go of Y, then press Y again.' for its 4 s, and a tap
+brought the bike (t909): the first launch of A and B there. With the controller unplugged in a Return the controller
+line stayed up on both (t916, t917). Three Mounts and three Returns on each took what they did on c25 (t910 against
+t884, t911 against t883), and ordinary Y taps were as in t907 (t912). No Return had a request the game kept on foot,
+so line D was not seen again and the second pass's change has no game trial: it rests on its three cases and on
+t895's log. No log carries a hash of the mod's files, so that the final sets hold this commit's two plugin files
+rests on the sets' own record, not on the game.
+
+All three slope launches reached the Return on the hill, and two got the board in 2.6 s (t913, t914). In the third
+the Return's Y put the rider on the board at a kerb's lip, into a grind along it for 34 m and then a held stall
+(state 403; the game's 'Fakie FS Nose Grind', then 'Fakie FS 5-0 Stall'), and the Return waited with 'Waiting for
+the rider to settle.' for the launch's last 40 s (t915). That is older behaviour: only state 402 is known as a stall
+on the board, any other state is waited for as a rider not yet settled, and only the 180 s limit would have ended it.
+Still not tried: D with bike mode off, and a controller that comes back. The check is
+claude-chop/runs/round13-20261127/review-x/result.txt.
 
 ## HUD lines, 2026-11-27
 

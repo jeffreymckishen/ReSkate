@@ -938,7 +938,9 @@ function T.run()
                 "the switch to the board is refused without a controller and the Return gives up: "..tostring(s.phase).." "..tostring(s.detail))
             check(w.now-w.stop_seen_at<10000,"within seconds, not at the Return's 45 s: "..(w.now-w.stop_seen_at))
             local help=w.entry:help_line()
-            check(help==(kind=="y" and "That didn't finish. Press Y to ride again." or "That didn't finish. Hold LB and press A to ride again."),
+            -- Round 13: a Return stopped by Ys refused for want of the controller says to check it (stand.pad_lost).
+            check(help==(kind=="y" and "Check the controller is connected, then press Y to ride."
+                or "Check the controller is connected, then press Y for your board."),
                 "the HUD says what gets the rider riding again: "..tostring(help))
             check(not logged(lines,"Close menus"),"and nothing told them to close menus")
             check(w.entry:next_start_state()==504,"a Mount from where the rider stands is open")

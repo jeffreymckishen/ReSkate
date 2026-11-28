@@ -24,6 +24,10 @@ local READY="Getting the bike ready: stand still."
 local BOARD_OUT="Getting your board out for the bike: stand still and don't press Y."
 local NO_BIKE="The bike didn't come. Stand still, then press Y again."
 local SECOND_Y="The game took a second Y. Stand still, then press Y again."
+-- A guard press's Y held 1 s or more, on foot and on the board, and one dropped at 6 s held or told to let go.
+local LET_GO_FOOT="Let go of Y to get on the bike."
+local LET_GO_BOARD="Let go of Y to step off the board for the bike."
+local HELD_LONG="Y was held too long. Let go of Y, then press Y again."
 local IDLE={"idle","skateboard","preflight_refused","blocked","spent"}
 local BUSY={"preparing","surveying","awaiting_mount","mounting","riding","stepping_off","returning","fallen","stopped",
     "cancelled","unloaded"}
@@ -514,16 +518,154 @@ function T.run()
         check(w.mask==0 and not w.holding() and w.held_changes==0,"Y up, it goes back, and the Entry may go on")
         w.tick(30)
         check(w.mask==0 and w.mounts==1 and w.y:status().pending==nil,"and stays back")
-        -- A held press past 6 s is dropped, with no word.
+        -- A held press past 6 s is dropped, and says so: it went with no word before round thirteen, and nothing
+        -- told the rider the bike was not coming. Y stays kept, so the next tap is a guard press again.
         local held=on()
         check(held.press(6100)==true,"a long press")
         held.tick(40)
-        check(held.mounts==0 and held.y:status().pending==nil and held.y:notice()==nil,"dropped without a word")
+        check(held.mounts==0 and held.y:status().pending==nil,"dropped")
         check(held.mask==Y_BIT,"and Y stays hidden for the next")
+        check(held.y:notice()==HELD_LONG and lines_with(held,"told: Y was held too long")==1,"and told: "..tostring(held.y:notice()))
+        check(lines_with(held,"A held Y ran past 6 s and was dropped")==1,"and the log says why")
+        held.tick(250)
+        check(held.y:notice()==nil,"for a few seconds only")
+        held.events={}
+        check(held.press(240)==true and held.y:status().pending=="guard","a fresh tap is a guard press")
+        held.tick(19)
+        check(held.mounts==0,"not before Y has been up 300 ms")
+        held.tick()
+        check(held.mounts==1 and same(held.events,{"mount mask "..Y_BIT}),"then the Mount, 320 ms after the release: "..table.concat(held.events,","))
         -- The Entry not idle any more, or its next start changing, drops it too.
         local moved=on()
         moved.press(100);moved.start=504;moved.tick(40)
         check(moved.mounts==0 and moved.y:status().pending==nil,"a changed start drops it")
+    end)
+    -- Round thirteen: in t882 (2026-11-27) Y was held 4 s under the guard. Its line never said to let go, and the Mount
+    -- came 320 ms after the release. A Y down 1 s or more under the guard now says to let go of it.
+    local FOOT={start=504,state=504,phase="idle"}
+    local SIDES={{opts=FOOT,line=READY,let=LET_GO_FOOT,name="on foot"},{line=STEPPING,let=LET_GO_BOARD,name="on the board"}}
+    local function side(row) return on(row.opts and table.clone(row.opts) or nil) end
+    case(function() -- A Y held 1 s under the guard says to let go of it; let go, the guard's line and the Mount as before.
+        for _,row in SIDES do
+            local w=side(row)
+            w.events={}
+            w.pad.buttons.y=true
+            check(w.y:press()==true and w.y:status().pending=="guard","a guard press "..row.name)
+            local t0,bad=w.now,nil
+            for _=1,94 do
+                w.tick()
+                local want=w.now-t0>=1000 and row.let or row.line
+                if w.y:notice()~=want then bad=bad or (w.now-t0).." ms: "..tostring(w.y:notice()) end
+            end
+            check(bad==nil,"the guard's line before 1 s, then the let-go line, "..row.name..": "..tostring(bad))
+            w.pad.buttons.y=false;w.tick()
+            check(w.y:notice()==row.line,"let go, the guard's line on the next tick "..row.name..": "..tostring(w.y:notice()))
+            w.tick(18)
+            check(w.mounts==0 and w.y:notice()==row.line,"not yet "..row.name)
+            w.tick()
+            check(w.mounts==1 and same(w.events,{"mount mask "..Y_BIT}) and w.mask==Y_BIT,
+                "the Mount 320 ms after the release, Y still hidden, "..row.name..": "..table.concat(w.events,","))
+            check(lines_with(w,"ran past 6 s")==0 and lines_with(w,"told: ")==0,"and nothing told or dropped "..row.name)
+        end
+    end)
+    case(function() -- A tap under 1 s never shows the let-go line, and its Mount comes when it did.
+        for _,row in SIDES do
+            for _,ms in {50,240,900} do
+                local w=side(row)
+                w.events={}
+                w.pad.buttons.y=true;w.y:press()
+                local bad=nil
+                for _=1,math.ceil(ms/16) do
+                    w.tick()
+                    if w.y:notice()~=row.line then bad=bad or tostring(w.y:notice()) end
+                end
+                w.pad.buttons.y=false
+                for _=1,19 do
+                    w.tick()
+                    if w.y:notice()~=row.line then bad=bad or tostring(w.y:notice()) end
+                end
+                check(bad==nil and w.mounts==0,"the guard's line all through a "..ms.." ms tap "..row.name..": "..tostring(bad))
+                w.tick()
+                check(w.mounts==1 and same(w.events,{"mount mask "..Y_BIT}),"the Mount 320 ms after a "..ms.." ms tap "..row.name)
+            end
+        end
+    end)
+    case(function() -- A pad that cannot be read for two ticks mid-hold does not restart the second, so the line still shows.
+        local w=on()
+        w.pad.buttons.y=true;w.y:press()
+        local t0=w.now
+        w.tick(10);w.pad=nil;w.tick(2)
+        check(w.y:status().pending=="guard" and w.y:notice()==STEPPING,"unreadable, still pending")
+        w.pad=Chain.neutral_pad();w.pad.buttons.y=true;w.tick(50)
+        check(w.now-t0<1000 and w.y:notice()==STEPPING,"not yet at "..(w.now-t0).." ms")
+        w.tick()
+        check(w.now-t0>=1000 and w.y:notice()==LET_GO_BOARD,"let go at "..(w.now-t0).." ms: "..tostring(w.y:notice()))
+    end)
+    case(function() -- Past 1 s the leak's word still wins over the let-go line.
+        local w=on()
+        w.pad.buttons.y=true;w.y:press();w.tick(70)
+        check(w.y:notice()==LET_GO_BOARD,"held")
+        w.state=504;w.tick()
+        check(w.y:status().pending==nil and w.y:notice()==LEAK,"the game had the Y: "..tostring(w.y:notice()))
+    end)
+    case(function() -- Held past 1 s, a busy Entry or unload leave no line.
+        local busy=on()
+        busy.pad.buttons.y=true;busy.y:press();busy.tick(70)
+        busy.phase="preparing";busy.tick()
+        check(busy.y:notice()==nil,"a busy Entry: "..tostring(busy.y:notice()))
+        local gone=on()
+        gone.pad.buttons.y=true;gone.y:press();gone.tick(70)
+        gone.y:unload()
+        check(gone.y:notice()==nil,"unloaded: "..tostring(gone.y:notice()))
+    end)
+    case(function() -- Let go as told after about 5.7 s, the press still ends at 6 s, and then says so.
+        -- The 6 s runs from the press and the Mount needs Y up 300 ms: without a word the rider let go and nothing came.
+        local w=on()
+        w.pad.buttons.y=true;w.y:press();w.tick(363)
+        check(w.y:notice()==LET_GO_BOARD,"told to let go")
+        w.pad.buttons.y=false;w.tick(11)
+        check(w.y:status().pending=="guard" and w.y:notice()==STEPPING,"let go: the guard's line")
+        w.tick(29)
+        check(w.mounts==0 and w.y:status().pending==nil,"dropped at 6 s")
+        check(w.y:notice()==HELD_LONG,"and told: "..tostring(w.y:notice()))
+        check(lines_with(w,"A held Y ran past 6 s and was dropped")==1,"and the log says why")
+    end)
+    case(function() -- A tap whose pad stops answering runs to 6 s: dropped with no word, and the log says so.
+        local w=on()
+        check(w.press(240)==true,"a tap")
+        w.tick(2);w.pad=nil;w.tick(100)
+        check(w.y:notice()==STEPPING,"no let-go line for a tap")
+        w.tick(280)
+        check(w.mounts==0 and w.y:status().pending==nil and w.y:notice()==nil,"dropped with no word: "..tostring(w.y:notice()))
+        check(lines_with(w,"A Y press ran past 6 s and was dropped before the bike was asked for.")==1 and lines_with(w,"told: ")==0,
+            "and the log says so")
+    end)
+    case(function() -- The same tap whose pad stops answering before its release is read: the pad was never seen to
+        -- let go, but nothing says Y is still down, so the guard's own line stays, no let-go line and no held-too-long
+        -- word. Losing the pad mid-ride is on record (stand.pad_lost in t662, t781, t848, t885).
+        local w=on()
+        w.pad.buttons.y=true
+        check(w.y:press()==true,"a tap")
+        w.tick(15);w.pad=nil
+        for i=1,70 do w.tick();check(w.y:notice()==STEPPING,"no let-go line with the pad unread: "..i..": "..tostring(w.y:notice())) end
+        w.tick(310)
+        check(w.mounts==0 and w.y:status().pending==nil and w.y:notice()==nil,"dropped with no word: "..tostring(w.y:notice()))
+        check(lines_with(w,"A Y press ran past 6 s and was dropped before the bike was asked for.")==1 and lines_with(w,"told: ")==0
+            and lines_with(w,"A held Y ran past 6 s")==0,"and the log says a press, not a held Y")
+    end)
+    case(function() -- Held right through: the let-go line at 5 s, the held-too-long word from 6 s.
+        local w=on()
+        w.pad.buttons.y=true;w.y:press();w.tick(313)
+        check(w.y:notice()==LET_GO_BOARD,"5 s: "..tostring(w.y:notice()))
+        w.tick(61)
+        check(w.y:status().pending=="guard" and w.y:notice()==LET_GO_BOARD,"5.98 s: still pending")
+        w.tick()
+        check(w.y:status().pending==nil and w.y:notice()==HELD_LONG,"6 s: "..tostring(w.y:notice()))
+        w.tick(7);w.pad.buttons.y=false;w.tick()
+        check(w.mounts==0 and w.mask==Y_BIT,"no Mount, and Y stays kept")
+    end)
+    case(function() -- Every line round thirteen added fits the HUD's 93 characters.
+        for _,line in {LET_GO_FOOT,LET_GO_BOARD,HELD_LONG} do check(#line<=93,"too long for the HUD: "..line) end
     end)
     case(function() -- A Mount that waits with nothing asked of the game's input keeps Y from it, wherever it began.
         local w=on({start=504,state=504,phase="preparing"})

@@ -506,6 +506,11 @@ function Entry.new(R,Runtime,Survey,options)
             -- The fifth request's stop where the last look found a step beside the rider and nowhere to place them
             -- (stock_stop): Y on foot is the game's own there, and brings the board. 88 characters.
             no_board="The game wouldn't give the board here. Walk to open ground, then press Y for your board.",
+            -- The fifth request's stop where the SDK refused the Return's Y because the controller was not there
+            -- (stock_stop, stand.pad_lost): t662, t781, t848 and t885. With bike mode off, Y on foot is the game's own
+            -- and brings the board. "Check" rather than "reconnect": the SDK refuses so too when the game's last read
+            -- of a connected controller is over 100 ms old, as the words.controller line hedges. 63 characters.
+            return_pad="Check the controller is connected, then press Y for your board.",
             help={fallen="The ride ended. Hold LB and press A to ride again.",
                 preflight_refused="No room here or too steep: move, then hold LB and press A.",
                 blocked="That didn't finish. Get on your skateboard, then hold LB and press A.",
@@ -530,6 +535,9 @@ function Entry.new(R,Runtime,Survey,options)
             -- In bike mode a Y from the stopped Return asks for the bike again (mount_gate reopens it, y_button.lua).
             -- 81 characters.
             no_board="The game wouldn't give the board here. Walk to open ground, then press Y to ride.",
+            -- The same stop with the controller not there (stand.pad_lost; t662, t781, t848, t885): in bike mode a Y
+            -- after it asks for the bike again, as for no_board, and the words are hedged as above. 56 characters.
+            return_pad="Check the controller is connected, then press Y to ride.",
             -- In bike mode a second Y is the likely mistake. y_button.lua keeps Y from the game while a Mount waits with
             -- nothing asked of the game's input, but it cannot while the step-off's own Y or the mount is under way,
             -- and a Y the game sees then steps the rider off or brings out the board and ends the attempt. So these
@@ -561,8 +569,16 @@ function Entry.new(R,Runtime,Survey,options)
     -- A Mount whose Spawn stopped because the rider moved after the survey (moved_before_bike). 65 characters.
     local MOVED_RETURNING="You moved while the bike got ready. Going back to the skateboard."
     local stock_retries,stock_retry_at=0,nil
-    -- This Return's look (STAND), made new by each Return: nothing of one Return's carries into the next.
+    -- This Return's look (STAND), made new by each Return: nothing of one Return's carries into the next. Its
+    -- pad_lost (the last failed Y was refused for a missing controller) and kept (the last failed Y was kept on foot,
+    -- the rider still) choose the HUD's lines in stock_stop and help_line.
     local stand=nil
+    -- The lease reasons the SDK gives when the controller's reports stopped or its stream changed under the ride:
+    -- unplugged, switched off, or not read by the game for a while. Here so that return_step sees it too. Of the
+    -- three, only source_unavailable can come back as a Return request's refusal (request_refused:source_unavailable,
+    -- t662, t781, t848, t885); source_stale and source_changed revoke a pulse already under way and reach the switch
+    -- another way, and are kept in the Return's gate only as a precaution.
+    local SOURCE_GONE={source_unavailable=true,source_stale=true,source_changed=true}
     local second_prepare_pending,second_terrain_pending=false,false
     -- Pad and stock state rest for 300 ms before the step-off is armed; the switch's baseline reads speed and
     -- keeps 600 ms for a moving rider. A later Mount or terrain retry on foot waits 600 ms, with no speed read here.
@@ -1426,7 +1442,10 @@ function Entry.new(R,Runtime,Survey,options)
     local function stock_stop()
         stock_attempted=true
         fail("Stock transition ended without an observed skateboard.")
-        if stand and stand.last and stand.last.verdict=="none" then blocked_help="no_board";announce(words.no_board) end
+        -- A Return whose Ys the SDK refused for want of the controller (t662, t781, t848, t885 ended so, the harness's
+        -- pad unplugged) says to check it, before the general line: what helps there is the controller, not the ground.
+        if stand and stand.pad_lost then blocked_help="return_pad";announce(words.return_pad)
+        elseif stand and stand.last and stand.last.verdict=="none" then blocked_help="no_board";announce(words.no_board) end
     end
     -- The rider as the look reads them: standing on foot (504, not ragdolled, on the ground, no teleport pending),
     -- with a position and heading, or nil. A read that fails ends nothing. The telemetry read is the second answer.
@@ -2087,6 +2106,14 @@ function Entry.new(R,Runtime,Survey,options)
             -- with no rays, two telemetry, two skater.get and one probe a fall.
             local e=latest.equipment
             local why=plain(e) and type(e.reason)=="string" and text(e.reason,"unknown") or "unknown"
+            -- For the HUD only (stock_stop, help_line). A Y the SDK refused for want of the controller marks the Return,
+            -- any other answer clears that but readiness_lost, which leaves it: t848's four refusals were followed by
+            -- readiness_lost with the game out of focus. kept is set below only for a Y the game kept on foot.
+            if stand then
+                local gone=why:match("^request_refused:(.+)$")
+                if gone and SOURCE_GONE[gone] then stand.pad_lost=true elseif why~="readiness_lost" then stand.pad_lost=false end
+                stand.kept=false
+            end
             local final=stock_retries>STOCK_RETRIES
             local again=not stand.off and not stand.sent and (stand.phase=="closed" or stand.phase=="again") and stand.looks<STAND.looks
             if not still_down then
@@ -2108,7 +2135,7 @@ function Entry.new(R,Runtime,Survey,options)
                 local suffix=place and "; giving the board by placement instead of asking again"
                     or look and "; looking again from where they stand before "..(final and "the Return stops" or "the next Y") or ""
                 local now_at=r and string.format(", now at %.3f,%.3f,%.3f",r.x,r.y,r.z) or ""
-                if why=="settle_deadline" and not stand.down_seen then trace("The game kept the rider on foot after the Return's Y"..now_at..suffix..".")
+                if why=="settle_deadline" and not stand.down_seen then stand.kept=true;trace("The game kept the rider on foot after the Return's Y"..now_at..suffix..".")
                 elseif why=="settle_deadline" then trace("The Return's Y ran to the settle's deadline (settle_deadline) with the rider down; they are on foot again"..now_at..suffix..".")
                 elseif why=="fall_observed" then trace("The Return's Y ended in a fall (fall_observed); the rider is on foot again"..now_at..suffix..".")
                 else trace("The Return's Y ended without the board ("..why.."); the rider is on foot"..now_at..suffix..".") end
@@ -2403,9 +2430,6 @@ function Entry.new(R,Runtime,Survey,options)
         phase,detail="preparing",second_onfoot and "Fresh on-foot504 observed. Checking the room here."
             or "On-foot504 + ACK observed. Preparing a fresh survey for attempt two."
     end
-    -- The lease reasons the SDK gives when the controller's reports stopped or its stream changed under the ride:
-    -- unplugged, switched off, or not read by the game for a while.
-    local SOURCE_GONE={source_unavailable=true,source_stale=true,source_changed=true}
     -- What the player can do about cleanup that has not finished, or that nothing they do will help.
     local function waiting_text()
         local e=known and plain(latest) and latest.equipment
@@ -2909,7 +2933,10 @@ function Entry.new(R,Runtime,Survey,options)
     local HELP={preparing="Getting the bike ready: stand still.",surveying="Checking for room: stand still.",
         awaiting_mount="Close menus and let go of the controls.",mounting="Getting on the bike: let go of the controls.",
         stepping_off="Stepping off the board: stand still and let go of the controls.",
-        returning="Going back to the skateboard: let go of the controls."}
+        returning="Going back to the skateboard: let go of the controls.",
+        -- A Return asking again after the game kept a still rider on foot (t830, t885): they had already let go, so the
+        -- line says what happened. It names no button, so it serves both sets of controls. 80 characters.
+        return_kept="The game kept you on foot. Trying again: stand still and let go of the controls."}
     function object:help_line()
         local mount_blocked=blocked_mount_help()
         if notice and not mount_blocked then
@@ -2923,6 +2950,9 @@ function Entry.new(R,Runtime,Survey,options)
         if phase=="returning" and return_down then
             return return_get_up and "Press A to get up." or "Waiting for the rider to settle."
         end
+        -- Only while the request after a kept one is under way (stock_attempted, from its Y to its answer): while it
+        -- waits for released controls, a look or Core's refusal, the let-go line below is the true one.
+        if phase=="returning" and stand and stand.kept and stock_attempted then return HELP.return_kept end
         if phase=="stepping_off" and second_onfoot then return "Getting the bike ready here: stand still and let go of the controls." end
         -- A remount after a crash whose step-off reads the rider off the board waits for them (second_quiet). One the
         -- game still has down is waited for. One standing on foot gets back on the board only with a Y, which is said

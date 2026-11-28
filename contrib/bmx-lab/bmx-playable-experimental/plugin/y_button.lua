@@ -77,9 +77,16 @@ local OTHER={[100]=504,[504]=100}
 -- After the press is let go the start state must hold this long before the bike is asked for: a Y the game took
 -- moves the rider within it.
 local GUARD_MS,GUARD_SAMPLES=300,5
--- A press held longer than this is dropped without a word. One whose rider has not arrived and stood still by then
--- is dropped with NO_BIKE. One whose rider the game has down is dropped at once, with no word.
+-- A guard press still pending this long after the press is dropped, with Y still kept until it is let go. One whose
+-- Y is still down then, or that was told to let go of it (LET_GO), says HELD_LONG; any other is dropped with no word
+-- and a log line. Game trial t882 (2026-11-27) held Y 4 s: the guard's line stayed up and the Mount came 320 ms after
+-- the release. One whose rider has not arrived and stood still by then is dropped with NO_BIKE. One whose rider the
+-- game has down is dropped at once, with no word.
 local PRESS_LIMIT_MS,ARRIVE_MS=6000,6000
+-- A guard press whose Y has been down this long says to let go of it (LET_GO) until Y reads up. The guard taps
+-- recorded in t611 to t886 were 200 to 242 ms (31 presses), and 1000 ms is the chord's own "held" cut in
+-- Test/y_button_tests.lua, so a tap never shows the line.
+local HOLD_TELL_MS=1000
 -- Arrival onto the board waits 300 ms before the step-off's own admission. Arrival on foot keeps 600 ms before
 -- an on-foot Mount with no switch settle; no game trial ran the arrival on foot with either number. Gaps restart either wait.
 local QUIET_MS,FOOT_QUIET_MS,QUIET_SAMPLES,GAP_MS=300,600,10,250
@@ -88,6 +95,10 @@ local NOTICE_MS=4000
 local IDLE={idle=true,skateboard=true,preflight_refused=true,blocked=true,spent=true}
 -- The rider is then back in the state the game's Y took them to, where a press waits for the game's Y again.
 local LEAK="The game got the Y, as it can on some controllers. Press Y again."
+-- A guard press dropped at PRESS_LIMIT_MS with Y still down, or after LET_GO was due: the 6 s runs from the press
+-- and the Mount needs Y up 300 ms, so a rider who lets go after about 5.7 s, as told, is dropped anyway. Without a
+-- word they let go and nothing came. Y stays kept, so the next press is a guard press again.
+local HELD_LONG="Y was held too long. Let go of Y, then press Y again."
 -- The HUD's line while a press is being carried out, by its kind and the state the ride starts from. Entry is still
 -- idle then, and its own line is blank or one that asks for Y ("Press Y to ride again."), so a player who sees nothing
 -- happen presses again. Under the guard that second Y is kept from the game, but while a press waits for the game's
@@ -100,6 +111,10 @@ local PENDING={guard={[504]="Getting the bike ready: stand still.",
         [100]="Stepping off the board for the bike: stand still and don't press Y."},
     arrive={[504]="Stepping off the board for the bike: stand still and don't press Y.",
         [100]="Getting your board out for the bike: stand still and don't press Y."}}
+-- The guard's line once its Y has been down HOLD_TELL_MS: the guard's line never said to let go, and in t882 a rider
+-- held Y 4 s under it. Once Y reads up, or the pad cannot be read, the line is the guard's again, the same words
+-- Entry shows on the Mount tick.
+local LET_GO={[504]="Let go of Y to get on the bike.",[100]="Let go of Y to step off the board for the bike."}
 -- A press that waited for the game's own Y and ran out. The rider is then where the ride starts, with Y kept from the
 -- game, or where the game's Y is needed again, and either way the next Y works once they stand still.
 local NO_BIKE="The bike didn't come. Stand still, then press Y again."
@@ -263,6 +278,17 @@ function Y.new(R,bike,key)
     end
     local function advance(now,s,read)
         local p=pending
+        -- A guard press's Y: down since down_at, or up (nil). Not p.since, which held() restarts on every Y-down read.
+        -- An unreadable pad leaves down_at as it was but is not a Y seen down (y_down): a tap whose pad stops answering
+        -- before its release is read keeps the guard's own line and is never told it held Y. told: LET_GO has been
+        -- due, so a drop at the limit says HELD_LONG.
+        if p.kind=="guard" then
+            if read~=nil then
+                if read.buttons.y==false then p.down_at=nil elseif read.buttons.y==true and p.down_at==nil then p.down_at=now end
+            end
+            p.y_down=read~=nil and read.buttons.y==true
+            if p.y_down and p.down_at and now-p.down_at>=HOLD_TELL_MS then p.told=true end
+        end
         local limit=p.kind=="guard" and PRESS_LIMIT_MS or ARRIVE_MS
         if not idle(s) or now<p.at then pending=nil;return end
         local r=rider()
@@ -284,8 +310,14 @@ function Y.new(R,bike,key)
         if now-p.at>=limit then
             pending=nil
             -- The HUD said to stand still and not press Y for all of it. Dropped with no word, it went back to
-            -- Entry's line, blank or asking for Y, and nothing said the bike was not coming.
-            if p.kind=="arrive" then tell(NO_BIKE,now) end
+            -- Entry's line, blank or asking for Y, and nothing said the bike was not coming. A guard press with Y
+            -- still down, or told to let go, says why it ended (HELD_LONG); a tap whose pad stopped answering ends
+            -- with a log line only, since nothing on the HUD asked anything of it.
+            if p.kind=="arrive" then tell(NO_BIKE,now)
+            elseif read~=nil and read.buttons.y==true or p.told then
+                tell(HELD_LONG,now)
+                trace("A held Y ran past 6 s and was dropped before the bike was asked for; Y stays kept until it is let go.")
+            else trace("A Y press ran past 6 s and was dropped before the bike was asked for.") end
             return
         end
         if p.kind=="guard" then
@@ -412,7 +444,8 @@ function Y.new(R,bike,key)
         if r.state==start then
             -- With the mask off here the game had this Y and is acting on it.
             if not has(applied,Y_BIT) then return false end
-            pending={kind="guard",start=start,at=now,samples=0};notice=nil
+            -- The bind fires on the sample Y goes down, so Y is down from the press.
+            pending={kind="guard",start=start,at=now,samples=0,down_at=now,y_down=true};notice=nil
             return true
         end
         if not has(applied,Y_BIT) and r.state==OTHER[start] then
@@ -472,7 +505,13 @@ function Y.new(R,bike,key)
     -- A short line for the HUD in place of Entry's (main.lua): what a press being carried out waits for, or, for a
     -- few seconds, why a press did not bring the bike.
     function object:notice()
-        if pending and not unloaded then return PENDING[pending.kind][pending.start] end
+        if pending and not unloaded then
+            if pending.kind=="guard" and pending.y_down and pending.down_at then
+                local now=clock()
+                if now and now-pending.down_at>=HOLD_TELL_MS then return LET_GO[pending.start] end
+            end
+            return PENDING[pending.kind][pending.start]
+        end
         if not notice then return nil end
         local now=clock()
         if now and now<notice_until then return notice end

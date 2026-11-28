@@ -1846,7 +1846,8 @@ function Tests.run()
                         local p=f.position;f.position=vector.create(p.x,p.y+ON_BOARD-ON_FOOT,p.z)
                         f.stock=100;equipment(f,"target_observed","none")
                     else
-                        equipment(f,"failed",f.answer=="down" and "settle_deadline" or f.fail_reason or "settle_deadline")
+                        -- f.fail_reasons[n]: the reason the nth request ends with, as request_refused:source_unavailable.
+                        equipment(f,"failed",f.answer=="down" and "settle_deadline" or f.fail_reasons and f.fail_reasons[f.toggles] or f.fail_reason or "settle_deadline")
                         if f.answer=="down" then f.down=f.down_ticks or 60 end
                         if f.answer=="slump" then f.ragdoll=true;f.down=f.down_ticks or 60 end
                     end
@@ -2349,6 +2350,191 @@ function Tests.run()
         local y=f.entry:help_line()
         check(lb==NO_BOARD_LB and #lb==88 and #lb<=96,"LB + A: "..#lb)
         check(y==NO_BOARD_Y and #y==81 and #y<=96,"Y: "..#y)
+    end)
+    -- Round 13. A Return whose Ys the SDK refused for want of the controller (t662, t781, t848 and t885 stopped so, the
+    -- harness's pad unplugged) says to check it; one asking again after the game kept a still rider on foot (t830, t885)
+    -- says so while that request is under way. A refusal is built here as a request that settles and then ends failed
+    -- with its reason (f.fail_reasons): the Return reads only the answer's reason.
+    local RETURN_PAD_LB="Check the controller is connected, then press Y for your board."
+    local RETURN_PAD_Y="Check the controller is connected, then press Y to ride."
+    local RETURN_KEPT="The game kept you on foot. Trying again: stand still and let go of the controls."
+    local RETURNING="Going back to the skateboard: let go of the controls."
+    local GENERAL_LB="That didn't finish. Get on your skateboard, then hold LB and press A."
+    local GENERAL_Y="That didn't finish. Press Y to ride again."
+    local PAD_GONE="request_refused:source_unavailable"
+    local KEEP5={"keep","keep","keep","keep","keep"}
+    local function refused(answers,reasons,controls,face,boxes)
+        local f=fixture({two=true});stand_lines(f)
+        if controls then check(f.entry:set_controls(controls),"controls: "..controls) end
+        stand_return(f,face or -50,boxes);f.answers=answers;f.fail_reasons=reasons
+        return f
+    end
+    -- Ticks until the nth request has gone (answered=false) or has been answered and the next not yet sent.
+    local function to_request(f,n,answered)
+        for _=1,400 do
+            local s=f.entry:status()
+            if f.toggles>=n and (not answered or not s.stock_attempted) or s.phase~="returning" then return s end
+            f.tick()
+        end
+        error("bounded fixture did not reach request "..n)
+    end
+    -- The stop after five requests, its HUD line on the tick and once the 4 s notice has gone, and the words in the log.
+    local function pad_stop(f,line,name)
+        local stops=f.stops
+        local s=settle(f,4000)
+        check(f.toggles==5 and s.phase=="blocked" and f.stops==stops+1 and s.detail=="Stock transition ended without an observed skateboard."
+            and said(f,"Stopped: Stock transition ended without an observed skateboard.")==1,
+            name..": five requests and the old stop: "..f.toggles.." "..tostring(s.phase).." "..tostring(s.detail).." "..stand_log(f))
+        check(f.entry:help_line()==line,name..": the HUD line on the stop: "..tostring(f.entry:help_line()))
+        f.tick();f.now+=4001;f.tick()
+        check(f.entry:help_line()==line,name..": and once the notice has gone: "..tostring(f.entry:help_line()))
+        local plain=0
+        for _,l in f.lines do if l=="[BMX] "..line then plain+=1 end end
+        check(plain==1 and said(f,"help: "..line)==1,name..": the log has the words, once each: "..plain.." "..said(f,"help: "..line))
+    end
+    -- The Return after a second Mount, on level ground, with f.answers (indexed by the launch's request count).
+    local function second_return(f)
+        f.world=nil;f.on_step=nil;f.on_stock=nil
+        check(f.entry:mount(),"a second Mount");f.await_stepoff()
+        f.latest=cleaned();f.stock=504;f.on_ready504=function() return true,2 end
+        f.tick();f.await_mount();f.tick()
+        check(f.entry:status().phase=="riding" and f.mounts==2,"rides again")
+        local toggles=f.toggles
+        kerb(f,-50);game(f);f.answers={};f.fail_reasons=nil
+        function f.owner:request_return() self:request_stop("explicit return to skateboard");return true end
+        check(f.entry:return_to_skateboard(),"the second Return");f.latest=cleaned()
+        return toggles
+    end
+    case("Ys the SDK refused for want of the controller five times: the old stop, and the HUD says to check the controller",function()
+        -- source_stale and source_changed only as a precaution: no Return request is refused with them today (they
+        -- revoke a pulse already under way), but the gate takes them as it takes source_unavailable.
+        for _,reason in {"source_unavailable","source_stale","source_changed"} do for _,controls in {"lb_a","y"} do
+            local name=reason..", "..controls
+            local r="request_refused:"..reason
+            local f=refused(KEEP5,{r,r,r,r,r},controls)
+            pad_stop(f,controls=="y" and RETURN_PAD_Y or RETURN_PAD_LB,name)
+            check(said(f,"The Return's Y ended without the board ("..r..")")==5 and said(f,"kept the rider on foot")==0,name..": each refusal told: "..stand_log(f))
+        end end
+    end)
+    case("t848: four refusals for want of the controller, then readiness_lost: still the controller line",function()
+        for _,controls in {"lb_a","y"} do
+            local f=refused(KEEP5,{PAD_GONE,PAD_GONE,PAD_GONE,PAD_GONE,"readiness_lost"},controls)
+            pad_stop(f,controls=="y" and RETURN_PAD_Y or RETURN_PAD_LB,"t848, "..controls)
+        end
+    end)
+    case("t885: three Ys kept on foot, then two refusals for want of the controller: the controller line",function()
+        for _,controls in {"lb_a","y"} do
+            local f=refused(KEEP5,{"settle_deadline","settle_deadline","settle_deadline",PAD_GONE,PAD_GONE},controls)
+            pad_stop(f,controls=="y" and RETURN_PAD_Y or RETURN_PAD_LB,"t885, "..controls)
+            check(said(f,"The game kept the rider on foot after the Return's Y")==3,"t885, "..controls..": three kept on foot: "..stand_log(f))
+        end
+    end)
+    case("one refusal for want of the controller, then four Ys kept on foot beside a step with nowhere to place them: the no_board line",function()
+        local f=refused(nil,{PAD_GONE},nil,-.35,{{-5,5,-1,3,.8,1.0},{-5,5,-1,3,-1.0,-.9}});f.settle_ticks=60
+        pad_stop(f,NO_BOARD_LB,"a refusal, then four kept")
+        check(said(f,"The Return's Y ended without the board ("..PAD_GONE..")")==1 and said(f,"The game kept the rider on foot after the Return's Y")==4,
+            "one refusal, then four kept on foot: "..stand_log(f))
+    end)
+    case("a Return after a new Mount starts with the controller flag clear: five readiness_lost, the general line",function()
+        local f=refused({"keep","give"},{PAD_GONE})
+        local s=settle(f,4000)
+        check(s.phase=="skateboard" and f.toggles==2,"the first Return: a refusal, then the board: "..tostring(s.phase).." "..f.toggles)
+        local toggles=second_return(f)
+        -- readiness_lost leaves the flag as it is, so only a Return that starts clear reaches the general line here;
+        -- kept-on-foot answers would clear a carried flag and prove nothing.
+        f.fail_reasons={};for i=toggles+1,toggles+5 do f.fail_reasons[i]="readiness_lost" end
+        s=settle(f,4000)
+        check(s.phase=="blocked" and f.toggles==toggles+5 and s.detail=="Stock transition ended without an observed skateboard.",
+            "the second Return: five readiness_lost and the old stop: "..tostring(s.phase).." "..(f.toggles-toggles))
+        check(f.entry:help_line()==GENERAL_LB,"the general blocked line on the stop: "..tostring(f.entry:help_line()))
+        f.tick();f.now+=4001;f.tick()
+        check(f.entry:help_line()==GENERAL_LB,"and after the notice: "..tostring(f.entry:help_line()))
+    end)
+    case("while the Return asks again after a Y the game kept on foot, the HUD says so; waiting for released controls it says to let go",function()
+        for _,controls in {"lb_a","y"} do
+            local f=refused({"keep","give"},nil,controls)
+            local s=to_request(f,1)
+            check(s.stock_attempted and f.entry:help_line()==RETURNING,controls..": the first request: the ordinary line: "..tostring(f.entry:help_line()))
+            s=to_request(f,1,true)
+            check(f.toggles==1 and not s.stock_attempted and s.phase=="returning" and f.entry:help_line()==RETURNING,
+                controls..": kept on foot, the next not yet sent: the ordinary line: "..tostring(f.entry:help_line()))
+            -- A control held: the second request waits for it, and the HUD says to let go.
+            f.on_pad=function(pad) pad.buttons.x=true;return pad end
+            f.tick(10)
+            check(f.toggles==1 and f.entry:help_line()==RETURNING,controls..": held: no request, the let-go line: "..f.toggles.." "..tostring(f.entry:help_line()))
+            f.on_pad=nil
+            s=to_request(f,2)
+            check(f.toggles==2 and s.stock_attempted and s.phase=="returning" and f.entry:help_line()==RETURN_KEPT,
+                controls..": the second request under way: "..tostring(f.entry:help_line()))
+            s=settle(f,400)
+            check(s.phase=="skateboard" and f.toggles==2 and f.entry:help_line()~=RETURN_KEPT,controls..": the second Y gets the board: "..tostring(s.phase).." "..tostring(f.entry:help_line()))
+        end
+    end)
+    case("kept on foot five times: five requests, the old stop and the general line, the kept line only while tries 2 to 5 are under way",function()
+        for _,controls in {"lb_a","y"} do
+            local f=refused(KEEP5,nil,controls)
+            local stops=f.stops
+            local under,between,wrong={},0,{}
+            for _=1,4000 do
+                f.tick()
+                local s=f.entry:status()
+                if s.phase~="returning" then break end
+                local help=f.entry:help_line()
+                if s.stock_attempted then
+                    local want=f.toggles==1 and RETURNING or RETURN_KEPT
+                    under[f.toggles]=(under[f.toggles] or 0)+1
+                    if help~=want then wrong[#wrong+1]=f.toggles..": "..tostring(help) end
+                else between+=1;if help~=RETURNING then wrong[#wrong+1]="between: "..tostring(help) end end
+            end
+            local s=f.entry:status()
+            check(f.toggles==5 and s.phase=="blocked" and f.stops==stops+1 and s.detail=="Stock transition ended without an observed skateboard.",
+                controls..": five requests and the old stop: "..f.toggles.." "..tostring(s.phase))
+            check(#wrong==0 and under[2] and under[3] and under[4] and under[5] and between>0,
+                controls..": the kept line while tries 2 to 5 are under way, the ordinary line otherwise: "..table.concat(wrong," | "))
+            local general=controls=="y" and GENERAL_Y or GENERAL_LB
+            check(f.entry:help_line()==general,controls..": the general line on the stop: "..tostring(f.entry:help_line()))
+            f.tick();f.now+=4001;f.tick()
+            check(f.entry:help_line()==general,controls..": and after the notice: "..tostring(f.entry:help_line()))
+        end
+    end)
+    case("a rider down while the request after a kept one is under way is told to get up; a fall is never told as kept",function()
+        local f=refused({"keep","give"});f.settle_ticks=60
+        local s=to_request(f,2)
+        check(s.stock_attempted and f.entry:help_line()==RETURN_KEPT,"the second request under way: "..tostring(f.entry:help_line()))
+        f.ragdoll=true;f.tick()
+        check(f.entry:help_line()=="Press A to get up.","down during it: "..tostring(f.entry:help_line()))
+        -- Falls: every answer clears the flag, so the kept line never shows.
+        local g=refused({"fall","fall","give"})
+        local seen=0
+        for _=1,4000 do g.tick();if g.entry:status().phase~="returning" then break end;if g.entry:help_line()==RETURN_KEPT then seen+=1 end end
+        check(g.entry:status().phase=="skateboard" and g.toggles==3 and seen==0 and said(g,"ended in a fall")==2,
+            "two falls, then the board, never the kept line: "..tostring(g.entry:status().phase).." "..g.toggles.." "..seen)
+        -- A kept answer, then one that is not (a fall, a refusal for want of the controller, readiness_lost): that answer
+        -- clears the flag, so the third request under way has the ordinary line, not the kept one.
+        for _,row in {{"a fall",{"keep","fall","give"},nil},{"a refusal",{"keep","keep","give"},{"settle_deadline",PAD_GONE}},
+            {"readiness_lost",{"keep","keep","give"},{"settle_deadline","readiness_lost"}}} do
+            local h=refused(row[2],row[3])
+            local kept3,under3=0,0
+            for _=1,4000 do
+                h.tick();local s=h.entry:status();if s.phase~="returning" then break end
+                if s.stock_attempted and h.toggles==3 then under3+=1;if h.entry:help_line()==RETURN_KEPT then kept3+=1 end end
+            end
+            check(h.entry:status().phase=="skateboard" and h.toggles==3 and under3>0 and kept3==0,
+                "kept, then "..row[1]..": the third request under way is not told as kept: "..tostring(h.entry:status().phase).." "..h.toggles.." "..under3.." "..kept3)
+        end
+    end)
+    case("a Return after a new Mount says the ordinary line on its first try, though the last Return ended kept on foot",function()
+        local f=refused({"keep","give"})
+        local s=settle(f,4000)
+        check(s.phase=="skateboard" and f.toggles==2,"the first Return: kept on foot, then the board")
+        local toggles=second_return(f)
+        s=to_request(f,toggles+1)
+        check(s.stock_attempted and s.phase=="returning" and f.entry:help_line()==RETURNING,"the second Return's first try: "..tostring(f.entry:help_line()))
+    end)
+    case("round 13's words fit the HUD: 63, 56 and 80 characters, each 93 or fewer",function()
+        for _,w in {{RETURN_PAD_LB,63},{RETURN_PAD_Y,56},{RETURN_KEPT,80}} do
+            check(#w[1]==w[2] and #w[1]<=93,w[1]..": "..#w[1])
+        end
     end)
     case("the look's rays are where it says: one under the rider, twelve round them at 0.60 m, then 45 for a place 1.05 m off",function()
         local f=fixture({two=true});stand_return(f,-.35)

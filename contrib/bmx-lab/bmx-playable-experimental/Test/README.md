@@ -1,5 +1,82 @@
 # Closed experimental entry checkpoint
 
+## Held Y and stopped Returns, 2026-11-27
+
+Round thirteen changes only what the HUD's help line says in four situations, and adds log lines. How the bike rides,
+every timing, the number of tries, the looks, rays, placements and waits, the mask that keeps Y from the game, the
+Mount 0.32 s after a guard press is let go, the leak's word and the arrive press's 'The bike didn't come.' stay as they
+were. The game trials that showed each situation are named below; none of the new lines has been seen in the game.
+
+A. A held Y under the guard (y_button.lua). In t882 a rider in bike mode held Y 4 s, and the HUD kept the guard's line,
+'Getting the bike ready: stand still.', which never said that the bike waits for Y to be let go. Now a guard press
+whose Y has read down for 1 s (HOLD_TELL_MS) says 'Let go of Y to get on the bike.' (31 characters) on foot or 'Let go
+of Y to step off the board for the bike.' (47) on the board, for as long as the latest read shows Y down. A read with
+Y up clears the hold and the line goes back to the guard's own; a read the pad cannot answer keeps the hold's start
+but shows the guard's line. The guard taps recorded in t611 to t886 were 200 to 242 ms (31 presses), so a tap never
+shows the line. The leak's word, a busy Entry and an unload still win over it.
+
+B. A guard press dropped at 6 s (y_button.lua). PRESS_LIMIT_MS still drops a guard press 6 s after the press, before
+the bike is asked for, with Y kept until it is let go. It used to be dropped without a word. Now, when the last read
+shows Y down or the let-go line was due on a tick with Y read down, it says 'Y was held too long. Let go of Y, then
+press Y again.' (53) for the 4 s notice and logs 'told: ...' and 'A held Y ran past 6 s and was dropped before the bike
+was asked for; Y stays kept until it is let go.'. A rider who lets go after about 5.7 s, as told, is dropped too (the
+Mount needs Y up 300 ms) and gets the same word. Any other guard press dropped at 6 s, such as a tap whose pad stopped
+answering, shows no word and logs 'A Y press ran past 6 s and was dropped before the bike was asked for.'. No launch
+recorded held a guard Y that long; this is t882's hold taken past 6 s.
+
+C. A Return stopped by Ys refused for want of the controller (Entry's stock_stop). In t662, t781, t848 and t885 the
+SDK refused the Return's Ys with request_refused:source_unavailable (t848: four, then readiness_lost; t885: three Ys
+kept on foot, then two refusals), the fifth request stopped the Return, and the HUD said the general 'That didn't
+finish.' line. In every one of those launches the trials' harness had unplugged its virtual controller when its
+script ran out, so the cause in every recorded case was the harness. Now the stop says 'Check the controller is
+connected, then press Y for your board.' (63) with LB + A, or 'Check the controller is connected, then press Y to
+ride.' (56) in bike mode, when the last failed Y was refused with source_unavailable, source_stale or source_changed.
+Any later answer clears that but readiness_lost, which leaves it (t848's shape). It comes before the no_board line, and
+a Return after a new Mount starts clear. The five requests, the stop and its 'Stopped:' line are as they were.
+
+D. A Return asking again after the game kept the rider on foot (Entry's help_line). In t830 (first Y) and t885 (first
+three Ys) the game kept a still rider on foot after the Return's Y, and the HUD kept saying 'Going back to the
+skateboard: let go of the controls.' to a rider who had let go. Now, while the request after such an answer is under
+way (from its Y to its answer), the line is 'The game kept you on foot. Trying again: stand still and let go of the
+controls.' (80, for both sets of controls). While that request waits for released controls, a look or Core's
+refusal the old line stays; the 4 s notice and 'Press A to get up.' still come first; a fall or any other answer
+clears it, and a Return after a new Mount starts with the ordinary line.
+
+What the words claim that no launch has tried: that pressing Y after a stopped Return gets the board (LB + A) or asks
+for the bike (bike mode) once the controller is back, since the harness could not reconnect its pad; that a real
+controller dropping out during a Return ends this way, since every recorded case was the harness; and that of the
+three reasons only source_unavailable can arrive as a request's refusal (source_stale and source_changed revoke a
+pulse under way and reach the switch another way; they are in the check only as a precaution). With LB + A and direct
+on-foot Mounts open, the controller line sends the rider to Y for the board, the longer way, as the no_board line does.
+
+The cases are constructed. The button suite has ten new cases and one rewritten: the 6 s drop with Y down now says
+HELD_LONG (the old case pinned the drop without a word); the let-go line on foot and on the board from 1 s and the
+Mount after it; taps of 50, 240 and 900 ms; a pad unread for two ticks mid-hold; the leak's word past 1 s; a busy Entry
+and an unload; letting go as told at about 5.7 s; a tap whose pad stops answering after its release was read, and one
+whose pad stops before it; held right through 5 s and 6 s; and the lengths. On 4fcff47b's y_button.lua the rewritten
+case and seven new ones fail; the taps, the busy Entry and unload, and the lengths pass, as guards. The two cycle entry
+suite has ten new cases and one fixture option (the nth request's failure reason): five refusals for each of the three
+reasons and both controls, t848's and t885's shapes, one refusal then four kept answers beside a step (the no_board
+line), a Return after a new Mount with five readiness_lost answers, the kept line on the second request and not while
+it waits, five kept answers, a rider down and falls (with three rows showing any later answer clears the kept flag), a
+Return after a new Mount on its first try, and the lengths. On 4fcff47b's bmx_playable_entry.lua six fail: the three
+controller cases, the kept line on the second request, the five kept answers and the down-and-fall case (at its
+precondition); the no_board case, both new-Mount cases and the lengths pass, as guards. In the remount routes suite
+the case where the real switch refuses five pulses for an unplugged controller now expects the controller line; it
+fails on 4fcff47b's entry file. Two mutants were checked: carrying the controller flag into a new Return fails only
+the new-Mount readiness_lost case, and never clearing the kept flag fails only the down-and-fall case.
+
+The plan went from 63 suites, 1,551 cases and 406,449 assertions to 63 suites, 1,571 cases and 406,946
+assertions, all passing, and those counts are pinned in the plan: the button suite from 100 cases and 48,352
+assertions to 110 and 48,478, the two cycle entry suite from 144 and 7,133 to 154 and 7,504, and the remount
+routes suite stays at 116 and 2,597.
+
+trial_sum.py (runs\round9-20261125\tools) now prints 'Return after ride N: pad gone (harness): ...' for a Return one
+of whose own TRIAL_GEAR rows ended failed with one of the three refusals; on the round-nine logs it tags t662, t781,
+t848 and t885's second Return, and not t830, t886, t633, t663 or t782.
+
+None of it has a game trial yet.
+
 ## HUD lines, 2026-11-27
 
 In four places the HUD's help line named something that was not what held the rider up. Only texts and one early

@@ -35,9 +35,8 @@ struct Limits {
     double hang_ms = 1000;              // ...and past this, stopped as a hang
     double io_ms = 250;                 // ReSkate's own reading and compiling in one call, kept out of call_ms up to this
     double unload_ms = 20;              // its unload handlers, together
-    double tick_ms = 6;                 // the average time a tick, over a window of 1 s (upstream's is 16 ms since
-                                        // 2.1.5, for plugins that draw screens in Lua; this runtime keeps the 6 ms its
-                                        // trials ran at, and the menu's PLUGINS, LIMITS raises it)...
+    double tick_ms = 16;                // the average time a tick, over a window of 1 s (6 ms until 2.1.5: a plugin
+                                        // with screens of its own drawn in Lua takes more)...
     int over_windows = 5;               // ...over it this many windows in a row stops it
     int errors = 5;                     // more errors than this...
     double error_window_ms = 10'000;    // ...in this long stops it

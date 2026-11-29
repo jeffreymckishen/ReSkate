@@ -763,7 +763,11 @@ local function stop_spawn_when_allowed(why)
     if parked_bike and T.published_seen and not T.unloaded and not T.parked_visual_attempted then
         T.parked_visual_attempted=true
         local _,sample=spawn:owned_measurement()
-        if sample then pcall(parked_bike.leave,parked_bike,sample,spawn.pose,T.level) end
+        -- The last drawn pose without the Invert's roll: the parked bike is on the ground, where the drawing is the
+        -- physics (a ride stopped mid-roll had its first parked frame laid over until it settled).
+        local pose=spawn.pose
+        if type(pose)=="table" and pose.trick_roll~=nil then pose=table.clone(pose);pose.trick_roll=nil end
+        if sample then pcall(parked_bike.leave,parked_bike,sample,pose,T.level) end
     end
     call("spawn.stop",spawn.stop,spawn,why)
     if flush_removals then flush_removals() end
@@ -915,6 +919,8 @@ end
 -- the ride; the Poser then sends nothing more (Poser:tick on a refused state). pose_stop ends the
 -- pose once (skater.pose(nil) when one is held), from stop_all and from unload.
 local MP,poser
+-- bike_visual, for the Invert's turned frame (trick_frame); bound in prepare_backend, where bike_spawn has loaded it.
+local TrickVisual
 local pose_api={skater={pose=function(...)
     local first=...
     local r=call("skater.pose",lookup("skater.pose"),...)
@@ -1027,7 +1033,21 @@ local function pose_step(sample,pose,now)
     -- Use the same measured frame and current articulation as the bike visual.
     -- Delaying only the rider's body shifts its CPU targets away from the requested grips and pedals.
     local body=sample
-    local input={bike={center_of_mass=body.position,rotation=body.rotation},articulation=articulation}
+    local com,rotation=body.position,body.rotation
+    -- Part I's Invert: the rider is posed on the bike frame turned by the pose's trick_roll, the same
+    -- bike_visual.trick_frame on the same body numbers the follow visual drew the bike from, so the grips and pedals
+    -- are where the drawn bars and pedals are. Its frame is a table of doubles: a vector holds single floats and
+    -- would put the rider tens of micrometres off the bike hundreds of metres from the origin. The rotation is
+    -- normalized first as from_sample normalizes it (force_math normalized), so both turn the same numbers. With no
+    -- roll the body's very position and rotation go to the poser, as they always did.
+    local roll=a.trick_roll
+    if roll~=nil and roll~=0 then
+        local p,q=body.position,body.rotation
+        local n=0 for i=1,4 do n+=q[i]*q[i] end n=math.sqrt(n)
+        com,rotation=TrickVisual.trick_frame({p.x,p.y,p.z},{q[1]/n,q[2]/n,q[3]/n,q[4]/n},a)
+        if not com then error("trick roll frame unavailable",0) end
+    end
+    local input={bike={center_of_mass=com,rotation=rotation},articulation=articulation}
     -- In a manual Ride publishes how far the physics shifts the rider's weight; the rider is posed there,
     -- standing as far as Ride has it up on the pedals, which it eases in and out with the manual, and in a
     -- nose manual on the front wheel as far as Ride has it, forward over the bars as far as the cranks allow.
@@ -1939,6 +1959,7 @@ function object:prepare_backend()
     local ForceStage=require("./force_stage")
     -- S2 declared change: the facade staged bones and mounted_pose; the Poser calls nothing when made.
     MP=require("./mounted_pose");poser=MP.new(pose_api)
+    TrickVisual=require("./bike_visual")
     -- S2c declared change: the board drop. Required here under pcall, not staged by the facade: its first
     -- require compiles it in this startup tick (the startup keeps S2b's ticks), and a board_drop.lua that does
     -- not load leaves the ride without the drop (board stays nil; Core's board status says why) rather than

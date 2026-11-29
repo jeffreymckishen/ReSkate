@@ -508,6 +508,123 @@ function Tests.run()
             check(not Visual.valid_pose(pose) and Visual.matrices(root,q,pose)==nil,"a crankflip that is not a finite number is refused")
         end
     end)
+    case(function() -- The Invert's trick_roll turns the drawn frame alone, rigidly about the pivot's world line, and nothing else.
+        local seed=12345 -- the Invert study's nil_bits_tests.lua generator, so its 9000 comparisons are these
+        local function rnd() seed=(seed*1103515245+12345)%2147483648 return seed/2147483648 end
+        local function rr(a,b) return a+(b-a)*rnd() end
+        local function quat()
+            local x,y,z,w=rr(-1,1),rr(-1,1),rr(-1,1),rr(-1,1)
+            local n=math.sqrt(x*x+y*y+z*z+w*w)
+            return {x/n,y/n,z/n,w/n}
+        end
+        local function random_pose()
+            return {steer=rr(-.9,.9),front_wheel_phase=rr(-3.1,3.1),rear_wheel_phase=rr(-3.1,3.1),
+                crank_phase=rr(-3.1,3.1),barspin=rnd()<.3 and rr(-3,3) or 0,tailwhip=rnd()<.3 and rr(-3,3) or 0,
+                movement_bike_pitch=rnd()<.5 and rr(-.3,.3) or 0,movement_bike_roll=0,
+                movement_bike_lift=rnd()<.5 and rr(0,.2) or nil,movement_bike_shift=rnd()<.5 and rr(-.2,.2) or nil,
+                crankflip=rnd()<.3 and rr(-3,3) or nil}
+        end
+        local function same(a,b)
+            if a==nil or b==nil then return a==b end
+            for part=1,8 do for j=1,16 do if a[part][j]~=b[part][j] then return false end end end
+            return true
+        end
+        -- from_sample as it was before the roll: the measured rotation made unit, the root the centre of mass less
+        -- the turned G.com, and matrices.
+        local function untouched(sample,pose)
+            local q=M.normalized(sample.rotation)
+            local p=sample.position
+            return Visual.matrices(M.sub({p.x,p.y,p.z},M.turn(q,G.com)),q,pose)
+        end
+        check(Visual.neutral().trick_roll==nil,"the neutral pose has no trick_roll")
+        local differing,compared=0,0
+        for _=1,3000 do
+            local sample={rotation=quat(),position=vector.create(rr(-900,900),rr(-50,200),rr(-900,900))}
+            local pose=random_pose()
+            local want=untouched(sample,pose)
+            for _,roll in ipairs({"absent",0,-0.0}) do
+                local p2=table.clone(pose)
+                if roll~="absent" then p2.trick_roll=roll end
+                compared+=1
+                if not same(Visual.from_sample(sample,p2),want) then differing+=1 end
+            end
+            compared+=1
+            if not same(Visual.from_sample(sample,nil),untouched(sample,nil)) then differing+=1 end
+        end
+        check(differing==0,string.format("trick_roll absent, 0 and -0 draw as the untouched path, number for number: %d of %d differ",differing,compared))
+        -- trick_frame hands back the very objects for no roll, so Core passes the body's own position and rotation.
+        local com,q={412.5,3.25,-903.75},{0,.6,0,.8}
+        for _,pose in ipairs({{},{trick_roll=0},{trick_roll=-0.0},Visual.neutral()}) do
+            local c2,q2=Visual.trick_frame(com,q,pose)
+            check(rawequal(c2,com) and rawequal(q2,q),"no roll hands back the very com and q")
+        end
+        local c2,q2=Visual.trick_frame(com,q,nil)
+        check(rawequal(c2,com) and rawequal(q2,q),"and so does no pose")
+        check(table.isfrozen(Visual.TRICK_ROLL_PIVOT) and Visual.TRICK_ROLL_PIVOT[1]==0 and Visual.TRICK_ROLL_PIVOT[2]==.958
+            and Visual.TRICK_ROLL_PIVOT[3]==-.288,"the pivot is the module's frozen constant")
+        -- The pivot is the neutral rider's hips, which therefore do not move through the roll.
+        local plan=MP.compose({bike={root={0,0,0},rotation={0,0,0,1}},articulation={crank_phase=0}})
+        local hips=plan.targets.hips
+        if typeof(hips)=="vector" then hips={hips.x,hips.y,hips.z} end
+        check(near(hips,Visual.TRICK_ROLL_PIVOT,.001),
+            string.format("the pivot is the neutral hips to a millimetre: %.4f %.4f %.4f",hips[1],hips[2],hips[3]))
+        -- V.matrices ignores the roll: the pegs and the parked bike's rest frames stay on the physics body.
+        for _=1,200 do
+            local root,orientation,pose={rr(-900,900),rr(-50,200),rr(-900,900)},quat(),random_pose()
+            local base=Visual.matrices(root,orientation,pose)
+            for _,roll in ipairs({.2,math.pi/2,-math.pi/2,-3,math.pi}) do
+                local p2=table.clone(pose);p2.trick_roll=roll
+                check(same(Visual.matrices(root,orientation,p2),base),"matrices draws a rolled pose as the same pose unrolled")
+            end
+        end
+        -- Under a roll every part is the unrolled part turned by the roll about the bike's own forward through the
+        -- pivot's world place: com + q (P - C), with the right hand's sense about q's +Z.
+        local function turned_about(x,w,axis,angle)
+            local v=M.sub(x,w)
+            local co,si=math.cos(angle),math.sin(angle)
+            local k=M.dot(axis,v)*(1-co)
+            local c=M.cross(axis,v)
+            return {w[1]+v[1]*co+c[1]*si+axis[1]*k,w[2]+v[2]*co+c[2]*si+axis[2]*k,w[3]+v[3]*co+c[3]*si+axis[3]*k}
+        end
+        local worst=0
+        for _=1,400 do
+            local sample={rotation=quat(),position=vector.create(rr(-900,900),rr(-50,200),rr(-900,900))}
+            local pose=random_pose()
+            local flat=Visual.from_sample(sample,pose)
+            local qn=M.normalized(sample.rotation)
+            local p=sample.position
+            local pivot=M.add({p.x,p.y,p.z},M.turn(qn,M.sub(Visual.TRICK_ROLL_PIVOT,G.com)))
+            local axis=M.turn(qn,{0,0,1})
+            for _,roll in ipairs({.2,math.rad(77),math.pi/2,-math.pi/2,-3,math.pi,-math.pi,rr(-math.pi,math.pi)}) do
+                local p2=table.clone(pose);p2.trick_roll=roll
+                local m=Visual.from_sample(sample,p2)
+                check(m~=nil,"a roll within a half turn is drawn")
+                for part=1,8 do
+                    for _,at in ipairs({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}) do
+                        local want=turned_about(apply(flat[part],at),pivot,axis,roll)
+                        worst=math.max(worst,M.length(M.sub(apply(m[part],at),want)))
+                    end
+                end
+            end
+        end
+        check(worst<1e-9,string.format("every part is the rigid turn about the pivot's world line: %.2e m",worst))
+        print(string.format("Invert drawing: %d from_sample comparisons for no roll, 0 differing; parts %.2e m off the rigid turn",compared,worst))
+        -- A positive roll turns the bike's up toward its -X, the rider's right.
+        local right=Visual.from_sample({position=vector.create(0,1,0),rotation={0,0,0,1}},(function()
+            local pose=Visual.neutral();pose.trick_roll=math.pi/2;return pose end)())
+        check(near({right[1][5],right[1][6],right[1][7]},{-1,0,0},1e-12),"a positive roll lays the frame over to the rider's right")
+        -- Refusals: a roll that is not a finite number within a half turn either way.
+        local root,orientation={14,3,-21},{0,.6,0,.8}
+        local sample={position=vector.create(14,3,-21),rotation=orientation}
+        for _,bad in ipairs({0/0,math.huge,-math.huge,"1",true,math.pi+1e-9,-math.pi-1e-9,4,-7}) do
+            local pose=Visual.neutral();pose.trick_roll=bad
+            check(not Visual.valid_pose(pose) and Visual.matrices(root,orientation,pose)==nil and Visual.from_sample(sample,pose)==nil
+                and Visual.trick_frame({14,3,-21},orientation,pose)==nil,"a trick_roll of "..tostring(bad).." is refused")
+        end
+        local pose=Visual.neutral();pose.trick_roll=1
+        check(Visual.trick_frame({0/0,0,0},orientation,pose)==nil and Visual.trick_frame({0,0,0},{0,0/0,0,1},pose)==nil
+            and Visual.trick_frame(vector.create(0,0,0),orientation,pose)==nil,"and so is a frame that is not finite numbers")
+    end)
     return {cases=cases,assertions=assertions}
 end
 return Tests

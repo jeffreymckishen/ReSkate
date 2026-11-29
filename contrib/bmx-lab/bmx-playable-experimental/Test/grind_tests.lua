@@ -111,6 +111,26 @@ function Tests.run()
         pose.barspin=.2
         check(Probe.plan(frame,pose)==nil,"an unfinished front-end trick cannot claim peg contact")
     end
+    -- Part I: a bike drawn rolled over (the Invert's pose.trick_roll) is not a stable peg contact either. A peg
+    -- candidate in the middle of the roll would cut the trick and stand the drawing up in mid air.
+    cases+=1 do
+        local f=fixture()
+        local frame=f:frame(0)
+        local base=assert(Probe.plan(frame,Visual.neutral()))
+        for _,roll in ipairs({math.pi/2,-math.pi/2,.5,-.0011,.0011,0/0,math.huge}) do
+            local pose=Visual.neutral();pose.trick_roll=roll
+            local plan,why=Probe.plan(frame,pose)
+            check(plan==nil and why=="trick_active","a drawn roll of "..tostring(roll).." answers trick_active: "..tostring(why))
+        end
+        for _,roll in ipairs({.001,-.001,.0005,0,-0}) do
+            local pose=Visual.neutral();pose.trick_roll=roll
+            local plan=Probe.plan(frame,pose)
+            check(plan~=nil and #plan.rays==#base.rays,"a roll of "..tostring(roll).." is no trick, as a barspin within .001")
+            for i,ray in ipairs(plan.rays) do
+                check(ray.from==base.rays[i].from and ray.to==base.rays[i].to,"and its peg rays are the upright ones")
+            end
+        end
+    end
     cases+=1 do
         local f=fixture()
         local frame,seen=f:facts(0,"rail")

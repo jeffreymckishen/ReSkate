@@ -1,5 +1,293 @@
 # Closed experimental entry checkpoint
 
+## A full hop on a landing, the Crankflip, the Suicide No Hander and the Invert, 2026-11-29
+
+Slice 3 of the controls work makes an R3 hop on a landing rise as high as one from rest, and adds two air tricks on
+cells that picked nothing: the Crankflip and the Suicide No Hander. It changes input.lua, ride_input_mapping.lua,
+force_stage.lua, forces.lua, score_runtime.lua, trick_adapter.lua, mounted_pose.lua, bike_visual.lua,
+ride_runtime.lua and bike_runtime_core.lua, and the suites that cover them. No SDK or C++ change, no new plugin or
+Test file, no new permission, and no cell that picked a built trick picks anything else. The decisions are
+codex-reports/round17-20261128/contract.md (written by the main session from the round's design study,
+result-design.txt beside it); what the coders, reviewers, fixer and final checker returned is result-code.txt.
+
+Why. Round sixteen's trials (the section below) showed the early hop taking off at 3.12 m/s after a 45-step flight
+and 2.87 after a 44-step one, against 3.39 from rest: the hop adds hop_delta_speed to whatever speed the bike still
+has into the ground, and on a landing's first grounded updates the landing has not yet taken the fall out. An R3
+pressed on the touch step itself got the same low hop. Beside that the user asked for more tricks. Of the catalog's
+58 names 38 can be reached from the pad; the design study prototyped the ones a BMX rider tries first and measured
+each against the no-jump limits the built poses meet. Two passed with the pose machinery there is and take no
+control away from a built trick.
+
+P. An R3 hop on a landing rises fully.
+- Who gets it. An early hop (hop_early above 0), and an R3 hop pressed on grounded updates 1 to
+  LANDING_GIVE_BACK_UPDATES after a flight of HOP_EARLY_AIR_SECONDS (0.10 s) or more. Input counts the grounded
+  updates with time since such a landing and sends the update's number as hop_landing (0 otherwise: a first hop,
+  after a flight under 0.10 s, past the window, on the pegs, on a zero-second projection, and for a flick hop, whose
+  give-back was not measured). Mapping turns hop_early or hop_landing above 0 into the force control hop_give_back,
+  a boolean, false with no hop. Stage passes it only as a boolean and only with a hop, and refuses anything else
+  with invalid_hop_give_back; Ride sets it false on both peg paths, where it takes the hop away.
+- How much. In Forces' hop block: the speed the bike has into the ground along the supporting tyres' mean normal,
+  against that ground's own velocity (the samples' surface_velocity, not the solver's biased copy), clamped to 0 ..
+  HOP_GIVE_BACK_LIMIT (1.0 m/s) and applied along that normal. Only where EACH supporting tyre's normal is within
+  landing.floor_cosine (0.95, about 18 degrees) of world up. The first version gated the mean of the two normals;
+  the physics reviewer showed that a front tyre meeting a 30 degree kerb face with the rear on the flat then got the
+  cap back while rolling at 4 m/s with no fall at all, and a landing hop onto a kicker's foot rose 0.98 m. Forces
+  reports the amount as hop_give_back (m/s, 0 when none).
+- The line. Ride keeps the amount on the step the hop is applied and puts it in the flight record as hop_give_back,
+  with takeoff_pitch, the bike's pitch on the take-off sample in degrees, nose down negative (both nil for a flight
+  with no hop). Core prints ', back 0.26 m/s' after 'hop R3' or 'hop R3 early' when more than 0.005 m/s came back,
+  and ends the line with '; took off pitched -12 deg' when the pitch is 5 degrees or more either way: half of round
+  sixteen's plaza hops turned out to be made astride a 0.2 m step. Neither takes room from the trick list, and a
+  record without the fields prints byte for byte as before.
+- Measured offline (two_hop_landing_tests' delayed pipeline, the real Input, Mapping, fold and Stage). A first hop
+  standing on the flat: 45 air steps, 3.3866 m/s; astride a 0.2 m step, pitched -12.06 degrees: 44 steps, 3.3867.
+  The give-back on grounded updates 1 to 4 is 0.2644, 0.0844, 0.0345 and 0.0194 m/s on the flat and 0.5183, 0.2974,
+  0.1209 and 0.0426 astride the step, and every such hop takes off at 3.3867; the early hop gets update 1's amount.
+  With the give-back off the flat early hop takes off at 3.1223 (3.12 in the game) and the one astride at 2.8684
+  (2.87 in the game). The largest force packet is 28,939 N, with Ride's ahead push about 34.3 kN against the limit
+  of 40 kN; the impulse is at most 482 N s against 600. On side slopes of 17 and 18 degrees the sideways speed three
+  steps after the pop is at most 0.11 m/s above the same hop without the give-back; at 20 degrees nothing comes
+  back. Ground moving up or down under the bike is not counted as fall.
+Must not happen: a first hop or a flick hop changed; more than 1.0 m/s or a negative amount given back; anything
+given back on the pegs, on a face steeper than 18 degrees under either tyre, or to a hop that is not on a landing; a
+true flag with no hop reaching the kernel.
+
+C. The Crankflip (catalog 54): LT+RT with the right stick straight back.
+- Adapter. A third turn channel, 'crank', beside the bar and the tail: the drawn cranks turn once backward,
+  crankflip = -2 pi smoothstep(progress), in CRANK_SECONDS 0.30 (18 steps), catch by themselves as they come round
+  and re-grip in 2 to 4 steps by the time left, as the bar and tail do (the crank is in turn_regrip). Both feet let
+  go on a smoothstep over the first CRANK_FOOT_RAMP (0.30) of the turn and carry the foot target name 'hover' exactly
+  while their release is above 0; the hands stay on, and the bike's rotation is not reserved, so the left stick
+  still turns the bike in the air. NEED.crank is 22 steps (18 + 2 + 2): the last pick on a 44- or 45-step hop is
+  step 23. It is exclusive both ways with every turn, pose and itself, re-grips included. Its catch is one event
+  {kind authored_channel_catch, channel 'crankflip', direction -1, movement_id 54}; the flight list says caught,
+  late or cut. Counts: started_crankflip, caught_crankflip, scored_crankflip.
+- Drawing. A new optional pose field crankflip, added to crank_phase in bike_visual.lua's crank and pedals and in
+  mounted_pose.lua's pedal spindles only, in whole turns from 0, so a whole turn draws exactly as none (the two
+  agree within 1e-6 m at every phase and angle tested). The physics crank_phase never carries it. 'hover' is an
+  entry of MP.POSE_TARGETS: the ankle at x +-0.24, bottom bracket + 0.29 up and 0.02 behind it, blended by the foot's
+  release exactly as foot_free is. Targets are passed by NAME; an unknown name, a name of the other limb's kind or a
+  crankflip that is not finite is refused, and a pose with only a crankflip or only a name composes afresh (MEMO_ZERO).
+- Measured (13 crank start phases, re-grips of 2, 3 and 4 steps, through the real poser): worst joint turn-back 1.03
+  degrees (limit 2), hips and joint places 0.000 mm out and back, no clamped limb, ankle at most 20.1 cm a tick (the
+  built One Footer 32.6, the tailwhip 25.3), feet 7.3 cm or more clear of their own pedal and crank arm once fully
+  off and 5.0 cm clear of the other side's, legs 3.5 cm apart.
+- Score: channel 'crankflip', name 'Crankflip', base 200. Flight line: 'Crankflip at T s caught'.
+
+N. The Suicide No Hander (catalog 24): LB+RB with the right stick back; slots 3, 4 and 5 snap to it.
+- Input. Both shoulders must be down on the step the pick fires: a step whose snap gives 24 with one shoulder
+  already let go picks nothing, as LB+RB back did before. There is no waiting rule: one shoulder with the stick out
+  picks its own trick at once, exactly as before.
+- Adapter. A both-hands pose on the one hander's machine with its own times: entry 0.19 s (12 steps), recovery 0.14 s
+  (9 steps), off the step grid on purpose (0.20 + 0.15 entered a step late through float time). Its release is the
+  pose's own smoothstep phase, and both hands carry the hand target name 'behind' while it is above 0. Held while
+  the stick is held; a tap plays the whole pose; held into the landing it lets go by itself 12 steps before the
+  predicted touch (NEED.no_hander_let_go: 9 + 1 + 2) and still counts, with released counted. A tap needs 23 steps
+  (12 + 9 + 2): the last pick is step 22. Busy against every other pose and turn. Its event is {kind
+  authored_pose_recovery, channel 'no_hander', movement_id 24, side 'both'}; the flight list's name is the
+  catalog's, 'Suicide', with done or cut. Counts: started_no_hander, scored_no_hander.
+- Drawing. 'behind' in MP.POSE_TARGETS: the palm goes from the grip along a curve through the waypoint (+-0.50,
+  1.12, -0.10) to (+-0.14, 1.02, -0.46), the elbow pole goes to (+-0.7, -0.2, -0.7) and the hand turns knuckles
+  down and back, all eased by r(2 - r) of the release.
+- Measured: tapped 1.18 degrees of turn-back, held 0.00; wrist at most 18.0 cm a tick; fit 0, hips still, no clamped
+  limb; forearms 4.6 cm clear of the torso line and 3.2 to 4.3 cm of the thighs and shins.
+- Score: channel 'no_hander', name 'Suicide No Hander', base 200. Flight line: 'Suicide at T s done'.
+
+Three authored numbers differ from the contract, on purpose, each because the contract's number failed a measure
+(the coder's probes; the suites pin the new ones). The hover ankle is 0.29 above the bottom bracket, not 0.25: at
+0.25 a knee turned back 2.2 degrees with the cranks started 60 degrees off level; at 0.29 the worst over 72 start
+phases is 1.41. The behind point is (0.14, 1.02, -0.46), not (0.14, 1.00, -0.50): the contract's point was 1.4 cm
+out of the arm's reach and the fit moved the hips 1.2 to 1.4 cm a tick. And the hand's path is eased by r(2 - r)
+rather than blended straight by the release: straight, a forearm turned 18 degrees back on the tick a tap starts
+home.
+
+What the round's review found and what was done (three adversarial reviewers with mutants, then a fixer).
+- Fixed: the give-back's gate on each tyre (above).
+- Fixed, and older than this slice: one adapter frame refused at its support or actions check left 'observed' on the
+  frame before, so every later frame read as a gap and was refused (body_serial_gap) until a stop, with the drawing
+  frozen half way through the trick. At 7d6fb151 a barspin froze the bars the same way. The frame is now observed
+  before those checks; a refused frame still advances no model time.
+- Pinned by new tests: the give-back never negative, both tyres' ground averaged, the kernel's own check of the
+  flag's type; the hover target's place (a foot fully off is at least 7 cm from its own pedal and crank arm); Ride's
+  check of an adopted crankflip (through a test seam: Ride.new takes an adapter as it takes the mapping and the
+  force model); the take-off clear of the flight's give-back and pitch.
+- Known and accepted: the Return chord (LB+RB, then R3) made in the air, or held on the ground through a hop, with
+  the stick back picks the No Hander, and LT+RT held the same way picks the Crankflip. LB a step before RB with the
+  stick already out picks a barspin, and the No Hander pick that follows is refused busy (one more 'busy' on the
+  line than before). A Crankflip still turning at the touch is marked cut but is not counted in 'mid-turn touch',
+  which reads the reserved rotation the crank does not take. A face under the 18 degree gate still gives a little
+  forward speed back within the window (0.35 m/s at 4 m/s on a 10 degree face under the front tyre): that follows
+  from measuring along the mean normal. The peg path's first hop_give_back = false line guards no reader today.
+- Left for part I of the round (below): the window's length after drops, and a curved flick through the back cell.
+
+### Part I: the Invert, and three follow-ups of the reviews
+
+Part I adds the Invert (catalog 22) on LB+RB with the right stick to the right, lengthens the give-back's window
+(F1), and makes two cells wait a moment before they pick (F2, F3). It changes input.lua, score_runtime.lua,
+trick_adapter.lua, bike_visual.lua, ride_runtime.lua, bike_runtime_core.lua, grind_probe.lua and bike_spawn.lua, and
+the suites that cover them; mounted_pose.lua is not changed. The decisions are
+codex-reports/round17-20261128/contract-part-i.md (from the Invert study, result-invert-design.txt beside it); what
+the coders, reviewers, fixers and final checkers returned is result-part-i.txt and result-f3.txt.
+
+Why. The user was asked whether a trick may draw the bike laid over in the air while its physics stay upright, and
+answered "Yes, in the air" (2026-11-28). The rule this round builds from that: on every step on which the wheels
+measure grounded, the drawing is the physics. The Invert study then measured which looks hold up on the rider there
+is: only a rigid roll of the whole drawn bike and rider passes every measure (304 of 304 runs of the study's skeptic
+for 90 degrees about the hips). Every split, the bike rolled further than the rider, fails at pedal-down crank
+phases and at full bar lock (the best of them 34 of 80 runs), and turning the bars alone only stands the front wheel
+up. So what is built reads as a lay-out, bike and rider on their side together, not as a tabletop with the bike
+flattened under an upright rider: that needs knee machinery for each leg which nobody has built.
+
+I. The Invert.
+- Input. snap(set 2, slot 2) is 22, with no bar or tail turn; slots 3 to 5 stay the No Hander, slot 6 picks
+  nothing. One shoulder with the stick right still picks its own One Hander at once. The Invert waits two steps
+  before it picks, and its both-shoulders rule is a latch, not a reading on the pick step (F3 below).
+- Adapter. A pose on the one hander's machine: INVERT = {id 22, enter_seconds .19, recover_seconds .14,
+  least_hold_steps 1}. Nothing lets go and no limb gets a target name; the target gains trick_roll = INVERT_ROLL
+  (pi/2) times the pose's smoothstep phase, 0 when idle and exactly 0 on every grounded step, where the machine
+  starts afresh. The least hold is general but runs only for a spec that has it: the recovery may begin one step
+  after the step the entry reaches full at the earliest, whatever the stick, a tap or the let-go say. Without it a
+  tap gives the phases .996, 1, .961 and a rider rolled 90 degrees turns a joint back 3.09 degrees (limit 2); with
+  it the worst is 0.00 standing still and 1.41 with the cranks pedalled or the bars swept. Held while the stick is
+  held; a tap plays the whole pose; held into the landing it lets go by itself 12 steps before the predicted touch
+  (NEED.invert_let_go) and still counts, with released counted. NEED.invert is 24 steps (12 + 1 + 9 + 2): on the
+  full hop the last accepted pick is step 21 on both a 44- and a 45-step flight, a held one lets go 34 steps up and
+  is upright on 43. Exclusive both ways with every turn and pose, re-grips included. Its event is {kind
+  authored_pose_recovery, channel 'invert', movement_id 22, side 'both'}; counts started_invert, scored_invert.
+- Drawing (bike_visual.lua only). A new optional pose field trick_roll, in radians (valid_pose: finite and within
+  pi; not one of the neutral fields). V.trick_frame(com, q, pose) turns the measured frame about the bike's own
+  forward through V.TRICK_ROLL_PIVOT = {0, .958, -.288}, the neutral pose's hips: q' = q {0, 0, sin(r/2),
+  cos(r/2)}, com' = com + q (P - C) - q' (P - C). With no roll it hands back the very objects it was given, so the
+  untouched path is the untouched numbers (12,000 comparisons equal number for number); a refused roll gives nil.
+  from_sample uses it; V.matrices and posed_point never read the field, so the pegs and the parked bike's rest
+  frames stay on the physics body. A positive roll turns the bike's up toward the rider's right, for the stick
+  pushed right. Because the pivot is the hips, they do not move through the roll (0.14 mm at worst through the real
+  poser), the best case if the game's camera follows a bone.
+- Ride. The target's roll is checked like the other targets (finite, within pi/2 + 1e-9, else the stop) and copied
+  into the pose only when it is not 0, the wheels are off the ground and the pegs are not answering. presentation
+  keeps the previous roll, as it keeps the crankflip, so an air step with no candidate does not stand the bike up.
+  THE GROUNDED CLEAR sits in observe right after wheel_contacts, before anything can return: on a step measured
+  grounded, either wheel, s.pose loses trick_roll whether the step's command is then admitted, refused, held back
+  by the native inbox, or has no candidate. The stop and the lost-support clears cover the roll too.
+- Core. pose_step hands the poser the same turned frame the bike is drawn from, trick_frame on the body's numbers
+  with the rotation normalized as from_sample normalizes it, as a table of doubles: as a vector of single floats
+  the grips were 3.17e-5 m off the drawn bars 900 m from the origin, as doubles 1.14e-13. With no roll it passes the
+  body's own objects, as before. The parked bike's first frame gets the last pose without its roll. The flight line
+  needed no change: 'Invert at T s done', or 'cut'.
+- Readers. grind_probe answers 'trick_active' while the roll is above .001 either way, so the pegs take no rail
+  under a bike drawn rolled (the one place the drawn roll reaches anything but the drawing); bike_spawn's same_pose
+  compares the roll, nil being 0.
+- Score: channel 'invert', name 'Invert', base 200.
+- Measured offline (the fit-continuity suite, 224 judged runs through V.trick_frame as Core calls it: eight crank
+  phases, steer 0, 0.30 and 0.56 either way, both signs of roll, tapped and held, the cranks pedalled, the bars
+  swept lock to lock): hips and joint places 0.00 mm out and back, nothing clamped, grips and pedals within 1.4e-14
+  m of the drawn bars and pedals, wrist at most 6.9 cm and ankle 20.6 cm a tick, every clearance equal to the
+  unrolled run's, no drawn point below the unrolled run's lowest. The largest drawn motion in a tick is 26.6 cm, a
+  tyre during the recovery (the built Tailwhip 51.1). A rolled tick costs from_sample 19.6 us against 17.7 upright,
+  and Core about 1.0 us; the poser tick is a memo hit either way. A tick with no trick gains one table read and a
+  few comparisons.
+Must not happen: a roll drawn on a grounded step or on the pegs, whatever the adapter or the command's fate; a roll
+past pi/2 adopted; the older poses' timing changed by the least hold; the rider posed on a frame other than the one
+the bike is drawn from.
+
+F1. The give-back's window is 8 grounded updates, not 4 (LANDING_GIVE_BACK_UPDATES). Slice 3's physics reviewer
+showed that after a drop the landing takes longer to settle: after 1 m an R3 on update 4 took off at 3.3868 m/s and
+on update 5 at 3.0763; after 2 m, 3.2043. With the window at 8, updates 1 to 8 take off at 3.37 to 3.40 after both
+drops, and update 9, with nothing back, at 3.35 or more. On the flat nothing given back on updates 5 to 8 takes a
+hop past 3.3868 (update 6 gets 0.0108 m/s back). Known and accepted: at the foot of a 30 degree face behind a 3 cm
+blend the front tyre's contact normal is under the 18 degree gate, and an R3 on update 6 there gets 0.617 m/s back
+and rises 1.389 m against 1.349 without; the window of 4 had the same exposure on its four updates. And rolling off
+an edge the window still ends in a step (update 8 takes off at 3.3868, update 9 at 2.6804): F1 moves it, the
+landing-rays slice is to remove it.
+
+F2. The Crankflip waits. A thumb's curved flick to a back diagonal is read straight back for one or two steps on
+its way; at 7d6fb151, the back cell unbuilt, the selection followed it on to the Tailwhip, and slice 3's Crankflip,
+committed on its first step, took it (slice 3's plumbing review: 's5 180>135' and seven more). A selection whose
+snap is 54 now commits only once it has waited CELL_SETTLE_SECONDS, 2 steps, so on the third step the stick is out
+in the cell, or at once when the stick is let go or the selection closes; until then it stays open and follows the
+stick. The wait is timed from the selection's opening or the press that renewed it, so triggers pressed after the
+stick wait from the press, and a selection already open longer commits on its first step in the cell. Compared with
+half a native step to spare, because Mapping's whole milliseconds make two steps 33 ms. All sixteen swept cases
+match 7d6fb151 again. Cost: the stick must be out by step 21 for the last Crankflip of a full hop.
+
+F3. The Invert waits too, and its both-shoulders rule is a latch. Part I's contract said the Invert need not wait,
+because no built cell is reached through its cell. That was wrong: LB+RB's slots 3 to 5, the No Hander's, are
+reached through slot 2 from the right. Part I's controls reviewer swept LB+RB with the stick at 90 degrees for k
+steps and then on to 135 or 180 (probe_sweep2.lua): at 1ab6e55d k = 1 and 2 picked the No Hander on the next step,
+and the Invert, committed on its first step, took all of them, the bike drawn rolled and the No Hander refused busy.
+- The wait. The one constant CELL_SETTLE_SECONDS now covers a selection whose snap is 54 or 22, with F2's rule
+  word for word. k = 1 and 2 give the No Hander back on its 1ab6e55d step. k = 3 is the Invert, with the No Hander
+  pick after it refused busy; a stick that stays within the slot's hysteresis (110 then 115 degrees, say) sends no
+  second pick at all.
+- The latch. The No Hander's rule, both shoulders down on the step it picks, cannot be read on the pick step of a
+  trick that waits: a rider who pressed both, pushed right and let everything go within two steps lost the Invert
+  on the let-go step, which a Crankflip's tap keeps. For 22 the rule is a latch (_trick_latch): set on a step of the
+  pending selection with both shoulders down and the stick at trick_rearm or more, the read slot in the Invert's
+  cell; cleared on any pending step whose snap is not 22, on a pick, on a drop, and with the gestures (take-off,
+  landing, reset, lost focus, a menu). So a tap picks on the let-go step whether the shoulders go up with the
+  stick, a step before it, or stay down. A shoulder let go before the stick got there picks nothing, a stick moved
+  on to the No Hander's cells with a shoulder up picks nothing there, and both shoulders pressed only on the let-go
+  step pick nothing (part I as first built picked there; the No Hander still does). The No Hander's own rule is
+  unchanged.
+- LB, then RB a step later, with the stick right and held: the One Hander Left at once, and the Invert pick two
+  steps after RB's press, refused busy.
+- Cost. The stick must be out by step 19 for the last Invert of a full hop. On the offline walker over 34 tick
+  phases: out 340 ms after the R3 it is picked on 34 of 34 (flight step 20 or 21); at 360 ms it is too late on 20 of
+  34; at 380 ms on all 34.
+- Measured. probe_sweep2's 1552 cases through the real Input, Mapping and Ride: against 1ab6e55d no pick other than
+  a 22 or a 54 is lost or moved; against part I as first built 69 cases differ, all LB+RB (59 pick the 22 later, 10
+  lose it: the six that pick the No Hander again, and four where the stick moved on to a slot that never selects).
+  The reviewer's 2241 sequences at the Input level, at 1/60 s, 16 ms and 17 ms steps: for k = 1 and 2 no pick that
+  1ab6e55d made is lost, moved or changed, and the Crankflip's cells are untouched. A tick with no selection pending
+  returns before any of this; a pending step gains one comparison and at most one write.
+Must not happen: a pick other than the Invert's own or the Crankflip's moved or lost against 1ab6e55d by the wait;
+the Invert picked with a shoulder that was never down while the stick was out in its cell; a latch outliving its
+selection.
+
+What part I's reviews found and what was done (three adversarial reviewers with mutants, a fixer and a final
+checker; for F3 a fixer, one adversarial reviewer, a second fixer and a final checker).
+- Fault, fixed by F3: the curved flick through the Invert's cell (above).
+- Fault of F3's first version, fixed in its second pass: the latch was set only with the stick past
+  trick_threshold. The stick pushed right alone and both shoulders pressed as it eased to 0.6 then never picked the
+  Invert, with both held for the rest of the flight, though the same pads pick the No Hander and the Crankflip
+  (probe_b.lua, 12 cases). It is set at trick_rearm or more, where the read slot still holds the cell.
+- Pinned by new tests, the code being right: the grounded clear above the native inbox's return (a mutant that
+  moved it below drew the bike rolled 1.05 rad on a backpressured touch) and on a refused touch of the front wheel
+  alone; the drawn hips within 1 mm of the unrolled run on every step of every Invert run (0.143 mm as built; a
+  pivot 1 cm lower moved them 14.0 mm and only a check of the literal numbers caught it); the 'same' rule under the
+  wait, for 54 (f5) and for 22 (f10); the latch's clear on a pass through slot 1, forward-right, which never selects
+  (f9); the curved flick (f6), the held stick at three step lengths (f7), the taps (f8), no latch across a landing,
+  a lost focus, a menu or an ended selection (f11).
+- Mutants: the first F3 fixer's fifteen and the reviewer's twelve each failed a case, but for two of the
+  reviewer's, the fault and the slot 1 gap above, both closed since. After the second pass the final checker ran
+  six on the final code (no wait for 22, part I's live rule, no clear, the threshold latch, the latch kept through
+  slot 1, a wait for 24 too): each fails a case. The first fixer's fifteen were not run again after the second pass.
+- Left as they are: two mutants that change nothing a test could see (the Invert's air idle used on the ground,
+  which no ground step hands to the machine; and the fit suite driving its own copy of the Invert's phases, which
+  trick_catch_blend and ride_score_wiring pin against the adapter's).
+
+Known and accepted for the Invert, until the next slice reads the time to touch from the landing rays.
+- A touch nothing predicted (a drop of more than about 6 cm, a landing higher than the take-off, a take-off slower
+  than 1 m/s up) while rolled: the grounded clear puts the drawing on the physics on that tick with no blend, up to
+  1.36 m at a tyre, the hips still. The flight line says 'cut'. On such flights a held Invert does not let go by
+  itself.
+- The left stick still turns the bike in the air under the Invert, as under the Crankflip and the poses: only the
+  bar and tail turns reserve the rotation. The physics body can yaw while the drawing is rolled.
+- With a ground presentation still easing in the first air steps (pitch, lift, shift after a slope take-off) the
+  hips are off the pivot and swing with the roll, 2.7 mm at a pitch of 0.21 rad.
+- The first rolled step draws a tyre's side wall 0.47 mm below the physics wheel's bottom; no later step goes lower.
+- The peg path's trick_roll = nil cannot be reached through the real modules (a peg candidate invalidates first,
+  and the probe refuses while rolled); it guards no reader today.
+- LB, then RB a step later, with the stick right, and everything let go on the next step: the let-go step sends the
+  One Hander Right, which the adapter refuses busy beside the One Hander Left, and no Invert pick is sent. LB was
+  used up by its One Hander, so that step's chord is RB alone. As at 1ab6e55d.
+- A thumb that rides up to forward-right (slot 1, which never selects) within the wait's two steps gets no trick, as
+  before part I; held three steps in the cell first, it has the Invert.
+- A selection opened in LB+RB's unbuilt left cell (slot 6) has already waited when the stick comes round to the
+  right, so the Invert commits on its first or second step there. The Crankflip's wait has the same rule.
+- Not known offline: how the roll looks in the game, what the game's camera does with it, and how the two-step
+  wait feels on a real thumb.
+
 ## Timing forgiveness: finishing in the air, landing manuals, early tricks and early hops, 2026-11-28
 
 Slice 2 of the controls work gives the rider's timing some slack at both ends of a flight, and makes everything the

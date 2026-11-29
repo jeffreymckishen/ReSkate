@@ -23,7 +23,13 @@ local function fixture()
     local f=Fixtures.fixture({models={tricks=false}})
     local controls=f.mapping.controls
     function f.mapping:controls(...)
-        local out=controls(self,...);f.mapped_actions=out.actions;return out
+        local out=controls(self,...)
+        -- Part I: f.corrupt asks for the Invert with a bar turn, which the adapter refuses
+        -- (invalid_mapped_barspin_actions): a step admitted with no trick candidate.
+        if f.corrupt and type(out)=="table" and type(out.actions)=="table" then
+            out.actions.movement,out.actions.handlebar=22,"left"
+        end
+        f.mapped_actions=out.actions;return out
     end
     local decode=f.contact.decode
     function f.contact.decode(...)
@@ -32,12 +38,17 @@ local function fixture()
         -- unknown here. Ride alone derives its distinct ray support record.
         out.status="available";out.query.accounting_known=true
         out.query.measurements_complete=true
+        -- Part I: f.only_wheel keeps that one wheel's ray (1 front, 2 rear) and clears the other, a touch on one wheel.
+        if f.only_wheel and not f.clear then
+            for i=1,2 do if i~=f.only_wheel then out.rays[i]={status="clear"} end end
+        end
         return out
     end
     f.native={};f.rows={};f.commands={};f.next_sequence="9007199254745001"
     local function refresh()
         for _,r in ipairs(f.native) do
-            if r.outcome=="queued" and Identity.compare(f.serial,r.produced)>=0 then r.outcome="applied" end
+            -- Part I: f.stall keeps every receipt queued, so Ride's command backpressure (native_inbox_queued) returns.
+            if r.outcome=="queued" and Identity.compare(f.serial,r.produced)>=0 and not f.stall then r.outcome="applied" end
             if r.outcome=="applied" and not r.successor and Identity.compare(f.serial,r.produced)>0 then
                 r.successor=copy(f.sample())
             end
@@ -72,10 +83,12 @@ local function fixture()
         -- Slice 3: "crank" is both triggers with the stick straight back (the Crankflip, input.lua snap set 5 slot 4),
         -- "no_hand" LB and RB with the stick back (the Suicide No Hander, set 2 slot 4).
         local crank,no_hand=selection=="crank",selection=="no_hand"
-        f.pad.right_x=(selection=="tail_right" or selection=="one_hand_right" or foot_right) and 1 or (selection=="tail_left" or selection=="one_hand_left" or foot_left) and -1 or 0
+        -- Part I: "invert" is LB and RB with the stick to the right (the Invert, set 2 slot 2).
+        local invert=selection=="invert"
+        f.pad.right_x=(selection=="tail_right" or selection=="one_hand_right" or foot_right or invert) and 1 or (selection=="tail_left" or selection=="one_hand_left" or foot_left) and -1 or 0
         f.pad.right_y=(selection=="bar_left" or crank or no_hand) and -1 or 0
-        f.pad.buttons.lb=selection=="bar_left" or selection=="one_hand_left" or no_hand
-        f.pad.buttons.rb=selection=="one_hand_right" or no_hand
+        f.pad.buttons.lb=selection=="bar_left" or selection=="one_hand_left" or no_hand or invert
+        f.pad.buttons.rb=selection=="one_hand_right" or no_hand or invert
         f.pad.left_trigger=(tail or foot_left or crank) and 1 or 0;f.pad.right_trigger=(tail or foot_right or crank) and 1 or 0
         return f.observe()
     end
@@ -158,9 +171,12 @@ local function core_fixture(session,options)
     function P.read(body)
         assert(body==f.body)
         f.body_reads+=1;f.epoch=newproxy()
-        return {serial=tostring(f.body_reads+1),epoch=not f.omit_epoch and f.epoch or nil,
-            time=f.now/1000,seconds=.2,position=vector.create(0,1,0),rotation={0,0,0,1},
+        -- Part I: f.body_position and f.body_rotation place the body away from the origin, and f.body_sample keeps
+        -- the read the Core posed the rider on.
+        f.body_sample={serial=tostring(f.body_reads+1),epoch=not f.omit_epoch and f.epoch or nil,
+            time=f.now/1000,seconds=.2,position=f.body_position or vector.create(0,1,0),rotation=f.body_rotation or {0,0,0,1},
             velocity=vector.create(0,0,0),angular_velocity=vector.create(0,0,0),mass=106,inertia=vector.create(26,32,10)}
+        return f.body_sample
     end
     function P.probe_batch(body,epoch)
         assert(body==f.body and epoch==f.epoch,"query keeps the same measured body/epoch")
@@ -198,7 +214,9 @@ local function core_fixture(session,options)
     function spawn:update() self.phase="spawned" end
     function spawn:status() return {phase=self.phase,cleanup_unknown=false,creation_unknown=false,body=false,visual_remove_requested=false} end
     function spawn:handoff_follow() self.phase="follow_owned";return f.body,{serial="1"},nil end
-    function spawn:follow_visual() return true end
+    -- As the real Spawn, the last sample and pose drawn, which the parked bike's first frame is made from.
+    function spawn:follow_visual(sample,_,pose) self.sample,self.pose=sample,pose;return true end
+    function spawn:owned_measurement() return f.body,self.sample end
     function spawn:floor_height() return 0 end
     function spawn:stop() self.phase="closed";return true end
     local FakeRide={}
@@ -247,7 +265,7 @@ local function core_fixture(session,options)
         active=true,source_armed=true,input_current=true,spawn_requested=true,ledger_owned=true,
         slot=0,level="constructed",wipeouts=0,arm_at=f.now,effect_at=f.now}
     f.T=state;f.P=P
-    f.core=f.Core.new(R,{qualification_only=true,session_renewable=session},state)
+    f.core=f.Core.new(R,{qualification_only=true,session_renewable=session,parked_bike=options.parked_bike},state)
     assert(f.core:prepare_backend(),"construct inert test dependencies")
     function f.tick(ms)
         ms=ms or 200;f.now+=ms;f.tick_renews=0
@@ -978,6 +996,157 @@ function Tests.run()
             check(position<=.001,string.format("%s: no joint's place goes out and back on one tick: %.4f m",name,position))
             check(rotation<=math.rad(2),string.format("%s: no joint turns out and back on one tick: %.2f degrees",name,math.deg(rotation)))
             r.ride:stop("constructed pose continuity cleanup")
+        end
+    end)
+    -- Part I adds the Invert on LB+RB with the stick to the right, and F2 and F3 make the Crankflip and it wait two steps: every
+    -- other cell of every chord set, at every 45 degrees, through the real Input, Mapping and Ride, picks what it
+    -- picked at 1ab6e55d on the same step. The cells are two_hop_landing_tests' held_1ab6e55d table (measured on
+    -- 1ab6e55d's input.lua) at 0, 45 .. 315 degrees, 0 forward and 90 right; "@1" is the first step the chord and the
+    -- stick are out together, "@5" four steps later (a single trigger waits for the other, input.lua
+    -- trick_modifier_post_seconds).
+    right_case("every cell of every chord set picks what it picked at 1ab6e55d, and LB+RB to the right the Invert",function()
+        local sets={{"LB",{lb=true}},{"RB",{rb=true}},{"LT",{lt=1}},{"RT",{rt=1}},{"LT+RT",{lt=1,rt=1}},
+            {"LB+RT",{lb=true,rt=1}},{"RB+LT",{rb=true,lt=1}},{"LB+RB",{lb=true,rb=true}}}
+        local was={LB="- - 36@1 34@1 34@1 34@1 36@1 -",RB="- - 42@1 44@1 44@1 44@1 42@1 -",
+            LT="- - 66@5 66@5 66@5 66@5 66@5 -",RT="- - 72@5 72@5 72@5 72@5 72@5 -",
+            ["LT+RT"]="- - 52@1 52@1 54@1 56@1 56@1 -",["LB+RT"]="- - - - - - - -",["RB+LT"]="- - - - - - - -",
+            ["LB+RB"]="- - - 24@1 24@1 24@1 - -"}
+        -- Part I's two changes, and only these: the Invert where LB+RB picked nothing, and the Crankflip two steps on;
+        -- since F3 the Invert waits the same two steps.
+        local now={["LB+RB"]={[3]="22@3"},["LT+RT"]={[5]="54@3"}}
+        local wrong={}
+        for _,row in ipairs(sets) do
+            local name,chord=row[1],row[2]
+            local want=string.split(was[name]," ")
+            for slot,cell in pairs(now[name] or {}) do want[slot]=cell end
+            local got={}
+            for slot=1,8 do
+                local deg=(slot-1)*45
+                local r=fixture();r.tick(true);r.tick(false)
+                local cell,rolled="-",nil
+                for step=1,8 do
+                    r.advance();r.clear=true
+                    r.pad.right_x,r.pad.right_y=math.sin(math.rad(deg)),math.cos(math.rad(deg))
+                    r.pad.buttons.lb,r.pad.buttons.rb=chord.lb==true,chord.rb==true
+                    r.pad.left_trigger,r.pad.right_trigger=chord.lt or 0,chord.rt or 0
+                    local out=r.observe()
+                    check(not out.stop_requested,name.." at "..deg..": the ride goes on: "..tostring(out.issue))
+                    if cell=="-" and r.mapped_actions.movement~=255 then cell=r.mapped_actions.movement.."@"..step end
+                    rolled=rolled or out.presentation_pose.trick_roll
+                end
+                got[slot]=cell
+                -- Only the Invert draws the bike rolled, and it does once it is picked.
+                check((rolled~=nil)==(cell=="22@3") and (rolled==nil or rolled>0),
+                    name.." at "..deg..": rolled only in the Invert: "..tostring(rolled))
+                r.ride:stop("constructed cell cleanup")
+            end
+            if table.concat(got," ")~=table.concat(want," ") then
+                wrong[#wrong+1]=name.."="..table.concat(got," ").." (wants "..table.concat(want," ")..")"
+            end
+        end
+        check(#wrong==0,"cells differ: "..table.concat(wrong,"; "))
+    end)
+    -- Part I: an Invert in a constructed flight with no landing prediction (the take-off sample does not rise, so the
+    -- adapter's time_left gives nothing) is still rolled when the wheels touch. On that touching tick the drawing is the
+    -- physics: the pose has no roll and the Core poses the rider on the body's own position and rotation. The flight's
+    -- record says cut, the Core's line too, and nothing is scored. Known and accepted (part I's contract, "A touch while
+    -- rolled"): the drawing goes back in that one tick, up to 1.36 m at a tyre, until landing rays predict such touches.
+    right_case("an Invert the touch cuts is drawn on the physics on the touching tick and its line says cut",function()
+        local r=fixture();r.tick(true);r.tick(true);r.tick(false);r.tick(false)
+        local picked
+        -- Held three steps: the Invert picks on the third (input.lua CELL_SETTLE_SECONDS, F3).
+        for _=1,3 do
+            r.tick(false,"invert")
+            if not picked and r.mapped_actions.movement~=255 then picked=r.mapped_actions end
+        end
+        check(picked and picked.movement==22 and picked.handlebar=="none" and picked.tailwhip=="none",
+            "LB, RB and the stick to the right pick the Invert with no bar or tail turn: "..tostring(picked and picked.movement))
+        local rolled
+        for _=1,6 do rolled=r.tick(false);check(not rolled.stop_requested,"the ride goes on in the air") end
+        local roll=rolled.presentation_pose.trick_roll
+        check(type(roll)=="number" and roll>.5 and roll<math.pi/2,"six steps on, the drawing is rolled: "..tostring(roll))
+        local touch=r.tick(true)
+        local p=touch.presentation_pose
+        check(not touch.stop_requested and p.trick_roll==nil and fields(p)==8,
+            "on the touching tick the pose has no roll and is ordinary riding's eight fields: "..tostring(p.trick_roll))
+        local flight=touch.air_tricks and touch.air_tricks.last_flight
+        check(flight and #flight.tricks==1 and flight.tricks[1].id==22 and flight.tricks[1].name=="Invert"
+            and flight.tricks[1].outcome=="cut" and flight.not_started==0,
+            "the record: the Invert, cut: "..tostring(flight and flight.tricks[1] and flight.tricks[1].outcome))
+        local counts=touch.model.accepted_barspin.counts
+        check(counts.started_invert==1 and counts.scored_invert==0,"started once and never scored")
+        local k=core_fixture(true,{log=true});k.start()
+        k.air_tricks=table.freeze({last_flight=flight});k.presented_pose=p;k.pose_input=nil;k.tick(17)
+        check(#k.logs==1 and k.logs[1]:find(string.format(": Invert at %.2f s cut;",flight.tricks[1].at),1,true)~=nil,
+            "the Core's line says cut: "..tostring(k.logs[1]))
+        check(k.pose_input.bike.center_of_mass==k.body_sample.position and rawequal(k.pose_input.bike.rotation,k.body_sample.rotation),
+            "the Core poses the rider on the body's own position and rotation")
+        k.core:request_stop("constructed cut Invert Core cleanup")
+        r.ride:stop("constructed cut Invert cleanup")
+    end)
+    -- Part I's grounded clear (ride_runtime.lua): a step the wheels measure grounded never keeps the roll, whatever
+    -- happens to its command. A refused command keeps the last pose (it does in the air, as for every trick), and a
+    -- step admitted with no trick candidate keeps the last pose's fields in its presentation: without the clear, both
+    -- drew the bike laid over on the ground. A backpressured step (receipts still queued) returns before admission, so
+    -- the clear must sit above that return (review-ground's mutant with the clear moved below it passed every suite);
+    -- and a touch on the front wheel alone is grounded too (review-ground's mutant needing rear support passed them).
+    right_case("a grounded step whose command is refused, backpressured, or has no trick candidate, draws no roll",function()
+        for _,how in ipairs({"refused","no candidate","backpressured","front wheel refused"}) do
+            local r=fixture();r.tick(true);r.tick(true);r.tick(false);r.tick(false)
+            r.tick(false,"invert");r.tick(false,"invert")
+            local rolled
+            for _=1,6 do rolled=r.tick(false) end
+            local before=rolled.presentation_pose
+            check(not rolled.stop_requested and (before.trick_roll or 0)>.5,how..": rolled in the air")
+            local commands=#r.commands
+            local touch
+            if how=="refused" or how=="front wheel refused" then
+                r.refusal="force_pipeline_full"
+                local held=r.tick(false)
+                check(not held.stop_requested and held.presentation_pose==before and #r.commands==commands,
+                    "refused in the air, the step keeps the rolled pose")
+                r.only_wheel=how=="front wheel refused" and 1 or nil
+                touch=r.tick(true)
+                check(#r.commands==commands,"the touching step is refused too")
+                r.refusal=nil;r.only_wheel=nil
+            elseif how=="backpressured" then
+                r.stall=true
+                local held=r.tick(false)
+                check(not held.stop_requested and held.backpressure=="native_inbox_queued"
+                    and held.presentation_pose==before and #r.commands==commands,
+                    "the last command's receipt still queued: the air step is backpressured and keeps the rolled pose: "
+                    ..tostring(held.backpressure))
+                commands=#r.commands
+                touch=r.tick(true)
+                check(touch.backpressure=="native_inbox_queued" and #r.commands==commands,
+                    "the touching step is backpressured too, and sends nothing: "..tostring(touch.backpressure))
+                r.stall=nil
+            else
+                r.corrupt=true
+                -- In the air such a step keeps the roll where it was (Ride's presentation carries it), as a crankflip's
+                -- turn: the drawing is not stood up for a step.
+                local air=r.tick(false)
+                check(not air.stop_requested and #r.commands==commands+1 and air.model.barspin_issue~="predictive_accepted"
+                    and air.presentation_pose.trick_roll==before.trick_roll,
+                    "no candidate in the air: the roll is kept: "..tostring(air.presentation_pose.trick_roll))
+                commands=#r.commands
+                touch=r.tick(true)
+                r.corrupt=false
+                check(#r.commands==commands+1 and touch.model.barspin_issue~="candidate"
+                    and touch.model.barspin_issue~="predictive_accepted",
+                    "the touching step is admitted with no trick candidate: "..tostring(touch.model.barspin_issue))
+            end
+            local p=touch.presentation_pose
+            check(not touch.stop_requested and p.trick_roll==nil,how..": on the ground the pose has no roll: "..tostring(p.trick_roll))
+            check(p.steer==before.steer and p.barspin==0 and p.tailwhip==0 and p.crankflip==nil,how..": and nothing else turned")
+            if how~="no candidate" then
+                -- Everything but the roll is the refused (or backpressured) step's kept pose.
+                local kept=table.clone(before);kept.trick_roll=nil
+                check(same(kept,p),"refused: the kept pose less its roll")
+            end
+            local later=r.tick(true)
+            check(not later.stop_requested and later.presentation_pose.trick_roll==nil,how..": and the next grounded step too")
+            r.ride:stop("constructed grounded clear cleanup")
         end
     end)
     bar.ride:stop("constructed bar cleanup");tail.ride:stop("constructed tail cleanup");c.core:request_stop("constructed receiver cleanup")

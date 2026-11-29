@@ -1020,6 +1020,305 @@ function Tests.run()
         check(C.crank_seconds==.30 and C.crank_foot_ramp==.30 and C.no_hander.enter_seconds==.19
             and C.no_hander.recover_seconds==.14,"the channels' times")
     end)
+    -- Part I (round seventeen): the Invert (22), the whole drawn bike and rider rolled by pi/2 times the pose's phase
+    -- while the body stays upright, on the shared pose machine with the no hander's times and one step held at full
+    -- (least_hold_steps). Picked k: entering on k+1 .. k+12 (full on k+12), held on k+13, recovering over 9 steps.
+    local ROLL=math.pi/2
+    local function smooth(t) return t*t*(3-2*t) end
+    -- One step of an Invert: nothing lets go, nothing is named, nothing turns; the roll is within 0 .. pi/2.
+    local function invert_step(st,what)
+        local v=st.visual_targets
+        for _,name in ipairs(RELEASES) do check(v[name]==0,what..": nothing lets go: "..name) end
+        for _,name in ipairs(TARGETS) do check(v[name]==nil,what..": no target name: "..name) end
+        check(v.barspin==0 and v.tailwhip==0 and v.crankflip==0 and not st.rotation_reserved,what..": nothing turns")
+        check(type(v.trick_roll)=="number" and v.trick_roll>=0 and v.trick_roll<=ROLL,what..": the roll within 0 .. pi/2: "
+            ..tostring(v.trick_roll))
+    end
+    -- The phase an Invert picked on step pick has on step k, tapped, or held until the step release_at (its let-go):
+    -- the entry's smoothstep over .19 s, full until the recovery begins, then down over .14 s.
+    local function invert_phase(pick,k,release_at)
+        local j=k-pick
+        if j<=0 then return 0 end
+        if j<12 then return smooth(j*H/.19) end
+        local recover_from=math.max(pick+13,release_at or pick+13)
+        if k<=recover_from then return 1 end
+        return 1-smooth(math.min(1,(k-recover_from)*H/.14))
+    end
+    case("an Invert tapped rolls the drawing by pi/2 times its phase and is held one step at full",function()
+        for _,pick in ipairs({18,21}) do
+            local rolls={}
+            local _,event,adapter=game_flight(44,{[pick]=22},nil,function(k,st,grounded)
+                local v=st.visual_targets
+                rolls[k]=v.trick_roll
+                if grounded then check(v.trick_roll==0,"exactly 0 on the grounded step: "..tostring(v.trick_roll)) return end
+                invert_step(st,"pick "..pick..", step "..k)
+                check(math.abs(v.trick_roll-ROLL*invert_phase(pick,k))<1e-12,string.format(
+                    "pick %d, step %d: pi/2 times the phase %.6f: %.6f",pick,k,invert_phase(pick,k),v.trick_roll/ROLL))
+            end)
+            local what="tapped "..pick.." steps up"
+            -- Full on the entry's last step (k+12) and held there one step more (k+13): two steps at pi/2, no more.
+            local full={}
+            for k=0,43 do if rolls[k]==ROLL then full[#full+1]=k end end
+            check(#full==2 and full[1]==pick+12 and full[2]==pick+13,what..": at full on "..table.concat(full," "))
+            -- The phases never turn back before the held step: without the hold the tap went .996, 1, .961.
+            for k=pick+1,pick+13 do check(rolls[k]>=rolls[k-1],what..": never turning back before the held step: "..k) end
+            check(rolls[pick+14]<ROLL and rolls[pick+22]==0 and rolls[pick+21]>0,what..": recovering over 9 steps")
+            check(event==pick+22,what..": its event on the step it is upright: "..tostring(event))
+            local c=adapter:status().counts
+            check(c.started_invert==1 and c.scored_invert==1 and c.released==0 and c.busy==0 and c.too_late==0
+                and c.started_no_hander==0 and c.scored_no_hander==0,what..": started and scored once, not released")
+            local flight=adapter:flight()
+            check(#flight==1 and flight[1].id==22 and flight[1].name=="Invert" and flight[1].outcome=="done"
+                and math.abs(flight[1].at-pick*H)<1e-9,what..": this flight's list: Invert, done")
+        end
+        -- Idle, and before any trick, the roll is exactly 0.
+        local idle=fixture(check)
+        check(idle.adapter:status().visual_targets.trick_roll==0,"a new adapter has no roll")
+        idle:step(true);idle:step(false)
+        for _=1,5 do check(idle:step(false).visual_targets.trick_roll==0,"an idle air step has no roll") end
+        check(C.Model.target(C.Model.new(),nil,nil,nil,nil,nil,nil).trick_roll==0,"no Invert channel reads as no roll")
+    end)
+    case("an Invert's event is one, on its own channel, and a held one lets go by itself before the touch",function()
+        local f=fixture(check)
+        f:step(true);f:step(false);f:step(false,22)
+        local rows={}
+        for _=1,30 do
+            local receipt=f:step(false)
+            for _,e in ipairs(receipt.authored_events or {}) do rows[#rows+1]=e end
+        end
+        check(#rows==1 and rows[1].kind=="authored_pose_recovery" and rows[1].channel=="invert"
+            and rows[1].movement_id==22 and rows[1].side=="both" and rows[1].prediction_only==true
+            and rows[1].native_landing==false and rows[1].completion_qualified==false,
+            "one event: invert, movement 22, side both, an authored prediction only")
+        at_rest(f.adapter:status(),"after the Invert")
+        check(f.adapter:status().visual_targets.trick_roll==0,"no roll after the Invert")
+        -- Held from 18 steps up to the end: its let-go (9 + 1 + 2 = 12 steps) falls due 34 steps up, upright on 43.
+        for _,touch in ipairs({44,45}) do
+            local rolls={}
+            local _,event,adapter=game_flight(touch,{[18]=22},function(k) return k>=18 end,function(k,st,grounded)
+                rolls[k]=st.visual_targets.trick_roll
+                if grounded then check(rolls[k]==0,"exactly 0 on the grounded step") return end
+                invert_step(st,"held, step "..k)
+                check(math.abs(rolls[k]-ROLL*invert_phase(18,k,34))<1e-12,"held, step "..k..": pi/2 times the phase")
+            end)
+            local what="held from 18, touch on "..touch
+            check(rolls[34]==ROLL and rolls[35]<ROLL and rolls[42]>0 and rolls[43]==0 and event==43,
+                what..": let go on 34, upright on 43: "..tostring(event))
+            local c=adapter:status().counts
+            check(c.started_invert==1 and c.scored_invert==1 and c.released==1 and c.too_late==0,
+                what..": let go by the adapter, counted released, scored once")
+            check(adapter:flight()[1].outcome=="done",what..": done")
+        end
+        -- Let go by the stick before the let-go point: done, not counted released.
+        local _,event,adapter=game_flight(44,{[18]=22},function(k) return k>=18 and k<32 end)
+        local c=adapter:status().counts
+        check(event==41 and c.scored_invert==1 and c.released==0,
+            "let go by the stick on 32, upright on 41, not released: "..tostring(event).." "..tostring(c.released))
+    end)
+    case("the least hold is the Invert's alone and holds against a let-go due during the entry",function()
+        check(C.invert.id==22 and C.invert.enter_seconds==.19 and C.invert.recover_seconds==.14
+            and C.invert.least_hold_steps==1 and C.no_hander.least_hold_steps==nil,"the Invert's spec; the no hander has no hold")
+        check(math.abs(C.need.invert-24*H)<1e-12 and math.abs(C.need.invert_let_go-12*H)<1e-12,"the needs: 24 and 12 steps")
+        -- The pure machine with the let-go due from the pick on: it still enters all the way, holds one step and
+        -- recovers; the same spec without the hold recovers from the entry's last step, as the no hander does.
+        local function phases(spec)
+            local m=C.OneHand.advance(C.OneHand.new(),H,false,true,false,true,true,"both",false,spec)
+            m=C.OneHand.advance(m,H,false,false,true,false,true,"both",false,spec)
+            local out={}
+            for k=1,30 do
+                m=C.OneHand.advance(m,H,false,false,false,true,true,"both",true,spec)
+                out[k]=m.phase
+            end
+            return out
+        end
+        local held,bare=phases(C.invert),phases({id=22,enter_seconds=.19,recover_seconds=.14})
+        check(held[11]<1 and held[12]==1 and held[13]==1 and held[14]<1 and held[21]>0 and held[22]==0,
+            string.format("held: entry to 12, held on 13, back on 22: %.4f %.4f %.4f %.4f",held[11],held[12],held[13],held[14]))
+        check(bare[12]==1 and bare[13]<1 and bare[21]==0,string.format("without the hold: .996, 1, %.3f",bare[13]))
+        -- Through the preview: a pick the late refusal could not see (the body 10 cm under its take-off height on the
+        -- pick step only, so no time is predicted there) 23 steps up on a flight predicted to touch 45.16 steps up and
+        -- touching on 46. Its let-go falls due 34 steps up, in the entry (24 .. 35): it enters, is held on 36 and is
+        -- upright on 45, before the predicted touch.
+        local g_eff=2*GAME_VY/((46-.5)*H)
+        local f=fixture(check)
+        f:step(true)
+        local rolls,event={},nil
+        for k=0,46 do
+            local t=k*H
+            local y=k==23 and .9 or 1+GAME_VY*t-g_eff/2*t*t
+            local grounded=k==46
+            local receipt=f:step(grounded,k==23 and 22 or 255,{y=y,vy=GAME_VY-g_eff*t,neutral=k<23})
+            rolls[k]=f.adapter:status().visual_targets.trick_roll
+            if pose_event(receipt) then event=k end
+        end
+        check(rolls[34]<ROLL and rolls[35]==ROLL and rolls[36]==ROLL and rolls[37]<ROLL and rolls[44]>0 and rolls[45]==0
+            and event==45 and rolls[46]==0,string.format("entered on 35, held on 36, upright on 45: %.4f %.4f %s",
+                rolls[34]/ROLL,rolls[37]/ROLL,tostring(event)))
+        local c=f.adapter:status().counts
+        check(c.started_invert==1 and c.scored_invert==1 and c.released==1,"let go by the adapter and scored")
+    end)
+    local INVERT_KINDS={{name="tapped Invert",id=22,last=21,count="started_invert",score="scored_invert",outcome="done",
+        pose=true},{name="held Invert",id=22,last=21,count="started_invert",score="scored_invert",outcome="done",pose=true,
+        held=true}}
+    local function invert_watch(name)
+        return function(k,st,grounded)
+            if grounded then check(st.visual_targets.trick_roll==0,name.." step "..k..": exactly 0 on the ground")
+            else invert_step(st,name.." step "..k) end
+        end
+    end
+    case("every Invert the refusal accepts finishes in the air on 44- and 45-step flights",function()
+        -- Need 12 + 1 + 9 + 2 = 24 steps: the last pick 21 (24.16 steps left) is upright on 43; 22 is refused.
+        for _,kind in ipairs(INVERT_KINDS) do
+            for _,touch in ipairs({44,45}) do
+                local last=walk(kind,touch,nil,30,invert_watch(kind.name))
+                check(last==kind.last,string.format("a %s is accepted up to %d steps up and refused from %d, touch on %d: %s",
+                    kind.name,kind.last,kind.last+1,touch,tostring(last)))
+            end
+        end
+    end)
+    case("every accepted Invert finishes in the air at the other take-off speeds",function()
+        for _,vy in ipairs({2,3,3.5,4.2}) do
+            local predicted=C.time_left(1,vy,1,0)/H
+            local touch=math.floor(predicted)-1
+            for _,kind in ipairs(INVERT_KINDS) do
+                local last=walk(kind,touch,vy,touch-1,invert_watch(kind.name))
+                check(last>=1 and last==math.floor(predicted-C.need.invert/H+1e-9),string.format(
+                    "%.1f m/s, touch on %d: a %s accepted up to %d steps up",vy,touch,kind.name,last))
+            end
+        end
+    end)
+    case("the Invert is busy both ways with every other trick",function()
+        local others={{id=34,name="barspin left",count="started_barspin",score="scored_barspin"},
+            {id=44,name="barspin right",count="started_barspin",score="scored_barspin"},
+            {id=52,name="tailwhip right",count="started_tailwhip",score="scored_tailwhip"},
+            {id=56,name="tailwhip left",count="started_tailwhip",score="scored_tailwhip"},
+            {id=36,name="one hander left",count="started_one_hander",score="scored_one_hander"},
+            {id=42,name="one hander right",count="started_one_hander",score="scored_one_hander"},
+            {id=66,name="one footer left",count="started_one_footer",score="scored_one_footer"},
+            {id=72,name="one footer right",count="started_one_footer",score="scored_one_footer"},
+            {id=54,name="crankflip",count="started_crankflip",score="scored_crankflip"},
+            {id=24,name="no hander",count="started_no_hander",score="scored_no_hander"},
+            {id=22,name="Invert",count="started_invert",score="scored_invert"}}
+        local inv=others[11]
+        for _,other in ipairs(others) do
+            -- Each order: the first picked 2 steps up, the second 8 steps up while the first is still going.
+            for _,pair in ipairs({{inv,other},{other,inv}}) do
+                local first,second=pair[1],pair[2]
+                local what=first.name.." then "..second.name
+                local _,_,adapter=game_flight(44,{[2]=first.id,[8]=second.id},nil,function(k,st)
+                    if first~=inv then check(st.visual_targets.trick_roll==0,what..": no roll, step "..k) end
+                end)
+                local c=adapter:status().counts
+                if first==second then
+                    check(c[first.count]==1 and c[first.score]==1 and c.busy==1,what..": the second is busy")
+                else
+                    check(c[first.count]==1 and c[first.score]==1 and c[second.count]==0 and c.busy==1
+                        and c.too_late==0,what..": the first scores, the second is busy and starts nothing")
+                end
+                check(#adapter:flight()==1,what..": one trick in the flight's list")
+            end
+        end
+        -- A re-grip is busy too: a bar caught on 21 re-grips on 22 to 25, a crank caught on 20 on 21 to 24.
+        local _,_,a=game_flight(44,{[2]=34,[22]=22})
+        check(a:status().counts.busy==1 and a:status().counts.started_invert==0,"an Invert during the bar's re-grip is busy")
+        local _,_,b=game_flight(44,{[2]=54,[21]=22})
+        check(b:status().counts.busy==1 and b:status().counts.started_invert==0,"an Invert during the crank's re-grip is busy")
+        -- And on its held step: picked 2 steps up, at full on 14 and 15, recovering from 16 to 24.
+        for _,q in ipairs({15,23}) do
+            local _,_,d=game_flight(44,{[2]=22,[q]=34})
+            check(d:status().counts.busy==1 and d:status().counts.started_barspin==0,"a bar on step "..q.." is busy")
+        end
+        -- On the held fixture, ungated, a tap is upright on the 22nd step after its pick: a bar on that step is busy
+        -- (the pose ends on it), on the 23rd it starts.
+        for _,row in ipairs({{21,"busy"},{22,"started"}}) do
+            local f=fixture(check)
+            f:step(true);f:step(false);f:step(false,22)
+            for _=1,row[1] do f:step(false) end
+            f:step(false,34)
+            local c=f.adapter:status().counts
+            check(c.scored_invert==1 and (row[2]=="busy" and c.busy==1 and c.started_barspin==0
+                or row[2]=="started" and c.busy==0 and c.started_barspin==1),
+                string.format("a bar %d steps after the Invert's pick is %s",row[1]+1,row[2]))
+        end
+    end)
+    case("a stop or a lost support in the middle of an Invert leaves the roll at 0",function()
+        for _,t in ipairs({{mid=6,name="entering"},{mid=13,name="at full",held=true},{mid=17,name="recovering"}}) do
+            for _,how in ipairs({"stop","invalidate"}) do
+                local f=fixture(check)
+                f:step(true);f:step(false);f:step(false,22)
+                for k=1,t.mid do f:step(false,255,{neutral=not t.held}) end
+                local mid=f.adapter:status().visual_targets.trick_roll
+                check(mid>0 and (t.name~="at full" or mid==ROLL),t.name..": rolled before the "..how..": "..tostring(mid))
+                if how=="stop" then
+                    f.adapter:cancel("constructed_ride_stop")
+                    local st=f.adapter:status()
+                    check(st.stopped==true and st.visual_targets.trick_roll==0,t.name..": stopped, no roll")
+                    at_rest(st,t.name.." stopped")
+                else
+                    f:invalidate((f:next(false)))
+                    local st=f.adapter:status()
+                    neutral(check,st)
+                    at_rest(st,t.name.." invalidated")
+                    check(st.visual_targets.trick_roll==0 and st.counts.invalidated==1,t.name..": no roll, counted invalidated")
+                    -- Known neutral ground again, and a fresh one runs from rest.
+                    f:step(true);f:step(false);f:step(false,22)
+                    for _=1,30 do f:step(false) end
+                    check(f.adapter:status().visual_targets.trick_roll==0,t.name..": no roll after a fresh one")
+                end
+                check(f.adapter:status().counts.scored_invert==(how=="invalidate" and 1 or 0),t.name..": the cut one never scores")
+            end
+        end
+    end)
+    case("an Invert the touch cuts is cut in the flight's list and too late after",function()
+        -- Case 19's flight predicts the touch 47.3 steps up and touches on 44: tapped 23 steps up (24.3 left) it would
+        -- be upright on 45. The grounded step's roll is exactly 0.
+        local f=fixture(check)
+        f:step(true)
+        local touched
+        for k=0,44 do
+            fly(f,k,k==23 and 22 or 255)
+            local v=f.adapter:status().visual_targets
+            if k==43 then check(v.trick_roll>0,"still rolled on the last air step") end
+            if k==44 then touched=v.trick_roll end
+        end
+        check(touched==0,"exactly 0 on the touch: "..tostring(touched))
+        local c=f.adapter:status().counts
+        check(c.started_invert==1 and c.scored_invert==0 and c.too_late==0,"started, not scored")
+        local flight=f.adapter:flight()
+        check(#flight==1 and flight[1].id==22 and flight[1].outcome=="cut","cut: "..tostring(flight[1] and flight[1].outcome))
+        at_rest(f.adapter:status(),"cut on the ground")
+        local g=fixture(check)
+        g:step(true)
+        for k=0,44 do fly(g,k,k==24 and 22 or 255) end
+        check(g.adapter:status().counts.too_late==1 and #g.adapter:flight()==0,"refused 24 steps up (23.3 left)")
+    end)
+    case("an Invert's request is checked like the others and one refused preview does not freeze it",function()
+        local f=fixture(check)
+        f:step(true);f:step(false)
+        local raw,actions=f:next(false,22)
+        check(f.adapter:preview(raw,actions).valid==true,"the request is admitted")
+        local _,plain=f:make(f.n,false,255,{source=raw.source,neutral=false})
+        plain.physics_epoch=raw.physics_epoch
+        local out=f.adapter:preview(raw,plain)
+        check(out.valid==false and out.issue=="actions_duplicate_changed","the same observation cannot lose it")
+        local bad_raw,bad=f:next(false,22);bad.tailwhip="left"
+        check(f.adapter:preview(bad_raw,bad).issue=="invalid_mapped_barspin_actions","an Invert id with a tail side is refused")
+        local c=fixture(check).adapter:counts()
+        check(c.started_invert==0 and c.scored_invert==0,"counted from 0")
+        -- In the middle of the entry one packet whose h is not the frame's is refused; the Invert goes on and scores.
+        local g=fixture(check)
+        g:step(true);g:step(false);g:step(false,22)
+        for _=1,6 do g:step(false) end
+        check(g.adapter:status().visual_targets.trick_roll>0,"rolled before the refused step")
+        local r,a=g:next(false);a.h=1
+        local refused,token=g.adapter:preview(r,a)
+        check(refused.valid==false and refused.issue=="invalid_mapped_barspin_actions" and token==nil,"the bad packet is refused")
+        for _=1,30 do g:step(false) end
+        local st=g.adapter:status()
+        at_rest(st,"after the refused step")
+        check(st.visual_targets.trick_roll==0 and st.counts.scored_invert==1,"it finishes, upright, and scores once")
+        for _=1,3 do check(g:step(true).visual_targets.trick_roll==0,"no roll on the ground") end
+    end)
     return {cases=cases,assertions=n}
 end
 return table.freeze(Tests)

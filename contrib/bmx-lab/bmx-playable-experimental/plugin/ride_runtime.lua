@@ -316,6 +316,10 @@ local TRICK_RELEASES = table.freeze({"barspin_release","release_left_hand","rele
 -- crankflip they are left out of the pose, so ordinary riding keeps its eight fields.
 local TRICK_TARGETS = table.freeze({left_hand_target="behind",right_hand_target="behind",
     left_foot_target="hover",right_foot_target="hover"})
+-- The most an adopted target may roll the drawing (pose.trick_roll, part I): the Invert's INVERT_ROLL, pi/2
+-- (trick_adapter.lua), with 1e-9 for the rounding of pi/2 times a phase of 1. bike_visual draws up to pi; Ride is
+-- the stricter.
+local INVERT_ROLL_LIMIT=math.pi/2+1e-9
 -- How far a wheel is drawn up out of the ground its row measured: its true
 -- depth (ray_separation on a held row) less LIFT_SLACK, along the ground's
 -- normal as the bike's own pitch sees it (rise_tilt). A row's depth is a
@@ -542,7 +546,10 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
         rear_wheel_phase=wrap(previous.rear_wheel_phase+rear),crank_phase=crank_phase,
         barspin=previous.barspin,tailwhip=previous.tailwhip,movement_bike_pitch=0,movement_bike_roll=0,
         crankflip=previous.crankflip,left_hand_target=previous.left_hand_target,right_hand_target=previous.right_hand_target,
-        left_foot_target=previous.left_foot_target,right_foot_target=previous.right_foot_target}
+        left_foot_target=previous.left_foot_target,right_foot_target=previous.right_foot_target,
+        -- The Invert's drawn roll, kept like the crankflip so an air step with no candidate does not stand the bike
+        -- up; on a grounded step observe's grounded clear has taken it out of previous before this.
+        trick_roll=previous.trick_roll}
     -- A refused candidate holds the same accepted hand releases as its angle.
     -- Omitted zero releases keep ordinary riding's eight-field pose unchanged.
     for _,name in ipairs(TRICK_RELEASES) do pose[name]=previous[name] end
@@ -867,7 +874,8 @@ local function score_count(v,hi) return score_number(v,0,hi) and v%1==0 end
 local SCORE_TOTALS=table.freeze({"pending_points","pending_score","eligible_pending_score","banked_total","best_combo","landed_combos"})
 local SCORE_TRICK_COUNTS=table.freeze({"tricks","observed_command_tricks"})
 -- The channels score_runtime.lua banks (its channels table); a row on any other turns the score view off.
-local SCORE_CHANNELS=table.freeze({barspin=true,tailwhip=true,one_hander=true,one_footer=true,crankflip=true,no_hander=true})
+local SCORE_CHANNELS=table.freeze({barspin=true,tailwhip=true,one_hander=true,one_footer=true,crankflip=true,no_hander=true,
+    invert=true})
 local function score_snapshot(v)
     if not score_plain(v) or v.scope~="authored_mod_score_only" or v.calibration~="C0_UNRUN"
         or v.native_score~=false or type(v.active)~="boolean" or type(v.stopped)~="boolean"
@@ -1406,12 +1414,12 @@ local function stop(s, reason)
             s.barspin_candidate,s.barspin_preview,s.barspin_presentation=nil,nil,nil;s.barspin_issue="stopped"
             if s.pose then
                 -- A crankflip or a target name left behind would draw the cranks half turned or the hands behind
-                -- the back after the stop.
-                local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0 or s.pose.crankflip~=nil
+                -- the back after the stop, and an Invert's roll the bike laid over on a body nothing measures.
+                local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0 or s.pose.crankflip~=nil or s.pose.trick_roll~=nil
                 for _,name in ipairs(TRICK_RELEASES) do changed=changed or s.pose[name]~=nil end
                 for name in next,TRICK_TARGETS do changed=changed or s.pose[name]~=nil end
                 if changed then
-                    local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0;pose.crankflip=nil
+                    local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0;pose.crankflip=nil;pose.trick_roll=nil
                     for _,name in ipairs(TRICK_RELEASES) do pose[name]=nil end
                     for name in next,TRICK_TARGETS do pose[name]=nil end
                     s.pose=freeze(pose)
@@ -2144,11 +2152,11 @@ local function invalidate_authored_tricks(s,frame,reason,failure)
     -- Interrupted support revokes the authored release even when no force command
     -- can be admitted. It must not leave hands or feet frozen off the bike.
     if s.pose then
-        local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0 or s.pose.crankflip~=nil
+        local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0 or s.pose.crankflip~=nil or s.pose.trick_roll~=nil
         for _,name in ipairs(TRICK_RELEASES) do changed=changed or s.pose[name]~=nil end
         for name in next,TRICK_TARGETS do changed=changed or s.pose[name]~=nil end
         if changed then
-            local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0;pose.crankflip=nil
+            local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0;pose.crankflip=nil;pose.trick_roll=nil
             for _,name in ipairs(TRICK_RELEASES) do pose[name]=nil end
             for name in next,TRICK_TARGETS do pose[name]=nil end
             s.pose=freeze(pose)
@@ -2233,6 +2241,7 @@ local function flight_step(s,sample,body,grounded)
         local started=count_change(counts,counts0,"started_barspin")+count_change(counts,counts0,"started_tailwhip")
             +count_change(counts,counts0,"started_one_hander")+count_change(counts,counts0,"started_one_footer")
             +count_change(counts,counts0,"started_crankflip")+count_change(counts,counts0,"started_no_hander")
+            +count_change(counts,counts0,"started_invert")
         local too_late,busy=count_change(counts,counts0,"too_late"),count_change(counts,counts0,"busy")
         local unprimed=count_change(counts,counts0,"unprimed")
         -- Selections Input sent that no channel started and no refusal counted: lost unseen, as a pulse on a step
@@ -2377,6 +2386,16 @@ local function observe(s,source_frame,raw,context)
     if not contacted[1] or contacted.n~=2 or not contacted.current or s.stopped then stop(s,"contact decode unavailable");return end
     local contact,issue=wheel_contacts(s,frame,contacted[2],centers,s.geometry)
     if not contact then stop(s,issue);return end
+    -- THE GROUNDED CLEAR. The user allowed the Invert's drawn roll in the air only ("Yes, in the air"): on a step the
+    -- wheels measure grounded the drawing is the physics, whatever then happens to the step's command. Made here,
+    -- before anything below can return, because a refused, backpressured or candidate-less step keeps s.pose, and
+    -- without this a touch on such a step drew the bike laid over on the ground. Every later return either keeps
+    -- this cleared pose or stops; the pose built further down for a grounded step takes no roll either. A step with
+    -- no roll pays one table read.
+    if contact.grounded and s.pose.trick_roll~=nil then
+        local pose=table.clone(s.pose);pose.trick_roll=nil
+        s.pose=freeze(pose)
+    end
     local fallen,fall_limit=fall(s,body,tilt,contact)
     if fallen then
         stop(s,string.format("measured tilt %.1f deg over the %d deg Ride stop",fallen,fall_limit));return
@@ -2767,6 +2786,8 @@ local function observe(s,source_frame,raw,context)
         -- measured. The body's measured rotation still moves the whole bike.
         for _,name in ipairs({"steer","barspin","tailwhip","crankflip","movement_bike_pitch","movement_bike_roll",
             "movement_bike_lift","movement_bike_shift","movement_bike_normal"}) do pose[name]=s.pose[name] end
+        -- Not the Invert's roll: on the pegs the drawing is the physics, as on the wheels.
+        pose.trick_roll=nil
     end
     local p={serial=sample.serial,time=sample.time,seconds=sample.seconds,submitted_at=s.now,
         hop_id=model.hop_applied and model.hop_event_id or nil,wheels=wheels,
@@ -2830,7 +2851,8 @@ local function observe(s,source_frame,raw,context)
                 or type(target)~="table" or target.realized~=false or target.completion_qualified~=false
                 or not M.finite(target.barspin) or math.abs(target.barspin)>math.pi
                 or not M.finite(target.tailwhip) or math.abs(target.tailwhip)>math.pi
-                or not M.finite(target.crankflip) or math.abs(target.crankflip)>math.pi then
+                or not M.finite(target.crankflip) or math.abs(target.crankflip)>math.pi
+                or not M.finite(target.trick_roll) or math.abs(target.trick_roll)>INVERT_ROLL_LIMIT then
                 stop(s,"accepted barspin adoption unavailable");return
             end
             -- The names as the adapter gives them (nil or TRICK_TARGETS' one): mounted_pose refuses any other, and
@@ -2838,6 +2860,11 @@ local function observe(s,source_frame,raw,context)
             pose.left_hand_target,pose.right_hand_target=target.left_hand_target,target.right_hand_target
             pose.left_foot_target,pose.right_foot_target=target.left_foot_target,target.right_foot_target
             pose.crankflip=target.crankflip~=0 and target.crankflip or nil
+            -- The Invert's roll, nil when 0 so ordinary riding keeps its eight fields, and never on a grounded step or
+            -- on the pegs: the adapter's is 0 on the ground already (it resets there), and the drawing must be the
+            -- physics whatever an adapter reports.
+            local roll=target.trick_roll
+            pose.trick_roll=roll~=0 and not contact.grounded and not peg_response and roll or nil
             for _,name in ipairs(TRICK_RELEASES) do
                 local release=target[name]
                 if not M.finite(release) or release<0 or release>1 then

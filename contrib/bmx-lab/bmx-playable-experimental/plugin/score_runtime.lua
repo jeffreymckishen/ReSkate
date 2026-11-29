@@ -15,6 +15,8 @@ local channels=table.freeze({
     -- Round 17's two tricks, at the barspin's base: an authored local value, set by the round's contract.
     crankflip=table.freeze({name="Crankflip",base=200}),
     no_hander=table.freeze({name="Suicide No Hander",base=200}),
+    -- Part I's Invert, at the barspin's base: an authored local value, set by part I's contract.
+    invert=table.freeze({name="Invert",base=200}),
 })
 -- These are the legacy mod's authored difficulty2/3 bases and local repeat,
 -- combination and category defaults. C0 has not calibrated them to Skate.
@@ -130,15 +132,18 @@ function Score.new()
         for i=1,n do
             local e=presentation.authored_events[i]
             local c=plain(e) and channels[e.channel] or nil
-            local pose=c and (e.channel=="one_hander" or e.channel=="one_footer" or e.channel=="no_hander")
+            local pose=c and (e.channel=="one_hander" or e.channel=="one_footer" or e.channel=="no_hander"
+                or e.channel=="invert")
             local footer_name=c and e.channel=="one_footer"
                 and (e.movement_id==66 and e.side=="left" and "One Footer Left"
                     or e.movement_id==72 and e.side=="right" and "One Footer Right") or nil
-            -- The No Hander lets go with both hands (side 'both'); the Crankflip's cranks turn once backward only.
+            -- The No Hander lets go with both hands (side 'both'); the Crankflip's cranks turn once backward only. The
+            -- Invert rolls bike and rider together with nothing let go, so it has no side of its own ('both').
             local shape=c and (pose and e.kind=="authored_pose_recovery"
                 and (e.channel=="one_hander"
                     and (e.movement_id==36 and e.side=="left" or e.movement_id==42 and e.side=="right")
                     or e.channel=="no_hander" and e.movement_id==24 and e.side=="both"
+                    or e.channel=="invert" and e.movement_id==22 and e.side=="both"
                     or footer_name~=nil and (e.name==nil or e.name==footer_name))
                 and e.direction==nil
                 or not pose and e.kind=="authored_channel_catch"

@@ -72,10 +72,14 @@ local HOP_EARLY_AIR_SECONDS = 0.10
 -- An R3 hop on this many grounded updates with time after a landing from a flight of HOP_EARLY_AIR_SECONDS or more
 -- is sent as a landing hop (hop_landing, the update's number), which the kernel gives back the speed the landing has
 -- not yet taken out (forces.lua, the hop block). Without it such hops took off at 3.12 and 2.87 m/s in round sixteen's
--- trials against 3.39 from rest. Four is round seventeen's contract: on two_hop_landing_tests' pipeline the landing
--- still owes 0.26 to 0.52 m/s on the first update and 0.019 to 0.043 on the fourth, and an R3 on the fifth, with none
--- back, takes off at 3.368 to 3.373 m/s.
-local LANDING_GIVE_BACK_UPDATES = 4
+-- trials against 3.39 from rest. Eight, part I's contract after slice 3's physics review: a landing off a 1 m or 2 m
+-- drop takes longer to take the fall out than one from a hop, and with four an R3 on the fifth update took off at
+-- 3.076 m/s (1 m) and 3.204 (2 m) against 3.387 on the fourth, 10 cm lower for a press 17 ms later
+-- (review-physics\probe_thl.lua). With none back an R3 on the eighth takes off at 3.363 (1 m) and 3.374 (2 m), so
+-- from the ninth on the landing has taken the fall out; on the flat the four more updates give back 0.02 m/s or less.
+-- With eight, on two_hop_landing_tests' pipeline: updates 1 to 8 take off at 3.3735 to 3.3868 m/s after both drops, on
+-- the flat and astride a 0.2 m step, and the ninth, with none back, at 3.3745 (1 m), 3.3778 (2 m), 3.3805 and 3.3818.
+local LANDING_GIVE_BACK_UPDATES = 8
 
 -- The air trick's modifiers, in this order: LB, RB, LT, RT.
 local MODIFIERS = 4
@@ -181,9 +185,11 @@ function Mapper:_clear_gestures()
     -- _trick_out: at trick_threshold or more on the last step. _trick_slot is the slot last remembered,
     -- _trick_read_slot the slot of the latest step at trick_threshold, and _trick_last the trick picked last
     -- (or the one the take-off's stick and chord would pick). A pending selection waits for its chord.
+    -- _trick_latch: both shoulders were down on a step of the pending selection with the stick out in the Invert's
+    -- cell, and the stick has not left it since; false whenever no selection is pending.
     self._trick_start, self._trick_below, self._trick_unspent, self._trick_out = true, false, false, false
     self._trick_slot, self._trick_read_slot, self._trick_last = -1, -1, catalog.none
-    self._trick_pending, self._trick_age, self._trick_kind = false, 0, "none"
+    self._trick_pending, self._trick_age, self._trick_kind, self._trick_latch = false, 0, "none", false
     -- How long ago a modifier was pressed with the stick not out (part way, say, from a manual held through
     -- take-off), so the stick going out just after it is the press's (_air_trick).
     self._trick_press_seconds = math.huge
@@ -476,6 +482,19 @@ local function kept_slot(degrees, remembered)
     return slot_at(degrees)
 end
 
+-- How long a selection that snaps to a cell a thumb crosses on its way to a built neighbour waits before it commits,
+-- so the stick is out there on the third step; a stick let go or a selection closed commits it at once. Two such
+-- cells: the Crankflip's (both triggers, slot 4) and the Invert's (LB+RB, slot 2). A curved flick to a back diagonal
+-- is read at 180 degrees for one or two steps on its way (slice 3's review, probe_sweep.lua: 's5 180>135' k1 and k2
+-- and seven more), and at 7d6fb151, the back cell unbuilt, the selection followed it on to the Tailwhip; committed on
+-- its first step the Crankflip took it. LB+RB aimed at the back-right diagonal crosses 112.5 degrees as easily (part
+-- I's review, probe_sweep2.lua: 's2 90>135' and '90>180', k1 and k2): 1ab6e55d picked the No Hander there, the Invert
+-- committed on its first step took it. Two steps keeps every such case what it was; a stick held in the cell for three
+-- steps picks the cell's trick, as before. The cost: the stick must be out two steps sooner for the last trick of a
+-- full 0.61 m hop, by step 21 for the Crankflip (instead of 23) and by step 19 for the Invert (its last accepted pick
+-- is 21). Compared with half a native step to spare, as Mapping's whole milliseconds make two steps 33 ms.
+local CELL_SETTLE_SECONDS = 2 / 60
+
 -- Slots 0, 1 and 7 never pick a trick: the forward stick left over from a hop's pop sweeps up to 40 degrees
 -- either way, so a trick there would start by itself.
 local function selecting(slot)
@@ -485,11 +504,14 @@ end
 -- The built trick a modifier set and slot pick, with the bar or tail turn it asks for; catalog.none for the rest.
 -- A trick snaps from the slots beside it, so a stick that misses by a slot still picks it. The eight picks that
 -- were exact before (34, 44, 52, 56, 36, 42, 66, 72) are unchanged. Round 17 adds the Crankflip on both triggers
--- straight back and the Suicide No Hander on LB+RB back, its neighbours forgiving as for the others; LB+RB's slots 2
--- and 6 and sets 0 and 1 have no trick built.
+-- straight back and the Suicide No Hander on LB+RB back, its neighbours forgiving as for the others. Part I adds the
+-- Invert on LB+RB to the right, slot 2 alone: slot 1 below never selects, and slot 3 above is the No Hander's, which
+-- a stick bound for the back-right diagonal reaches through slot 2 (so the Invert waits, CELL_SETTLE_SECONDS).
+-- LB+RB's slot 6 and sets 0 and 1 have no trick built.
 local function snap(set, slot)
     if not selecting(slot) then return catalog.none, "none", "none" end
     if set == 2 then
+        if slot == 2 then return 22, "none", "none" end -- Invert
         if slot >= 3 and slot <= 5 then return 24, "none", "none" end -- Suicide No Hander
     elseif set == 3 then
         if slot == 2 or slot == 6 then return 36, "none", "none" end -- One Hander Left
@@ -534,7 +556,7 @@ function Mapper:_trick_baseline(rear, raw, seconds)
         local now = modifier_on(settings, raw, i)
         on[i], off[i], usable[i], pre[i] = now, now and 0 or math.huge, true, false
     end
-    self._trick_start, self._trick_pending, self._trick_unspent = false, false, false
+    self._trick_start, self._trick_pending, self._trick_unspent, self._trick_latch = false, false, false, false
     local held = rear.magnitude >= settings.trick_rearm
     self._trick_below, self._trick_out = not held, rear.magnitude >= settings.trick_threshold
     self._trick_slot, self._trick_read_slot, self._trick_last = -1, -1, catalog.none
@@ -675,14 +697,33 @@ function Mapper:_air_trick(rear, raw, out, seconds)
     local id, handlebar, tailwhip = snap(set, self._trick_read_slot)
     -- The No Hander needs both shoulders down on the step it picks, not one let go within the pre window: the hands
     -- leave the bars for as long as the stick is held, which a shoulder already let go cannot mean. Such a step picks
-    -- nothing, as LB+RB back did before round 17.
-    if id == 24 and not (on[1] and on[2]) then id, handlebar, tailwhip = catalog.none, "none", "none" end
+    -- nothing, as LB+RB back did before round 17. The Invert (LB+RB right), another pose held while the stick is held,
+    -- takes the same rule, but waits (CELL_SETTLE_SECONDS) before it picks: so for it the rule is a latch, both
+    -- shoulders down on a step of the wait with the stick out in its cell. Read live on the pick step, a rider who
+    -- pressed both, pushed right and let it all go within two steps lost the Invert that a Crankflip's tap keeps. The
+    -- latch is dropped once the stick reads another cell, so a stick moved on to the No Hander's with a shoulder up
+    -- picks nothing there, and back in the Invert's it needs both down again. Out means at trick_rearm or more, where
+    -- the read slot still holds the cell: set only past trick_threshold, the stick pushed right and both shoulders
+    -- pressed as it eased to 0.6 never picked the Invert, though the same pads pick the No Hander and the Crankflip
+    -- (f3-review\probe_b.lua). The let-go step is below trick_rearm, so a chord pressed only then is still no Invert.
+    if id == 22 then
+        if on[1] and on[2] and not gone then self._trick_latch = true end
+        if not self._trick_latch then id = catalog.none end
+    else
+        self._trick_latch = false
+        if id == 24 and not (on[1] and on[2]) then id, handlebar, tailwhip = catalog.none, "none", "none" end
+    end
     local closed = self._trick_age >= settings.trick_modifier_post_seconds - HELD_SLACK
     local built = id ~= catalog.none
     local same = built and self._trick_kind == "slot" and id == self._trick_last
+    -- The Crankflip and the Invert wait CELL_SETTLE_SECONDS from the selection's opening (or the press that renewed
+    -- it) unless the stick is let go or the selection has closed; meanwhile it stays open and follows the stick.
+    if (id == 54 or id == 22) and not same and not closed and not gone
+        and self._trick_age < CELL_SETTLE_SECONDS - NATIVE_SECONDS / 2 then return false end
     if built and not same and (closed or gone or (set ~= 6 and set ~= 7)) then
         out.movement, out.handlebar, out.tailwhip = id, handlebar, tailwhip
         self._trick_last, self._trick_pending, self._trick_press_seconds = id, false, math.huge
+        self._trick_latch = false
         -- The modifiers that took part are used up: let go, they no longer count for the next pick.
         for i = 1, MODIFIERS do
             if on[i] or pre[i] then usable[i] = false end
@@ -692,7 +733,7 @@ function Mapper:_air_trick(rear, raw, out, seconds)
         return true
     end
     if same or closed or gone then
-        self._trick_pending = false
+        self._trick_pending, self._trick_latch = false, false
         for i = 1, MODIFIERS do pre[i] = false end
         if same then self:_count("_count_same")
         elseif set == -1 then self:_count("_count_no_modifier")

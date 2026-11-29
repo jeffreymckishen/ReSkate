@@ -30,6 +30,10 @@ function Probe.plan(raw,pose)
     -- A spinning front end or frame is not a stable peg contact.
     if not plain(pose) or not M.finite(pose.barspin) or not M.finite(pose.tailwhip)
         or math.abs(pose.barspin)>.001 or math.abs(pose.tailwhip)>.001 then return nil,"trick_active" end
+    -- Nor is a bike drawn rolled over (the Invert's pose.trick_roll, part I of round 17): a peg candidate would cut
+    -- the trick (Ride's invalidate_authored_tricks) and stand the drawing up in mid air, up to 1.36 m at a tyre.
+    local roll=pose.trick_roll
+    if roll~=nil and not (M.finite(roll) and math.abs(roll)<=.001) then return nil,"trick_active" end
     local pegs=Pegs.world(frame.body,pose)
     if not pegs then return nil,"peg_geometry_unavailable" end
     local rays,slots={},{}

@@ -540,6 +540,62 @@ function Tests.run()
                 row[1].." is refused: "..tostring(why))
         end
     end)
+    -- Part I: the Invert (catalog 22), a pose that rolls bike and rider together with nothing let go, at 200 under
+    -- channel 'invert', side 'both', as part I's contract names it.
+    case("the invert banks once under its own name, after a pose of another channel too",function()
+        local f=fixture();local frame=f:at(0)
+        check(f.score:queue(frame,f:pose(frame,"1",22,"both","invert")),"the invert enters the ledger")
+        local pending=f.score:view()
+        check(pending.rows[1].name=="Invert" and pending.rows[1].channel=="invert" and pending.pending_points==200
+            and pending.banked_total==0,"the invert pends at 200 under its name: "..tostring(pending.rows[1].name))
+        check(f.score:observe(f:at(2),f:receipt(0,"1")),"its command is applied")
+        local land=f:at(6);local ok,closed=f.score:land(land,f:quality(land))
+        check(ok and closed.points==200 and closed.score==300 and closed.tricks==1 and #closed.rows==1
+            and closed.rows[1].name=="Invert" and closed.rows[1].channel=="invert"
+            and closed.rows[1].state=="force_applied_observed","the invert banks once: "..tostring(closed.score))
+        local view=f.score:view()
+        check(view.banked_total==300 and view.landed_combos==1 and not view.active,"banked once, nothing left pending")
+        -- The landing that banked it banks nothing more.
+        local again=f:at(8)
+        check(not f.score:land(again,f:quality(again)) and f.score:view().banked_total==300,"a second landing banks nothing")
+        -- With a no hander in one combo: two distinct channels, the unchanged combination formula.
+        f=fixture();local first=f:at(0);local second=f:at(4)
+        check(f.score:queue(first,f:pose(first,"1",24,"both","no_hander")) and f.score:observe(f:at(2),f:receipt(0,"1")),
+            "a no hander first")
+        check(f.score:queue(second,f:pose(second,"2",22,"both","invert")) and f.score:observe(f:at(6),f:receipt(4,"2")),
+            "then an invert")
+        land=f:at(10);ok,closed=f.score:land(land,f:quality(land))
+        check(ok and closed.points==400 and closed.combo_factor==1.2 and closed.multiplier==2 and closed.score==960
+            and closed.rows[2].name=="Invert","a no hander and an invert: "..tostring(closed.score))
+    end)
+    case("the invert refuses any other shape, and an unknown channel still stops the ledger",function()
+        local bad={
+            {"invert on the left",function(f,frame) return f:pose(frame,"1",22,"left","invert") end},
+            {"invert on the right",function(f,frame) return f:pose(frame,"1",22,"right","invert") end},
+            {"invert with no side",function(f,frame) return f:pose(frame,"1",22,nil,"invert") end},
+            {"invert with the no hander's id",function(f,frame) return f:pose(frame,"1",24,"both","invert") end},
+            {"invert without its catalog id",function(f,frame) return f:pose(frame,"1",nil,"both","invert") end},
+            {"invert as a turn catch",function(f,frame) local p=f:presentation(frame,"1",{"invert"});p.authored_events[1].movement_id=22;p.authored_events[1].side="both";return p end},
+            {"invert with a direction",function(f,frame) local p=f:pose(frame,"1",22,"both","invert");p.authored_events[1].direction=1;return p end},
+            {"invert's id on the no hander's channel",function(f,frame) return f:pose(frame,"1",22,"both","no_hander") end},
+            {"invert's id on the one hander's channel",function(f,frame) return f:pose(frame,"1",22,"both","one_hander") end},
+            {"invert's id as a crankflip",function(f,frame) local p=crankflip(f,frame,"1");p.authored_events[1].movement_id=22;return p end},
+            {"an unknown channel",function(f,frame) return f:presentation(frame,"1",{"lay_out"}) end},
+            {"an unknown pose channel with the invert's shape",function(f,frame) return f:pose(frame,"1",22,"both","Invert") end},
+        }
+        for _,row in ipairs(bad) do
+            local f=fixture();local frame=f:at(0)
+            local ok,why=f.score:queue(frame,row[2](f,frame));local view=f.score:view()
+            check(not ok and why=="invalid_catch_event" and view.stopped and not view.active and view.banked_total==0,
+                row[1].." is refused: "..tostring(why))
+        end
+        -- Two invert events on one accepted edge are one too many.
+        local f=fixture();local frame=f:at(0)
+        local p=f:pose(frame,"1",22,"both","invert")
+        p.authored_events[2]=table.clone(p.authored_events[1])
+        local ok,why=f.score:queue(frame,p)
+        check(not ok and why=="invalid_catch_event" and f.score:view().banked_total==0,"a second invert on one edge: "..tostring(why))
+    end)
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false,qualification="SOURCE_FIXTURE_ONLY"}
 end
 return Tests

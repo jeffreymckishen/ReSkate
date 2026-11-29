@@ -700,6 +700,274 @@ function Tests.run()
         print(string.format("Suicide No Hander: turn back %.2f degrees, wrist %.1f cm a tick, forearms %.1f cm off the torso and %.1f off the legs",
             math.deg(worst.rotation),worst.wrist*100,worst.torso*100,worst.thigh*100))
     end)
+    -- Part I: the Invert, the whole drawn bike and the rider rolled together by INVERT_ROLL = pi/2 times the pose's
+    -- phase about the rider's hips (bike_visual V.TRICK_ROLL_PIVOT), the physics body upright. The frame goes through
+    -- V.trick_frame exactly as Core drives it: the poser's bike is {center_of_mass = com', rotation = q'} as a table
+    -- of doubles from the body's position read out of its vector, and with no roll the body's very objects; the bike
+    -- is drawn through Visual.from_sample from the same body and the same pose. The phases are the adapter's
+    -- (trick_adapter OneHand.advance with INVERT's .19 s and .14 s, off the step grid on purpose): the entry the
+    -- smoothstep of min(1, t / .19), the least hold of one step at full, the recovery 1 - smoothstep of min(1, t / .14),
+    -- tapped (that one step) or held (21 steps: a pick on step 0 reaches full on 12 and is let go on 34, NEED's
+    -- invert_let_go). Each run is judged against the same crank and steer with no roll, as the Invert study's skeptic
+    -- did (invert\skeptic\invert_r_tests.lua, 304 of 304 passing): the hips and every joint's place at most 1 mm out
+    -- and back on one tick, no joint turned back more than 2 degrees, nothing clamped, every clearance of the
+    -- stand-ins above no worse than rest's by more than a millimetre, no drawn point lower than the lowest at rest, and
+    -- the grips and pedals the rider holds where the bike is drawn.
+    local Visual=require("./bike_visual")
+    local INVERT_ROLL=PI/2
+    local R=G.wheel_radius
+    local function unit(a) local n=len(a) return {a[1]/n,a[2]/n,a[3]/n} end
+    local function mul(a,k) return {a[1]*k,a[2]*k,a[3]*k} end
+    local function qangle(a,b)
+        local d=qmul(b,{-a[1],-a[2],-a[3],a[4]})
+        return 2*math.atan2(math.sqrt(d[1]^2+d[2]^2+d[3]^2),math.abs(d[4]))
+    end
+    -- How far a point is outside a tyre: a disc of the wheel's radius 3 cm either side of its plane.
+    local function tyre(p,c,n)
+        local d=sub(p,c)
+        local axial=dot(d,n)
+        local radial=len(sub(d,mul(n,axial)))
+        if radial<=R then return math.abs(axial)-.03 end
+        return math.sqrt((radial-R)^2+math.max(0,math.abs(axial)-.03)^2)
+    end
+    local function rim(c,n) -- 24 points round a tyre's outside
+        local a=math.abs(n[2])<.9 and {0,1,0} or {1,0,0}
+        local u=unit(sub(a,mul(n,dot(a,n))))
+        local w={n[2]*u[3]-n[3]*u[2],n[3]*u[1]-n[1]*u[3],n[1]*u[2]-n[2]*u[1]}
+        local pts={}
+        for k=0,23 do pts[#pts+1]=add(c,add(mul(u,R*math.cos(2*PI*k/24)),mul(w,R*math.sin(2*PI*k/24)))) end
+        return pts
+    end
+    local AXIS,SP=unit(G.steering_axis),G.steering_pivot
+    local BIKE_POINTS={{"rear_hub",3,G.rear_axle},{"front_hub",4,G.front_axle},{"bottom_bracket",5,G.bottom_bracket},
+        {"left_pedal",7,G.pedals[1]},{"right_pedal",8,G.pedals[2]},{"saddle",1,{0,MP.CONTACTS.seat_top,-.155}},
+        {"saddle_rear",1,{0,MP.CONTACTS.seat_top-.02,-.27}},{"saddle_nose",1,{0,MP.CONTACTS.seat_top-.02,-.05}},
+        {"head_top",1,add(SP,mul(AXIS,.05))},{"head_bottom",1,add(SP,mul(AXIS,-.10))},
+        {"left_grip",6,G.left_grip},{"right_grip",6,G.right_grip},{"seat_cluster",1,{0,.60,-.15}}}
+    local TUBES={{"top_tube","seat_cluster","head_top",.02},{"down_tube","bottom_bracket","head_bottom",.025},
+        {"seat_tube","bottom_bracket","seat_cluster",.02},{"chain_stay","bottom_bracket","rear_hub",.015}}
+    local function part_world(m,part,p)
+        local o=G.part_origins[part] or {0,0,0}
+        local x,y,z=p[1]-o[1],p[2]-o[2],p[3]-o[3]
+        return {m[13]+m[1]*x+m[5]*y+m[9]*z,m[14]+m[2]*x+m[6]*y+m[10]*z,m[15]+m[3]*x+m[7]*y+m[11]*z}
+    end
+    -- The physics body: off the origin and turned about its up, so nothing is measured in a frame that happens to be
+    -- the bike's. Its position is a vector, as the game's sample gives it, with numbers a single float holds exactly.
+    local body={position=vector.create(12,3.5,-40),rotation={0,math.sin(.35),0,math.cos(.35)}}
+    local function invert_phases(hold)
+        local s={0,0,0}
+        local k,p=0,0
+        repeat k+=1;p=math.min(1,k*STEP/.19);s[#s+1]=smooth(p) until p>=1
+        for _=1,hold do s[#s+1]=1 end
+        k,p=0,0
+        repeat k+=1;p=math.min(1,k*STEP/.14);s[#s+1]=1-smooth(p) until p>=1
+        for _=1,4 do s[#s+1]=0 end
+        return s
+    end
+    -- c: {sign, crank, crank_rate (rad a step), steer, steer_to (the bars swept from steer to it over the run)}
+    local function invert_measure(c,phases)
+        local poser=MP.new(api)
+        check(poser:mount(0).ok==true,"the poser mounts")
+        local rows,n={},#phases
+        local w={wrist=0,ankle=0,hips_step=0,clamped=0,hips=0,position=0,rotation=0,at="none",turn=0,low=math.huge,low_rolled=math.huge,held=0,
+            legs=math.huge,arm_torso=math.huge,arm_leg=math.huge,shin_frame=math.huge,thigh_saddle=math.huge,
+            limb_wheel=math.huge,leg_bars=math.huge,torso_bars=math.huge,torso_wheel=math.huge}
+        for i,s in ipairs(phases) do
+            local crank=c.crank+(c.crank_rate or 0)*i
+            local steer=c.steer_to and c.steer+(c.steer_to-c.steer)*(i-1)/(n-1) or c.steer
+            -- Ride's pose: trick_roll only while it is not 0.
+            local roll=c.sign*INVERT_ROLL*s
+            local pose=Visual.neutral();pose.crank_phase,pose.steer,pose.trick_roll=crank,steer,roll~=0 and roll or nil
+            -- Core's pose_step.
+            local com,rotation=body.position,body.rotation
+            if pose.trick_roll~=nil and pose.trick_roll~=0 then
+                com,rotation=Visual.trick_frame({com.x,com.y,com.z},rotation,pose)
+                check(com~=nil,"Core gets a drawn frame for the roll")
+            end
+            local input={bike={center_of_mass=com,rotation=rotation},articulation={crank_phase=crank,steer=steer~=0 and steer or nil}}
+            local out=poser:tick(10+i*STEP,input)
+            check(out.ok==true and out.plan~=nil,"the pose is sent: "..tostring(out.reason))
+            local plan=MP.compose(input)
+            local P,T=plan.planned,plan.targets
+            local m=Visual.from_sample(body,pose)
+            check(m~=nil,"the bike is drawn")
+            local B={}
+            for _,e in ipairs(BIKE_POINTS) do B[e[1]]=part_world(m[e[2]],e[2],e[3]) end
+            local wheels={{B.rear_hub,unit({m[3][1],m[3][2],m[3][3]})},{B.front_hub,unit({m[4][1],m[4][2],m[4][3]})}}
+            -- The hands and feet stay on what is drawn.
+            for k=1,2 do
+                w.held=math.max(w.held,len(sub(B[k==1 and "left_grip" or "right_grip"],v3(T.grips[k]))),
+                    len(sub(B[k==1 and "left_pedal" or "right_pedal"],v3(T.spindles[k]))))
+            end
+            local joints={}
+            for id,e in out.plan.pose do
+                local p=e.place
+                joints[id]={position=p.position and v3(p.position) or nil,rotation=p.rotation and {p.rotation[1],p.rotation[2],p.rotation[3],p.rotation[4]} or nil}
+            end
+            local row={hips=v3(out.plan.targets.hips),joints=joints,wrists={v3(T.wrists[1]),v3(T.wrists[2])},ankles={v3(T.ankles[1]),v3(T.ankles[2])}}
+            rows[i]=row
+            for _,limb in ipairs({"left_arm","right_arm","left_leg","right_leg"}) do
+                if plan.diagnostics.limbs[limb].clamped then w.clamped+=1 end
+            end
+            local hips,chest,neck=v3(T.hips),P.torso[45].position,P.torso[101].position
+            local bars1,bars2=B.left_grip,B.right_grip
+            for _,arm in ipairs({"left_arm","right_arm"}) do
+                local A=P[arm]
+                w.arm_torso=math.min(w.arm_torso,apart(A.middle,A.tip,hips,chest)-.13-.045,apart(A.middle,A.tip,chest,neck)-.13-.045)
+                for _,leg in ipairs({"left_leg","right_leg"}) do
+                    local L=P[leg]
+                    w.arm_leg=math.min(w.arm_leg,apart(A.middle,A.tip,L.root,L.middle)-.12,apart(A.middle,A.tip,L.middle,L.tip)-.10)
+                end
+            end
+            w.legs=math.min(w.legs,apart(P.left_leg.root,P.left_leg.middle,P.right_leg.root,P.right_leg.middle)-.14,
+                apart(P.left_leg.middle,P.left_leg.tip,P.right_leg.middle,P.right_leg.tip)-.10)
+            w.torso_bars=math.min(w.torso_bars,apart(hips,chest,bars1,bars2)-.13-.02,apart(chest,neck,bars1,bars2)-.13-.02)
+            local seat=G.capsules[5]
+            local sa,sb=part_world(m[1],1,seat.a),part_world(m[1],1,seat.b)
+            -- Every drawn point: the rider's joints, a toe and the head's top, the bike's points and the tyres' rims.
+            local drawn={hips,P.torso[42].position,chest,neck,P.torso[103].position,add(P.torso[103].position,qturn(P.torso[103].rotation,{.20,0,0}))}
+            local segments={}
+            for _,limb in ipairs({"left_arm","right_arm","left_leg","right_leg"}) do
+                local L=P[limb]
+                drawn[#drawn+1],drawn[#drawn+2],drawn[#drawn+3]=L.root,L.middle,L.tip
+                if limb=="left_arm" or limb=="right_arm" then
+                    segments[#segments+1]={L.middle,L.tip,.045};segments[#segments+1]={L.root,L.middle,.05}
+                else
+                    local toe=add(L.tip,qturn(L.tip_rotation,{.15,0,0}))
+                    drawn[#drawn+1]=toe
+                    segments[#segments+1]={L.root,L.middle,.075};segments[#segments+1]={L.middle,L.tip,.05};segments[#segments+1]={L.tip,toe,.05}
+                    for _,tube in ipairs(TUBES) do
+                        local a1,b1=B[tube[2]],B[tube[3]]
+                        w.shin_frame=math.min(w.shin_frame,apart(L.middle,L.tip,a1,b1)-.05-tube[4],apart(L.tip,toe,a1,b1)-.05-tube[4])
+                    end
+                    w.thigh_saddle=math.min(w.thigh_saddle,apart(L.root,L.middle,sa,sb)-seat.radius-.075)
+                    w.leg_bars=math.min(w.leg_bars,apart(L.root,L.middle,bars1,bars2)-.075-.02,apart(L.middle,L.tip,bars1,bars2)-.05-.02)
+                end
+            end
+            for _,sg in ipairs(segments) do
+                for k=0,8 do
+                    local p=lerp(sg[1],sg[2],k/8)
+                    for _,wh in ipairs(wheels) do w.limb_wheel=math.min(w.limb_wheel,tyre(p,wh[1],wh[2])-sg[3]) end
+                end
+            end
+            for k=0,8 do
+                local p=lerp(hips,chest,k/8)
+                for _,wh in ipairs(wheels) do w.torso_wheel=math.min(w.torso_wheel,tyre(p,wh[1],wh[2])-.13) end
+            end
+            for _,p in B do drawn[#drawn+1]=p end
+            for _,wh in ipairs(wheels) do for _,p in ipairs(rim(wh[1],wh[2])) do drawn[#drawn+1]=p end end
+            for _,p in ipairs(drawn) do
+                w.low=math.min(w.low,p[2])
+                if s>0 then w.low_rolled=math.min(w.low_rolled,p[2]) end
+            end
+            if i>1 then
+                local before=rows[i-1]
+                for k=1,2 do
+                    w.wrist=math.max(w.wrist,len(sub(row.wrists[k],before.wrists[k])))
+                    w.ankle=math.max(w.ankle,len(sub(row.ankles[k],before.ankles[k])))
+                end
+                w.hips_step=math.max(w.hips_step,len(sub(row.hips,before.hips)))
+                for id,e in row.joints do
+                    local pe=before.joints[id]
+                    if pe and pe.rotation and e.rotation then w.turn=math.max(w.turn,qangle(pe.rotation,e.rotation)) end
+                end
+            end
+        end
+        for i=2,#rows-1 do
+            local a,b,cc=rows[i-1],rows[i],rows[i+1]
+            w.hips=math.max(w.hips,reversal(sub(b.hips,a.hips),sub(cc.hips,b.hips)))
+            for id,e in b.joints do
+                local ea,ec=a.joints[id],cc.joints[id]
+                if ea and ec and e.position and ea.position and ec.position then
+                    w.position=math.max(w.position,reversal(sub(e.position,ea.position),sub(ec.position,e.position)))
+                end
+                if ea and ec and e.rotation and ea.rotation and ec.rotation then
+                    local ez=i>2 and rows[i-2].joints[id] or nil
+                    local d0=ez and ez.rotation and rotation_step(ez.rotation,ea.rotation) or {0,0,0}
+                    local r=fresh_reversal(d0,rotation_step(ea.rotation,e.rotation),rotation_step(e.rotation,ec.rotation))
+                    if r>w.rotation then w.rotation,w.at=r,string.format("joint %d, row %d",id,i) end
+                end
+            end
+        end
+        w.rows=rows
+        return w
+    end
+    local CLEARANCES={"legs","arm_torso","arm_leg","shin_frame","thigh_saddle","limb_wheel","leg_bars","torso_bars","torso_wheel"}
+    local invert_worst={hips=0,hips_off=0,position=0,rotation=0,moving=0,turn=0,wrist=0,ankle=0,low=math.huge,held=0,clear=math.huge,runs=0}
+    local function judge_invert(name,c,phases)
+        local w=invert_measure(c,phases)
+        local r=invert_measure(c,table.create(#phases,0))
+        check(w.hips<=.001,string.format("%s: the hips never go out and back on one tick: %.4f m",name,w.hips))
+        -- The pivot's reason: the hips stay where the unrolled run has them on every step. The out-and-back above is
+        -- per tick and a smooth arc does not reverse inside one, so it misses a pivot off the hips: review-drawing's
+        -- mutant with the pivot 1 cm low moved the hips 14 mm out over the roll and passed it (0.14 mm as built).
+        local off=0
+        for i,row in ipairs(w.rows) do off=math.max(off,len(sub(row.hips,r.rows[i].hips))) end
+        check(off<=.001,string.format("%s: the hips are where the unrolled run has them on every step: %.4f m off",name,off))
+        invert_worst.hips_off=math.max(invert_worst.hips_off,off)
+        check(w.position<=.001,string.format("%s: no joint's place goes out and back on one tick: %.4f m",name,w.position))
+        check(w.rotation<=math.rad(2),string.format("%s: no joint turns out and back on one tick: %.2f degrees at %s",name,math.deg(w.rotation),w.at))
+        check(w.clamped==0 and r.clamped==0,name..": every hand and foot is within its limb's reach on every tick, none bent short")
+        check(w.held<1e-9,string.format("%s: the hands and feet are on the drawn grips and pedals: %.2e m",name,w.held))
+        check(w.low>=r.low-1e-6,string.format("%s: nothing is drawn lower than the lowest point at rest: %.4f m against %.4f",name,w.low,r.low))
+        check(w.wrist<=fastest and w.ankle<=fastest,string.format("%s: a wrist goes %.1f and an ankle %.1f cm a tick, the One Footer's ankle %.1f",
+            name,w.wrist*100,w.ankle*100,fastest*100))
+        for _,k in ipairs(CLEARANCES) do
+            check(w[k]>=r[k]-.001,string.format("%s: %s %.2f cm, %.2f at rest",name,k,w[k]*100,r[k]*100))
+            invert_worst.clear=math.min(invert_worst.clear,w[k]-r[k])
+        end
+        local W=invert_worst
+        W.runs+=1;W.hips=math.max(W.hips,w.hips);W.position=math.max(W.position,w.position);W.turn=math.max(W.turn,w.turn)
+        if c.crank_rate or c.steer_to then W.moving=math.max(W.moving,w.rotation) else W.rotation=math.max(W.rotation,w.rotation) end
+        W.wrist=math.max(W.wrist,w.wrist);W.ankle=math.max(W.ankle,w.ankle);W.low=math.min(W.low,w.low_rolled-r.low);W.held=math.max(W.held,w.held)
+        return w,r
+    end
+    local tapped,held=invert_phases(1),invert_phases(21)
+    case(function() -- The Invert at eight crank phases, the drawn steer the air allows, both sides, tapped and held.
+        check(#tapped==3+12+1+9+4 and tapped[15]==1 and tapped[16]==1 and tapped[17]<1,"the tap holds one step at full")
+        for _,sign in ipairs({1,-1}) do
+            for k=0,7 do
+                for _,steer in ipairs({0,.30,-.30,.56,-.56}) do
+                    local c={sign=sign,crank=LEVEL+k*PI/4,steer=steer}
+                    for label,phases in {tapped=tapped,held=held} do
+                        judge_invert(string.format("Invert %s, roll %+d, crank %.2f, steer %.2f",label,sign,c.crank,steer),c,phases)
+                    end
+                end
+            end
+        end
+    end)
+    case(function() -- And with the cranks pedalled through it (0.128 rad a step) or the bars swept from lock to lock.
+        for _,sign in ipairs({1,-1}) do
+            for k=0,3 do
+                for _,c in ipairs({{crank_rate=.128,steer=0},{crank_rate=-.128,steer=0},{steer=.56,steer_to=-.56},{steer=-.56,steer_to=.56}}) do
+                    c.sign,c.crank=sign,LEVEL+k*PI/2
+                    for label,phases in {tapped=tapped,held=held} do
+                        judge_invert(string.format("Invert %s, roll %+d, crank %.2f, %s",label,sign,c.crank,
+                            c.crank_rate and string.format("pedalled %.3f a step",c.crank_rate) or string.format("bars %.2f to %.2f",c.steer,c.steer_to)),c,phases)
+                    end
+                end
+            end
+        end
+        local W=invert_worst
+        print(string.format("Invert: hips at most %.3f mm from the unrolled run's",W.hips_off*1000))
+        print(string.format("Invert: %d runs; hips %.2f mm and joint places %.2f mm out and back; turn back %.2f degrees still, %.2f moving; "
+            .."a joint turns at most %.1f degrees a tick; wrist %.1f and ankle %.1f cm a tick; while rolled the lowest point is %.1f cm above rest's lowest; "
+            .."grips and pedals %.1e m off the drawn bike; clearances at worst %.2f cm against rest's",W.runs,W.hips*1000,W.position*1000,
+            math.deg(W.rotation),math.deg(W.moving),math.deg(W.turn),W.wrist*100,W.ankle*100,W.low*100,W.held,W.clear*100))
+    end)
+    case(function() -- Why the least hold: the adapter's tap without it (.996, 1, .961) turns a joint back more than 2 degrees.
+        local bare=invert_phases(0)
+        check(bare[14]<1 and bare[15]==1 and bare[16]<1,"without the hold the recovery begins on the step after full")
+        local least=math.huge
+        for _,sign in ipairs({1,-1}) do
+            for k=0,7 do
+                local w=invert_measure({sign=sign,crank=LEVEL+k*PI/4,steer=0},bare)
+                least=math.min(least,w.rotation)
+            end
+        end
+        check(least>math.rad(2),string.format("a tap with no step held at full turns a joint back %.2f degrees at the least",math.deg(least)))
+        print(string.format("Invert tapped with no hold: a joint turns back %.2f degrees at the least",math.deg(least)))
+    end)
     return {cases=cases,assertions=assertions}
 end
 return table.freeze(Tests)

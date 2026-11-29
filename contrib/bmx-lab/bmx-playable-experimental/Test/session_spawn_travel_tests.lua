@@ -98,7 +98,28 @@ function Tests.run()
     local expected=assert(Visual.from_sample(tr.sample(99,5)))[1]
     check(math.abs(tr.placed[13]-expected[13])<1e-5,"step five draws the body of step five")
     check(newest.sample.position.x==5,"and that body is the measured one")
+    -- Part I: the Invert's drawn roll (pose.trick_roll) is not one of the neutral pose's fields, so the handoff
+    -- sample drawn again only in a newer pose compares it by itself, nil being 0. Without that a pose rolled over
+    -- counted as the same as the upright one and the bike was not drawn laid over.
+    local rolled_owner,rf=fixture({session_renewable=true})
+    local handoff=rf.sample(2,1)
+    check(rolled_owner:follow_visual(handoff,16),"the first measured step is drawn")
+    local upright=assert(Visual.from_sample(handoff,Visual.neutral()))[1]
+    local placed=rf.sets
+    check(rolled_owner:follow_visual(handoff,17,Visual.neutral()) and rf.sets==placed,"the same sample upright is not drawn again")
+    local roll=Visual.neutral();roll.trick_roll=.7
+    local laid=assert(Visual.from_sample(handoff,roll))[1]
+    check(rolled_owner:follow_visual(handoff,18,roll) and rf.sets==placed+8,"the same sample rolled over is drawn again")
+    local moved=0 for i=1,16 do moved=math.max(moved,math.abs(laid[i]-upright[i])) end
+    check(moved>.1,"rolled, the frame is drawn laid over: "..moved)
+    for i=1,16 do check(math.abs(rf.placed[i]-laid[i])<1e-5,"in the rolled frame from_sample gives, entry "..i) end
+    local again=Visual.neutral();again.trick_roll=.7
+    check(rolled_owner:follow_visual(handoff,19,again) and rf.sets==placed+8,"the same roll again is not drawn again")
+    local zero=Visual.neutral();zero.trick_roll=0
+    check(rolled_owner:follow_visual(handoff,20,zero) and rf.sets==placed+16,"a roll back to 0 is drawn again")
+    for i=1,16 do check(math.abs(rf.placed[i]-upright[i])<1e-5,"upright as before, entry "..i) end
+    check(rolled_owner:follow_visual(handoff,21,Visual.neutral()) and rf.sets==placed+16,"and no roll is the same as 0")
 
-    return {cases=1,assertions=assertions,constructed=true,native_qualified=false}
+    return {cases=2,assertions=assertions,constructed=true,native_qualified=false}
 end
 return table.freeze(Tests)

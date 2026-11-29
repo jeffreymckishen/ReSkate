@@ -102,13 +102,52 @@ function V.neutral()
         barspin=0,tailwhip=0,movement_bike_pitch=0,movement_bike_roll=0,movement_bike_lift=0,movement_bike_shift=0}
 end
 local NEUTRAL=table.freeze(V.neutral())
+-- A trick's roll, pose.trick_roll in radians (nil or 0 when none): the Invert draws the whole bike and the rider
+-- laid over together, rigidly, while the physics body stays upright, which the user allowed in the air only ("Yes,
+-- in the air"; Ride clears the field on every grounded step). It is a turn of the drawn frame about the bike's own
+-- forward (+Z) through TRICK_ROLL_PIVOT, made on the measured centre of mass and rotation before anything is posed,
+-- so every part and every bone turn about the one world line. It is not an articulation: matrices and posed_point
+-- never read it, so the pegs (peg_geometry.lua) and the parked bike's rest frames stay on the physics body, and
+-- mounted_pose.lua, given the turned frame, maps its memo as for any other frame. A positive roll turns the bike's
+-- +Y toward its -X, the rider's right, for the stick pushed right. The Invert reaches pi/2; pi lays the bike upside
+-- down, and anything past it is a smaller roll the other way round.
+local ROLL_LIMIT=math.pi
+-- The hips of the neutral pose as mounted_pose composes them, in the bike's frame: (0, .9579, -.2878), measured by
+-- the Invert study's rigid designer. Turning about them leaves the hips where the physics has them, so they do not
+-- move at all through the roll, the best case if the game's camera follows a bone. 304 of 304 runs of the study's
+-- skeptic (invert_r_tests.lua) kept every joint's place 0.00 mm out and back about this point.
+V.TRICK_ROLL_PIVOT=table.freeze({0,.958,-.288})
+-- The pivot from the centre of mass, in the bike's frame: the arm the turn swings the centre of mass round.
+local ARM1,ARM2,ARM3=V.TRICK_ROLL_PIVOT[1]-G.com[1],V.TRICK_ROLL_PIVOT[2]-G.com[2],V.TRICK_ROLL_PIVOT[3]-G.com[3]
+-- The drawn frame for pose: the centre of mass com {x, y, z} and rotation q {x, y, z, w} turned by pose.trick_roll
+-- about the pivot's world line, as fresh tables of doubles. With no roll, nil or 0 (-0 too), the very com and q
+-- given, so the untouched path is the untouched numbers. nil for a roll valid_pose refuses or a frame that is not
+-- finite.
+function V.trick_frame(com,q,pose)
+    local roll=type(pose)=="table" and pose.trick_roll or nil
+    if roll==nil or roll==0 then return com,q end
+    if not M.finite(roll) or math.abs(roll)>ROLL_LIMIT or not M.vec(com) or type(q)~="table" then return nil end
+    local x,y,z,w=q[1],q[2],q[3],q[4]
+    if not (M.finite(x) and M.finite(y) and M.finite(z) and M.finite(w)) then return nil end
+    local s,c=math.sin(roll*.5),math.cos(roll*.5)
+    -- q times the turn {0, 0, s, c} about the bike's own +Z: the roll is the outermost turn of the drawn frame, so the
+    -- presentation's pitch, lift and shift stay as they are inside it.
+    local t1,t2,t3,t4=x*c+y*s,y*c-x*s,z*c+w*s,w*c-z*s
+    -- The pivot stays where it is in the world: com' = com + q (P - C) - q' (P - C).
+    local a1,a2,a3=turn3(x,y,z,w,ARM1,ARM2,ARM3)
+    local b1,b2,b3=turn3(t1,t2,t3,t4,ARM1,ARM2,ARM3)
+    return {com[1]+a1-b1,com[2]+a2-b2,com[3]+a3-b3},{t1,t2,t3,t4}
+end
 -- Whether pose is an articulation matrices accepts: a table with every field finite, and a lift and a shift, if it
--- has them, within LIFT_LIMIT and SHIFT_LIMIT, and a crankflip, if it has one, finite. The limb target names
--- Ride sends beside them are the rider's (mounted_pose.lua refuses an unknown one); no bike part reads them.
+-- has them, within LIFT_LIMIT and SHIFT_LIMIT, a crankflip, if it has one, finite, and a trick_roll, if it has one,
+-- finite and within ROLL_LIMIT. The limb target names Ride sends beside them are the rider's (mounted_pose.lua
+-- refuses an unknown one); no bike part reads them.
 function V.valid_pose(pose)
     if type(pose)~="table" then return false end
     for _,key in POSE_KEYS do if not M.finite(pose[key]) then return false end end
     if pose.crankflip~=nil and not M.finite(pose.crankflip) then return false end
+    local roll=pose.trick_roll
+    if roll~=nil and (not M.finite(roll) or math.abs(roll)>ROLL_LIMIT) then return false end
     local up=pose.movement_bike_lift
     if up~=nil and (not M.finite(up) or math.abs(up)>LIFT_LIMIT) then return false end
     local along=pose.movement_bike_shift
@@ -146,7 +185,16 @@ function V.from_sample(sample,pose)
     local q=rotation(sample.rotation)
     if not q then return nil,"invalid measured rotation" end
     local p=sample.position
-    local root=M.sub({p.x,p.y,p.z},M.turn(q,G.com))
+    local com={p.x,p.y,p.z}
+    -- The drawn frame turned by a trick's roll; with none the numbers are those this always drew. Only the follow
+    -- visual and the parked bike's first frame come here.
+    local roll=type(pose)=="table" and pose.trick_roll or nil
+    if roll~=nil and roll~=0 then
+        if not V.valid_pose(pose) then return nil,"invalid articulation" end
+        com,q=V.trick_frame(com,q,pose)
+        if not com then return nil,"invalid measured position" end
+    end
+    local root=M.sub(com,M.turn(q,G.com))
     return V.matrices(root,q,pose)
 end
 function V.definition(root,orientation)

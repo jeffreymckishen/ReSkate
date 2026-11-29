@@ -99,7 +99,9 @@ local function same_pose(a,b)
     for key,value in NEUTRAL do
         if (a and a[key] or value)~=(b and b[key] or value) then return false end
     end
-    return true
+    -- The Invert's roll is not a neutral field (bike_visual.lua trick_frame), so it is compared here, nil being 0:
+    -- without it a handoff pose rolled over counted as the same as an upright one and was not drawn.
+    return (a and a.trick_roll or 0)==(b and b.trick_roll or 0)
 end
 local function valid(sample) return valid_matrices(sample)~=nil end
 local function floor_root(api,root,actor_y)

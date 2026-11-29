@@ -737,7 +737,7 @@ function Tests.run()
             {"LB+RT",{lb=true,rt=true}},{"RB+LT",{rb=true,lt=true}},{"LB+RB",{lb=true,rb=true}}}
         local want={LB={0,0,36,34,34,34,36,0},RB={0,0,42,44,44,44,42,0},LT={0,0,66,66,66,66,66,0},
             RT={0,0,72,72,72,72,72,0},["LT+RT"]={0,0,52,52,54,56,56,0},["LB+RT"]={0,0,0,0,0,0,0,0},
-            ["RB+LT"]={0,0,0,0,0,0,0,0},["LB+RB"]={0,0,0,24,24,24,0,0}}
+            ["RB+LT"]={0,0,0,0,0,0,0,0},["LB+RB"]={0,0,22,24,24,24,0,0}}
         local angles={0,45,90,131,180,229,270,311}
         local wrong={}
         for _,row in ipairs(sets) do
@@ -1267,9 +1267,12 @@ function Tests.run()
     -- hop_give_back), back (Forces' hop_give_back, m/s), up (the upward speed on the first air sample after it, as
     -- Ride's flight record reads the take-off) and air (its flight's air samples, to the first grounded one).
     -- options: ground (a sim_world-shaped profile), speed (4 by default) and pitch (degrees, nose down negative: the
-    -- bike starts on its front wheel, its rear one on the ground above, as astride a step).
+    -- bike starts on its front wheel, its rear one on the ground above, as astride a step). Part I adds drop: no first
+    -- hop, the first flight a roll off the ground's ledge (as slice 3's physics review, probe_thl.lua), and hops[1]
+    -- the hop R3 makes after it.
     local function pipeline(press,settings,options)
         options=options or {}
+        local first_hops=options.drop and 0 or 1
         local ground_shape=options.ground or terrain
         local stager,mapping=Stage.new(),Mapping.new(settings)
         local b,wh=World.place(ground_shape,{speed=options.speed or 4})
@@ -1281,7 +1284,7 @@ function Tests.run()
         end
         check(mapping:observe(frame(1,false),{grounded=true,focused=true,menu_open=false,rotation_reserved=false}).valid,
             "the pipeline's Mapping primes")
-        local prev,integrated,touch,air,ground,hops=nil,nil,nil,false,0,{}
+        local prev,integrated,touch,air,ground,hops,refused=nil,nil,nil,false,0,{},{}
         for step=1,240 do
             if integrated then check(mapping:retire_hop(integrated,"accepted"),"the pipeline retires its hop");integrated=nil end
             local samples=contacts(b,ground_shape)
@@ -1291,9 +1294,10 @@ function Tests.run()
                 flying.up=flying.up or b.linear_velocity[2]
                 if not flying.landed then flying.air+=1 end
             elseif flying and grounded and flying.air>0 then flying.landed=true end
-            if #hops==1 and not grounded then air=true end
-            if #hops==1 and air and grounded then ground+=1;touch=touch or step end
-            local r3=step==(options.hop_step or 8) or #hops==1 and press({step=step,ground=ground})==true
+            if #hops==first_hops and not grounded then air=true end
+            if #hops==first_hops and air and grounded then ground+=1;touch=touch or step end
+            local r3=first_hops==1 and step==(options.hop_step or 8)
+                or #hops==first_hops and press({step=step,ground=ground})==true
             local row=mapping:observe(frame(step+1,r3),{grounded=grounded,focused=true,menu_open=false,rotation_reserved=false})
             check(row.valid,"the pipeline's frame is observed: "..tostring(row.issue))
             local controls=mapping:controls({physics_epoch=newproxy(),h=h,grounded=grounded,rotation_reserved=false})
@@ -1306,8 +1310,16 @@ function Tests.run()
             local forecast,folded=InFlight.fold(h,tuning.gravity,inflight,b,samples)
             check(forecast~=nil and stager:admit_measured(b),"the pipeline's fold and envelope")
             local model,candidate=stager:preview(h,forecast,wh,folded,controls.force_controls)
-            check(model.valid,"the pipeline's Stage: "..tostring(model.issue))
-            stager:_adopt(candidate)
+            if not model.valid and options.drop then
+                -- A drop's landing may come in deeper than Stage admits: that step sends nothing, as the review's probe
+                -- did it, and the refusal is returned for the case to place.
+                refused[#refused+1]={step=step,issue=model.issue,ground=ground}
+                stager:invalidate_continuity()
+                model={valid=true,force={0,0,0},torque={0,0,0},hop_impulse={0,0,0},hop_applied=false,wheels=wh}
+            else
+                check(model.valid,"the pipeline's Stage: "..tostring(model.issue))
+                stager:_adopt(candidate)
+            end
             if model.hop_applied then
                 check(mapping:claim_hop(model.hop_event_id),"the pipeline's hop is owned")
                 hops[#hops+1]={step=step,early=controls.hop.early,y=b.center_of_mass[2],top=-math.huge,
@@ -1321,7 +1333,7 @@ function Tests.run()
             prev,wh=model,model.wheels
         end
         for _,hop in ipairs(hops) do hop.rise=hop.top-hop.y end
-        return hops,touch,mapping
+        return hops,touch,mapping,refused
     end
     case("c8 step 1: a second hop made on the first grounded update rises fully in the delayed pipeline",function()
         -- Measured for the slice 2 decision: from 4 m/s a full hop rises 0.610 m, and a second R3 on the first, second
@@ -1453,15 +1465,22 @@ function Tests.run()
     -- Round 17, part C and part N, the input side: LT+RT straight back picks the Crankflip (54), LB+RB on the back
     -- three slots the Suicide No Hander (24), with both shoulders down on the step it picks; one shoulder with the
     -- stick out still picks its own trick at once (c11 pins every other cell).
-    case("n1 the Crankflip and the No Hander turn neither the bars nor the tail",function()
-        for _,row in ipairs({{{lt=true,rt=true},54},{{lb=true,rb=true},24}}) do
+    case("n1 the Crankflip, the No Hander and the Invert turn neither the bars nor the tail",function()
+        -- The pad held three air steps: the Crankflip and the Invert pick on the third (part I's CELL_SETTLE_SECONDS,
+        -- the Invert's since F3), the No Hander on the first.
+        for _,row in ipairs({{{lt=true,rt=true},54,180,3},{{lb=true,rb=true},24,180,1},{{lb=true,rb=true},22,90,3}}) do
             local r=rider()
             r.air()
-            local pad={deg=180}
+            local pad={deg=row[3]}
             for key,value in pairs(row[1]) do pad[key]=value end
-            local a,id=r.air(pad)
-            check(id==row[2] and a.handlebar=="none" and a.tailwhip=="none",
-                string.format("%d on the step: %s %s %s",row[2],tostring(id),a.handlebar,a.tailwhip))
+            local seen={}
+            for i=1,3 do
+                local a,id=r.air(pad)
+                if id then seen[#seen+1]={i,id,a.handlebar,a.tailwhip} end
+            end
+            local got=seen[1] or {0,0,"",""}
+            check(#seen==1 and got[1]==row[4] and got[2]==row[2] and got[3]=="none" and got[4]=="none",
+                string.format("%d on step %d: %d on step %d, %s %s, %d picks",row[2],row[4],got[2],got[1],got[3],got[4],#seen))
         end
     end)
     case("n2 the No Hander needs both shoulders down on the step it picks",function()
@@ -1491,9 +1510,11 @@ function Tests.run()
         check(picks[3]==34 and list(picks)=="3:34 4:24","LB then RB with the stick out: "..list(picks))
     end)
     case("n4 split triggers with the stick back make a Crankflip",function()
-        local rows={{lt=true},{deg=180,lt=true},{deg=180,lt=true},{deg=180,lt=true,rt=true},{deg=180,lt=true,rt=true}}
+        -- RT's press renews the selection, so the Crankflip's wait (CRANK_SETTLE_SECONDS) runs from RT: its third step.
+        local rows={{lt=true},{deg=180,lt=true},{deg=180,lt=true},{deg=180,lt=true,rt=true},{deg=180,lt=true,rt=true},
+            {deg=180,lt=true,rt=true},{deg=180,lt=true,rt=true}}
         local picks=fly(rows)
-        check(only(picks,5,54),"LT, the stick back, RT two steps later: a Crankflip, never 66: "..list(picks))
+        check(only(picks,7,54),"LT, the stick back, RT two steps later: a Crankflip on RT's third step, never 66: "..list(picks))
         -- The Return chord made in the air with the stick back picks the No Hander (known and accepted, the contract).
         rows={}
         for _=1,3 do rows[#rows+1]={deg=180,lb=true} end
@@ -1503,8 +1524,389 @@ function Tests.run()
         picks=fly(rows)
         check(picks[5]==24,"LB+RB with the stick back in the air: the No Hander: "..list(picks))
     end)
-    -- Round 17, part P, the input side: an R3 hop on a landing's first LANDING_GIVE_BACK_UPDATES (4) grounded updates
-    -- after a flight of at least 0.10 s is sent with hop_landing, the update's number (input.lua).
+    -- Part I, the input side: LB+RB with the stick to the right (slot 2) picks the Invert (22); and the Crankflip and
+    -- (F3) the Invert wait CELL_SETTLE_SECONDS (2 steps) so a curved flick through their cells still picks the
+    -- neighbour it picked before (F2, F3): held there, the stick picks them on its third step out.
+    case("i1 LB+RB to the right is the Invert, on the third step, with no bar or tail turn, slot 2 alone",function()
+        -- Slot 2 runs from 67.5 to 112.5 degrees; slot 1 below never selects, slot 3 above is the No Hander's, which
+        -- does not wait.
+        for _,row in ipairs({{60,nil},{70,22,3},{90,22,3},{110,22,3},{115,24,1},{180,24,1},{245,24,1},{250,nil},{270,nil}}) do
+            local r=rider()
+            r.air()
+            local seen={}
+            for i=1,6 do
+                local a,id=r.air({deg=row[1],lb=true,rb=true})
+                if id then seen[#seen+1]=i..":"..id..":"..a.handlebar..":"..a.tailwhip end
+            end
+            local want=row[2] and {row[3]..":"..row[2]..":none:none"} or {}
+            check(table.concat(seen," ")==table.concat(want," "),
+                string.format("LB+RB at %d degrees: %s",row[1],table.concat(seen," ")))
+        end
+        -- The stick first, then both shoulders on one step (the press renews the wait); both held, then the stick.
+        local rows={{deg=90}}
+        for _=1,5 do rows[#rows+1]={deg=90,lb=true,rb=true} end
+        check(only(fly(rows),5,22),"the stick right, then both shoulders on one step: on the press's third step: "..list(fly(rows)))
+        rows={{lb=true,rb=true},{lb=true,rb=true}}
+        for _=1,5 do rows[#rows+1]={deg=90,lb=true,rb=true} end
+        check(only(fly(rows),6,22),"both held, then the stick right: on its third step out: "..list(fly(rows)))
+    end)
+    case("i2 the Invert needs both shoulders down with the stick in its cell",function()
+        local rows={{lb=true,rb=true},{lb=true,rb=true},{lb=true},{deg=90,lb=true}}
+        for _=1,8 do rows[#rows+1]={deg=90,lb=true} end
+        local picks=fly(rows)
+        check(none(picks),"RB let go a step before the stick right: nothing, not the Invert nor a One Hander: "..list(picks))
+        rows={{lb=true,rb=true},{rb=true},{deg=90,rb=true}}
+        for _=1,8 do rows[#rows+1]={deg=90,rb=true} end
+        picks=fly(rows)
+        check(none(picks),"LB let go a step before the stick right: nothing: "..list(picks))
+        -- Let go the same way and the stick then let go too, before the wait ends: still nothing (the latch was never
+        -- set, both shoulders never down with the stick out).
+        picks=fly({{lb=true,rb=true},{lb=true,rb=true},{lb=true},{deg=90,lb=true},{}})
+        check(none(picks),"RB let go a step before a one-step stick: nothing: "..list(picks))
+        -- Without the rule (one shoulder let go within the pre window counted), these picked 22: the same chords with
+        -- both still down pick it.
+        rows={{lb=true,rb=true},{lb=true,rb=true},{lb=true,rb=true}}
+        for _=1,5 do rows[#rows+1]={deg=90,lb=true,rb=true} end
+        check(only(fly(rows),7,22),"both still down: the Invert on the stick's third step: "..list(fly(rows)))
+    end)
+    case("i3 one shoulder with the stick right still picks its own trick at once",function()
+        check(only(fly({{deg=90,lb=true}}),2,36),"LB and the stick right: One Hander Left on the step")
+        check(only(fly({{deg=90,rb=true}}),2,42),"RB and the stick right: One Hander Right on the step")
+        -- LB a step before RB with the stick already right is the one hander; RB's press then makes a fresh selection
+        -- on its own step, which waits two steps and picks the Invert, refused by the adapter as busy while the pose is
+        -- on (as n3 for the No Hander, which does not wait).
+        local picks=fly({{deg=90},{deg=90,lb=true},{deg=90,lb=true,rb=true},{deg=90,lb=true,rb=true},
+            {deg=90,lb=true,rb=true},{deg=90,lb=true,rb=true}})
+        check(list(picks)=="3:36 6:22","LB then RB with the stick right: "..list(picks))
+    end)
+    case("i4 the Return chord made in the air with the stick right picks the Invert",function()
+        -- Known and accepted (part I's contract), as n4 for the No Hander with the stick back. LB and the stick are the
+        -- One Hander Left; RB's press opens the Invert's selection, which picks two steps later.
+        local rows={{lb=true},{deg=90,lb=true},{deg=90,lb=true},{deg=90,lb=true,rb=true},{deg=90,lb=true,rb=true,r3=true},
+            {deg=90,lb=true,rb=true},{deg=90,lb=true,rb=true}}
+        local picks=fly(rows)
+        check(list(picks)=="3:36 7:22","LB+RB with the stick right in the air: the Invert: "..list(picks))
+    end)
+    -- Every set at every 15 degrees, chord and stick on together from the step after take-off, as the input picked at
+    -- 1ab6e55d (slice 3, before part I): the trick and its air step, '-' for none. Part I changes two things in it, and
+    -- only those: LB+RB at 75 to 105 degrees picks 22, and LT+RT's back cell picks 54, each on step 4, two steps after
+    -- the step the chord and stick are on together (F2, F3). Measured by this case on 1ab6e55d's input.lua.
+    local held_1ab6e55d={
+        LB="- - - - - 36@2 36@2 36@2 34@2 34@2 34@2 34@2 34@2 34@2 34@2 34@2 34@2 36@2 36@2 36@2 - - - -",
+        RB="- - - - - 42@2 42@2 42@2 44@2 44@2 44@2 44@2 44@2 44@2 44@2 44@2 44@2 42@2 42@2 42@2 - - - -",
+        LT="- - - - - 66@6 66@6 66@6 66@6 66@6 66@6 66@6 66@6 66@6 66@6 66@6 66@6 66@6 66@6 66@6 - - - -",
+        RT="- - - - - 72@6 72@6 72@6 72@6 72@6 72@6 72@6 72@6 72@6 72@6 72@6 72@6 72@6 72@6 72@6 - - - -",
+        ["LT+RT"]="- - - - - 52@2 52@2 52@2 52@2 52@2 54@2 54@2 54@2 54@2 54@2 56@2 56@2 56@2 56@2 56@2 - - - -",
+        ["LB+RT"]="- - - - - - - - - - - - - - - - - - - - - - - -",
+        ["RB+LT"]="- - - - - - - - - - - - - - - - - - - - - - - -",
+        ["LB+RB"]="- - - - - - - - 24@2 24@2 24@2 24@2 24@2 24@2 24@2 24@2 24@2 - - - - - - -",
+    }
+    local function held_picks(set)
+        local out={}
+        for deg=0,345,15 do
+            local rows={}
+            for i=1,8 do
+                local pad={deg=deg}
+                for key,value in pairs(set) do pad[key]=value end
+                rows[i]=pad
+            end
+            local picks=fly(rows)
+            local text={}
+            for _,step in ipairs((function() local s={} for i in pairs(picks) do s[#s+1]=i end table.sort(s) return s end)()) do
+                text[#text+1]=picks[step].."@"..step
+            end
+            out[#out+1]=#text==0 and "-" or table.concat(text,"+")
+        end
+        return out
+    end
+    case("i5 every other cell of every set picks what it picked at 1ab6e55d",function()
+        local sets={{"LB",{lb=true}},{"RB",{rb=true}},{"LT",{lt=true}},{"RT",{rt=true}},{"LT+RT",{lt=true,rt=true}},
+            {"LB+RT",{lb=true,rt=true}},{"RB+LT",{rb=true,lt=true}},{"LB+RB",{lb=true,rb=true}}}
+        local wrong,seen={},{}
+        for _,row in ipairs(sets) do
+            local got=held_picks(row[2])
+            local old=held_1ab6e55d[row[1]] or ""
+            local want={}
+            for i,cell in ipairs(string.split(old," ")) do
+                local deg=(i-1)*15
+                if row[1]=="LB+RB" and deg>=75 and deg<=105 and cell=="-" then cell="22@4"
+                elseif cell=="54@2" then cell="54@4" end
+                want[i]=cell
+            end
+            seen[#seen+1]=row[1].."="..table.concat(got," ")
+            if table.concat(got," ")~=table.concat(want," ") then wrong[#wrong+1]=row[1].."="..table.concat(got," ") end
+        end
+        check(#wrong==0,"held cells differ: "..table.concat(wrong,"; ").." || all: "..table.concat(seen,"; "))
+    end)
+    -- F2: the sweep cases of slice 3's review (probe_sweep.lua, LT+RT held, the stick for k steps at the first angle
+    -- and then at the second) and what each picked at 7d6fb151 (sweep_old.txt): the Tailwhip on the step the stick
+    -- reaches the second angle. The review's step 1 is fly's step 2.
+    case("f1 a curved flick through the back cell picks the Tailwhip, as at 7d6fb151",function()
+        local sweeps={{180,135,52,"right"},{180,225,56,"left"},{180,90,52,"right"},{180,270,56,"left"},
+            {165,140,52,"right"},{195,220,56,"left"},{180,120,52,"right"},{180,240,56,"left"}}
+        local wrong={}
+        for _,row in ipairs(sweeps) do
+            for k=1,2 do
+                local r=rider()
+                r.air()
+                local seen={}
+                for i=1,10 do
+                    local a,id=r.air({deg=i<=k and row[1] or row[2],lt=true,rt=true})
+                    if id then seen[#seen+1]=i..":"..id..(a.tailwhip~="none" and a.tailwhip or "") end
+                end
+                local want=(k+1)..":"..row[3]..row[4]
+                if table.concat(seen," ")~=want then
+                    wrong[#wrong+1]=string.format("%d>%d k%d %s, not %s",row[1],row[2],k,table.concat(seen," "),want)
+                end
+            end
+        end
+        check(#wrong==0,"the sweep: "..table.concat(wrong,", "))
+    end)
+    case("f2 the stick held straight back with both triggers picks the Crankflip on its third step out",function()
+        local rows={}
+        for _=1,8 do rows[#rows+1]={deg=180,lt=true,rt=true} end
+        check(only(fly(rows),4,54),"chord and stick together: 54 on the third step, nothing before: "..list(fly(rows)))
+        rows={{lt=true,rt=true},{lt=true,rt=true}}
+        for _=1,8 do rows[#rows+1]={deg=180,lt=true,rt=true} end
+        check(only(fly(rows),6,54),"both triggers held, then the stick: on its third step out: "..list(fly(rows)))
+        -- Through Mapping's whole milliseconds, two steps are 33 ms, short of 2/60 s: still the third step, not the fourth.
+        local m=Input.new()
+        local function step(deg,grounded,ms)
+            local a=deg and math.rad(deg)
+            return m:update({available=true,right_x=a and math.sin(a) or 0,right_y=a and math.cos(a) or 0,
+                left_trigger=1,right_trigger=1},{grounded=grounded},ms/1000)
+        end
+        for _=1,3 do m:update({available=true},{grounded=true},.017) end
+        step(nil,false,17)
+        local got={}
+        for i,ms in ipairs({16,17,16,17,17}) do got[i]=step(180,false,ms).movement end
+        check(got[1]==catalog.none and got[2]==catalog.none and got[3]==54 and got[4]==catalog.none,
+            "in 16 and 17 ms steps the Crankflip on the third step out: "..table.concat(got," "))
+    end)
+    case("f3 the stick let go while the Crankflip waits picks it on the let-go step",function()
+        check(only(fly({{deg=180,lt=true,rt=true},{lt=true,rt=true},{lt=true,rt=true},{lt=true,rt=true}}),3,54),
+            "out one step, let go with the triggers held: 54 as it is let go")
+        check(only(fly({{deg=180,lt=true,rt=true},{},{},{}}),3,54),"out one step, the stick and triggers let go together: 54")
+        check(only(fly({{deg=180,lt=true,rt=true},{deg=180,lt=true,rt=true},{lt=true,rt=true},{}}),4,54),
+            "out two steps, then let go: 54 as it is let go")
+        -- Eased to part way (0.45 to 0.70) the selection is still open, and the wait runs out on the third step.
+        check(only(fly({{deg=180,lt=true,rt=true},{deg=180,mag=raw_of(.6),lt=true,rt=true},{deg=180,mag=raw_of(.6),lt=true,rt=true}}),4,54),
+            "eased part way: 54 when the wait runs out")
+    end)
+    case("f4 triggers pressed after the stick wait from the press",function()
+        -- The stick out first with no modifier opens a selection; both triggers pressed while it waits renew it, so the
+        -- Crankflip comes on the press's third step.
+        local rows={{deg=180},{deg=180,lt=true,rt=true}}
+        for _=1,6 do rows[#rows+1]={deg=180,lt=true,rt=true} end
+        check(only(fly(rows),5,54),"the stick, then both triggers: 54 on the press's third step: "..list(fly(rows)))
+        -- Pressed after the stick's selection has closed (on its fifth step with no modifier), the press opens a new one.
+        rows={{deg=180},{deg=180},{deg=180},{deg=180},{deg=180},{deg=180,lt=true,rt=true}}
+        for _=1,6 do rows[#rows+1]={deg=180,lt=true,rt=true} end
+        check(only(fly(rows),9,54),"the stick for five steps, then both triggers: 54 on the press's third step: "..list(fly(rows)))
+        -- A single trigger's wait first (LT, the stick back would be a One Footer once it closes), then RT: from RT.
+        rows={{deg=180,lt=true},{deg=180,lt=true,rt=true}}
+        for _=1,6 do rows[#rows+1]={deg=180,lt=true,rt=true} end
+        check(only(fly(rows),5,54),"LT with the stick, RT a step later: 54 on RT's third step, never 66: "..list(fly(rows)))
+        -- While it waits the stick may still go on to a Tailwhip cell, and that picks at once.
+        rows={{deg=180},{deg=180,lt=true,rt=true},{deg=135,lt=true,rt=true}}
+        for _=1,6 do rows[#rows+1]={deg=135,lt=true,rt=true} end
+        check(only(fly(rows),4,52),"the press waits, the stick on to 135: the Tailwhip Right there: "..list(fly(rows)))
+    end)
+    -- The Crankflip's wait is for a selection that may still pick; a slot change back onto the Crankflip just picked
+    -- (the same trick) is dropped at once, as for every other trick. review-controls' mutant with the wait ignoring
+    -- 'same' passed every case: with both triggers every selecting slot is built, so only a jump through a slot that
+    -- does not select (0, 1, 7) comes back to slot 4 with no pick between.
+    case("f5 the stick back onto the Crankflip just picked through a cell that picks nothing is dropped as same at once",function()
+        local r=rider();r.air()
+        local got={}
+        for i=1,3 do local _,id=r.air({deg=180,lt=true,rt=true});got[i]=id end
+        check(got[1]==nil and got[2]==nil and got[3]==54,"the Crankflip on the third step out")
+        local c=r.m:trick_counts()
+        local same,committed=c.same,c.committed
+        local _,away=r.air({deg=0,lt=true,rt=true})
+        check(away==nil and r.m:trick_counts().same==same,"straight forward, slot 0, picks nothing")
+        local _,back=r.air({deg=180,lt=true,rt=true})
+        c=r.m:trick_counts()
+        check(back==nil and c.same==same+1 and c.committed==committed,
+            "back in the Crankflip's cell: the same trick, dropped on that very step: same "..c.same-same)
+        for _=1,3 do
+            local _,id=r.air({deg=180,lt=true,rt=true})
+            check(id==nil,"and nothing picks after it")
+        end
+        c=r.m:trick_counts()
+        check(c.same==same+1 and c.committed==committed,"counted once")
+    end)
+    -- F3: the Invert waits as the Crankflip does. Part I's review (probe_sweep2.lua, LB+RB held, the stick at 90
+    -- degrees for k steps and then at the second angle; sw_pkg_1ab6e55d.txt) found eight cases, 'sweep s2 90>180' k1 and
+    -- k2 and 'curve s2 90>135' and '90>180' k1 to k3, that picked the No Hander at 1ab6e55d and the Invert, the No
+    -- Hander then refused busy, in part I as built. 'sweep' and 'curve' 90>180 are one pad here. The review's step 1 is
+    -- this case's step 1 (the step after the take-off). k1 and k2 pick 24 on step k+1 as at 1ab6e55d; k3 keeps the stick
+    -- in the cell for three steps, so the Invert picks there and the No Hander after it, as F2's k3 stays the Crankflip.
+    case("f6 a curved flick through the Invert's cell picks the No Hander, as at 1ab6e55d",function()
+        local wrong={}
+        for _,second in ipairs({135,180}) do
+            for k=1,3 do
+                local r=rider()
+                r.air()
+                local seen={}
+                for i=1,10 do
+                    local a,id=r.air({deg=i<=k and 90 or second,lb=true,rb=true})
+                    if id then seen[#seen+1]=i..":"..id..(a.handlebar~="none" and a.handlebar or "")..(a.tailwhip~="none" and a.tailwhip or "") end
+                end
+                local want=k<3 and (k+1)..":24" or "3:22 4:24"
+                if table.concat(seen," ")~=want then
+                    wrong[#wrong+1]=string.format("90>%d k%d %s, not %s",second,k,table.concat(seen," "),want)
+                end
+            end
+        end
+        check(#wrong==0,"the sweep: "..table.concat(wrong,", "))
+    end)
+    case("f7 the stick held right with both shoulders picks the Invert on its third step out",function()
+        local rows={}
+        for _=1,8 do rows[#rows+1]={deg=90,lb=true,rb=true} end
+        check(only(fly(rows),4,22),"chord and stick together: 22 on the third step, nothing before: "..list(fly(rows)))
+        rows={{lb=true,rb=true},{lb=true,rb=true}}
+        for _=1,8 do rows[#rows+1]={deg=90,lb=true,rb=true} end
+        check(only(fly(rows),6,22),"both shoulders held, then the stick: on its third step out: "..list(fly(rows)))
+        -- Through Mapping's whole milliseconds, two steps are 33 ms, short of 2/60 s: still the third step, not the fourth.
+        local m=Input.new()
+        local function step(deg,grounded,ms)
+            local a=deg and math.rad(deg)
+            return m:update({available=true,right_x=a and math.sin(a) or 0,right_y=a and math.cos(a) or 0,
+                left_shoulder=deg~=nil,right_shoulder=deg~=nil},{grounded=grounded},ms/1000)
+        end
+        for _=1,3 do m:update({available=true},{grounded=true},.017) end
+        step(nil,false,17)
+        local got={}
+        for i,ms in ipairs({16,17,16,17,17}) do got[i]=step(90,false,ms).movement end
+        check(got[1]==catalog.none and got[2]==catalog.none and got[3]==22 and got[4]==catalog.none and got[5]==catalog.none,
+            "in 16 and 17 ms steps the Invert on the third step out: "..table.concat(got," "))
+    end)
+    -- The latch: both shoulders down on a step of the wait with the stick out in the cell is enough, so a short tap of
+    -- the whole chord, let go in any order, gets the Invert on the let-go step as the Crankflip's short tap does.
+    case("f8 the stick let go while the Invert waits picks it on the let-go step, the shoulders let go or held",function()
+        local B={deg=90,lb=true,rb=true}
+        for _,row in ipairs({
+            {"out one step, the shoulders held as it is let go",{B,{lb=true,rb=true},{lb=true,rb=true}},3},
+            {"out one step, the shoulders let go with it",{B,{},{}},3},
+            {"out one step, RB let go with it and LB held",{B,{lb=true},{lb=true}},3},
+            {"out two steps, the shoulders held as it is let go",{B,B,{lb=true,rb=true},{}},4},
+            {"out two steps, the shoulders let go with it",{B,B,{},{}},4},
+            {"out two steps, the shoulders let go a step before it",{B,{deg=90},{},{}},4},
+            {"out two steps, LB let go a step before it, RB with it",{B,{deg=90,rb=true},{},{}},4},
+            -- Eased to part way (0.45 to 0.70) the selection is still open, the shoulders let go, and the wait runs out.
+            {"eased part way, the shoulders let go",{B,{deg=90,mag=raw_of(.6)},{deg=90,mag=raw_of(.6)}},4},
+        }) do
+            local picks=fly(row[2])
+            check(only(picks,row[3],22),row[1]..": 22 on step "..row[3]..": "..list(picks))
+        end
+        -- A shoulder let go before the stick reached the cell never set the latch (i2): the let-go picks nothing.
+        local picks=fly({{lb=true,rb=true},{rb=true},{deg=90,rb=true},{}})
+        check(none(picks),"LB let go before the stick, the stick let go a step later: nothing: "..list(picks))
+        -- Nor does a chord pressed only as the stick comes in: both were never down with the stick out.
+        picks=fly({{deg=90},{lb=true,rb=true},{lb=true,rb=true}})
+        check(none(picks),"the stick right alone, both shoulders pressed as it is let go: nothing: "..list(picks))
+        -- But pressed with the stick eased part way (0.6, still above trick_rearm, the read slot still the Invert's)
+        -- they set the latch, and the selection the stick opened picks it on its third step. With the latch set only
+        -- past trick_threshold the Invert never came here, let go or held for the rest of the flight, though the same
+        -- pads pick the No Hander and the Crankflip (f3-review\probe_b.lua).
+        local eased={deg=90,mag=raw_of(.6),lb=true,rb=true}
+        for _,row in ipairs({
+            {"out one step, then both at 0.6, let go",{{deg=90},eased,{}}},
+            {"out one step, then both at 0.6, held",{{deg=90},eased,eased,eased,eased}},
+            {"out two steps, then both at 0.6, let go",{{deg=90},{deg=90},eased,{}}},
+            {"out two steps, then both at 0.6, held",{{deg=90},{deg=90},eased,eased,eased}},
+        }) do
+            picks=fly(row[2])
+            check(only(picks,4,22),"the stick right alone "..row[1]..": 22 on step 4: "..list(picks))
+        end
+    end)
+    case("f9 the latch is dropped once the stick leaves the Invert's cell",function()
+        -- Set on the first step, then the shoulders let go and the stick on to 135: the No Hander's cell needs both
+        -- down, so nothing; back at 90 the Invert needs both down again, and the let-go picks nothing.
+        local picks=fly({{deg=90,lb=true,rb=true},{deg=135},{deg=90},{}})
+        check(none(picks),"out to 135 with the shoulders up and back: nothing: "..list(picks))
+        picks=fly({{deg=90,lb=true,rb=true},{deg=135},{deg=90},{deg=90},{deg=90}})
+        check(none(picks),"out to 135 with the shoulders up and back, held: nothing: "..list(picks))
+        -- With one shoulder still down there too: the No Hander's cell picks nothing, and neither does the way back.
+        picks=fly({{deg=90,lb=true,rb=true},{deg=135,lb=true},{deg=90,lb=true},{lb=true}})
+        check(none(picks),"out to 135 with LB alone and back: nothing: "..list(picks))
+        -- Both down again back in the cell set it again, within the same selection: the Invert when the wait ends.
+        picks=fly({{deg=90,lb=true,rb=true},{deg=135},{deg=90,lb=true,rb=true},{}})
+        check(only(picks,5,22),"out to 135 and back with both down again: the Invert on the let-go: "..list(picks))
+        -- Through 45 degrees, slot 1, which no chord selects: the snap is no built trick there, and the latch is dropped
+        -- all the same. f3-review's mutant that cleared it only on a built snap passed every case above and picked the
+        -- Invert on the way back with a shoulder up (probe_inv 'A3 latched k1, 45 with lb, back to 90').
+        for _,up in ipairs({{"LB alone",{lb=true}},{"no shoulder",{}}}) do
+            local away={deg=45,lb=up[2].lb}
+            local back={deg=90,lb=up[2].lb}
+            picks=fly({{deg=90,lb=true,rb=true},away,back,{}})
+            check(none(picks),"out to 45 with "..up[1].." and back, let go: nothing: "..list(picks))
+            picks=fly({{deg=90,lb=true,rb=true},away,back,back,back,back})
+            check(none(picks),"out to 45 with "..up[1].." and back, held: nothing: "..list(picks))
+        end
+        -- Both pressed again on the way back is a press, which starts the wait again: the Invert on the let-go, as at 135.
+        picks=fly({{deg=90,lb=true,rb=true},{deg=45},{deg=90,lb=true,rb=true},{}})
+        check(only(picks,5,22),"out to 45 and back with both pressed again: the Invert on the let-go: "..list(picks))
+        -- Both held through 45: the latch is dropped there and set again back in the cell, and the wait has run.
+        picks=fly({{deg=90,lb=true,rb=true},{deg=45,lb=true,rb=true},{deg=90,lb=true,rb=true},{deg=90,lb=true,rb=true}})
+        check(only(picks,4,22),"out to 45 and back with both held: the Invert when the wait ends: "..list(picks))
+    end)
+    -- The Invert's wait is for a selection that may still pick; a slot change back onto the Invert just picked through
+    -- a slot that picks nothing (slot 1) is dropped as the same trick at once, as f5 for the Crankflip.
+    case("f10 the stick back onto the Invert just picked through a cell that picks nothing is dropped as same at once",function()
+        local r=rider();r.air()
+        local got={}
+        for i=1,3 do local _,id=r.air({deg=90,lb=true,rb=true});got[i]=id end
+        check(got[1]==nil and got[2]==nil and got[3]==22,"the Invert on the third step out")
+        local c=r.m:trick_counts()
+        local same,committed=c.same,c.committed
+        local _,away=r.air({deg=45,lb=true,rb=true})
+        check(away==nil and r.m:trick_counts().same==same,"forward right, slot 1, picks nothing")
+        local _,back=r.air({deg=90,lb=true,rb=true})
+        c=r.m:trick_counts()
+        check(back==nil and c.same==same+1 and c.committed==committed,
+            "back in the Invert's cell: the same trick, dropped on that very step: same "..c.same-same)
+        for _=1,3 do
+            local _,id=r.air({deg=90,lb=true,rb=true})
+            check(id==nil,"and nothing picks after it")
+        end
+        c=r.m:trick_counts()
+        check(c.same==same+1 and c.committed==committed,"counted once")
+    end)
+    -- A latch set in a selection still waiting when the flight ends, or when the source is lost, does not reach the
+    -- next selection: there RB let go a step before the stick (i2) still picks nothing.
+    case("f11 no latch survives a landing or a lost source",function()
+        local late={{lb=true,rb=true},{lb=true,rb=true},{lb=true},{deg=90,lb=true},{deg=90,lb=true},{deg=90,lb=true},
+            {deg=90,lb=true},{lb=true}}
+        for _,how in ipairs({"landing","lost focus","menu"}) do
+            local r=rider()
+            r.air()
+            local _,id=r.air({deg=90,lb=true,rb=true})
+            check(id==nil,how..": the Invert waits")
+            if how=="landing" then
+                for _=1,3 do r.ground() end
+            else
+                r.m:update({available=true,focused=how~="lost focus",menu_open=how=="menu"},{grounded=false},h)
+                for _=1,3 do r.ground() end
+            end
+            local picks=fly(late,r)
+            check(none(picks),how..": RB let go before the stick in the next flight: nothing: "..list(picks))
+        end
+        -- Nor one whose selection ended with a pick, or with the same trick dropped, in this flight: the chord pressed
+        -- again with RB let go before the stick picks nothing.
+        local again={{},{},{lb=true,rb=true},{lb=true},{deg=90,lb=true},{deg=90,lb=true},{deg=90,lb=true},{deg=90,lb=true},{lb=true}}
+        local B={deg=90,lb=true,rb=true}
+        for _,row in ipairs({{"after a pick",{B,B,B},4},{"after the same trick dropped",{B,B,B,{deg=45,lb=true,rb=true},B},4}}) do
+            local rows=table.clone(row[2])
+            for _,pad in ipairs(again) do rows[#rows+1]=pad end
+            local picks=fly(rows)
+            check(only(picks,row[3],22),row[1]..": the Invert once, then nothing: "..list(picks))
+        end
+    end)
+    -- Round 17, part P, the input side: an R3 hop on a landing's first LANDING_GIVE_BACK_UPDATES (8 since part I's
+    -- F1, 4 before) grounded updates after a flight of at least 0.10 s is sent with hop_landing, the update's number
+    -- (input.lua).
     -- after_flight(air): a full R3 hop from the ground, air steps in the air, returns the rider.
     local function after_flight(air)
         local r=rider()
@@ -1513,12 +1915,12 @@ function Tests.run()
         for _=1,air or 30 do r.air() end
         return r
     end
-    case("p1 an R3 hop on grounded updates 1 to 4 after a flight is a landing hop, on 5 not",function()
-        for k=1,6 do
+    case("p1 an R3 hop on grounded updates 1 to 8 after a flight is a landing hop, on 9 and 10 not",function()
+        for k=1,10 do
             local r=after_flight()
             for _=1,k-1 do check(not r.ground().hop_pressed,"no hop before the press") end
             local a=r.ground({r3=true})
-            check(a.hop_pressed and a.hop_kind=="quick" and a.hop_landing==(k<=4 and k or 0),
+            check(a.hop_pressed and a.hop_kind=="quick" and a.hop_landing==(k<=8 and k or 0),
                 string.format("R3 on grounded update %d: hop_landing %d",k,a.hop_landing))
         end
         -- A flight under 0.10 s (a bump, a kerb's edge) makes none; 0.10 s does.
@@ -1566,9 +1968,13 @@ function Tests.run()
         c,_,_,hop=d.step({r3=true})
         check(hop and hop.landing==2 and c.hop_give_back==true,"R3 on the second grounded update: the give-back")
         for _=1,30 do d.step({},false) end
-        for _=1,4 do d.step({}) end
+        for _=1,7 do d.step({}) end
         c,_,_,hop=d.step({r3=true})
-        check(hop and hop.landing==0 and c.hop_give_back==false,"R3 on the fifth: none")
+        check(hop and hop.landing==8 and c.hop_give_back==true,"R3 on the eighth: the give-back")
+        for _=1,30 do d.step({},false) end
+        for _=1,8 do d.step({}) end
+        c,_,_,hop=d.step({r3=true})
+        check(hop and hop.landing==0 and c.hop_give_back==false,"R3 on the ninth: none")
         d.step({r3=true})
         for _=1,30 do d.step({},false) end
         d.step({r3=true},false)
@@ -1579,7 +1985,8 @@ function Tests.run()
     -- Through the delayed pipeline. A flat stand is a 45-step first flight, astride a 0.2 m step (the rear wheel on
     -- the upper level, pitched 12.06 degrees nose down, as in the plaza trials) a 44-step one. Measured here: from
     -- rest the hop takes off at 3.3866 to 3.3867 m/s and rolling at 4 m/s at 3.3811; a give-back hop at 3.3867 (0.26
-    -- and 0.52 m/s back on the first update, 0.019 and 0.043 on the fourth); on update 5, with none, 3.373 and 3.368.
+    -- and 0.52 m/s back on the first update, 0.019 and 0.043 on the fourth, 0.007 and 0.006 on the eighth); on update
+    -- 9, with none, 3.3805 and 3.3818, on 10 3.3815 and 3.3826 (on update 5 with none, the window at 4, 3.373 and 3.368).
     local function drop(at,high,length)
         return {height=function(z) local u=math.clamp((z-at)/length,0,1);return high*(1-u*u*(3-2*u)) end,
             slope=function(z) local u=(z-at)/length;if u<=0 or u>=1 then return 0 end;return -high*6*u*(1-u)/length end}
@@ -1603,17 +2010,45 @@ function Tests.run()
                     second and second.back or -1,second and second.up or -1))
         end
     end)
-    case("p5 R3 on grounded updates 1 to 4 takes off fully, on update 5 as before",function()
+    case("p5 R3 on grounded updates 1 to 8 takes off fully, on updates 9 and 10 with nothing back",function()
         for _,kind in ipairs(kinds) do
-            for k=1,5 do
+            for k=1,10 do
                 local hops=pipeline(function(i) return i.ground==k end,nil,kind[2])
                 local second=hops[2]
-                if k<=4 then
+                if k<=8 then
                     check(second and second.landing==k and second.give and second.back>0 and full(second.up),
                         string.format("%s, update %d: %.4f back, %.4f m/s",kind[1],k,second and second.back or -1,second and second.up or -1))
                 else
-                    check(second and second.landing==0 and not second.give and second.back==0 and second.up>3.36 and second.up<3.38,
-                        string.format("%s, update 5: nothing back, %.4f m/s as before",kind[1],second and second.up or -1))
+                    check(second and second.landing==0 and not second.give and second.back==0 and second.up>3.37 and second.up<3.39,
+                        string.format("%s, update %d: nothing back, %.4f m/s",kind[1],k,second and second.up or -1))
+                end
+            end
+        end
+    end)
+    case("p6 after a 1 m and a 2 m drop R3 on updates 1 to 8 takes off fully, on update 9 with nothing back",function()
+        -- Part I's F1: the landing off a drop takes the fall out more slowly than one from a hop. Rolling off a ledge
+        -- at 4 m/s, as slice 3's physics review (probe_thl.lua). Measured here: on updates 1 to 8 3.3735 (1 m, update
+        -- 1, the give-back at its 1.0 m/s cap) and 3.3867 to 3.3868 otherwise, 1.0 to 0.023 m/s back after 1 m and 0.90
+        -- to 0.013 after 2 m; on update 9 with none 3.3745 and 3.3778; with the window at 4, update 5 took off at 3.076
+        -- after 1 m (the review). Each run has one step Stage refuses (penetration_limit), in the air as a tyre passes
+        -- the ledge's 5 cm smoothstep, never on the ground or on a hop's step.
+        for _,high in ipairs({1,2}) do
+            local options={drop=true,speed=4,ground=drop(1.2,high,.05)}
+            local none,touch=pipeline(function() return false end,nil,options)
+            check(#none==0 and touch~=nil,high.." m: the bike rolls off the ledge and lands with no hop")
+            for k=1,9 do
+                local hops,_,_,refused=pipeline(function(i) return i.ground==k end,nil,options)
+                local hop=hops[1]
+                for _,x in ipairs(refused) do
+                    check(x.ground==0 and x.step<touch,string.format("%d m, update %d: a step refused at %d (%s), %d updates down",
+                        high,k,x.step,tostring(x.issue),x.ground))
+                end
+                if k<=8 then
+                    check(#hops==1 and hop.landing==k and hop.give and hop.back>0 and full(hop.up),
+                        string.format("%d m, update %d: %.4f back, %.4f m/s",high,k,hop and hop.back or -1,hop and hop.up or -1))
+                else
+                    check(#hops==1 and hop.landing==0 and not hop.give and hop.back==0 and hop.up>=3.35,
+                        string.format("%d m, update 9: nothing back, %.4f m/s",high,hop and hop.up or -1))
                 end
             end
         end

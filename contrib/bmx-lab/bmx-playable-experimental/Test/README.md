@@ -347,7 +347,21 @@ manual_pull_seconds) lasts 61 steps at the game's step and 60 at the double, the
 step so offline and game agree; several strict comparisons sit on a whole step with equal counts today (input.lua
 hop_flick_seconds .30, held_score.lua GAP .10 and GROW_WINDOW .50, pump.lua .15, measured_landing.lua .5,
 ride_runtime.lua .1, forces.lua .4 and .5); HELD_SLACK and LIFT (1e-6) reach the game's step but not the shortest
-admitted. Not in the game yet when this was written: the fix itself.
+admitted.
+
+The fix in the game: batches d and e, t1070 to t1086, 17 launches on candidate sets c30q-plaza-gear and c30q (the
+mod of c263ce5a), each whole, no ERROR line, the Shutdown line, no crash file. Batch d: chop-th-crank four times
+(t1070 to t1073), chop-tw-sides, chop-th-built, chop-th-invert, chop-th-nohander, chop-poptricks, chop-th-landhop2
+and chop-getoff (t1074 to t1080): every line as in batches a and c, the get-offs 2.3, 2.2 and 2.3 s. It did not
+reach the fault: the press at R3+380 ms falls on step 22 ('at 0.37 s') or 23 ('at 0.38 s') with the pad's phase (R3
+and the press are on one 20 ms grid, 22.8 steps apart), and both astride launches (t1070, t1073) had 0.37, which
+finished in the air before the fix too. Batch e: chop-th-cranklast (new: the press at R3+380, +400, +360, +380 and
++400 ms; +400 is 24.0 steps and was refused too_late in every launch, so it added nothing), four launches on the fix
+and two on c30p-plaza-gear, the mod before it. t1081, on the fix and astride the step ('Air 0.73 s'), has 'Crankflip
+at 0.38 s caught' on both its +380 flights, where t1044 and t1063 said 'caught late'; t1083 has the same on the
+flat; the other four launches, both of the mod before among them, picked at 0.37. In the game so far: a pick on step
+23 of a 44-step hop is late in two flights of two launches before the fix and caught in two flights of one launch
+with it.
 
 A hop on a landing. On the candidate every R3 hop pressed on a landing or just before it takes off at 3.39 m/s and
 rises 0.61 m, with the speed given back in its line; the hop past the window takes off at 3.38 m/s with nothing

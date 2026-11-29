@@ -30,6 +30,14 @@ local TAU, BAR_SECONDS, TAIL_SECONDS, CATCH_BLEND = 2 * math.pi, .31, .34, .06
 -- the bar's and tail's linear .10 the ankle moved 16.6 cm a tick in the same prototype, twice as far.
 local CRANK_SECONDS, CRANK_FOOT_RAMP = .30, .30
 local CRANK = table.freeze({id=54})
+-- A turn ends on the first step at or past its time, counted as steps() below counts it. The time gone is a sum of
+-- the game's own step, the float32 0x3C888888 = .01666666567 (16666666 ns, a hair under 1/60 and not the float32
+-- nearest it), and 18 of those come to .29999998 s, under the Crankflip's .30: its turn came round on the 19th step
+-- where NEED.crank counts 18, so the last pick the late refusal lets start ended its re-grip on the touch step of a
+-- 44-step hop (the game, t1044 and t1063: 'caught late'). The slack covers every step Ride admits (within 1e-7 of
+-- 1/60: 18 of the shortest are 1.8e-6 s short). The bar's 18.6 and the tail's 20.4 steps are a third of a step and
+-- more from a whole one, and every step before the last keeps its value.
+local TURN_SLACK = 1e-5
 local function smooth(t) return t * t * (3 - 2 * t) end
 -- regrip is the length of the re-grip blend the turn was caught with: CATCH_BLEND, or shorter near the touch.
 function Model.new(primed)
@@ -78,7 +86,7 @@ function Model.advance(previous,seconds,grounded,request,neutral,duration,allowe
     end
     if c.rotating then
         c.elapsed+=seconds
-        local progress=math.min(1,c.elapsed/turn_seconds)
+        local progress=c.elapsed>=turn_seconds-TURN_SLACK and 1 or c.elapsed/turn_seconds
         c.angle=c.origin+c.direction*TAU*smooth(progress)
         c.release=ramp and smooth(math.min(1,progress/ramp)) or math.min(1,progress/.10)
         if progress>=1 then

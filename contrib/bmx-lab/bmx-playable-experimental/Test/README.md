@@ -288,6 +288,128 @@ Known and accepted for the Invert, until the next slice reads the time to touch 
 - Not known offline: how the roll looks in the game, what the game's camera does with it, and how the two-step
   wait feels on a real thumb.
 
+### Round seventeen in the game, 2026-11-29
+
+44 launches, t1026 to t1069, standing hops on the plaza after the usual Mount: candidate sets c30p and
+c30p-plaza-gear (c29's sets with the mod of c0349520), the play runtime. Batch a, t1026 to t1032: each new scenario
+once. Batch b, t1033 to t1037: five of them on c29p-plaza-gear, the mod before. Batch c, t1038 to t1069: the picture
+scenarios, the new scenarios twice more, the older trick and forgiveness scenarios, getting off and on again. In every
+launch the mod loaded once, there is no ERROR line and the game's Shutdown line is there; no crash file was written.
+43 rides ran to their scenario's end; t1037, on the mod before, ended 1.5 s early when the rider was knocked down in
+the air on chop-th-landhop2's last hop (cause not known; that hop has no flight line). The predicted lines are the
+offline walker's (result-f3.txt, 'scenarios'), 34 tick phases on flat ground. The round's reading was reviewed by two
+blind readers and a refuter (result-trial-review.txt); what they corrected is in the text below.
+
+The new cells, three launches of each scenario on the candidate: every flight line is one of the walker's
+alternatives but for the two things the walker does not have, the 44-step flights astride the plaza's 0.2 m step
+('Air 0.73 s', 'took off pitched -12 deg') and 'caught late' (below).
+- chop-th-invert (t1027, t1043, t1062): Invert at 0.25 s done (the short tap, picked on the let-go step); at 0.28 s
+  done (held past the touch); at 0.33 or 0.35 s done (the last accepted press); no trick, too_late 1 (40 ms later);
+  One Hander Left at 0.27 s done, busy 1 (LB, then RB); Barspin Left at 0.17 s caught, busy 1.
+- chop-th-crank (t1028, t1044, t1063): Crankflip at 0.33 or 0.35 s, at 0.20 s and at 0.38 s; no trick, too_late 1;
+  Barspin Left at 0.17 s caught, busy 1.
+- chop-th-nohander (t1029, t1045, t1064): Suicide at 0.28 or 0.30 s, 0.13 s and 0.17 s done; Barspin Left at 0.17 s
+  caught, busy 1; no trick, too_late 1.
+- chop-th-built (t1032, t1048, t1067): the eight older tricks at their times (Barspin Left and Right, Whip Right and
+  Left at 0.28 or 0.30 s caught; One Hander Left 0.17, Right 0.28 or 0.30; One Footer Left and Right 0.35 or 0.37 s
+  done). It was not launched on the mod before; the comparison is the walker's.
+- chop-th-invertpic and chop-th-pic2 (t1026, t1038 to t1042): F2 and F3 in the game. LT+RT with the stick back for
+  one event and then on the back-right diagonal gives Whip Right at 0.30 or 0.32 s, not a Crankflip; LB+RB with the
+  stick right for one event and then back gives Suicide at 0.15 s, not an Invert; the held Inverts come at 0.15 or
+  0.17 s and 0.25 or 0.27 s, once at 0.13 s (t1039, a step before the walker's earliest).
+- On the mod before (t1033, t1034, t1035) the same presses give 'no trick' with unbuilt 1; the One Hander Left at
+  0.27 s and the Barspin Left at 0.17 s of those scenarios are picked on both, with unbuilt 1 there where the
+  candidate says busy 1.
+
+'caught late' is in the game for the first time, and it was a fault of this round. The Crankflip's last accepted
+press says 'Crankflip at 0.38 s caught' on the flat (t1028, a 45-step flight) and 'caught late' astride the 0.2 m
+step (t1044 and t1063, 44 steps), where the Barspin's last accepted press (chop-tw-start, 0.37 s, t1053, astride the
+step too) says 'caught'. The cause: CRANK_SECONDS is .30, 18 steps to the bit, and the game sends its own step, the
+float32 0x3C888888 = .01666666567 (16666666 ns: Engine/Game/Settings/simulation_time.h; a recorded native frame
+pins it, and it is not the float32 nearest 1/60, at which the fault would not have shown), 18 of which come to
+.29999998 s. The turn came round on its 19th step, so the pick 23 steps up ended its re-grip on step 44, the touch
+step of the shorter hop; NEED.crank counts 18. The suites carry 1/60 as a double, whose 18 steps come to .30
+exactly, so none saw it. Fixed after the trials (trick_adapter.lua, TURN_SLACK): a turn ends on the first step whose
+time gone is within 1e-5 s of its time, as steps() counts; that reaches every step Ride admits (within 1e-7 of 1/60:
+18 of the shortest are 1.8e-6 s short). Every step before the last keeps its value, and the bar's 18.6 and the
+tail's 20.4 steps are a third of a step and more from a whole one. trick_catch_blend_tests: the fixture and
+game_flight take a step, and game_flight checks that the frames carry it. Four new cases, at the double, the game's
+step and the shortest and longest admitted: the pick 23 steps up has its catch event on 43 on 44- and 45-step
+flights, and every pick of the Crankflip and the No Hander (tapped and held) walks to the same last picks; each turn
+channel comes round on its 19th, 21st and 18th step; the cranks are a whole turn round, exactly, from the catch
+step; every accepted Crankflip has its event on the same step at the game's step as at the double. Mutants killed:
+no slack, 1e-6 (the first fix; the shortest step), half a step (the tail a step early), the angle not snapped on the
+catch step, the frames not carrying the step. The fix was checked by a reviewer with a sweep of every step-sum
+comparison in the plugin folder, a mutation tester and a skeptic of the diagnosis (result-f4-check.txt): on the real
+adapter only the unfixed Crankflip at 0x3C888888 ends on the touch step, and no other trick moves at any step. The
+sweep's other finds, left as they are: the manual and nose throw limit of 1 s (forces.lua, prior_throw <
+manual_pull_seconds) lasts 61 steps at the game's step and 60 at the double, the suites' physics run at the game's
+step so offline and game agree; several strict comparisons sit on a whole step with equal counts today (input.lua
+hop_flick_seconds .30, held_score.lua GAP .10 and GROW_WINDOW .50, pump.lua .15, measured_landing.lua .5,
+ride_runtime.lua .1, forces.lua .4 and .5); HELD_SLACK and LIFT (1e-6) reach the game's step but not the shortest
+admitted. Not in the game yet when this was written: the fix itself.
+
+A hop on a landing. On the candidate every R3 hop pressed on a landing or just before it takes off at 3.39 m/s and
+rises 0.61 m, with the speed given back in its line; the hop past the window takes off at 3.38 m/s with nothing
+back.
+- chop-th-landhop (t1030, t1046, t1065) and chop-tf-landhop (t1051): 'hop R3 early, back 0.52 m/s' astride the step,
+  'back 0.26 m/s' on the flat (t1065, the walker's number).
+- chop-th-landhop2 (t1031, t1047, t1066), R3 on the landing's grounded updates, all three astride the step: back
+  0.30, then 0.12 (t1047, t1066) or 0.30 again (t1031, its line folded: the press fell on the update before), then
+  0.04 or 0.02, then 0.01 m/s: the offline table's amounts for the step. The walker's flat amounts for this scenario
+  (0.26, 0.08, 0.03 or 0.02, 0.02 or 0.01) have no game check.
+- The mod before: 3.12 m/s for both early hops (t1036, rise 0.52 m), 3.27 and 3.34 m/s on the landing's updates
+  (t1037); round sixteen had 3.12 and 2.87 (t997, t1014, t1018).
+
+The older scenarios pick what they picked on c29 (round sixteen's launches of the same scenario): chop-tf-release
+t1049, chop-tf-early t1050, chop-tf-landmanual t1052 ('landing manual 1' twice), chop-tw-start t1053, chop-tw-order
+t1054, chop-tw-tap t1055, chop-tw-hold t1056, chop-tw-norecentre t1058, chop-poptricks t1060, chop-alltricks t1061:
+the same tricks in the same order, times a step apart at most (a whole launch shifts by a step together: the pad's
+events against the game's update clock). The differences: chop-tw-sides' last flight (t1057) is 'Crankflip at 0.32 s
+caught' where t1025 said 'no trick', unbuilt 1 (that press is the Crankflip's cell); chop-tf-landhop's early hops
+rise fully; chop-flickhop's second flick (t1059) reads 0.65 and 2.14 m/s where t1009 read 0.60 twice (round
+fifteen's t964 read 0.60 and 0.65 too: the stick's speed as sampled); chop-alltricks' last hop, a flick while riding,
+flew 0.75 s where t1011's flew 0.23 s onto something higher, 14 m away (the ride differs, not the mod).
+
+Getting off and on again (plain c30p): chop-getoff t1068 rode three times and got off in 2.2, 2.7 and 2.2 s (t1023:
+2.2 three times; the 2.7 was not looked into). chop-again t1069: traffic knocked the rider down on the street, the
+mod returned to the board, the second Mount rode and its Return placed the rider on the board beside the step; its
+only earlier launch (t1024) had the second Mount blocked. A tick costs 3.15 to 3.59 ms on average on both mods, 0.01
+to 0.04 ms more than round sixteen on the same scenarios; the worst one-second means are 4.19 ms (t1042, t1061)
+against 3.86 before, the longest ticks 9.4 to 9.7 ms against 12.3 and 14.0.
+
+The pictures. t1026's 23 s and 29 s pictures were to show the Invert and show the bike upright on the ground. The
+walker assumed pictures at 23.00 and 29.00 s of the scenario's clock; measured over 28 launches (t995 to t1027,
+tools/picclock.py: each picture file's write time against the launch's first R3 flight line) they are written at
+3.65, 9.68, 15.73, 21.76, 27.80 and 33.85 s, sd 0.15 s, and one launch's pictures move together. chop-th-invertpic
+was rewritten at 04:47: its Invert flights leave at 21.22, 27.08 and 33.48 s, so the full roll falls on the 23 s
+picture for a launch on the mean, on the 29 s picture for one 0.17 s early and on the 35 s picture for one 0.17 s
+late. chop-th-pic2 (new) places a Crankflip and two held No Handers the same way. With them (t1038 to t1042):
+- the Invert at full roll (t1038's 23 s picture): bike and rider laid flat on their side together at about hip
+  height, hands on the grips and feet on the pedals, the camera level and on the rider, nothing in the ground; about
+  80 degrees in t1040's 23 s picture and near full in t1039's 35 s picture. It reads as a sideways lay-out, bike and
+  rider turned together, not as a tabletop;
+- the Invert coming back: about 45 degrees in t1039's 23 s picture (0.08 s before the touch by the picture's clock)
+  and about 25 and 40 degrees in t1038's and t1040's 29 s pictures, a few steps before the touch. The rule is let go
+  34 steps up, upright on 43; a picture's time is good to about 0.15 s, so these show the un-roll under way close to
+  the landing and cannot show the touch step. Every picture taken on the ground is upright;
+- the Crankflip mid-turn (t1041's and t1042's 23 s pictures): both feet off and wide of the cranks, hands on the
+  bars. In a still it looks like the Whip's legs; the cranks' turn cannot be seen in one picture;
+- the Suicide No Hander (t1041's 29 s picture): both hands off the bars, behind the hips.
+The game's own D-pad hint in the bottom-left corner shows whenever no score has been made yet, on both mods.
+
+Older things seen again, not of this round: the Return's lines at a ride's end are cut by the 50-lines-a-second cap
+in 13 launches (the pictures show the rider back on the board), and five rides end with 'force guard refused' at the
+moment the pad is unplugged; both as in round sixteen. A taxi passes close behind the rider at the plaza rest spot
+(t1032, t1061).
+
+No game evidence in these launches for: a held Invert or No Hander letting go before the touch on a drop, a kerb or
+a slow take-off; the three new tricks at riding speed; the Suicide on a back diagonal; an R3 landing hop at riding
+speed, after a drop (F1's eight updates) or rolling off an edge; the give-back's 18 degree gate on a slope or a kerb
+face; no give-back for a flick hop on a landing or on the pegs; a Crankflip cut by the touch, and the left stick
+turning the bike during one; the Crankflip starting at once when the stick is let go inside its wait; a refused
+adapter frame; how the two-step wait feels; the Invert from the side or in motion.
+
 ## Timing forgiveness: finishing in the air, landing manuals, early tricks and early hops, 2026-11-28
 
 Slice 2 of the controls work gives the rider's timing some slack at both ends of a flight, and makes everything the

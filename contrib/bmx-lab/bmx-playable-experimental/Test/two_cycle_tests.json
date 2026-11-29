@@ -4,8 +4,8 @@
   "flat_file_count": 121,
   "quota_file_count": 122,
   "expected_processes": 63,
-  "expected_cases": 1801,
-  "expected_assertions": 981705,
+  "expected_cases": 1805,
+  "expected_assertions": 1140411,
   "source_admission": "UNCHANGED_FALSE",
   "files": [
     {
@@ -372,8 +372,8 @@
     {
       "source": "plugin/trick_adapter.lua",
       "destination": "trick_adapter.lua",
-      "bytes": 59293,
-      "sha256": "CD94375B4F90C54613E5434133CE718032F71911A81F10B82B1513CCF1FEA73F"
+      "bytes": 60118,
+      "sha256": "43CDB6EEA8C684BCEEDCC5403B69CEC83212F831FEF8ABC007D6B40D9009080A"
     },
     {
       "source": "Test/ride_barspin_integration_tests.lua",
@@ -468,8 +468,8 @@
     {
       "source": "Test/trick_catch_blend_tests.lua",
       "destination": "trick_catch_blend_tests.lua",
-      "bytes": 94533,
-      "sha256": "B0CF30F914090CC4819CFC8C6239E45F6CA4F2B68A046F309DB7D31F9AE846EB"
+      "bytes": 100646,
+      "sha256": "89C1DDEA5FA0F3A584C17894138EFD8D69B710866B87A832E55B375E49E4C92B"
     },
     {
       "source": "Test/mounted_pose_fit_continuity_tests.lua",
@@ -919,8 +919,8 @@
     },
     {
       "source": "plugin/trick_adapter.lua",
-      "bytes": 59293,
-      "sha256": "CD94375B4F90C54613E5434133CE718032F71911A81F10B82B1513CCF1FEA73F"
+      "bytes": 60118,
+      "sha256": "43CDB6EEA8C684BCEEDCC5403B69CEC83212F831FEF8ABC007D6B40D9009080A"
     },
     {
       "source": "plugin/score_runtime.lua",
@@ -1273,8 +1273,8 @@
       "suite": "trick_catch_blend_tests",
       "context": "flat",
       "invoked": "trick_catch_blend_tests",
-      "expected_cases": 48,
-      "expected_assertions": 459046
+      "expected_cases": 52,
+      "expected_assertions": 617752
     },
     {
       "suite": "mounted_pose_fit_continuity_tests",

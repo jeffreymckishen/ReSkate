@@ -79,6 +79,8 @@ local function fixture(check)
     local f={adapter=Adapter.new(),n=0,sequence=1000}
     function f:make(n,grounded,movement,options)
         options=options or {};movement=movement or 255
+        -- f.h, when set, is the step this fixture's frames carry in place of 1/60 (the game's float32 step).
+        local H=self.h or H
         local epoch=newproxy()
         local z=2*n*H
         local source=options.source or {lease_handle=lease,generation=1,user=0,sequence="7",source_epoch="8",
@@ -460,13 +462,19 @@ function Tests.run()
     -- after it in most launches (t972) and 45 in some; the adapter predicts the touch 45.16 steps up. The constructed
     -- flight comes back under the take-off height between steps touch-1 and touch.
     local GAME_VY=3.39
+    -- The step the game sends (the float32 0x3C888888, 16666666 ns), and the shortest and the longest float32 Ride
+    -- admits (within 1e-7 of 1/60: 0x3C888853 and 0x3C8888BE).
+    local H32,HLOW,HHIGH=.01666666567325592,.01666656695306301,.01666676625609398
     -- One flight on a fresh adapter: picks[k] is the movement sent on step k, held(k) whether the stick is out on a
     -- step with no pick. Returns the step of the catch event and of the first pose event, and the adapter. vy is the
-    -- take-off sample's upward speed, GAME_VY unless given; the flight touches on step touch whatever it is.
-    local function game_flight(touch,picks,held,watch,vy)
+    -- take-off sample's upward speed, GAME_VY unless given; the flight touches on step touch whatever it is. h is the
+    -- step every frame carries, 1/60 unless given.
+    local function game_flight(touch,picks,held,watch,vy,h)
         local up=vy or GAME_VY
+        local H=h or H
         local g_eff=2*up/((touch-.5)*H)
         local f=fixture(check)
+        f.h=h
         f:step(true)
         local catch,pose,touched
         for k=0,60 do
@@ -474,6 +482,8 @@ function Tests.run()
             local y=1+up*t-g_eff/2*t*t
             local grounded=k>0 and y<1-1e-9
             local receipt=f:step(grounded,picks[k] or 255,{y=y,vy=up-g_eff*t,neutral=not (held and held(k))})
+            check(f.last_raw.seconds==H and f.last_actions.h==H,"the frames carry the step this flight asks for: "
+                ..tostring(f.last_raw.seconds))
             if catch_event(receipt) then check(catch==nil,"one catch event");catch=k end
             if pose_event(receipt) then pose=pose or k end
             if watch then watch(k,f.adapter:status(),grounded) end
@@ -810,11 +820,11 @@ function Tests.run()
     end)
     -- A walk of every pick step for one kind on one flight: the last accepted pick, each accepted pick's event on an
     -- air step and scored, each later one refused as too_late. watch checks every step of every walk.
-    local function walk(kind,touch,vy,last_step,watch)
+    local function walk(kind,touch,vy,last_step,watch,h)
         local last=0
         for p=1,last_step do
             local held=kind.held and function(k) return k>=p end or nil
-            local catch,pose,adapter=game_flight(touch,{[p]=kind.id},held,watch,vy)
+            local catch,pose,adapter=game_flight(touch,{[p]=kind.id},held,watch,vy,h)
             local c=adapter:status().counts
             local where=string.format("%.2f m/s, touch on %d: a %s picked %d steps up",vy or GAME_VY,touch,kind.name,p)
             local event=kind.pose and pose or catch
@@ -849,6 +859,84 @@ function Tests.run()
                 end)
                 check(last==kind.last,string.format("a %s is accepted up to %d steps up and refused from %d, touch on %d: %s",
                     kind.name,kind.last,kind.last+1,touch,tostring(last)))
+            end
+        end
+    end)
+    case("the crankflip's last accepted pick is caught in the air at the game's own step",function()
+        -- The game sends its own step, the float32 0x3C888888 = .01666666567 (16666666 ns): 18 of them come to
+        -- .29999998 s, a hair under CRANK_SECONDS, and the turn came round on its 19th step. Picked 23 steps up, the
+        -- last the refusal accepts, it came round on 42 and its re-grip ended on the touch step of a 44-step hop, with
+        -- no catch event in the air: 'Crankflip at 0.38 s caught late' in t1044 and t1063 (2026-11-29, the bike astride
+        -- a 0.2 m step), 'caught' on the 45-step hop of t1028. Every case above carries 1/60 as a double, whose 18
+        -- steps come to .30 exactly. The turn's end is now counted as steps() counts it (TURN_SLACK): round on 41 and
+        -- the re-grip's event on 43 at every step Ride admits (within 1e-7 of 1/60; the shortest and the longest
+        -- float32 of those are HLOW and HHIGH).
+        check(H32<H and H-H32<1e-7 and 18*H32<C.crank_seconds and 19*H32>C.crank_seconds,
+            "the game's step is a hair under 1/60, and 18 of them a hair under the crank's time")
+        check(HLOW<H32 and H-HLOW<1e-7 and 18*HLOW<C.crank_seconds-1e-6 and HHIGH>H and HHIGH-H<1e-7,
+            "the shortest step admitted: 18 of them are more than 1e-6 s short of the crank's time")
+        for _,touch in ipairs({44,45}) do
+            for _,h in ipairs({H32,H,HLOW,HHIGH}) do
+                local catch,_,adapter=game_flight(touch,{[23]=54},nil,nil,nil,h)
+                local what=string.format("a crankflip picked 23 steps up, touch on %d, step %.12f",touch,h)
+                check(catch==43,what..": its re-grip ends in the air, on 43: "..tostring(catch))
+                local flight=adapter:flight()
+                check(#flight==1 and flight[1].id==54 and flight[1].outcome=="caught",what..": caught, not late")
+                local c=adapter:status().counts
+                check(c.started_crankflip==1 and c.caught_crankflip==1 and c.scored_crankflip==1 and c.too_late==0,
+                    what..": started, caught and scored once")
+            end
+        end
+        -- Every pick of the Crankflip and the No Hander (tapped and held) at the game's step and at the shortest: the
+        -- same last picks, each finishing in the air.
+        for _,kind in ipairs(NEW_KINDS) do
+            for _,touch in ipairs({44,45}) do
+                for _,h in ipairs({H32,HLOW}) do
+                    local last=walk(kind,touch,nil,30,nil,h)
+                    check(last==kind.last,string.format("at step %.12f a %s is accepted up to %d steps up, touch on %d: %s",
+                        h,kind.name,kind.last,touch,tostring(last)))
+                end
+            end
+        end
+    end)
+    case("each turn channel comes round on the same step at the game's step as at 1/60",function()
+        -- Picked 5 steps up on a 45-step flight, with time for the whole .06 s re-grip (4 steps): the bar's .31 s comes
+        -- round on its 19th step, the tail's .34 on its 21st and the crank's .30 on its 18th, at every step. TURN_SLACK
+        -- must reach the crank's 18 steps at the shortest step admitted and stay far under half a step, where the
+        -- tail's 20.4 would come round on its 20th.
+        for _,kind in ipairs({{name="barspin",id=34,turn=19},{name="tailwhip",id=52,turn=21},{name="crankflip",id=54,turn=18}}) do
+            for _,h in ipairs({H,H32,HLOW,HHIGH}) do
+                local catch,_,adapter=game_flight(45,{[5]=kind.id},nil,nil,nil,h)
+                check(catch==5+kind.turn+4,string.format("a %s picked 5 steps up, step %.12f: round on %d, its event on %d: %s",
+                    kind.name,h,5+kind.turn,5+kind.turn+4,tostring(catch)))
+                check(adapter:flight()[1].outcome=="caught",kind.name..": caught")
+            end
+        end
+    end)
+    case("at the game's step the cranks are a whole turn round on the step the crankflip comes round",function()
+        -- The catch step snaps the turn to a whole one: the drawn crank angle is 0 exactly from that step on, not the
+        -- 6.7e-14 short of a turn that 18 float32 steps of .30 s give through the smoothstep.
+        for _,h in ipairs({H,H32,HLOW}) do
+            local seen=0
+            game_flight(45,{[5]=54},nil,function(k,st,grounded)
+                if not grounded and k>=5+18 then
+                    check(st.visual_targets.crankflip==0,string.format("step %.12f, step %d: the cranks a whole turn round: %.3g",
+                        h,k,st.visual_targets.crankflip))
+                    seen+=1
+                end
+            end,nil,h)
+            check(seen>=4,"the steps after the turn were watched: "..seen)
+        end
+    end)
+    case("every accepted crankflip comes round on the same step at the game's step as at 1/60",function()
+        -- Not only the last pick: each pick the refusal accepts on a 44- and a 45-step flight has its catch event on
+        -- the same step at the game's float32 step as at the double 1/60.
+        for _,touch in ipairs({44,45}) do
+            for p=1,23 do
+                local a=game_flight(touch,{[p]=54})
+                local b=game_flight(touch,{[p]=54},nil,nil,nil,H32)
+                check(a~=nil and a==b,string.format("touch on %d, a crankflip picked %d steps up: its event on %s and %s",
+                    touch,p,tostring(a),tostring(b)))
             end
         end
     end)

@@ -82,7 +82,9 @@ C. R3 pressed in the last 0.10 s of a flight hops on the touchdown (input.lua ho
 skeptic asked for: a hop made on the first grounded step after a landing rises fully when the command acts a step
 after it is made, as in the game: on the first three grounded steps bike_physics_tests' delayed path rises 0.521,
 0.582 and 0.600 m (0.445, 0.525 and 0.583 m integrated at once) and two_hop_landing_tests' pipeline 0.527, 0.584 and
-0.600 m (the figures are in the tests' comments; both tests assert only that the rise is at least 0.5 m). The brief's
+0.600 m (the figures are in the tests' comments; both tests assert only that the rise is at least 0.5 m). In the game
+it does not rise fully: 0.52 m after a 45-step flight and 0.44 m after a 44-step one, against a ground hop's 0.61 m
+(the trials at the end of this section). The brief's
 3.5 cm came from sim_world's immediate integration with a different landing. So the hop is sent on the first
 grounded update with time, and the brief's wait for a second step is dropped. The rules:
 - R3 pressed in the air with no modifier on, at least HOP_EARLY_AIR_SECONDS 0.10 s after the wheels left, is kept and
@@ -260,7 +262,96 @@ to 17:52) each passed 63 of 63 with identical counts, the last two with identica
 hash in Test/prepare.ps1, and Test/core_session_renewable_fixture.lua, which carries the Core's flight line, are
 renewed with this change. Test/README.md is not pinned.
 
-None of it has a game trial yet.
+Game trials, 2026-11-28: thirty-one launches, t995 to t1025 (17:54 to 19:45), on one PC, read by the main session, by
+two readers who were not shown that reading and by a refuter who was given it (codex-reports/round16-20261128:
+review-trials and result-review.txt; the scenarios' offline predictions are in result-code.txt, lines 604 to 656).
+Twenty-seven ran this slice's plugin files (0e5df77b): t995 to t998, t1003 to t1022 and t1025 with the rider placed on
+a plaza, t1023 and t1024 at the default start. t999 to t1002 ran cae80884's files (slice 1) on the same plaza as the
+baseline. All thirty-one loaded the mod once with 0 ERROR lines. Twenty-nine have the game's Shutdown line; t997 (this
+slice) and t1002 (the baseline) end after 'Shutting down [24]' and each left a crash dump as the game closed, the
+script run whole and the rider back on the skateboard. That crash at the close is older than this slice, came once on
+each set of files here, and is not looked into. In t1007 the game stopped being the active application 12 s into the
+script, 2 s after a real mouse moved and before any hop; the ride ended on the force guard, the picture 17 s in shows
+'Controller Disconnected', and the launch was run again as t1025.
+
+The four new scenarios, each run three times on this slice and once on the baseline. A hop is R3, and every time is
+counted from the take-off sample.
+- chop-tf-release (t995, t1012, t1016; baseline t999): RB and the stick held 300 ms and let go about 0.13 s before
+  the touch; RB and the stick held through the landing; LT and the stick held through the landing; LB and the stick
+  tapped. This slice: 'One Hander Right at 0.28 s done' twice, 'One Footer Left at 0.35 s done' and 'One Hander Left
+  at 0.28 s done', in all three, a 44-step flight among them (t1012). Baseline: 'cut', 'cut', 'cut' and 'done'. The
+  score line in the picture 29 s in reads LINE: 40 with this slice (t995) and LINE: 10 on the baseline (t999).
+- chop-tf-early (t996, t1013, t1017; baseline t1000): RB and the stick put on with R3 itself; LB 80 ms and the stick
+  60 ms before R3, held through it; LB 300 ms and the stick 280 ms before R3 (earlier than the window, on purpose);
+  RB 60 ms and the stick 40 ms before R3, both let go 20 ms after R3, before the wheels leave (no modifier on at
+  take-off, on purpose). This slice: 'One Hander Right at 0.02 s done', 'Barspin Left at 0.02 s caught', 'no trick',
+  'no trick', in all three. Baseline: four 'no trick'. The score line 29 s in reads LINE: 30 with this slice (t996).
+- chop-tf-landhop (t997, t1014, t1018; baseline t1001): five R3 hops, with R3 again 720 ms after the first (in the
+  flight's last tenth of a second); 600 ms after the second (about 0.15 s before the touch, outside the window, on
+  purpose); with LB 700 ms after the third (a trick's chord, on purpose); 720 ms after the fourth, held 380 ms through
+  the landing; and a barspin picked too late in the fifth. This slice: seven flights, the second and the sixth 'hop R3
+  early: no trick', the last 'too_late 1'. Baseline: five flights, none early, the last 'too_late 1'.
+- chop-tf-landmanual (t998, t1015, t1019; baseline t1002): the stick pulled part way back 400 ms after R3 and held
+  through the landing; pulled 720 ms after R3, a few hundredths of a second before the touch (under the entry time, on
+  purpose); pushed part way forward, the nose manual's band, 400 ms after R3 and held through the landing; pulled with
+  LB on (a trick's chord, on purpose). This slice: the first and third lines end '; landing manual 1', the second and
+  fourth do not, in all three. Baseline: four plain lines. The first hop's own line carries the count each time (the
+  third's is folded into it as a repeat), so the count was not shifted to the next flight's line: the zero-second step
+  named under Known did not come up in these landings. Only the count shows the manual: the log has no line for a
+  manual on the ground and no picture falls on one.
+
+Slice 1's scenarios on this slice, against round fifteen's launches of slice 1. chop-tw-start (t1003, t1020): Barspin
+Left caught at 0.17, 0.23, 0.28 or 0.30 and 0.33 s as before, and now at 0.37 s too (the fifth hop, 'too_late 1'
+before); the two later picks are still 'too_late 1'. chop-tw-order (t1004, t1021): LB 80 ms after the stick is now
+'Barspin Left at 0.37 s caught' (it was 'too_late 1, no_modifier 1'), with 'no_modifier 1' beside it in t1021 and
+nothing in t1004; the rest as before. chop-tw-tap (t1005, t1022): the third hop, RB and the stick held 300 ms, is 'One
+Hander Right at 0.28 s done' (it was 'cut' in three of three); the One Footer Left came at 0.33 s in t1005 where 0.35
+or 0.37 was seen before. chop-tw-hold (t1006), chop-tw-sides (t1025), chop-tw-norecentre (t1008) and chop-poptricks
+(t1010) printed what slice 1 printed. chop-flickhop (t1009): the 80 ms pull read 0.60 (0.65 to 0.78 before) and the
+120 ms pull 0.91. chop-alltricks (t1011): the eight tricks and the two air-turn hops as in t974; its last flick
+printed 'Air 0.23 s, rise 0.51 m, up 3.27 m/s', the bike rolling backwards down the hill at 2.6 m/s and meeting
+ground 0.9 m higher while still rising. The two rides are the same to 37.3 s into the script; there t974's bike,
+rolling backwards after its 180, stopped within 0.4 s (its picture 39 s in has a car's bonnet at its back wheel) and
+flicked from a standstill, where t1011's rolled on. Of the 131 flight lines of this slice on the plaza, 41 end
+'caught', 37 'done' and 53 'no trick'; none says 'cut' or 'caught late'; 122 have every count at 0, seven have
+too_late 1, one no_modifier 1 and one unbuilt 1; not started and mid-turn touch are 0 in all of them.
+
+What the game showed that the offline runs had not. One: the early hop is lower than a hop from the ground, and not
+the same twice. It took off at 3.12 m/s (0.70 s in the air, rising 0.52 m) after a first flight of 45 steps (t997,
+t1018, both of their early hops) and at 2.87 m/s (0.63 s, 0.44 m) after one of 44 steps (t1014, both), where every
+ground hop takes off at 3.39 m/s and rises 0.61 m. 0.44 m is under the 0.5 m the two suites assert and under the
+walker's 0.52. The hop adds its 3.55 m/s to whatever the landing has left of the fall on that step (forces.lua's hop
+block, hop_delta_speed), and the landing is not finished on the first grounded step: offline 0.24 m/s of the fall is
+left there, and about 0.5 m/s when the touch is read a step sooner, which gives the 44-step flight and the 2.87
+together (a reconstruction; the tyre's gap on that step is not in the log). R3 pressed on the touch step itself, not
+early, gets the same low hop offline. Slice 1 makes no hop at all from the early press. A study for the next round
+(review-trials/earlyhop) measured three remedies offline and recommends giving an early hop back the speed the bike
+still has into the ground, along the tyres' normal and capped at 1 m/s: 3.39 m/s after 44- and 45-step flights and
+after drops of 1 and 2 m, no delay, at most 28.4 kN of the 40 kN limit, no existing test failing. Two: a launch flies
+its full hops either 44 steps (0.73 s) or 45 (0.75 s), all of them alike within the launch. Of this batch's 28 whole
+plaza launches 15 flew 44 and 13 flew 45 (the baseline's four: three and one), and the 45-step launches are exactly
+those whose ride cost 3.37 to 3.51 ms a tick where the 44-step ones cost 3.22 to 3.30. Both kinds ran 60.0 ticks a
+second by the log's time stamps, and the same scenario on the same files came out either way. Round fifteen had the
+same split (five of 23); what sets a launch one way or the other is not known. Tick cost is therefore compared within
+each kind: this slice 3.22 to 3.30 and 3.37 to 3.51 ms, the baseline 3.24 to 3.30 and 3.46. Three: single ticks were
+longer than round fifteen's 8.60 ms at most: 13.97 ms in t1016 (where in the ride the log does not say), 9.60 in
+t1017 and 9.24 in t1025, the last two at the ride's end. Those two rides and t1007's ended on 'current Core
+Source/Follow/body/epoch force guard refused' as the controller went away, as t961 did in round fifteen; the others
+ended on the input source's cleanup.
+
+Getting on and off at the default start: t1023 rode three times and had the board back 2.18 to 2.21 s after each
+ride. In t1024 a traffic car drove into the rider at a crossing 5.3 s into the first ride (the picture 11 s in shows
+the car and the rider in the air, the next one 'Heavy Slam'); the ride ended 'following body observation
+unavailable', the board was back 30 s later, and the script's second Mount, pressed on the script's clock, stopped
+with 'Fresh target and equipment ACK required'. A taxi ended t865's ride the same way.
+
+No game evidence in these launches, by part. A: 'caught late' (never produced), the ungated flight's re-grip (every
+take-off was 1.97 m/s or more), the released count (not in the line), and whether the two- and three-step re-grips
+read as a snap, which a picture every 5 s cannot show. E: the manual itself on the ground, a landing manual at speed
+(the plaza hops stand still), the rules for the pegs and for an R3 hop taking the landing. B1: an early trick with
+the triggers, on a rolling take-off, or at a zero-second take-off. C: a landing on the front wheel alone or nose
+first, on a kerb or a slope, R3 in a flight's first 0.10 s, a fresh R3 while an early hop is pending. Also not tried:
+a real hand and a real controller, and a held pose on a flight that is not a flat R3 hop.
 
 ## Forgiving air tricks and a usable flick hop, 2026-11-28
 

@@ -489,6 +489,57 @@ function Tests.run()
             and f.score:view().last_closed.rows[1].state=="prediction_only",
             "late application cannot invent an observed completion after bail")
     end)
+    -- Round 17: the Crankflip (a turn channel caught by itself, the cranks once backward) and the Suicide No Hander
+    -- (a both-hands pose), each at 200, as the round's contract names them.
+    local function crankflip(f,frame,sequence)
+        local p=f:presentation(frame,sequence,{"crankflip"})
+        p.authored_events[1].direction=-1;p.authored_events[1].movement_id=54
+        return p
+    end
+    case("the crankflip and the no hander each bank once under their own names",function()
+        for _,row in ipairs({{"crankflip","Crankflip",function(f,frame) return crankflip(f,frame,"1") end},
+            {"no_hander","Suicide No Hander",function(f,frame) return f:pose(frame,"1",24,"both","no_hander") end}}) do
+            local f=fixture();local frame=f:at(0)
+            check(f.score:queue(frame,row[3](f,frame)),row[1].." enters the ledger")
+            local pending=f.score:view()
+            check(pending.rows[1].name==row[2] and pending.rows[1].channel==row[1] and pending.pending_points==200
+                and pending.banked_total==0,row[1].." pends at 200 under its name: "..tostring(pending.rows[1].name))
+            check(f.score:observe(f:at(2),f:receipt(0,"1")),row[1].."'s command is applied")
+            local land=f:at(6);local ok,closed=f.score:land(land,f:quality(land))
+            check(ok and closed.points==200 and closed.score==300 and closed.tricks==1 and #closed.rows==1
+                and closed.rows[1].name==row[2] and closed.rows[1].channel==row[1]
+                and closed.rows[1].state=="force_applied_observed",row[1].." banks once: "..tostring(closed.score))
+            check(f.score:view().banked_total==300 and f.score:view().landed_combos==1,row[1].." is banked once")
+        end
+        -- With a barspin in one combo: two distinct channels, the unchanged combination formula.
+        local f=fixture();local first=f:at(0);local second=f:at(4)
+        check(f.score:queue(first,f:presentation(first,"1",{"barspin"})) and f.score:observe(f:at(2),f:receipt(0,"1")),
+            "a barspin first")
+        check(f.score:queue(second,crankflip(f,second,"2")) and f.score:observe(f:at(6),f:receipt(4,"2")),"then a crankflip")
+        local land=f:at(10);local ok,closed=f.score:land(land,f:quality(land))
+        check(ok and closed.points==400 and closed.combo_factor==1.2 and closed.multiplier==2 and closed.score==960,
+            "a barspin and a crankflip: "..tostring(closed.score))
+    end)
+    case("the crankflip and the no hander refuse any other shape, and an unknown channel still stops the ledger",function()
+        local bad={
+            {"crankflip turning forward",function(f,frame) local p=crankflip(f,frame,"1");p.authored_events[1].direction=1;return p end},
+            {"crankflip with another catalog id",function(f,frame) local p=crankflip(f,frame,"1");p.authored_events[1].movement_id=52;return p end},
+            {"crankflip without its catalog id",function(f,frame) local p=crankflip(f,frame,"1");p.authored_events[1].movement_id=nil;return p end},
+            {"crankflip as a pose",function(f,frame) return f:pose(frame,"1",54,"both","crankflip") end},
+            {"no hander on one side",function(f,frame) return f:pose(frame,"1",24,"left","no_hander") end},
+            {"no hander with another catalog id",function(f,frame) return f:pose(frame,"1",36,"both","no_hander") end},
+            {"no hander as a turn catch",function(f,frame) local p=f:presentation(frame,"1",{"no_hander"});p.authored_events[1].movement_id=24;p.authored_events[1].side="both";return p end},
+            {"no hander with a direction",function(f,frame) local p=f:pose(frame,"1",24,"both","no_hander");p.authored_events[1].direction=-1;return p end},
+            {"an unknown channel",function(f,frame) return f:presentation(frame,"1",{"whopper"}) end},
+            {"an unknown pose channel",function(f,frame) return f:pose(frame,"1",24,"both","suicide") end},
+        }
+        for _,row in ipairs(bad) do
+            local f=fixture();local frame=f:at(0)
+            local ok,why=f.score:queue(frame,row[2](f,frame));local view=f.score:view()
+            check(not ok and why=="invalid_catch_event" and view.stopped and not view.active and view.banked_total==0,
+                row[1].." is refused: "..tostring(why))
+        end
+    end)
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false,qualification="SOURCE_FIXTURE_ONLY"}
 end
 return Tests

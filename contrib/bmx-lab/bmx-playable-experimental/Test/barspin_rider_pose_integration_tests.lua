@@ -260,7 +260,9 @@ end
 local function normal_articulation(pose)
     return {barspin=0,tailwhip=0,movement_bike_pitch=0,movement_bike_roll=0,barspin_release=0,
         tailwhip_release=0,release_left_hand=0,release_right_hand=0,release_left_foot=0,release_right_foot=0,
-        steer=pose.steer or 0,crank_phase=pose.crank_phase or 0}
+        steer=pose.steer or 0,crank_phase=pose.crank_phase or 0,
+        -- Slice 3: Core's pose step sends the Crankflip's turn, 0 at rest (bike_runtime_core.lua POSE_RELEASED).
+        crankflip=0}
 end
 local function fields(pose) local n=0 for _ in pairs(pose) do n+=1 end return n end
 local function distance2(a,b)

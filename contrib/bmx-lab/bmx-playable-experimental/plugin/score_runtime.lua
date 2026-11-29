@@ -12,6 +12,9 @@ local channels=table.freeze({
     -- Legacy mod difficulty1; an authored local value, C0 still uncalibrated.
     one_hander=table.freeze({name="One Hander",base=100}),
     one_footer=table.freeze({name="One Footer",base=100}),
+    -- Round 17's two tricks, at the barspin's base: an authored local value, set by the round's contract.
+    crankflip=table.freeze({name="Crankflip",base=200}),
+    no_hander=table.freeze({name="Suicide No Hander",base=200}),
 })
 -- These are the legacy mod's authored difficulty2/3 bases and local repeat,
 -- combination and category defaults. C0 has not calibrated them to Skate.
@@ -127,16 +130,20 @@ function Score.new()
         for i=1,n do
             local e=presentation.authored_events[i]
             local c=plain(e) and channels[e.channel] or nil
-            local pose=c and (e.channel=="one_hander" or e.channel=="one_footer")
+            local pose=c and (e.channel=="one_hander" or e.channel=="one_footer" or e.channel=="no_hander")
             local footer_name=c and e.channel=="one_footer"
                 and (e.movement_id==66 and e.side=="left" and "One Footer Left"
                     or e.movement_id==72 and e.side=="right" and "One Footer Right") or nil
+            -- The No Hander lets go with both hands (side 'both'); the Crankflip's cranks turn once backward only.
             local shape=c and (pose and e.kind=="authored_pose_recovery"
                 and (e.channel=="one_hander"
                     and (e.movement_id==36 and e.side=="left" or e.movement_id==42 and e.side=="right")
+                    or e.channel=="no_hander" and e.movement_id==24 and e.side=="both"
                     or footer_name~=nil and (e.name==nil or e.name==footer_name))
                 and e.direction==nil
-                or not pose and e.kind=="authored_channel_catch" and (e.direction==-1 or e.direction==1))
+                or not pose and e.kind=="authored_channel_catch"
+                and (e.channel=="crankflip" and e.movement_id==54 and e.direction==-1
+                    or e.channel~="crankflip" and (e.direction==-1 or e.direction==1)))
             if not c or not shape or seen[e.channel]
                 or e.scope~="mod_authored_accepted_step" or e.catch_phase~="regrip_complete" or e.authored_completion~=true
                 or e.body_serial~=f.serial or e.accepted_sequence~=presentation.accepted_sequence

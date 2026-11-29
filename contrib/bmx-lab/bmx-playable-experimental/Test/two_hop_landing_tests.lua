@@ -14,11 +14,11 @@ function Tests.run()
     local terrain,stage,mapper=World.terrain.flat(),Stage.new(),Mapping.new()
     local body,wheels=World.place(terrain,{speed=2})
     local lease=newproxy() -- Constructed source identity, never a native lease.
-    local function contacts(measured)
+    local function contacts(measured,ground)
         local samples={}
         local forward=M.turn(M.normalized(measured.orientation),{0,0,1})
         for i,hub in ipairs(World.hubs(measured))do
-            local status,point,normal=World.ray(terrain,hub,World.wheel_radius+stage.tuning.wheel_probe_extra)
+            local status,point,normal=World.ray(ground or terrain,hub,World.wheel_radius+stage.tuning.wheel_probe_extra)
             local basis=status=="hit" and M.basis(normal,forward)
             if basis then
                 samples[i]={contact={status="hit",point=point,normal=basis.normal,forward=basis.forward,
@@ -736,8 +736,8 @@ function Tests.run()
         local sets={{"LB",{lb=true}},{"RB",{rb=true}},{"LT",{lt=true}},{"RT",{rt=true}},{"LT+RT",{lt=true,rt=true}},
             {"LB+RT",{lb=true,rt=true}},{"RB+LT",{rb=true,lt=true}},{"LB+RB",{lb=true,rb=true}}}
         local want={LB={0,0,36,34,34,34,36,0},RB={0,0,42,44,44,44,42,0},LT={0,0,66,66,66,66,66,0},
-            RT={0,0,72,72,72,72,72,0},["LT+RT"]={0,0,52,52,0,56,56,0},["LB+RT"]={0,0,0,0,0,0,0,0},
-            ["RB+LT"]={0,0,0,0,0,0,0,0},["LB+RB"]={0,0,0,0,0,0,0,0}}
+            RT={0,0,72,72,72,72,72,0},["LT+RT"]={0,0,52,52,54,56,56,0},["LB+RT"]={0,0,0,0,0,0,0,0},
+            ["RB+LT"]={0,0,0,0,0,0,0,0},["LB+RB"]={0,0,0,24,24,24,0,0}}
         local angles={0,45,90,131,180,229,270,311}
         local wrong={}
         for _,row in ipairs(sets) do
@@ -1263,19 +1263,37 @@ function Tests.run()
     -- command integrated on the update after it is made. A full R3 hop from 4 m/s on update 8; press(info) gives R3 on
     -- each later update, info.ground counting the grounded updates since the first flight's touch. Returns the hops
     -- applied (update made, early, rise from the body's height on that update), the touch's update and the mapping.
-    local function pipeline(press,settings)
+    -- Round 17 adds to each hop: landing (Mapping's pending hop's grounded update), give (the force controls'
+    -- hop_give_back), back (Forces' hop_give_back, m/s), up (the upward speed on the first air sample after it, as
+    -- Ride's flight record reads the take-off) and air (its flight's air samples, to the first grounded one).
+    -- options: ground (a sim_world-shaped profile), speed (4 by default) and pitch (degrees, nose down negative: the
+    -- bike starts on its front wheel, its rear one on the ground above, as astride a step).
+    local function pipeline(press,settings,options)
+        options=options or {}
+        local ground_shape=options.ground or terrain
         local stager,mapping=Stage.new(),Mapping.new(settings)
-        local b,wh=World.place(terrain,{speed=4})
+        local b,wh=World.place(ground_shape,{speed=options.speed or 4})
+        if options.pitch then
+            local a=-math.rad(options.pitch)
+            b.orientation={math.sin(a/2),0,0,math.cos(a/2)}
+            local hub=M.turn(b.orientation,World.front_hub)
+            b.center_of_mass={0,ground_shape.height(hub[3])+World.wheel_radius-hub[2]-.005,0}
+        end
         check(mapping:observe(frame(1,false),{grounded=true,focused=true,menu_open=false,rotation_reserved=false}).valid,
             "the pipeline's Mapping primes")
         local prev,integrated,touch,air,ground,hops=nil,nil,nil,false,0,{}
         for step=1,240 do
             if integrated then check(mapping:retire_hop(integrated,"accepted"),"the pipeline retires its hop");integrated=nil end
-            local samples=contacts(b)
+            local samples=contacts(b,ground_shape)
             local grounded=supported(b,samples)
+            local flying=hops[#hops]
+            if flying and not grounded and step>flying.step then
+                flying.up=flying.up or b.linear_velocity[2]
+                if not flying.landed then flying.air+=1 end
+            elseif flying and grounded and flying.air>0 then flying.landed=true end
             if #hops==1 and not grounded then air=true end
             if #hops==1 and air and grounded then ground+=1;touch=touch or step end
-            local r3=step==8 or #hops==1 and press({step=step,ground=ground})==true
+            local r3=step==(options.hop_step or 8) or #hops==1 and press({step=step,ground=ground})==true
             local row=mapping:observe(frame(step+1,r3),{grounded=grounded,focused=true,menu_open=false,rotation_reserved=false})
             check(row.valid,"the pipeline's frame is observed: "..tostring(row.issue))
             local controls=mapping:controls({physics_epoch=newproxy(),h=h,grounded=grounded,rotation_reserved=false})
@@ -1292,7 +1310,8 @@ function Tests.run()
             stager:_adopt(candidate)
             if model.hop_applied then
                 check(mapping:claim_hop(model.hop_event_id),"the pipeline's hop is owned")
-                hops[#hops+1]={step=step,early=controls.hop.early,y=b.center_of_mass[2],top=-math.huge}
+                hops[#hops+1]={step=step,early=controls.hop.early,y=b.center_of_mass[2],top=-math.huge,
+                    landing=controls.hop.landing,give=controls.force_controls.hop_give_back,back=model.hop_give_back,air=0}
             end
             local applied=prev or {force={0,0,0},torque={0,0,0},hop_impulse={0,0,0}}
             b=World.integrate(b,applied,tuning.gravity,h)
@@ -1430,6 +1449,174 @@ function Tests.run()
         local peg=r.m:update({available=true,right_y=y},{grounded=true,peg=true},h)
         local c=r.m:trick_counts()
         check(peg.manual==0 and peg.nose_manual==0 and c.land_manual==0,"no manual on the pegs, none counted: "..peg.manual)
+    end)
+    -- Round 17, part C and part N, the input side: LT+RT straight back picks the Crankflip (54), LB+RB on the back
+    -- three slots the Suicide No Hander (24), with both shoulders down on the step it picks; one shoulder with the
+    -- stick out still picks its own trick at once (c11 pins every other cell).
+    case("n1 the Crankflip and the No Hander turn neither the bars nor the tail",function()
+        for _,row in ipairs({{{lt=true,rt=true},54},{{lb=true,rb=true},24}}) do
+            local r=rider()
+            r.air()
+            local pad={deg=180}
+            for key,value in pairs(row[1]) do pad[key]=value end
+            local a,id=r.air(pad)
+            check(id==row[2] and a.handlebar=="none" and a.tailwhip=="none",
+                string.format("%d on the step: %s %s %s",row[2],tostring(id),a.handlebar,a.tailwhip))
+        end
+    end)
+    case("n2 the No Hander needs both shoulders down on the step it picks",function()
+        -- Both on with the stick, or the stick out first and both pressed on one step: the No Hander at once.
+        check(only(fly({{deg=180,lb=true,rb=true}}),2,24),"LB, RB and the stick on one step")
+        check(only(fly({{deg=180},{deg=180,lb=true,rb=true}}),3,24),"the stick, then both shoulders on one step")
+        check(only(fly({{lb=true,rb=true},{lb=true,rb=true},{deg=150,lb=true,rb=true}}),4,24),
+            "both held, the stick in slot 3")
+        -- RB let go a step before the stick: within the pre window it would make the set, but it is not down, so
+        -- nothing picks, as LB+RB back did before (LB alone still held never picks once the selection has closed).
+        local rows={{lb=true,rb=true},{lb=true,rb=true},{lb=true},{deg=180,lb=true}}
+        for _=1,8 do rows[#rows+1]={deg=180,lb=true} end
+        local picks=fly(rows)
+        check(none(picks),"RB let go a step before the stick: nothing: "..list(picks))
+        rows={{lb=true,rb=true},{rb=true},{deg=180,rb=true}}
+        for _=1,8 do rows[#rows+1]={deg=180,rb=true} end
+        picks=fly(rows)
+        check(none(picks),"LB let go a step before the stick: nothing: "..list(picks))
+    end)
+    case("n3 one shoulder with the stick out picks its own trick at once",function()
+        check(only(fly({{deg=180,lb=true}}),2,34),"LB and the stick: Barspin Left on the step")
+        check(only(fly({{deg=180,rb=true}}),2,44),"RB and the stick: Barspin Right on the step")
+        check(only(fly({{deg=270,lb=true}}),2,36),"LB and the stick left: One Hander Left on the step")
+        -- The contract's known case: LB a step before RB with the stick already out is a barspin; RB's press then
+        -- makes a fresh selection on its own step, which the adapter refuses as busy while the bars turn.
+        local picks=fly({{deg=180},{deg=180,lb=true},{deg=180,lb=true,rb=true},{deg=180,lb=true,rb=true}})
+        check(picks[3]==34 and list(picks)=="3:34 4:24","LB then RB with the stick out: "..list(picks))
+    end)
+    case("n4 split triggers with the stick back make a Crankflip",function()
+        local rows={{lt=true},{deg=180,lt=true},{deg=180,lt=true},{deg=180,lt=true,rt=true},{deg=180,lt=true,rt=true}}
+        local picks=fly(rows)
+        check(only(picks,5,54),"LT, the stick back, RT two steps later: a Crankflip, never 66: "..list(picks))
+        -- The Return chord made in the air with the stick back picks the No Hander (known and accepted, the contract).
+        rows={}
+        for _=1,3 do rows[#rows+1]={deg=180,lb=true} end
+        rows[1]={lb=true}
+        rows[#rows+1]={deg=180,lb=true,rb=true}
+        rows[#rows+1]={deg=180,lb=true,rb=true,r3=true}
+        picks=fly(rows)
+        check(picks[5]==24,"LB+RB with the stick back in the air: the No Hander: "..list(picks))
+    end)
+    -- Round 17, part P, the input side: an R3 hop on a landing's first LANDING_GIVE_BACK_UPDATES (4) grounded updates
+    -- after a flight of at least 0.10 s is sent with hop_landing, the update's number (input.lua).
+    -- after_flight(air): a full R3 hop from the ground, air steps in the air, returns the rider.
+    local function after_flight(air)
+        local r=rider()
+        local first=r.ground({r3=true})
+        check(first.hop_pressed and first.hop_landing==0,"a first R3 hop from rest is no landing hop")
+        for _=1,air or 30 do r.air() end
+        return r
+    end
+    case("p1 an R3 hop on grounded updates 1 to 4 after a flight is a landing hop, on 5 not",function()
+        for k=1,6 do
+            local r=after_flight()
+            for _=1,k-1 do check(not r.ground().hop_pressed,"no hop before the press") end
+            local a=r.ground({r3=true})
+            check(a.hop_pressed and a.hop_kind=="quick" and a.hop_landing==(k<=4 and k or 0),
+                string.format("R3 on grounded update %d: hop_landing %d",k,a.hop_landing))
+        end
+        -- A flight under 0.10 s (a bump, a kerb's edge) makes none; 0.10 s does.
+        local short=after_flight(5).ground({r3=true})
+        local enough=after_flight(6).ground({r3=true})
+        check(short.hop_pressed and short.hop_landing==0 and enough.hop_landing==1,
+            "5 air steps: none, 6: the first update: "..short.hop_landing.." "..enough.hop_landing)
+        -- A second landing counts from its own touch.
+        local r=after_flight()
+        r.ground();r.ground({r3=true})
+        for _=1,30 do r.air() end
+        r.ground();r.ground()
+        local a=r.ground({r3=true})
+        check(a.hop_landing==3,"the next landing counts again: "..a.hop_landing)
+    end)
+    case("p2 a landing seen at zero seconds counts no update, the pegs and a flick make no landing hop",function()
+        local r=after_flight()
+        r.m:update_observation({available=true},{grounded=true},0)
+        local a=r.ground({r3=true})
+        check(a.hop_pressed and a.hop_landing==1,"seen at zero seconds, R3 on the next update is its first: "..a.hop_landing)
+        r=after_flight()
+        r.ground()
+        r.m:update_observation({available=true},{grounded=true},0)
+        a=r.ground({r3=true})
+        check(a.hop_landing==2,"a zero-second projection between updates counts none: "..a.hop_landing)
+        r=after_flight()
+        a=r.m:update({available=true,quick_hop=true},{grounded=true,peg=true},h)
+        check(a.hop_pressed and a.hop_landing==0,"R3 on landing onto the pegs pops with no landing hop")
+        r=after_flight()
+        r.ground({y=-1})
+        a=r.ground({y=1})
+        check(a.hop_pressed and a.hop_kind=="flick" and a.hop_landing==0,"a flick on the second update is no landing hop")
+        -- The early hop is sent on the first update with time, and is a landing hop's first update too.
+        a=late_press(5).ground()
+        check(a.hop_pressed and a.hop_early>0 and a.hop_landing==1,"the early hop: "..a.hop_early.." "..a.hop_landing)
+    end)
+    case("p3 Mapping flags the give-back for an early hop and a landing hop only",function()
+        local d=driver()
+        local c,_,_,hop=d.step({r3=true})
+        check(hop and hop.landing==0 and c.hop_give_back==false,"R3 from rest: no give-back")
+        c=d.step({})
+        check(c.hop_give_back==false and c.hop_event_id==0,"no hop: false")
+        for _=1,30 do d.step({},false) end
+        d.step({})
+        c,_,_,hop=d.step({r3=true})
+        check(hop and hop.landing==2 and c.hop_give_back==true,"R3 on the second grounded update: the give-back")
+        for _=1,30 do d.step({},false) end
+        for _=1,4 do d.step({}) end
+        c,_,_,hop=d.step({r3=true})
+        check(hop and hop.landing==0 and c.hop_give_back==false,"R3 on the fifth: none")
+        d.step({r3=true})
+        for _=1,30 do d.step({},false) end
+        d.step({r3=true},false)
+        for _=1,4 do d.step({},false) end
+        c,_,_,hop=d.step({},true)
+        check(hop and hop.early>0 and c.hop_give_back==true,"the early hop: the give-back")
+    end)
+    -- Through the delayed pipeline. A flat stand is a 45-step first flight, astride a 0.2 m step (the rear wheel on
+    -- the upper level, pitched 12.06 degrees nose down, as in the plaza trials) a 44-step one. Measured here: from
+    -- rest the hop takes off at 3.3866 to 3.3867 m/s and rolling at 4 m/s at 3.3811; a give-back hop at 3.3867 (0.26
+    -- and 0.52 m/s back on the first update, 0.019 and 0.043 on the fourth); on update 5, with none, 3.373 and 3.368.
+    local function drop(at,high,length)
+        return {height=function(z) local u=math.clamp((z-at)/length,0,1);return high*(1-u*u*(3-2*u)) end,
+            slope=function(z) local u=(z-at)/length;if u<=0 or u>=1 then return 0 end;return -high*6*u*(1-u)/length end}
+    end
+    local astride_pitch=-math.deg(math.asin(.2/math.abs(World.front_hub[3]-World.rear_hub[3])))
+    local kinds={{"flat",{speed=0,hop_step=40},45},{"astride",{speed=0,hop_step=40,ground=drop(0,.2,.03),pitch=astride_pitch},44}}
+    local function full(up) return up and up>=3.37 and up<=3.40 end
+    case("p4 a first hop is as before, and an early hop after a 44- and a 45-step flight takes off fully",function()
+        local rolling=pipeline(function() return false end)
+        check(rolling[1].air==45 and full(rolling[1].up) and rolling[1].back==0 and rolling[1].give==false,
+            string.format("rolling at 4 m/s: %d steps at %.4f m/s, nothing back",rolling[1].air,rolling[1].up or -1))
+        for _,kind in ipairs(kinds) do
+            local hops,touch=pipeline(function() return false end,nil,kind[2])
+            local first=hops[1]
+            check(#hops==1 and first.air==kind[3] and full(first.up) and first.back==0 and first.landing==0,
+                string.format("%s: the first hop flies %d steps at %.4f m/s",kind[1],first.air,first.up or -1))
+            local early=pipeline(function(i) return i.step==touch-5 end,nil,kind[2])
+            local second=early[2]
+            check(second and second.early>0 and second.give and second.back>.2 and second.back<=1 and full(second.up),
+                string.format("%s: the early hop gets %.4f back and takes off at %.4f m/s",kind[1],
+                    second and second.back or -1,second and second.up or -1))
+        end
+    end)
+    case("p5 R3 on grounded updates 1 to 4 takes off fully, on update 5 as before",function()
+        for _,kind in ipairs(kinds) do
+            for k=1,5 do
+                local hops=pipeline(function(i) return i.ground==k end,nil,kind[2])
+                local second=hops[2]
+                if k<=4 then
+                    check(second and second.landing==k and second.give and second.back>0 and full(second.up),
+                        string.format("%s, update %d: %.4f back, %.4f m/s",kind[1],k,second and second.back or -1,second and second.up or -1))
+                else
+                    check(second and second.landing==0 and not second.give and second.back==0 and second.up>3.36 and second.up<3.38,
+                        string.format("%s, update 5: nothing back, %.4f m/s as before",kind[1],second and second.up or -1))
+                end
+            end
+        end
     end)
     for _,row in ipairs(cases) do row[2]();trick_cases+=1 end
 

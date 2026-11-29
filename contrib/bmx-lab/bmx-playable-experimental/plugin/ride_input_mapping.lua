@@ -137,7 +137,7 @@ function Mapper:_held_ground(grounded, peg, front_only)
     local actions = self._mapper:update_observation(self._raw, { grounded = grounded, peg = peg, front_only = front_only }, 0)
     -- A held projection cannot deliver a new gesture edge, even if the input
     -- policy changes in future. Only observe() may mint a lifetime hop ID.
-    actions.hop_pressed, actions.hop_strength, actions.hop_kind, actions.hop_early = false, 0, "none", 0
+    actions.hop_pressed, actions.hop_strength, actions.hop_kind, actions.hop_early, actions.hop_landing = false, 0, "none", 0, 0
     self._grounded, self._actions, self._active = grounded, actions, actions.active
     self._issue = actions.active and "none" or "neutral_required"
     return actions.active
@@ -233,7 +233,7 @@ function Mapper:observe(frame, context)
                 -- The accepted command still owns its original event. Drop
                 -- only this new press; its held state remains consumed, so an
                 -- ACK cannot turn the same physical press into another hop.
-                actions.hop_pressed, actions.hop_strength, actions.hop_kind, actions.hop_early = false, 0, "none", 0
+                actions.hop_pressed, actions.hop_strength, actions.hop_kind, actions.hop_early, actions.hop_landing = false, 0, "none", 0, 0
                 self._issue = "hop_press_suppressed"
                 return self:_observation(true, self._issue, true)
             end
@@ -245,10 +245,11 @@ function Mapper:observe(frame, context)
             return self:_refuse("hop_event_counter_exhausted")
         end
         self._hop_counter = self._hop_counter + 1
-        -- early: how long before this update R3 was pressed in the air for an early hop, 0 for any other.
+        -- early: how long before this update R3 was pressed in the air for an early hop, 0 for any other. landing:
+        -- the grounded update after a landing an R3 hop was made on (input.lua LANDING_GIVE_BACK_UPDATES), 0 for any other.
         self._pending = { id = self._hop_counter, strength = actions.hop_strength, kind = actions.hop_kind,
-            early = actions.hop_early, source = copy(current), observation_serial = current.observation_serial,
-            observed_ms = current.observed_ms }
+            early = actions.hop_early, landing = actions.hop_landing, source = copy(current),
+            observation_serial = current.observation_serial, observed_ms = current.observed_ms }
     end
     return self:_observation(true, self._issue, true)
 end
@@ -323,7 +324,10 @@ function Mapper:controls(context)
         recovery_step_verified = false, contact_compliance_available = false,
         landing_contact_compliance_selected = false,
         hop_event_id = hop and hop.id or 0, hop_strength = hop and hop.strength or 0,
-        hop_kind = hop and hop.kind or "none" }
+        hop_kind = hop and hop.kind or "none",
+        -- An early hop or a landing hop gets back the speed the landing has not yet taken out (forces.lua, the hop
+        -- block); false with no hop, as Stage requires.
+        hop_give_back = hop ~= nil and ((hop.early or 0) > 0 or (hop.landing or 0) > 0) }
     return out
 end
 -- This is an ownership handoff, not evidence of application. Ride calls it
@@ -351,7 +355,7 @@ function Mapper:retire_hop(id, disposition)
     -- claims native application nor resets continuous input or source clocks.
     if disposition == "accepted" or disposition == "suppressed" then
         self._actions.hop_pressed, self._actions.hop_strength, self._actions.hop_kind = false, 0, "none"
-        self._actions.hop_early = 0
+        self._actions.hop_early, self._actions.hop_landing = 0, 0
         if self._blocked then self._blocked = nil; self:_invalidate("awaiting_fresh_observation") end
     elseif disposition == "cancelled" then
         self:_invalidate("hop_cancelled")

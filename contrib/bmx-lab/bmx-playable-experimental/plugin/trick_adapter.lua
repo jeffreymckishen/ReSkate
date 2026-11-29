@@ -23,6 +23,13 @@ local LATE_GATE_TAKEOFF_SPEED = 1.0
 -- slower by 2 steps: a whole frame is a bigger throw than the bars.
 local Model = {}
 local TAU, BAR_SECONDS, TAIL_SECONDS, CATCH_BLEND = 2 * math.pi, .31, .34, .06
+-- The Crankflip (catalog 54, slice 3): the third turn channel, the drawn cranks once round backward in 18 steps.
+-- .30 s is the only time whose look was measured (designer B's pose prototype, round seventeen: ankle 8.0 cm a
+-- tick, joint turn at most 11.9 degrees a tick, the feet 6.5 cm clear of the pedals and crank arms); .27 and .24
+-- were timed only. The feet let go on a smoothstep over the first CRANK_FOOT_RAMP of the turn (5.4 steps): with
+-- the bar's and tail's linear .10 the ankle moved 16.6 cm a tick in the same prototype, twice as far.
+local CRANK_SECONDS, CRANK_FOOT_RAMP = .30, .30
+local CRANK = table.freeze({id=54})
 local function smooth(t) return t * t * (3 - 2 * t) end
 -- regrip is the length of the re-grip blend the turn was caught with: CATCH_BLEND, or shorter near the touch.
 function Model.new(primed)
@@ -35,7 +42,9 @@ end
 -- the last sample was thrown away here without a word.
 -- regrip: the seconds of re-grip a turn coming round on this step is caught with (the adapter's choice from the
 -- time left, Runtime.preview); nil is CATCH_BLEND, as before.
-function Model.advance(previous,seconds,grounded,request,neutral,duration,allowed,regrip)
+-- ramp: the share of the turn over which the limbs let go on a smoothstep (the crank's feet, CRANK_FOOT_RAMP); nil
+-- is the bar's and tail's linear let-go over its first tenth, as before.
+function Model.advance(previous,seconds,grounded,request,neutral,duration,allowed,regrip,ramp)
     -- Only the adapter supplies these checked scalars and existing duration.
     local turn_seconds=duration or BAR_SECONDS
     local c=table.clone(previous)
@@ -71,7 +80,7 @@ function Model.advance(previous,seconds,grounded,request,neutral,duration,allowe
         c.elapsed+=seconds
         local progress=math.min(1,c.elapsed/turn_seconds)
         c.angle=c.origin+c.direction*TAU*smooth(progress)
-        c.release=math.min(1,progress/.10)
+        c.release=ramp and smooth(math.min(1,progress/ramp)) or math.min(1,progress/.10)
         if progress>=1 then
             -- Caught by itself as it comes round, whatever the stick does. With the stick in the middle this is the
             -- step the old catch fell on too. This is an authored catch phase only, never a physical completion.
@@ -91,7 +100,14 @@ end
 -- round fifteen's launches, and a 300 ms hold picked 18 steps up recovered on
 -- the touch step and was cut (t972, t980, t987). So a pose still held lets go
 -- by itself when the predicted touch nears (let_go_due, NEED.let_go).
-local ONE_HAND=table.freeze({id=36,right_id=42,enter_seconds=.18,recover_seconds=.12})
+-- ramp: the hand is all the way off .15 of the way into the entry (2 steps), on a straight line.
+local ONE_HAND=table.freeze({id=36,right_id=42,enter_seconds=.18,recover_seconds=.12,ramp=.15})
+-- The Suicide No Hander (catalog 24, slice 3): both hands off and behind the back. Entry .19 s (12 steps) and
+-- recovery .14 s (9), off the step grid on purpose: in designer B's timing prototype (round seventeen) .20 + .15
+-- entered a step late through float time and a pick 22 steps up recovered on a 44-step flight's touch step. No
+-- ramp: the release is the pose's own smoothstep phase, which B drew the hands' curved path by (wrist 16.9 cm a
+-- tick); the one hander's 2-step ramp would throw both hands out at once.
+local NO_HAND=table.freeze({id=24,enter_seconds=.19,recover_seconds=.14})
 -- A tap plays the whole pose: a stick let go during the entry (let_go) still enters all the way, then recovers.
 -- Before, it recovered from where it was and scored nothing, so a quick tap showed a twitch of the hand.
 -- released: this recovery began because the adapter let go for the rider, not the stick (the released count).
@@ -102,7 +118,9 @@ function OneHand.new()
 end
 -- let_go_due: the adapter's prediction that the wheels touch too soon for a pose still held to recover in the air
 -- (NEED.let_go). A held pose then lets go by itself, as if the stick came back, and still counts as done.
-function OneHand.advance(previous,seconds,grounded,takeoff,request,neutral,allowed,side,let_go_due)
+-- spec: the pose's times and ramp, ONE_HAND when nil (the one hander and one footer); NO_HAND for the no hander.
+function OneHand.advance(previous,seconds,grounded,takeoff,request,neutral,allowed,side,let_go_due,spec)
+    local p=spec or ONE_HAND
     local m=table.clone(previous)
     if grounded then return OneHand.new() end
     if takeoff then
@@ -123,17 +141,17 @@ function OneHand.advance(previous,seconds,grounded,takeoff,request,neutral,allow
     end
     if not m.active then return m end
     if m.recovering then
-        m.recover_elapsed=math.min(ONE_HAND.recover_seconds,m.recover_elapsed+seconds)
-        local left=1-smooth(m.recover_elapsed/ONE_HAND.recover_seconds)
+        m.recover_elapsed=math.min(p.recover_seconds,m.recover_elapsed+seconds)
+        local left=1-smooth(m.recover_elapsed/p.recover_seconds)
         m.phase,m.release=left,left
-        if m.recover_elapsed+1e-9>=ONE_HAND.recover_seconds then
+        if m.recover_elapsed+1e-9>=p.recover_seconds then
             m.active,m.recovering,m.phase,m.release=false,false,0,0
         end
         return m
     end
     if not m.holding then
-        m.elapsed+=seconds;m.progress=math.min(1,m.elapsed/ONE_HAND.enter_seconds)
-        m.phase=smooth(m.progress);m.release=math.min(1,m.progress/.15)
+        m.elapsed+=seconds;m.progress=math.min(1,m.elapsed/p.enter_seconds)
+        m.phase=smooth(m.progress);m.release=p.ramp and math.min(1,m.progress/p.ramp) or m.phase
         if m.progress>=1 then m.holding=true end
         if neutral then m.let_go=true end
     end
@@ -148,19 +166,36 @@ table.freeze(OneHand)
 -- with masks4/8 and no rotations. Each foot side shares one latched state.
 local ONE_FOOT=table.freeze({id=66,right_id=72})
 local OneFoot=OneHand
-function Model.target(c,tail,hand,foot)
+-- The crank and the no hander idle on a step that does not ask for them, as the same frozen tables every time, so
+-- that a tick on which neither runs copies nothing for them (Runtime.preview). Each is what its own advance gives
+-- there: on the ground a fresh channel (the crank primed as its advance would prime it), in the air an armed one.
+-- Left out are the remains of a trick that has ended (its angle, side, progress), which nothing reads once idle.
+local CRANK_GROUND=table.freeze({[true]=table.freeze(Model.new(true)),[false]=table.freeze(Model.new(false))})
+local CRANK_AIR=Model.new(true);CRANK_AIR.airborne,CRANK_AIR.armed=true,true;table.freeze(CRANK_AIR)
+local NO_GROUND=table.freeze(OneHand.new())
+local NO_AIR=OneHand.new();NO_AIR.armed=true;table.freeze(NO_AIR)
+-- crank and no are the crank channel and the no hander's pose (nil reads as idle). The limb targets are names the
+-- pose authors (mounted_pose.lua), never points: 'hover' for both feet while the crank's release is above 0,
+-- 'behind' for both hands while the no hander's is, nil otherwise, so a released limb never keeps a name.
+function Model.target(c,tail,hand,foot,crank,no)
     -- Equivalent periodic joint poses within existing articulation bounds.
     local angle=(c.angle+math.pi)%TAU-math.pi
     local tail_angle=tail and (tail.angle+math.pi)%TAU-math.pi or 0
     local tail_release=tail and tail.release or 0
+    local crank_release,no_release=crank and crank.release or 0,no and no.release or 0
+    local feet=crank_release>0 and "hover" or nil
+    local hands=no_release>0 and "behind" or nil
     return table.freeze({valid=true,scope="authored_ray_barspin_target_only",realized=false,
         pose_provenance="measured_rays_authored_wheel_geometry",native_collision_contact=false,
         landing_quality_available=false,completion_qualified=false,barspin=angle,
         tailwhip=tail_angle,movement_bike_pitch=0,movement_bike_roll=0,movement_crank_angle=0,
-        barspin_release=c.release,tailwhip_release=tail_release,release_left_hand=math.max(c.release,hand and hand.side~="right" and hand.release or 0),
-        release_right_hand=math.max(c.release,hand and hand.side=="right" and hand.release or 0),
-        release_left_foot=math.max(tail_release,foot and foot.side=="left" and foot.release or 0),
-        release_right_foot=math.max(tail_release,foot and foot.side=="right" and foot.release or 0)})
+        crankflip=crank and crank.angle~=0 and (crank.angle+math.pi)%TAU-math.pi or 0,
+        barspin_release=c.release,tailwhip_release=tail_release,
+        release_left_hand=math.max(c.release,hand and hand.side~="right" and hand.release or 0,no_release),
+        release_right_hand=math.max(c.release,hand and hand.side=="right" and hand.release or 0,no_release),
+        release_left_foot=math.max(tail_release,foot and foot.side=="left" and foot.release or 0,crank_release),
+        release_right_foot=math.max(tail_release,foot and foot.side=="right" and foot.release or 0,crank_release),
+        left_hand_target=hands,right_hand_target=hands,left_foot_target=feet,right_foot_target=feet})
 end
 -- The turn alone holds the bike's rotation. With the catch automatic there is no wait for the stick after it.
 function Model.reserved(c) return c.airborne and c.rotating end
@@ -204,10 +239,15 @@ local function steps(seconds) return math.ceil(seconds/STEP-1e-6) end
 -- let_go: a pose still held lets go by itself on the first step the predicted touch is nearer than its recovery
 -- (8 steps), one step more (the step it is read on is the first under it) and TOUCH_MARGIN_STEPS. On round
 -- fifteen's full hop it lets go 35 steps up and is back on step 43.
+-- The crank by the turns' rule: 18 + 2 + 2 = 22 steps, last pick 23 on round fifteen's full hop. The no hander by
+-- the poses': a tap 12 + 9 + 2 = 23 (last pick 22), and its own let-go 9 + 1 + 2 = 12 (held, it lets go 34 steps up).
 local NEED = table.freeze({bar=(steps(BAR_SECONDS)+REGRIP_LEAST+TOUCH_MARGIN_STEPS)*STEP,
     tail=(steps(TAIL_SECONDS)+REGRIP_LEAST+TOUCH_MARGIN_STEPS)*STEP,
+    crank=(steps(CRANK_SECONDS)+REGRIP_LEAST+TOUCH_MARGIN_STEPS)*STEP,
     pose=(steps(ONE_HAND.enter_seconds)+steps(ONE_HAND.recover_seconds)+TOUCH_MARGIN_STEPS)*STEP,
-    let_go=(steps(ONE_HAND.recover_seconds)+1+TOUCH_MARGIN_STEPS)*STEP})
+    let_go=(steps(ONE_HAND.recover_seconds)+1+TOUCH_MARGIN_STEPS)*STEP,
+    no_hander=(steps(NO_HAND.enter_seconds)+steps(NO_HAND.recover_seconds)+TOUCH_MARGIN_STEPS)*STEP,
+    no_hander_let_go=(steps(NO_HAND.recover_seconds)+1+TOUCH_MARGIN_STEPS)*STEP})
 -- Whether a start needing need seconds is too late, on a flight that took off at height y0 rising at vy0, now at y
 -- and elapsed seconds after its take-off sample. Only a measured hop is gated: anything unknown, or a take-off
 -- slower than LATE_GATE_TAKEOFF_SPEED, allows it.
@@ -310,6 +350,8 @@ local function actions_copy(raw,frame)
         one_hand_side=movement==ONE_HAND.id and "left" or movement==ONE_HAND.right_id and "right" or nil,
         one_foot_request=movement==ONE_FOOT.id or movement==ONE_FOOT.right_id,
         one_foot_side=movement==ONE_FOOT.id and "left" or movement==ONE_FOOT.right_id and "right" or nil,
+        -- The crank and the no hander come only as their catalog ids (input.lua's snap), with no bar or tail side.
+        crank_request=movement==CRANK.id,no_hand_request=movement==NO_HAND.id,
         observation_serial=frame.source.observation_serial}
 end
 local function reject(why)
@@ -318,32 +360,30 @@ local function reject(why)
 end
 -- Catch facts name an adopted, completed re-grip prediction only. A queue is not proof
 -- of native application, physical catch, landing, or progression.
-local function authored_events(before_bar,before_tail,before_hand,before_foot,chosen,accepted_sequence)
-    local after_hand,after_foot=chosen.hand_state,chosen.foot_state
-    -- A released hand is not a completed pose. Require the full authored
-    -- entry, then its accepted neutral recovery, all before measured recontact.
-    local hand_complete=before_bar.airborne and chosen.state.airborne
-        and (before_hand.side=="left" or before_hand.side=="right") and after_hand.side==before_hand.side
-        and before_hand.active and before_hand.recovering and before_hand.progress==1
-        and before_hand.recover_elapsed<ONE_HAND.recover_seconds
-        and not after_hand.active and not after_hand.recovering and after_hand.progress==1
-        and after_hand.recover_elapsed+1e-9>=ONE_HAND.recover_seconds
-        and after_hand.phase==0 and after_hand.release==0
-    local foot_complete=before_bar.airborne and chosen.state.airborne
-        and (before_foot.side=="left" or before_foot.side=="right") and after_foot.side==before_foot.side
-        and before_foot.active and before_foot.recovering and before_foot.progress==1
-        and before_foot.recover_elapsed<ONE_HAND.recover_seconds
-        and not after_foot.active and not after_foot.recovering and after_foot.progress==1
-        and after_foot.recover_elapsed+1e-9>=ONE_HAND.recover_seconds
-        and after_foot.phase==0 and after_foot.release==0
+-- A released hand is not a completed pose. Require the full authored entry, then its accepted neutral recovery,
+-- all before measured recontact. a and b: the sides the pose may be latched to; spec: its times.
+local function pose_complete(before_bar,chosen,before,after,spec,a,b)
+    return before_bar.airborne and chosen.state.airborne
+        and (before.side==a or before.side==b) and after.side==before.side
+        and before.active and before.recovering and before.progress==1
+        and before.recover_elapsed<spec.recover_seconds
+        and not after.active and not after.recovering and after.progress==1
+        and after.recover_elapsed+1e-9>=spec.recover_seconds
+        and after.phase==0 and after.release==0
+end
+local function authored_events(before_bar,before_tail,before_hand,before_foot,before_crank,before_no,chosen,accepted_sequence)
+    local hand_complete=pose_complete(before_bar,chosen,before_hand,chosen.hand_state,ONE_HAND,"left","right")
+    local foot_complete=pose_complete(before_bar,chosen,before_foot,chosen.foot_state,ONE_HAND,"left","right")
+    local no_complete=pose_complete(before_bar,chosen,before_no,chosen.no_state,NO_HAND,"both")
     if not (before_bar.caught and before_bar.blend_remaining>0
-        or before_tail.caught and before_tail.blend_remaining>0 or hand_complete or foot_complete) then return nil end
+        or before_tail.caught and before_tail.blend_remaining>0 or before_crank.caught and before_crank.blend_remaining>0
+        or hand_complete or foot_complete or no_complete) then return nil end
     local rows={}
-    local function caught(channel,before,after)
+    local function caught(channel,before,after,movement_id)
         if before.airborne and after.airborne and before.caught and before.blend_remaining>0
             and before.blend_remaining-chosen.frame.seconds<=0 and after.blend_remaining==0 and after.release==0 then
             rows[#rows+1]=table.freeze({kind="authored_channel_catch",scope="mod_authored_accepted_step",
-                channel=channel,direction=before.direction,body_serial=chosen.frame.serial,
+                channel=channel,direction=before.direction,movement_id=movement_id,body_serial=chosen.frame.serial,
                 accepted_sequence=accepted_sequence,source_observation_serial=chosen.action.observation_serial,
                 catch_phase="regrip_complete",authored_completion=true,
                 prediction_only=true,native_application="unobserved",native_application_observed=false,
@@ -352,6 +392,8 @@ local function authored_events(before_bar,before_tail,before_hand,before_foot,ch
     end
     caught("barspin",before_bar,chosen.state)
     caught("tailwhip",before_tail,chosen.tail_state)
+    -- The crank's event names its catalog id (the bar's and tail's never did, and score_runtime keys them by side).
+    caught("crankflip",before_crank,chosen.crank_state,CRANK.id)
     if hand_complete then
         rows[#rows+1]=table.freeze({kind="authored_pose_recovery",scope="mod_authored_accepted_step",
             channel="one_hander",movement_id=before_hand.side=="right" and ONE_HAND.right_id or ONE_HAND.id,side=before_hand.side,body_serial=chosen.frame.serial,
@@ -368,6 +410,14 @@ local function authored_events(before_bar,before_tail,before_hand,before_foot,ch
             prediction_only=true,native_application="unobserved",native_application_observed=false,
             native_catch=false,native_landing=false,landing_quality_available=false,completion_qualified=false})
     end
+    if no_complete then
+        rows[#rows+1]=table.freeze({kind="authored_pose_recovery",scope="mod_authored_accepted_step",
+            channel="no_hander",movement_id=NO_HAND.id,side="both",body_serial=chosen.frame.serial,
+            accepted_sequence=accepted_sequence,source_observation_serial=chosen.action.observation_serial,
+            catch_phase="regrip_complete",authored_completion=true,
+            prediction_only=true,native_application="unobserved",native_application_observed=false,
+            native_catch=false,native_landing=false,landing_quality_available=false,completion_qualified=false})
+    end
     return #rows>0 and table.freeze(rows) or nil
 end
 -- What the adapter did with the requests it was sent, for the ride's log. They count over the adapter's life:
@@ -375,18 +425,21 @@ end
 -- the requests refused: too_late (the late refusal), busy (another trick still going), unprimed (no neutral ground
 -- prime yet) and invalidated (a trick still going when actor or peg support proof was lost and reset it). released
 -- counts the held poses the adapter let go by itself for the touch (NEED.let_go).
+-- A name missing from COUNTS is an error in adopt (count[nil]), not a miscount.
 local COUNTS=table.freeze({"started_barspin","started_tailwhip","started_one_hander","started_one_footer",
     "caught_barspin","caught_tailwhip","scored_barspin","scored_tailwhip","scored_one_hander","scored_one_footer",
-    "too_late","busy","unprimed","invalidated","released"})
+    "too_late","busy","unprimed","invalidated","released",
+    "started_crankflip","caught_crankflip","scored_crankflip","started_no_hander","scored_no_hander"})
 local STARTED=table.freeze({[34]="started_barspin",[44]="started_barspin",[52]="started_tailwhip",
     [56]="started_tailwhip",[36]="started_one_hander",[42]="started_one_hander",[66]="started_one_footer",
-    [72]="started_one_footer"})
+    [72]="started_one_footer",[CRANK.id]="started_crankflip",[NO_HAND.id]="started_no_hander"})
 local SCORED=table.freeze({barspin="scored_barspin",tailwhip="scored_tailwhip",one_hander="scored_one_hander",
-    one_footer="scored_one_footer"})
+    one_footer="scored_one_footer",crankflip="scored_crankflip",no_hander="scored_no_hander"})
 local NO_FLIGHT=table.freeze({})
 local FLIGHT_ENTRIES=8
 function Runtime.new()
     local state,tail_state,hand_state,foot_state=Model.new(),Model.new(),OneHand.new(),OneFoot.new()
+    local crank_state,no_state=Model.new(),OneHand.new()
     local observed,accepted,action_seen,consumed,sequence,draft,air_started
     -- The take-off sample's centre-of-mass height and upward speed, for the late refusal.
     local air_y0,air_vy0
@@ -416,7 +469,7 @@ function Runtime.new()
         end
     end
     local object={}
-    local function result(frame,support,next_state,next_tail,next_hand,next_foot)
+    local function result(frame,support,next_state,next_tail,next_hand,next_foot,next_crank,next_no)
         local source={lease_handle=frame.source.lease_handle}
         for _,name in ipairs(SOURCE) do source[name]=frame.source[name] end
         return table.freeze({valid=true,issue="candidate",scope="accepted_step_ray_barspin_only",
@@ -424,7 +477,8 @@ function Runtime.new()
             landing_quality_available=false,actor_lane=support.actor_lane,actor_tripwire=support.actor_tripwire,
             binding=table.freeze({body_handle=frame.body_handle,physics_epoch=frame.physics_epoch,
                 lease_handle=frame.source.lease_handle,serial=frame.serial,time=frame.time,seconds=frame.seconds,
-                source=table.freeze(source)}),visual_targets=Model.target(next_state,next_tail,next_hand,next_foot),
+                source=table.freeze(source)}),visual_targets=Model.target(next_state,next_tail,next_hand,next_foot,
+                next_crank,next_no),
             requests=table.freeze({rotation_reserved=Model.reserved(next_state) or Model.reserved(next_tail),scope="model_request_only"})})
     end
     function object:preview(raw,actions)
@@ -439,6 +493,10 @@ function Runtime.new()
             return reject(continuity.reason)
         end
         if accepted and Identity.compare(frame.serial,accepted.serial)~=1 then return reject("body_step_already_adopted") end
+        -- The frame is observed before its support and actions are checked: when a refusal here left observed on the
+        -- frame before, every later frame read as a gap and was refused (body_serial_gap) until a stop, and the
+        -- drawing kept the trick half done (round 17's tricks review: one bad packet froze a crankflip's cranks).
+        observed=frame
         local support,support_issue=support_copy(raw,frame)
         if not support then return reject(support_issue) end
         local action=actions_copy(actions,frame)
@@ -449,13 +507,15 @@ function Runtime.new()
                 or action_seen.one_hand_request~=action.one_hand_request
                 or action_seen.one_hand_side~=action.one_hand_side
                 or action_seen.one_foot_request~=action.one_foot_request
-                or action_seen.one_foot_side~=action.one_foot_side) then
+                or action_seen.one_foot_side~=action.one_foot_side
+                or action_seen.crank_request~=action.crank_request
+                or action_seen.no_hand_request~=action.no_hand_request) then
             return reject("actions_duplicate_changed")
         end
         -- Observe every eligible physical frame, including an eventual refused
         -- command, but do not change accepted model time, action consumption or
         -- articulation. This preserves chronology across command backpressure.
-        observed,action_seen=frame,action
+        action_seen=action
         -- Keep the existing authored-air bound on measured time as well, so
         -- repeated discarded candidates cannot extend it by freezing model h.
         if state.airborne and not support.grounded and air_started and frame.time-air_started>15 then
@@ -466,7 +526,9 @@ function Runtime.new()
         local tail_request=fresh and action.tail_request or "none"
         local hand_request=fresh and action.one_hand_request
         local foot_request=fresh and action.one_foot_request
-        local any=request~="none" or tail_request~="none" or hand_request or foot_request
+        local crank_request=fresh and action.crank_request
+        local no_request=fresh and action.no_hand_request
+        local any=request~="none" or tail_request~="none" or hand_request or foot_request or crank_request or no_request
         -- The late refusal reads the flight from the take-off sample's centre of mass and upward speed, kept while
         -- this adapter's channels stay in the air. A step that carries a request reads it, a step a turn may come
         -- round on reads it for the re-grip, and a step a pose is going reads it for the let-go.
@@ -479,8 +541,16 @@ function Runtime.new()
         local bar_late=gate and request~="none" and too_late(NEED.bar,y0,vy0,y,elapsed)
         local tail_late=gate and tail_request~="none" and too_late(NEED.tail,y0,vy0,y,elapsed)
         local pose_late=gate and (hand_request or foot_request) and too_late(NEED.pose,y0,vy0,y,elapsed)
-        local turn_regrip=air and (state.rotating or tail_state.rotating) and regrip(y0,vy0,y,elapsed) or nil
-        local free=not hand_state.active and not foot_state.active
+        local crank_late=gate and crank_request and too_late(NEED.crank,y0,vy0,y,elapsed)
+        local no_late=gate and no_request and too_late(NEED.no_hander,y0,vy0,y,elapsed)
+        -- Without the crank here it would always re-grip in 4 steps: picked 23 steps up, its re-grip would end after
+        -- a 44-step touch (the skeptic, round seventeen).
+        local turn_regrip=air and (state.rotating or tail_state.rotating or crank_state.rotating)
+            and regrip(y0,vy0,y,elapsed) or nil
+        -- The crank and the no hander are exclusive both ways with every channel and pose: the bar and the tail
+        -- wait for both, as for the one hander and one footer. A channel is idle once its re-grip has ended.
+        local crank_idle=not crank_state.rotating and crank_state.blend_remaining==0 and crank_state.release==0
+        local free=not hand_state.active and not foot_state.active and not no_state.active and crank_idle
         local next_state,model_issue=Model.advance(state,frame.seconds,support.grounded,request,action.neutral,BAR_SECONDS,
             free and not bar_late,turn_regrip)
         if not next_state then
@@ -493,17 +563,36 @@ function Runtime.new()
         local next_tail,tail_issue=Model.advance(tail_state,frame.seconds,support.grounded,tail_request,action.tail_neutral,
             TAIL_SECONDS,free and not tail_late,turn_regrip)
         if not next_tail then return reject(tail_issue) end
+        -- The crank reads the bar and tail after this step, as the poses do.
+        local poses_idle=not hand_state.active and not foot_state.active and not no_state.active
+        local crank_allowed=poses_idle and not next_state.rotating and next_state.release==0
+            and not next_tail.rotating and next_tail.release==0
+        local next_crank,crank_issue
+        if not crank_request and (support.grounded or crank_idle and crank_state.primed) then
+            next_crank=support.grounded and CRANK_GROUND[crank_state.primed or action.tail_neutral] or CRANK_AIR
+        else
+            next_crank,crank_issue=Model.advance(crank_state,frame.seconds,support.grounded,
+                crank_request and "left" or "none",action.tail_neutral,CRANK_SECONDS,crank_allowed and not crank_late,
+                turn_regrip,CRANK_FOOT_RAMP)
+            if not next_crank then return reject(crank_issue) end
+        end
         local can_pose=not next_state.rotating and next_state.release==0
             and not next_tail.rotating and next_tail.release==0
+            and not next_crank.rotating and next_crank.release==0
         local takeoff=not state.airborne and next_state.airborne
         -- Read on every air step a pose is going, request or not, from the same flight as the late refusal.
         local let_go_due=air and (hand_state.active or foot_state.active) and too_late(NEED.let_go,y0,vy0,y,elapsed)
-        local hand_allowed=can_pose and not foot_state.active
+        local no_let_go_due=air and no_state.active and too_late(NEED.no_hander_let_go,y0,vy0,y,elapsed)
+        local hand_allowed=can_pose and not foot_state.active and not no_state.active
         local next_hand=OneHand.advance(hand_state,frame.seconds,support.grounded,
             takeoff,hand_request,action.tail_neutral,hand_allowed and not pose_late,action.one_hand_side,let_go_due)
-        local foot_allowed=can_pose and not hand_state.active
+        local foot_allowed=can_pose and not hand_state.active and not no_state.active
         local next_foot=OneFoot.advance(foot_state,frame.seconds,support.grounded,
             takeoff,foot_request,action.tail_neutral,foot_allowed and not pose_late,action.one_foot_side,let_go_due)
+        local no_allowed=can_pose and not hand_state.active and not foot_state.active
+        local next_no=not no_request and not no_state.active and (support.grounded and NO_GROUND or NO_AIR)
+            or OneHand.advance(no_state,frame.seconds,support.grounded,
+                takeoff,no_request,action.tail_neutral,no_allowed and not no_late,"both",no_let_go_due,NO_HAND)
         -- What this step did with its request, for the counts adopt keeps: the catalog id started, or why not.
         local started,refused
         if gate then
@@ -511,6 +600,8 @@ function Runtime.new()
             elseif tail_request~="none" and next_tail.rotating and next_tail.elapsed==0 then started=tail_request=="left" and 56 or 52
             elseif hand_request and next_hand.active and not hand_state.active then started=next_hand.side=="right" and 42 or 36
             elseif foot_request and next_foot.active and not foot_state.active then started=next_foot.side=="right" and 72 or 66
+            elseif crank_request and next_crank.rotating and next_crank.elapsed==0 then started=CRANK.id
+            elseif no_request and next_no.active and not no_state.active then started=NO_HAND.id
             else
                 -- Refused as late only if it would have started otherwise; anything else still going made it busy.
                 local would=false
@@ -526,19 +617,28 @@ function Runtime.new()
                 elseif pose_late then
                     would=OneFoot.advance(foot_state,frame.seconds,false,false,true,action.tail_neutral,foot_allowed,
                         action.one_foot_side).active and not foot_state.active
+                elseif crank_late then
+                    local c=Model.advance(crank_state,frame.seconds,false,"left",action.tail_neutral,CRANK_SECONDS,
+                        crank_allowed)
+                    would=c~=nil and c.rotating and c.elapsed==0
+                elseif no_late then
+                    would=OneHand.advance(no_state,frame.seconds,false,false,true,action.tail_neutral,no_allowed,
+                        "both",nil,NO_HAND).active and not no_state.active
                 end
                 refused=would and "too_late" or "busy"
             end
         end
-        local out=result(frame,support,next_state,next_tail,next_hand,next_foot)
+        local out=result(frame,support,next_state,next_tail,next_hand,next_foot,next_crank,next_no)
         local candidate=table.freeze({scope="private_ray_barspin_candidate_v1"})
         local next_air=next_state.airborne and (state.airborne and air_started or frame.time) or nil
         draft={token=candidate,revision=revision,frame=frame,action=action,state=next_state,tail_state=next_tail,
-            hand_state=next_hand,foot_state=next_foot,result=out,air_started=next_air,
-            y0=next_air and y0 or nil,vy0=next_air and vy0 or nil,started=started,refused=refused,
+            hand_state=next_hand,foot_state=next_foot,crank_state=next_crank,no_state=next_no,result=out,
+            air_started=next_air,y0=next_air and y0 or nil,vy0=next_air and vy0 or nil,started=started,refused=refused,
             caught_bar=next_state.caught and not state.caught,caught_tail=next_tail.caught and not tail_state.caught,
+            caught_crank=next_crank.caught and not crank_state.caught,
             released=next_hand.recovering and not hand_state.recovering and next_hand.released
-                or next_foot.recovering and not foot_state.recovering and next_foot.released}
+                or next_foot.recovering and not foot_state.recovering and next_foot.released
+                or next_no.recovering and not no_state.recovering and next_no.released}
         return out,candidate
     end
     function object:invalidate_support(raw,reason)
@@ -558,8 +658,10 @@ function Runtime.new()
         observed=frame;draft=nil
         if not support_unknown then
             if state.rotating or state.blend_remaining>0 or tail_state.rotating or tail_state.blend_remaining>0
-                or hand_state.active or foot_state.active then bump("invalidated") end
+                or crank_state.rotating or crank_state.blend_remaining>0
+                or hand_state.active or foot_state.active or no_state.active then bump("invalidated") end
             state,tail_state,hand_state,foot_state=Model.new(),Model.new(),OneHand.new(),OneFoot.new()
+            crank_state,no_state=Model.new(),OneHand.new()
             air_started,air_y0,air_vy0=nil,nil,nil;revision+=1
         end
         support_unknown=true
@@ -578,14 +680,16 @@ function Runtime.new()
         -- Root alone calls this after exact native admission and force-history
         -- adoption. This local sequence check is not a native receipt itself.
         local chosen=draft
-        local events=authored_events(state,tail_state,hand_state,foot_state,chosen,accepted_sequence)
+        local events=authored_events(state,tail_state,hand_state,foot_state,crank_state,no_state,chosen,accepted_sequence)
         if chosen.state.airborne and not state.airborne then flight=NO_FLIGHT end
         if state.airborne and not chosen.state.airborne then
             -- The wheels touched while a caught turn still re-gripped: it was caught, but too late to score.
             if state.caught and state.blend_remaining>0 then flight_mark(34,44,"late","caught") end
             if tail_state.caught and tail_state.blend_remaining>0 then flight_mark(52,56,"late","caught") end
+            if crank_state.caught and crank_state.blend_remaining>0 then flight_mark(CRANK.id,CRANK.id,"late","caught") end
         end
         state,tail_state,hand_state,foot_state,accepted,consumed,sequence=chosen.state,chosen.tail_state,chosen.hand_state,chosen.foot_state,chosen.frame,chosen.action.observation_serial,accepted_sequence
+        crank_state,no_state=chosen.crank_state,chosen.no_state
         air_started,air_y0,air_vy0=chosen.air_started,chosen.y0,chosen.vy0;revision+=1;draft=nil
         local started=chosen.started
         if started then
@@ -601,10 +705,12 @@ function Runtime.new()
         if chosen.released then bump("released") end
         if chosen.caught_bar then bump("caught_barspin");flight_mark(34,44,"caught") end
         if chosen.caught_tail then bump("caught_tailwhip");flight_mark(52,56,"caught") end
+        if chosen.caught_crank then bump("caught_crankflip");flight_mark(CRANK.id,CRANK.id,"caught") end
         if events then
             for _,e in ipairs(events) do
                 bump(SCORED[e.channel])
-                if e.movement_id then flight_mark(e.movement_id,e.movement_id,"done") end
+                -- Only a pose is "done"; the crank's catch event carries its id too, but it was marked when caught.
+                if e.kind=="authored_pose_recovery" then flight_mark(e.movement_id,e.movement_id,"done") end
             end
         end
         if support_unknown then
@@ -620,6 +726,7 @@ function Runtime.new()
     function object:cancel(reason)
         if stopped then return end
         draft=nil;stopped=true;state,tail_state,hand_state,foot_state=Model.new(),Model.new(),OneHand.new(),OneFoot.new();revision+=1
+        crank_state,no_state=Model.new(),OneHand.new()
         air_y0,air_vy0=nil,nil
         stop_reason=type(reason)=="string" and #reason>0 and #reason<=100 and reason or "cancelled"
     end
@@ -632,7 +739,7 @@ function Runtime.new()
         return table.freeze({scope="accepted_step_ray_barspin_only",realized=false,completion_qualified=false,
             stopped=stopped,issue=stop_reason or support_issue or "none",revision=revision,
             accepted_sequence=sequence,serial=accepted and accepted.serial or nil,
-            visual_targets=Model.target(state,tail_state,hand_state,foot_state),
+            visual_targets=Model.target(state,tail_state,hand_state,foot_state,crank_state,no_state),
             rotation_reserved=Model.reserved(state) or Model.reserved(tail_state),
             counts=counts_view(),flight=flight})
     end
@@ -642,6 +749,7 @@ end
 -- trick against a full hop's flight, and the late refusal's own prediction and
 -- test, and the re-grip it chooses. They hold no ride's state and grant nothing.
 Runtime.channels=table.freeze({Model=Model,OneHand=OneHand,OneFoot=OneFoot,
-    bar_seconds=BAR_SECONDS,tail_seconds=TAIL_SECONDS,time_left=time_left,too_late=too_late,need=NEED,
+    bar_seconds=BAR_SECONDS,tail_seconds=TAIL_SECONDS,crank_seconds=CRANK_SECONDS,crank_foot_ramp=CRANK_FOOT_RAMP,
+    no_hander=NO_HAND,time_left=time_left,too_late=too_late,need=NEED,
     regrip=regrip,catch_blend=CATCH_BLEND,late_refusal=LATE_REFUSAL,takeoff_speed=LATE_GATE_TAKEOFF_SPEED})
 return table.freeze(Runtime)

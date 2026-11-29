@@ -190,7 +190,8 @@ local function fixture(options)
     end
     function observer:cancel(...) return actual_landing:cancel(...) end
     local stage=Stage.new()
-    f=Fixtures.fixture({actual_contact=true,models={tricks=false,force=stage,score_landing=observer,held_score=options.held}})
+    f=Fixtures.fixture({actual_contact=true,models={tricks=false,force=stage,score_landing=observer,held_score=options.held,
+        accepted_barspin=options.accepted_barspin}})
     f.force=stage
     assert(f.category_lane,"this suite must reach the actual named-category lane")
     if options.integrated_body then
@@ -358,10 +359,13 @@ local function fixture(options)
         f.started=true;f.clear=not grounded
         f.pad.right_x=selection=="hand" and -1 or 0
         -- "back" and "forward" move the right stick alone, for a flick hop; "manual" holds it part way back.
-        f.pad.right_y=(selection=="bar" or selection=="back") and -1 or selection=="forward" and 1
+        -- Slice 3: "crank" is both triggers with the stick straight back (the Crankflip), "no_hand" LB and RB with it
+        -- back (the Suicide No Hander).
+        local crank,no_hand=selection=="crank",selection=="no_hand"
+        f.pad.right_y=(selection=="bar" or selection=="back" or crank or no_hand) and -1 or selection=="forward" and 1
             or selection=="manual" and -.53 or 0
-        f.pad.buttons.lb=selection=="bar" or selection=="hand";f.pad.buttons.rb=false
-        f.pad.left_trigger=0;f.pad.right_trigger=0
+        f.pad.buttons.lb=selection=="bar" or selection=="hand" or no_hand;f.pad.buttons.rb=no_hand
+        f.pad.left_trigger=crank and 1 or 0;f.pad.right_trigger=crank and 1 or 0
         local result=f.observe()
         f.latest=result
         f.line:step(1000/60)
@@ -667,7 +671,8 @@ function Tests.run()
     -- on each tick, air counting the steps in the air so far; push, if given, takes push[2] m/s off the upward speed
     -- before air step push[1], a test stand-in for touching down on something higher than the take-off predicts.
     -- Returns the touch's air step count, the flight's record and the last Ride row.
-    local function slice2_fly(f,pad,push)
+    -- each, if given (slice 3), is called with every row and the air count after it.
+    local function slice2_fly(f,pad,push,each)
         local air,steps,record,row=0,nil,nil,nil
         local before=f.ride:status().air_tricks
         local last=before and before.last_flight
@@ -678,6 +683,7 @@ function Tests.run()
             end
             row=f.tick(nil,pad(air),i==1)
             if not f.last_contact.grounded then air+=1 elseif air>0 and not steps then steps=air end
+            if each then each(row,air) end
             local flight=row.air_tricks and row.air_tricks.last_flight
             if flight and not rawequal(flight,last) then last=flight;record=flight end
             if steps and air>0 and i>=steps+60 then break end
@@ -713,6 +719,441 @@ function Tests.run()
         local c=row.model.accepted_barspin.counts
         check(c.caught_barspin==2 and c.scored_barspin==1 and not row.stop_requested,"caught twice, scored once")
         f.ride:stop("constructed late barspin cleanup")
+    end)
+    -- Slice 3 (round 17): the Crankflip and the Suicide No Hander from the pad's chord to the Core's flight line, through
+    -- the real Input, Mapping, trick adapter, Ride, integrated body, measured landing and score ledger, and the unchanged
+    -- Core's pose step (onto the real mounted_pose) and flight line (one_hander_integration_tests' constructed Core).
+    local Core=require("./one_hander_integration_tests").core_fixture
+    local MP=require("./mounted_pose")
+    local TARGET_NAMES={"left_hand_target","right_hand_target","left_foot_target","right_foot_target"}
+    local function at_rest(pose)
+        if pose.crankflip~=nil then return false end
+        for _,name in ipairs(TARGET_NAMES) do if pose[name]~=nil then return false end end
+        for _,name in ipairs({"barspin_release","tailwhip_release","release_left_hand","release_right_hand","release_left_foot","release_right_foot"}) do
+            if pose[name]~=nil then return false end
+        end
+        return pose.barspin==0 and pose.tailwhip==0
+    end
+    local REFUSED="; refused: too_late 0, no_modifier 0, unbuilt 0, same 0, busy 0, unprimed 0, invalidated 0; not started 0; "
+        .."mid-turn touch 0"
+    -- crank: the Crankflip's feet go to 'hover' and its cranks turn; otherwise the No Hander's hands go 'behind'.
+    local TRICKS={crank={channel="crankflip",id=54,record="Crankflip",outcome="caught",score="Crankflip",
+            started="started_crankflip",scored="scored_crankflip",kind="authored_channel_catch"},
+        no_hand={channel="no_hander",id=24,record="Suicide",outcome="done",score="Suicide No Hander",
+            started="started_no_hander",scored="scored_no_hander",kind="authored_pose_recovery"}}
+    -- The pose's fields on a row while a trick may run: the limbs are named exactly while they are let go, by the
+    -- trick's own name, and nothing else is let go or turned. Returns whether the trick showed on this row.
+    local function trick_pose(selection,p)
+        local feet=selection=="crank"
+        local own,other=feet and "foot" or "hand",feet and "hand" or "foot"
+        local name=feet and "hover" or "behind"
+        local left,right=p["release_left_"..own],p["release_right_"..own]
+        check(p.barspin==0 and p.tailwhip==0 and p.barspin_release==nil and p.tailwhip_release==nil
+            and p["release_left_"..other]==nil and p["release_right_"..other]==nil
+            and p["left_"..other.."_target"]==nil and p["right_"..other.."_target"]==nil,
+            selection..": only the trick's own limbs are let go")
+        check(left==right and (p["left_"..own.."_target"]==(left and name or nil))
+            and (p["right_"..own.."_target"]==(right and name or nil)),
+            selection..": both limbs together, named '"..name.."' exactly while let go: "..tostring(left).." "
+            ..tostring(p["left_"..own.."_target"]))
+        check(p.crankflip==nil or feet and type(p.crankflip)=="number" and p.crankflip~=0 and math.abs(p.crankflip)<=math.pi,
+            selection..": the cranks turn only in a Crankflip, within -pi..pi: "..tostring(p.crankflip))
+        return left~=nil or p.crankflip~=nil
+    end
+    local function new_trick(selection)
+        local t=TRICKS[selection]
+        local f=fixture({integrated_body=true})
+        for _=1,8 do f.tick() end
+        local events,sequences,shown,mid,turned={},{},0,nil,false
+        local steps,r,row=slice2_fly(f,function(air) return air>=18 and air<20 and selection or nil end,nil,function(row)
+            check(not row.stop_requested,"the ride goes on: "..tostring(row.issue))
+            local p=row.presentation_pose
+            if trick_pose(selection,p) then
+                shown+=1
+                if p.crankflip then turned=true end
+                if not mid and (selection=="no_hand" and p.release_left_hand==1 or p.crankflip and p.left_foot_target) then mid=p end
+            end
+            for _,e in ipairs(row.presentation_trick and row.presentation_trick.authored_events or {}) do
+                if not sequences[e.accepted_sequence] then sequences[e.accepted_sequence]=true;events[#events+1]=e end
+            end
+        end)
+        check(steps and steps>=44 and steps<=45,selection..": a full R3 hop: "..tostring(steps))
+        check(#events==1 and events[1].channel==t.channel and events[1].kind==t.kind and events[1].movement_id==t.id
+            and (selection=="crank" and events[1].direction==-1 or selection=="no_hand" and events[1].side=="both"
+                and events[1].direction==nil),selection..": one authored event on its own channel: "..#events)
+        check(shown>=18 and mid~=nil and (selection=="no_hand" or turned),selection..": the trick shows on "..shown.." rows")
+        check(at_rest(row.presentation_pose),selection..": at rest after it: no crankflip, no name, no release")
+        check(r~=nil and r.hop=="quick" and #r.tricks==1 and r.tricks[1].id==t.id and r.tricks[1].name==t.record
+            and r.tricks[1].outcome==t.outcome and r.not_started==0 and r.too_late==0 and r.busy==0 and r.unbuilt==0
+            and r.mid_turn==0,selection..": the record: "..tostring(r and r.tricks[1] and r.tricks[1].name).." "
+            ..tostring(r and r.tricks[1] and r.tricks[1].outcome).." not started "..tostring(r and r.not_started))
+        check(r.hop_give_back==0 and math.abs(r.takeoff_pitch)<1,
+            string.format("%s: a first hop on the flat gets nothing back and takes off level: %s, %s",selection,
+                tostring(r.hop_give_back),tostring(r.takeoff_pitch)))
+        local banked
+        for _=1,120 do
+            if row.mod_score.landed_combos==1 then banked=row;break end
+            row=f.tick()
+        end
+        check(banked~=nil and banked.mod_score.banked_total==300 and banked.mod_score.last_closed.tricks==1
+            and banked.mod_score.last_closed.rows[1].channel==t.channel and banked.mod_score.last_closed.rows[1].name==t.score,
+            selection..": scored once, 200 x1.5, as '"..t.score.."'")
+        local c=banked.model.accepted_barspin.counts
+        check(c[t.started]==1 and c[t.scored]==1 and (selection=="no_hand" or c.caught_crankflip==1),selection..": the adapter's counts")
+        -- The unchanged Core: the line, and the pose step onto the real mounted_pose during and after the trick.
+        local k=Core(true,{log=true});k.start()
+        k.air_tricks=table.freeze({last_flight=r});k.tick(17)
+        local want=string.format("[BMX] Air %.2f s, rise %.2f m, up %.2f m/s, hop R3: %s at %.2f s %s",r.air,r.rise,r.up,
+            t.record,r.tricks[1].at,t.outcome)..REFUSED
+        check(#k.logs==1 and k.logs[1]==want,selection..": the flight line: "..tostring(k.logs[1]))
+        k.presented_pose=mid;k.pose_input=nil;k.tick(17)
+        local a=k.pose_input.articulation
+        check(a.crankflip==(mid.crankflip or 0) and a.left_foot_target==mid.left_foot_target
+            and a.right_foot_target==mid.right_foot_target and a.left_hand_target==mid.left_hand_target
+            and a.right_hand_target==mid.right_hand_target,selection..": Core passes the turn and the names on")
+        local posed,why=MP.compose(k.pose_input)
+        check(posed~=nil,selection..": the real pose takes them: "..tostring(why))
+        k.presented_pose=row.presentation_pose;k.pose_input=nil;k.tick(17)
+        a=k.pose_input.articulation
+        check(a.crankflip==0 and a.left_foot_target==nil and a.right_foot_target==nil and a.left_hand_target==nil
+            and a.right_hand_target==nil and MP.compose(k.pose_input)~=nil,selection..": and at rest after it")
+        k.core:request_stop("constructed slice 3 Core cleanup")
+        f.ride:stop("constructed slice 3 trick cleanup")
+    end
+    case("a crankflip on a full R3 hop: the chord to the flight line, one score, the pose during and after",function()
+        new_trick("crank")
+    end)
+    case("a no hander on a full R3 hop: the chord to the flight line, one score, the pose during and after",function()
+        new_trick("no_hand")
+    end)
+    -- A stop in the middle of either trick (Ride's stop clears), and support lost in the middle (the adapter's
+    -- invalidate_support and Ride's clear beside it), leave crankflip 0, no target name and no release, and score nothing.
+    case("a stop or lost support in the middle of a crankflip or a no hander leaves the pose at rest",function()
+        for _,selection in ipairs({"crank","no_hand"}) do
+            local f=fixture({integrated_body=true})
+            for _=1,8 do f.tick() end
+            local row,air=nil,0
+            for i=1,60 do
+                row=f.tick(nil,air>=18 and air<20 and selection or nil,i==1)
+                if not f.last_contact.grounded then air+=1 end
+                if air==27 then break end
+            end
+            local p=row.presentation_pose
+            check(air==27 and trick_pose(selection,p) and (selection=="no_hand" and p.left_hand_target=="behind"
+                or p.crankflip~=nil and p.left_foot_target=="hover"),selection..": in the middle of the trick at air step 27")
+            local commands=#f.commands
+            local stopped=f.ride:stop("constructed mid-trick stop")
+            check(stopped.stop_requested and stopped.presentation_trick==nil and at_rest(stopped.presentation_pose)
+                and #f.commands==commands and stopped.mod_score.banked_total==0,
+                selection..": the stop leaves crankflip 0, no target name, no release and no score")
+            local k=Core(true);k.start();k.presented_pose=stopped.presentation_pose;k.tick(17)
+            local a=k.pose_input.articulation
+            check(a.crankflip==0 and a.left_foot_target==nil and a.right_foot_target==nil and a.left_hand_target==nil
+                and a.right_hand_target==nil and a.release_left_foot==0 and a.release_left_hand==0,
+                selection..": the Core draws the stopped rider at rest")
+            k.core:request_stop("constructed mid-trick Core cleanup")
+            -- Lost support: the constructed actor tripwire hits in the middle of the trick, with no command admitted.
+            local g=fixture();g.tick(true);g.tick(false);g.tick(false,selection);g.tick(false,selection)
+            local turning
+            for _=1,8 do turning=g.tick(false) end
+            check(not turning.stop_requested and trick_pose(selection,turning.presentation_pose)
+                and (turning.presentation_pose.crankflip~=nil or turning.presentation_pose.left_hand_target~=nil),
+                selection..": the trick runs in the constructed air")
+            g.refusal="force_pipeline_full"
+            local lost=bad_step(g,"hit",false)
+            check(not lost.stop_requested and lost.presentation_trick==nil and at_rest(lost.presentation_pose)
+                and lost.model.accepted_barspin.counts.invalidated>=1,
+                selection..": lost support leaves crankflip 0, no target name and no release")
+            g.refusal=nil;g.tripwire_kind="clear"
+            for _=1,30 do
+                local later=g.tick(false)
+                check(not later.stop_requested and at_rest(later.presentation_pose) and not later.mod_score.active
+                    and later.mod_score.banked_total==0,selection..": nothing comes back in the same air")
+            end
+            g.ride:stop("constructed lost support cleanup")
+        end
+    end)
+    -- Part P through Ride: an early R3 hop, and one on the second grounded update after the landing, get back the speed
+    -- the landing had not yet taken out (forces.lua hop_give_back), and the flight record and the Core's line say so.
+    case("an early and a landing R3 hop get speed back, and the line says how much",function()
+        local f=fixture({integrated_body=true})
+        for _=1,8 do f.tick() end
+        local last
+        local function fly(quick)
+            local air,touch,records=false,nil,{}
+            for i=1,200 do
+                local row=f.tick(nil,nil,quick(i))
+                check(not row.stop_requested,"the ride goes on at tick "..i)
+                if not f.last_contact.grounded then air=true elseif air and not touch then touch=i end
+                local flight=row.air_tricks and row.air_tricks.last_flight
+                if flight and not rawequal(flight,last) then last=flight;records[#records+1]=flight end
+                if touch and i>=touch+60 and #records>0 and f.last_contact.grounded then break end
+            end
+            return touch,records
+        end
+        local touch,a=fly(function(i) return i==1 end)
+        check(touch and #a==1 and a[1].hop_give_back==0,"the first hop from rest gets nothing back")
+        local k=Core(true,{log=true});k.start()
+        for _,row in ipairs({{-5,"early"},{1,"landing"}}) do
+            local _,b=fly(function(i) return i==1 or i==touch+row[1] end)
+            local second=b[2]
+            check(#b==2 and second.hop=="quick" and (row[2]=="early")==((second.hop_early or 0)>0),
+                row[2]..": a second flight from the second R3")
+            local back=second.hop_give_back
+            -- Measured here 2026-11-28: early 0.2644 back, the second update 0.0844, both taking off at 3.3867 m/s,
+            -- as coder P's delayed pipeline in two_hop_landing_tests; a hop from rest takes off at 3.39.
+            check(type(back)=="number" and back>(row[2]=="early" and .2 or .05) and back<.35
+                and second.up>=3.37 and second.up<=3.40,
+                string.format("%s: %.4f m/s back, up %.4f m/s",row[2],back or -1,second.up or -1))
+            k.air_tricks=table.freeze({last_flight=second});k.tick(17)
+            local want=string.format("[BMX] Air %.2f s, rise %.2f m, up %.2f m/s, hop R3%s, back %.2f m/s: no trick",
+                second.air,second.rise,second.up,row[2]=="early" and " early" or "",back)..REFUSED
+            check(k.logs[#k.logs]==want,row[2]..": the line: "..tostring(k.logs[#k.logs]))
+        end
+        k.core:request_stop("constructed give-back Core cleanup")
+        f.ride:stop("constructed give-back cleanup")
+    end)
+    -- Slice 3: the pegs' paths through the real Ride, Mapping, Contact and ForceStage over grind_ride_tests' constructed
+    -- rail (ride_runtime_tests' run is not in the plan, so these Ride cases live here). No native grind evidence.
+    local Qualified=require("./ride_runtime_qualified_fixture")
+    local Mapping=require("./ride_input_mapping")
+    local Contact=require("./contact_runtime")
+    local G=require("./bike_geometry")
+    local Pegs=require("./peg_geometry")
+    local h=Forces.native_seconds
+    local function clear() return {status="clear"} end
+    local function plane(from,to,y)
+        if math.abs(to.y-from.y)<1e-9 then return clear() end
+        local at=(y-from.y)/(to.y-from.y)
+        if at<0 or at>1 then return clear() end
+        return {status="hit",position=from+(to-from)*at,fraction=at,normal=vector.create(0,1,0),
+            surface_velocity=vector.create(0,0,0),normal_available=true,surface_velocity_available=true,motion="measured"}
+    end
+    -- The left pegs' rail, as grind_ride_tests' rail("left"): the wheels' rays at x 0 miss it.
+    local function rail(from,to)
+        if math.abs(from.x-(Pegs.inner+Pegs.outer)*.5)>.021 then return clear() end
+        return plane(from,to,G.front_axle[2]-Pegs.radius)
+    end
+    local function ground(from,to) return plane(from,to,0) end
+    local function pegs(surface)
+        local owner,incarnation,lease=newproxy(),newproxy(),newproxy()
+        local w={serial=1000,time=1,submits={},requested={},samples={},by_serial={},surface=surface,given=0}
+        local api={}
+        function api.probe_batch(epoch,plan)
+            local batch={status="available",epoch=epoch,native_casts=2*#plan,budget_exhausted=false,local_actor_excluded=false,
+                owned_bodies_excluded=true,requested_query_preset="camera",named_actor_categories_absent=true,rays={}}
+            for i,r in ipairs(plan) do batch.rays[i]=w.surface(r.from,r.to) end
+            return batch
+        end
+        local sequence=5000
+        function api.submit(epoch,command)
+            assert(epoch==w.raw.epoch,"the command belongs to the observed body")
+            sequence+=1;w.submits[#w.submits+1]=command;w.by_serial[w.serial]=command
+            w.requested[tostring(sequence)]=w.serial
+            return true,nil,tostring(sequence)
+        end
+        function api.receipt(got)
+            local at=assert(w.requested[got],"only exact accepted commands have receipts")
+            if w.serial<=at then
+                return {sequence=got,requested_serial=tostring(at),produced_serial="0",outcome="queued",force_attempted=false,
+                    torque_attempted=false,retained=false,quarantined=false,cleanup_disposition="none"}
+            end
+            return {sequence=got,requested_serial=tostring(at),produced_serial=tostring(at+1),outcome="applied",
+                force_attempted=true,torque_attempted=true,retained=false,quarantined=false,cleanup_disposition="none",
+                successor=w.samples[at+2]}
+        end
+        function api.acknowledge() return true end
+        local stage=Stage.new()
+        local force={hop_policy=stage.hop_policy,tuning=stage.tuning}
+        function force.preview(_,...)
+            w.controls=select(5,...)
+            local model,candidate=stage:preview(...)
+            w.model=model
+            return model,candidate
+        end
+        function force._adopt(_,...) return stage:_adopt(...) end
+        function force.invalidate_continuity() return stage:invalidate_continuity() end
+        function force.admit_measured(_,...) return stage:admit_measured(...) end
+        function force.reset() return stage:reset() end
+        w.mapping=Mapping.new()
+        w.ride=Qualified.new(api,{mapping=w.mapping,force=force,contact=Contact},{body_handle=owner,incarnation=incarnation})
+        -- pad: "crank" (both triggers, the stick back) or nil; quick: R3.
+        function w.step(body,quick,pad)
+            w.serial+=1;w.time+=h
+            local p,v=body.position,body.velocity or {0,0,2}
+            w.raw={epoch=newproxy(),serial=tostring(w.serial),time=w.time,seconds=h,mass=G.mass,
+                position=vector.create(p[1],p[2],p[3]),velocity=vector.create(v[1],v[2],v[3]),
+                angular_velocity=vector.create(0,0,0),inertia=vector.create(26,32,10),rotation=body.rotation or {0,0,0,1}}
+            w.samples[w.serial]=w.raw
+            local input_serial=w.serial-920
+            local crank=pad=="crank"
+            w.source={input_ok=true,phase="capturing",generation=1,lease_handle=lease,
+                sample={user=0,sequence="77",source_epoch="78",context_generation="79",observation_serial=tostring(input_serial),
+                    observed_ms=tostring(1000+math.floor((input_serial-80)*h*1000+.5)),packet=input_serial,
+                    pad={left_x=0,left_y=0,right_x=0,right_y=crank and -1 or 0,left_trigger=crank and 1 or 0,
+                        right_trigger=crank and 1 or 0,buttons={a=false,b=false,right_stick=quick==true,lb=false,rb=false}}}}
+            return w.ride:observe(w.source,w.raw,{now_ms=1000,focused=true,menu_open=false,loaded=true})
+        end
+        return w
+    end
+    local function riding(out) check(not out.stop_requested,"Ride continues: "..tostring(out.issue)) end
+    case("an early or landing hop's give-back pending while the pegs respond reaches Stage as false",function()
+        -- Input sends neither on the pegs alone (input.lua hop_landing, the early hop's chance), so the hop's flag is set
+        -- here as if Input had read the touch as a wheel's: Ride takes the hop away for the pegs' own pop, and with it
+        -- the give-back, or Stage refuses the step (invalid_hop_give_back) and the peg hop never goes.
+        local w=pegs(rail)
+        local controls=w.mapping.controls
+        function w.mapping.controls(self,...)
+            local out=controls(self,...)
+            if type(out)=="table" and type(out.force_controls)=="table" and out.force_controls.hop_event_id~=0 then
+                out.force_controls.hop_give_back=true;w.given+=1
+            end
+            return out
+        end
+        local primed=w.step({position={0,G.com[2],0}});riding(primed)
+        check(primed.grind.active,"the pegs hold the bike on the rail")
+        -- The next body has fallen under gravity while the first packet is pending, as grind_ride_tests' peg hop.
+        local popped=w.step({position={0,G.com[2]-9.8*h*h,0},velocity={0,-9.8*h,2}},true);riding(popped)
+        check(w.given>=1 and w.controls.hop_event_id==0 and w.controls.hop_give_back==false,
+            "the pegs' path sends Stage no hop and no give-back: "..w.given.." "..tostring(w.controls.hop_give_back))
+        check(popped.grind.hop_applied==true and w.model.valid==true and w.submits[#w.submits].impulse~=nil,
+            "the pegs' own pop goes: "..tostring(w.model and w.model.issue))
+    end)
+    -- Part P's diagnostic: the bike's pitch on the take-off sample reaches the record nose down negative, and the Core's
+    -- line ends with it. The constructed take-off sample is turned 12 degrees nose down about the bike's x axis, as a
+    -- hop astride a 0.2 m step measured -12.06 (modes\pkg's probe).
+    case("a hop taken off pitched nose down says so in its record and line",function()
+        local w=pegs(ground)
+        local level={position={0,G.wheel_radius+G.com[2]-G.rear_axle[2],0}}
+        for _=1,4 do riding(w.step(level)) end
+        riding(w.step(level,true))
+        local a=math.rad(12)/2
+        w.surface=clear
+        local record
+        for i=1,8 do
+            local row=w.step({position={0,level.position[2]+.05*i,0},velocity={0,3,2},
+                rotation=i==1 and {math.sin(a),0,0,math.cos(a)} or {0,0,0,1}})
+            riding(row)
+        end
+        w.surface=ground
+        for _=1,4 do
+            local row=w.step(level);riding(row)
+            record=record or row.air_tricks and row.air_tricks.last_flight
+        end
+        check(record~=nil and record.hop=="quick" and math.abs(record.takeoff_pitch+12)<1e-6 and record.hop_give_back==0,
+            "the record: R3, nothing back, taken off at -12 degrees: "..tostring(record and record.takeoff_pitch))
+        local k=Core(true,{log=true});k.start()
+        k.air_tricks=table.freeze({last_flight=record});k.tick(17)
+        check(#k.logs==1 and k.logs[1]:sub(-26)=="; took off pitched -12 deg" and k.logs[1]:find("hop R3: ",1,true)~=nil,
+            "the line ends with the pitch: "..tostring(k.logs[1]))
+        -- The next flight leaves with no hop (rolled off, the Crankflip picked in the air) and the take-off clears the
+        -- last hop's give-back and pitch (ride_runtime.lua flight_step): without that its record kept -12 and its line
+        -- said 'took off pitched' for a flight with no hop (round 17's physics review).
+        local high={position={0,G.com[2]+.05,0}}
+        w.surface=clear
+        riding(w.step(high));riding(w.step(high,false,"crank"));riding(w.step(high,false,"crank"))
+        for _=1,6 do riding(w.step(high)) end
+        w.surface=ground
+        local rolled
+        for _=1,4 do
+            local row=w.step(level);riding(row)
+            local flight=row.air_tricks and row.air_tricks.last_flight
+            if flight and not rawequal(flight,record) then rolled=rolled or flight end
+        end
+        check(rolled~=nil and rolled.hop=="none" and #rolled.tricks==1 and rolled.tricks[1].id==54
+            and rolled.takeoff_pitch==nil and rolled.hop_give_back==nil,
+            "the roll-off's record: no hop, the Crankflip, no pitch and nothing back: "..tostring(rolled and rolled.takeoff_pitch)
+            .." "..tostring(rolled and rolled.hop).." "..tostring(rolled and #rolled.tricks).." "
+            ..tostring(rolled and rolled.tricks[1] and rolled.tricks[1].id))
+        k.air_tricks=table.freeze({last_flight=rolled});k.tick(17)
+        check(#k.logs==2 and k.logs[2]:find("pitched",1,true)==nil and k.logs[2]:find(", back",1,true)==nil,
+            "its line has no pitch and no give-back: "..tostring(k.logs[2]))
+        k.core:request_stop("constructed pitch Core cleanup")
+        w.ride:stop("constructed pitch cleanup")
+    end)
+    -- Ride's adoption guard on the adapter's crankflip (ride_runtime.lua, the accepted adoption check). The adapter
+    -- always wraps the angle, so here an adapter handed in (models.accepted_barspin) passes the real one's results on
+    -- and, on its sixth adoption, a target whose crankflip is beyond pi, not a number or missing: Ride stops rather
+    -- than draw it. A turn within -pi .. pi is drawn, which shows the injected target is the one Ride read.
+    case("an accepted target's crankflip out of range, not a number or missing stops the ride",function()
+        local Adapter=require("./trick_adapter")
+        for _,want in ipairs({{4,true},{0/0,true},{"missing",true},{-3,false}}) do
+            local real,adopts=Adapter.new(),0
+            local proxy=setmetatable({},{__index=function(_,key)
+                local v=real[key]
+                if type(v)=="function" then return function(_,...) return v(real,...) end end
+                return v
+            end})
+            function proxy.adopt(_,token,sequence)
+                local ok,value=real:adopt(token,sequence)
+                adopts+=1
+                if ok==true and adopts==6 then
+                    local changed,target=table.clone(value),table.clone(value.visual_targets)
+                    target.crankflip=want[1]~="missing" and want[1] or nil
+                    changed.visual_targets=target;value=changed
+                end
+                return ok,value
+            end
+            local f=fixture({accepted_barspin=proxy})
+            local row
+            for _=1,12 do
+                row=f.tick(true)
+                if row.stop_requested then break end
+            end
+            local what=tostring(want[1])
+            check(adopts>=6,what..": six adoptions: "..adopts)
+            if want[2] then
+                check(row.stop_requested and adopts==6 and row.issue=="accepted barspin adoption unavailable",
+                    what..": Ride stops: "..tostring(row.issue))
+            else
+                check(not row.stop_requested,what..": a turn within -pi .. pi is drawn: "..tostring(row.issue))
+            end
+            f.ride:stop("constructed adoption guard cleanup")
+        end
+    end)
+    case("a crankflip keeps its turn, names and releases on a step the adapter refuses, and the pegs clear them",function()
+        -- On an admitted step with no trick candidate the pose is Ride's presentation, which keeps the last accepted
+        -- turn, names and releases (as it keeps the barspin) rather than dropping the cranks for a step. Such a step is
+        -- made here by a Crankflip packet that also asks for a bar turn, which the adapter refuses
+        -- (invalid_mapped_barspin_actions) without ending the trick.
+        local w=pegs(ground)
+        local controls=w.mapping.controls
+        function w.mapping.controls(self,...)
+            local out=controls(self,...)
+            if w.corrupt and type(out)=="table" and type(out.actions)=="table" then
+                out.actions.movement,out.actions.handlebar=54,"left"
+            end
+            return out
+        end
+        local level={position={0,G.wheel_radius+G.com[2]-G.rear_axle[2],0}}
+        for _=1,4 do riding(w.step(level)) end
+        w.surface=clear
+        local high={position={0,G.com[2]+.05,0}}
+        riding(w.step(high));riding(w.step(high,false,"crank"));riding(w.step(high,false,"crank"))
+        local turning
+        for _=1,6 do turning=w.step(high);riding(turning) end
+        local before=turning.presentation_pose
+        check(before.crankflip~=nil and before.left_foot_target=="hover" and before.right_foot_target=="hover"
+            and (before.release_left_foot or 0)>0,"the Crankflip turns the cranks with the feet off: "..tostring(before.crankflip))
+        w.corrupt=true
+        local commands=#w.submits
+        local refused=w.step(high);riding(refused)
+        w.corrupt=false
+        local kept=refused.presentation_pose
+        check(#w.submits==commands+1 and refused.model.barspin_issue~="candidate"
+            and refused.model.barspin_issue~="predictive_accepted",
+            "the step is admitted with no trick candidate: "..tostring(refused.model.barspin_issue))
+        check(kept.crankflip==before.crankflip and kept.left_foot_target=="hover" and kept.right_foot_target=="hover"
+            and kept.release_left_foot==before.release_left_foot,
+            "the refused step keeps the accepted turn, names and releases: "..tostring(kept.crankflip).." "
+            ..tostring(kept.release_left_foot))
+        w.surface=rail
+        -- Support on the pegs interrupts the air trick (Ride's invalidate_authored_tricks): its clear leaves the pose
+        -- at rest.
+        local on=w.step({position={0,G.com[2],0}});riding(on)
+        check(on.grind.active and on.model.barspin_issue=="peg_support_interrupts_air_tricks" and at_rest(on.presentation_pose),
+            "the pegs' support clears the turn, the names and the releases: "..tostring(on.model.barspin_issue))
+        w.ride:stop("constructed peg cleanup")
     end)
     case("held_off_differential",function()
         -- With the held ledger off (models.held_score=false) the same ride gives the same air points every step, the

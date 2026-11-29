@@ -69,10 +69,14 @@ local function fixture()
         f.started=true;f.clear=not grounded
         local tail=selection=="tail_right" or selection=="tail_left"
         local foot_left,foot_right=selection=="one_foot_left",selection=="one_foot_right"
+        -- Slice 3: "crank" is both triggers with the stick straight back (the Crankflip, input.lua snap set 5 slot 4),
+        -- "no_hand" LB and RB with the stick back (the Suicide No Hander, set 2 slot 4).
+        local crank,no_hand=selection=="crank",selection=="no_hand"
         f.pad.right_x=(selection=="tail_right" or selection=="one_hand_right" or foot_right) and 1 or (selection=="tail_left" or selection=="one_hand_left" or foot_left) and -1 or 0
-        f.pad.right_y=selection=="bar_left" and -1 or 0
-        f.pad.buttons.lb=selection=="bar_left" or selection=="one_hand_left";f.pad.buttons.rb=selection=="one_hand_right"
-        f.pad.left_trigger=(tail or foot_left) and 1 or 0;f.pad.right_trigger=(tail or foot_right) and 1 or 0
+        f.pad.right_y=(selection=="bar_left" or crank or no_hand) and -1 or 0
+        f.pad.buttons.lb=selection=="bar_left" or selection=="one_hand_left" or no_hand
+        f.pad.buttons.rb=selection=="one_hand_right" or no_hand
+        f.pad.left_trigger=(tail or foot_left or crank) and 1 or 0;f.pad.right_trigger=(tail or foot_right or crank) and 1 or 0
         return f.observe()
     end
     return f
@@ -275,7 +279,7 @@ end
 local function normal(pose)
     return {barspin=0,tailwhip=0,movement_bike_pitch=0,movement_bike_roll=0,barspin_release=0,
         tailwhip_release=0,release_left_hand=0,release_right_hand=0,release_left_foot=0,release_right_foot=0,
-        steer=pose.steer or 0,crank_phase=pose.crank_phase or 0}
+        steer=pose.steer or 0,crank_phase=pose.crank_phase or 0,crankflip=0}
 end
 function Tests.run()
     local cases,assertions=1,0
@@ -653,6 +657,38 @@ function Tests.run()
             "a held busy turn does not start after footer recovery")
         busy.ride:stop("constructed busy footer cleanup")
     end)
+    -- Slice 3 adds the Crankflip on both triggers straight back and the No Hander on LB+RB's back three slots, and
+    -- nothing else: one pick on each back diagonal (slots 3 and 5, the stick at 135 and 225 degrees) of every chord set,
+    -- through the real Input, Mapping and Ride, picks what 7d6fb151's snap picked there. LB+RB's diagonals picked
+    -- nothing then and pick the No Hander now (the contract's snap: set 2 slots 3 to 5).
+    right_case("one pick on each back diagonal of every chord set is what it was",function()
+        local sets={{lb=true,rt=1},{rb=true,lt=1},{lb=true,rb=true},{lb=true},{rb=true},{lt=1,rt=1},{lt=1},{rt=1}}
+        local was={[0]={255,255},{255,255},{255,255},{34,34},{44,44},{52,56},{66,66},{72,72}}
+        local now={[2]={24,24}}
+        local turns={[34]={"left","none"},[44]={"right","none"},[52]={"none","right"},[56]={"none","left"}}
+        for set=0,7 do
+            for i,x in ipairs({.7071,-.7071}) do
+                local r=fixture();r.tick(true);r.tick(false)
+                local chord=sets[set+1]
+                local picked,actions=255,nil
+                for _=1,6 do
+                    r.advance();r.clear=true
+                    r.pad.right_x,r.pad.right_y=x,-.7071
+                    r.pad.buttons.lb,r.pad.buttons.rb=chord.lb==true,chord.rb==true
+                    r.pad.left_trigger,r.pad.right_trigger=chord.lt or 0,chord.rt or 0
+                    local row=r.observe()
+                    check(not row.stop_requested,"the ride goes on")
+                    if picked==255 and r.mapped_actions.movement~=255 then picked,actions=r.mapped_actions.movement,r.mapped_actions end
+                end
+                local want=(now[set] or was[set])[i]
+                check(picked==want,string.format("set %d, slot %d: picks %d, wants %d",set,i==1 and 3 or 5,picked,want))
+                local turn=turns[want] or {"none","none"}
+                check(want==255 or actions.handlebar==turn[1] and actions.tailwhip==turn[2],
+                    string.format("set %d: the pick's bar and tail turns",set))
+                r.ride:stop("constructed diagonal cleanup")
+            end
+        end
+    end)
     -- Core's flight line (slice 1): one line for each new flight record Ride publishes, never twice for the same one,
     -- at most 220 characters, and a record with missing or wrong values gives "?" rather than raising.
     right_case("core logs one bounded line per flight record and survives a malformed one",function()
@@ -730,6 +766,46 @@ function Tests.run()
         k.tick(17)
         check(#k.logs==9 and k.logs[9]=="[BMX] Air 0.75 s, rise 0.61 m, up 3.55 m/s, hop R3 early: Barspin Left at 0.33 s "
             .."caught late"..refused.."; landing manual 1","both words and the trick whole: "..tostring(k.logs[9]))
+        -- Slice 3: the m/s an early or landing R3 hop got back (forces.lua hop_give_back) after the hop's words, and the
+        -- take-off pitch at 5 degrees or more at the end. Under 0.005 m/s, under 5 degrees, on a flick, or absent,
+        -- nothing is printed: the first record of this case, given both at nothing, prints its line byte for byte.
+        local first=k.logs[1]
+        k.air_tricks=table.freeze({last_flight=table.freeze({number=1,air=.75,rise=.61,up=3.55,hop="quick",
+            tricks=table.freeze({entry}),too_late=0,no_modifier=0,unbuilt=0,same=0,busy=0,unprimed=0,invalidated=0,
+            not_started=0,mid_turn=0,hop_give_back=0,takeoff_pitch=4.9})})
+        k.tick(17)
+        check(#k.logs==10 and k.logs[10]==first,"a record with nothing back and level ground prints as before: "..tostring(k.logs[10]))
+        k.air_tricks=record({air=.75,rise=.61,up=3.39,hop="quick",hop_early=.08,hop_give_back=.2644,tricks=table.freeze({})})
+        k.tick(17)
+        check(#k.logs==11 and k.logs[11]=="[BMX] Air 0.75 s, rise 0.61 m, up 3.39 m/s, hop R3 early, back 0.26 m/s: no trick"
+            ..refused,"the early hop's speed back: "..tostring(k.logs[11]))
+        k.air_tricks=record({air=.73,rise=.61,up=3.39,hop="quick",hop_give_back=.5183,takeoff_pitch=-12.06,land_manual=1,
+            tricks=table.freeze({table.freeze({id=54,name="Crankflip",at=.3,outcome="caught"})})})
+        k.tick(17)
+        check(#k.logs==12 and k.logs[12]=="[BMX] Air 0.73 s, rise 0.61 m, up 3.39 m/s, hop R3, back 0.52 m/s: Crankflip at 0.30 s "
+            .."caught"..refused.."; landing manual 1; took off pitched -12 deg","a landing hop astride a step: "..tostring(k.logs[12]))
+        k.air_tricks=record({air=.7,rise=.6,up=3.3,hop="quick",hop_give_back=.004,takeoff_pitch=5,
+            tricks=table.freeze({table.freeze({id=24,name="Suicide",at=.3,outcome="done"})})})
+        k.tick(17)
+        check(#k.logs==13 and k.logs[13]=="[BMX] Air 0.70 s, rise 0.60 m, up 3.30 m/s, hop R3: Suicide at 0.30 s done"..refused
+            .."; took off pitched 5 deg","under 0.005 back is not printed, 5 degrees is: "..tostring(k.logs[13]))
+        k.air_tricks=record({air=.43,rise=.21,up=2.13,hop="flick",hop_strength=.6,hop_give_back=.3,takeoff_pitch=-4.99,
+            tricks=table.freeze({})})
+        k.tick(17)
+        check(#k.logs==14 and k.logs[14]=="[BMX] Air 0.43 s, rise 0.21 m, up 2.13 m/s, hop flick 0.60: no trick"..refused,
+            "a flick gets nothing back and under 5 degrees says nothing: "..tostring(k.logs[14]))
+        -- Both words take no room from the tricks, as slice 2's: the list is cut where it is cut without them.
+        k.air_tricks=table.freeze({last_flight=table.freeze({air=.43,rise=.21,up=2.13,hop="quick",tricks=long,too_late=0,
+            no_modifier=0,unbuilt=0,same=0,busy=0,unprimed=0,invalidated=0,not_started=0,mid_turn=0})})
+        k.tick(17)
+        local plain=k.logs[15]
+        k.air_tricks=table.freeze({last_flight=table.freeze({air=.43,rise=.21,up=2.13,hop="quick",tricks=long,too_late=0,
+            no_modifier=0,unbuilt=0,same=0,busy=0,unprimed=0,invalidated=0,not_started=0,mid_turn=0,
+            hop_give_back=.31,takeoff_pitch=-12.4})})
+        k.tick(17)
+        local words=k.logs[16]
+        check(#k.logs==16 and words==plain:gsub("hop R3: ","hop R3, back 0.31 m/s: ",1).."; took off pitched -12 deg",
+            "the same tricks fit with the words: "..tostring(words))
     end)
     -- Every air trick through the real Ride, the unchanged Core's pose step and the real poser, tick by tick: no
     -- posed joint goes out and comes back on a single tick. A reversal is a tick whose step in and step out point
@@ -793,7 +869,11 @@ function Tests.run()
         end}}
         local tricks={{"tail_left",11,"tailwhip_release"},{"tail_right",11,"tailwhip_release"},
             {"one_foot_left",18,"release_left_foot"},{"one_foot_right",18,"release_right_foot"},
-            {"one_hand_left",18,"release_left_hand"},{"one_hand_right",18,"release_right_hand"},{"bar_left",11,"barspin_release"}}
+            {"one_hand_left",18,"release_left_hand"},{"one_hand_right",18,"release_right_hand"},{"bar_left",11,"barspin_release"},
+            -- Slice 3, through the same Core pose step and the real poser with the names 'hover' and 'behind': the
+            -- Crankflip tapped (it turns once whatever the stick does), the No Hander tapped and held.
+            {"crank",2,"release_left_foot"},{"crank",2,"release_right_foot"},
+            {"no_hand",2,"release_left_hand"},{"no_hand",14,"release_right_hand"}}
         -- Slice 2: a turn caught near the touch re-grips in 3 or 2 steps, not 4 (trick_adapter.lua regrip). Each turn is
         -- also run on a gated flight whose take-off sample rises so that the predicted touch is that re-grip and 2.5
         -- steps after the step it comes round on (found from the ungated run): the margin of 2 and half a step, so the
@@ -825,6 +905,7 @@ function Tests.run()
             local poser=MP.new(api);check(poser:mount(0).ok,name..": the poser mounts")
             local rows,peak,now={},0,0
             local air,around,caught=-1,nil,nil
+            local turned=false
             local function record(row)
                 now+=1/60
                 local input=capture(row.presentation_pose)
@@ -837,6 +918,21 @@ function Tests.run()
                     joints[id]={position=p.position and v3(p.position) or nil,rotation=p.rotation and {p.rotation[1],p.rotation[2],p.rotation[3],p.rotation[4]} or nil}
                 end
                 rows[#rows+1]={hips=v3(out.plan.targets.hips),joints=joints,release=input.articulation[field] or 0}
+                -- The new tricks reach the poser by name, each only while its limbs are let go, and the cranks turn
+                -- only in a Crankflip.
+                local a=input.articulation
+                if selection=="crank" or selection=="no_hand" then
+                    local own,other="foot","hand"
+                    if selection=="no_hand" then own,other="hand","foot" end
+                    local named,let=a["left_"..own.."_target"],a["release_left_"..own]
+                    check((named~=nil)==(let>0) and (named==nil or named==(own=="foot" and "hover" or "behind"))
+                        and a["right_"..own.."_target"]==named and a["left_"..other.."_target"]==nil
+                        and a["right_"..other.."_target"]==nil,
+                        string.format("%s: the limbs are named only while let go: %s at %.3f",name,tostring(named),let))
+                end
+                check(math.abs(a.crankflip)<=math.pi and (a.crankflip==0 or selection=="crank"),
+                    name..": the cranks turn only in a Crankflip: "..a.crankflip)
+                if a.crankflip~=0 then turned=true end
                 -- Air steps after the take-off sample: the step the turn came round on and the step of its catch event.
                 if r.clear then air+=1 end
                 if row.model.accepted_barspin.rotation_reserved then around=nil elseif around==nil and peak==1 then around=air end
@@ -849,6 +945,7 @@ function Tests.run()
             for _=1,hold do record(r.tick(false,selection)) end
             for _=1,40 do record(r.tick(false)) end
             check(peak==1 and rows[#rows].release==0,name..": the trick lets go all the way and comes back: "..peak)
+            check(turned==(selection=="crank"),name..": a Crankflip turns the drawn cranks")
             if field=="tailwhip_release" or field=="barspin_release" then
                 check(around~=nil and caught==around+(regrip or 4),string.format("%s: comes round on air step %s, caught on %s",
                     name,tostring(around),tostring(caught)))
@@ -886,4 +983,7 @@ function Tests.run()
     bar.ride:stop("constructed bar cleanup");tail.ride:stop("constructed tail cleanup");c.core:request_stop("constructed receiver cleanup")
     return {cases=cases,assertions=assertions}
 end
+-- The constructed Core above, for ride_score_wiring_tests' slice 3 cases: a real Ride's flight record through the
+-- unchanged Core's flight line and pose step.
+Tests.core_fixture=core_fixture
 return table.freeze(Tests)

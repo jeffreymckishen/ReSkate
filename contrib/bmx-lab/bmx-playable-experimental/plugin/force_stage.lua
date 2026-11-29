@@ -214,6 +214,13 @@ function Controller:preview(h,body,wheels,samples,controls)
             selected.hop_kind=kind
         end
         selected.hop_event_id,selected.hop_strength=id,strength
+        -- Whether the hop gets back the landing's unfinished speed into the ground (forces.lua, the hop block). Only
+        -- with a hop: a true left on a command whose hop Ride took away (the pegs, a reserved rotation) is refused
+        -- rather than read as nothing.
+        local give=controls and controls.hop_give_back
+        if give==nil then give=false end
+        if type(give)~="boolean" or (give and id==0) then return invalid("invalid_hop_give_back") end
+        selected.hop_give_back=give
         selected.contact_compliance_available=true
         selected.landing_contact_compliance_selected=true
     end

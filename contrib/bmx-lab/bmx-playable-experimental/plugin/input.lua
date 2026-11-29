@@ -69,6 +69,13 @@ local NATIVE_SECONDS = 1 / 60
 -- grace, not in slice 2), not early for a landing: off a 25 degree kicker at 6 m/s, R3 pressed 2 steps past the lip
 -- popped from the lip's top as a wheel touched it again, and the bike went over (ride_fall_tests).
 local HOP_EARLY_AIR_SECONDS = 0.10
+-- An R3 hop on this many grounded updates with time after a landing from a flight of HOP_EARLY_AIR_SECONDS or more
+-- is sent as a landing hop (hop_landing, the update's number), which the kernel gives back the speed the landing has
+-- not yet taken out (forces.lua, the hop block). Without it such hops took off at 3.12 and 2.87 m/s in round sixteen's
+-- trials against 3.39 from rest. Four is round seventeen's contract: on two_hop_landing_tests' pipeline the landing
+-- still owes 0.26 to 0.52 m/s on the first update and 0.019 to 0.043 on the fourth, and an R3 on the fifth, with none
+-- back, takes off at 3.368 to 3.373 m/s.
+local LANDING_GIVE_BACK_UPDATES = 4
 
 -- The air trick's modifiers, in this order: LB, RB, LT, RT.
 local MODIFIERS = 4
@@ -128,7 +135,7 @@ function Input.actions()
     return {
         active = false, hop_pressed = false, hop_kind = "none", steer = 0, front_weight = 0, rear_weight = 0,
         pedal = 0, brake = 0, preload = 0, hop_strength = 0, manual = 0, nose_manual = 0, manual_held = false,
-        manual_held_amount = 0, nose_manual_held = false, nose_manual_held_amount = 0, hop_early = 0,
+        manual_held_amount = 0, nose_manual_held = false, nose_manual_held_amount = 0, hop_early = 0, hop_landing = 0,
         handlebar = "none", tailwhip = "none", air_pitch = 0, air_yaw = 0, movement = catalog.none,
     }
 end
@@ -477,11 +484,14 @@ end
 
 -- The built trick a modifier set and slot pick, with the bar or tail turn it asks for; catalog.none for the rest.
 -- A trick snaps from the slots beside it, so a stick that misses by a slot still picks it. The eight picks that
--- were exact before (34, 44, 52, 56, 36, 42, 66, 72) are unchanged. Sets 0, 1 and 2 and both triggers straight
--- back have no trick built.
+-- were exact before (34, 44, 52, 56, 36, 42, 66, 72) are unchanged. Round 17 adds the Crankflip on both triggers
+-- straight back and the Suicide No Hander on LB+RB back, its neighbours forgiving as for the others; LB+RB's slots 2
+-- and 6 and sets 0 and 1 have no trick built.
 local function snap(set, slot)
     if not selecting(slot) then return catalog.none, "none", "none" end
-    if set == 3 then
+    if set == 2 then
+        if slot >= 3 and slot <= 5 then return 24, "none", "none" end -- Suicide No Hander
+    elseif set == 3 then
         if slot == 2 or slot == 6 then return 36, "none", "none" end -- One Hander Left
         return 34, "left", "none" -- Barspin Left
     elseif set == 4 then
@@ -490,6 +500,7 @@ local function snap(set, slot)
     elseif set == 5 then
         if slot <= 3 then return 52, "none", "right" end -- Tailwhip Right
         if slot >= 5 then return 56, "none", "left" end -- Tailwhip Left
+        return 54, "none", "none" -- Crankflip
     elseif set == 6 then return 66, "none", "none" -- One Footer Left
     elseif set == 7 then return 72, "none", "none" end -- One Footer Right
     return catalog.none, "none", "none"
@@ -662,6 +673,10 @@ function Mapper:_air_trick(rear, raw, out, seconds)
     end
     local set = chord_set(on[1] or pre[1], on[2] or pre[2], on[3] or pre[3], on[4] or pre[4])
     local id, handlebar, tailwhip = snap(set, self._trick_read_slot)
+    -- The No Hander needs both shoulders down on the step it picks, not one let go within the pre window: the hands
+    -- leave the bars for as long as the stick is held, which a shoulder already let go cannot mean. Such a step picks
+    -- nothing, as LB+RB back did before round 17.
+    if id == 24 and not (on[1] and on[2]) then id, handlebar, tailwhip = catalog.none, "none", "none" end
     local closed = self._trick_age >= settings.trick_modifier_post_seconds - HELD_SLACK
     local built = id ~= catalog.none
     local same = built and self._trick_kind == "slot" and id == self._trick_last
@@ -761,6 +776,10 @@ local function update(self, source, context, seconds, allow_zero)
         if not self._hop_early_chance then self._hop_early_age = math.huge end
         self:_clear_gestures()
         self._land_manual_new = false
+        -- The grounded updates with time since a landing from a real flight, for a landing hop (hop_landing); nil in
+        -- the air, after a flight shorter than HOP_EARLY_AIR_SECONDS (a bump or a kerb's edge), or once past
+        -- LANDING_GIVE_BACK_UPDATES. _air_seconds is still the flight's here.
+        self._land_updates = (known and grounded and self._air_seconds >= HOP_EARLY_AIR_SECONDS - HELD_SLACK) and 0 or nil
         if not grounded then
             local touch = self._air_turn_kept
             if known and touch and self._ground_seconds <= self._settings.air_turn_touch_seconds + HELD_SLACK then
@@ -819,6 +838,10 @@ local function update(self, source, context, seconds, allow_zero)
     if grounded then
         self:_ground_trick(rear, raw, seconds)
         self:_ground(rear, seconds, out)
+        if self._land_updates ~= nil and seconds > 0 then
+            self._land_updates = self._land_updates + 1
+            if self._land_updates > LANDING_GIVE_BACK_UPDATES then self._land_updates = nil end
+        end
         -- The early hop's chance (hop_early_seconds), taken on the first grounded update with time, sent or dropped
         -- there. A zero-second projection never sends it: Mapping takes no hop from one (_held_ground).
         local early = false
@@ -834,6 +857,9 @@ local function update(self, source, context, seconds, allow_zero)
         if quick_hop_pressed or early then
             -- R3 pops at once, from a manual too: this step sends none. A fresh press with the early hop is one hop.
             out.hop_pressed, out.hop_strength, out.preload, out.hop_kind = true, 1, 0, "quick"
+            -- Not on the pegs: no tyre is under the bike there to have speed into the ground. A flick hop is not a
+            -- landing hop: its give-back was not measured.
+            out.hop_landing = (seconds > 0 and not peg and self._land_updates) or 0
             out.manual, out.nose_manual = 0, 0
             self._hop_pending, self._rear_armed = false, false
             self._charge_seconds, self._release_seconds = 0, 0

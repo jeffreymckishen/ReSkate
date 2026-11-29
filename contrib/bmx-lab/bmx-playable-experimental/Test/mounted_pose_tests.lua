@@ -418,6 +418,163 @@ function Tests.run()
         check(not MP.validate_pose(moved), "a torso joint placed relative to another joint than the hips is refused")
     end)
 
+    -- Round seventeen: the Crankflip's crankflip and the four limb target names ('hover' for a foot, 'behind' for a
+    -- hand). The plan's every number, with ==, so a field that should change nothing cannot move a bit.
+    local function differences(a, b, path, out)
+        if type(a) == "vector" then a = {a.x, a.y, a.z} end
+        if type(b) == "vector" then b = {b.x, b.y, b.z} end
+        if type(a) ~= type(b) then table.insert(out, path); return out end
+        if type(a) == "table" then
+            for k, v in a do differences(v, b[k], path .. "." .. tostring(k), out) end
+            for k in b do if a[k] == nil then table.insert(out, path .. "." .. tostring(k)) end end
+        elseif a ~= b then
+            table.insert(out, path)
+        end
+        return out
+    end
+    local function with(a, extra)
+        local out = table.clone(a)
+        for k, v in extra do out[k] = v end
+        return out
+    end
+    test("a crankflip of 0 or of whole turns, and no target name, send the numbers they sent before", function()
+        -- Every case is also the parent's file's joints (above); here each new field set to nothing is that case.
+        for _, b in BIKES do
+            for _, c in CASES do
+                local plain = compose(c, b)
+                for _, flip in {0, 2 * PI, -2 * PI, 4 * PI, -6 * PI} do
+                    local d = differences(compose(with(c, {articulation = with(c.articulation, {crankflip = flip})}), b), plain, "plan", {})
+                    check(#d == 0, c.name .. ", crankflip " .. flip .. " draws as none: " .. table.concat(d, " ", 1, math.min(#d, 4)))
+                end
+            end
+        end
+        -- And through the poser, its memo included: crankflip 0 is still mapped.
+        local api = recording_api(MP)
+        local poser = MP.new(api)
+        check(poser:mount(0).ok == true, "the poser mounts")
+        check(poser:tick(1, {bike = BIKES[2].bike, articulation = {crank_phase = 1}}).plan.memoized == true, "plain riding is mapped")
+        check(poser:tick(1.02, {bike = BIKES[2].bike, articulation = {crank_phase = 1, crankflip = 0}}).plan.memoized == true,
+            "and so is a crankflip of 0")
+    end)
+    test("a target name or a crankflip alone composes afresh, never the plain riding's memo", function()
+        local bike = BIKES[2].bike
+        for _, extra in {{crankflip = 1.3}, {crankflip = -.2}, {left_foot_target = "hover"}, {right_hand_target = "behind"}} do
+            local api = recording_api(MP)
+            local poser = MP.new(api)
+            check(poser:mount(0).ok == true, "the poser mounts")
+            local plain = poser:tick(1, {bike = bike, articulation = {crank_phase = .4}}).plan
+            check(plain.memoized == true, "the plain pose fills the memo")
+            local a = with({crank_phase = .4}, extra)
+            local sent = poser:tick(1.02, {bike = bike, articulation = a}).plan
+            local full = compose({name = "fresh", articulation = a}, BIKES[2])
+            check(sent.memoized ~= true, "a pose with " .. next(extra) .. " set is composed in full")
+            for i = 1, 2 do
+                check(len(sub(arr(sent.targets.ankles[i]), arr(full.targets.ankles[i]))) < 1e-12
+                    and len(sub(arr(sent.targets.wrists[i]), arr(full.targets.wrists[i]))) < 1e-12, "and sent as composed")
+            end
+            if extra.crankflip then
+                -- Mapped from the memo, the feet would stay on the unturned pedals.
+                check(len(sub(arr(sent.targets.ankles[1]), arr(plain.targets.ankles[1]))) > .02, "the feet go round with the turned cranks")
+            end
+        end
+    end)
+    test("a crankflip turns the pedals on from crank_phase; 'hover' and 'behind' are the authored points at a release of 1", function()
+        local G = require("./bike_geometry")
+        local bike = BIKES[2].bike
+        local q = bike.rotation
+        local function world(p) return add(bike.root, turn(q, p)) end
+        for _, flip in {-2.5, -1, .3, 2} do
+            local turned = compose({name = "turned", articulation = {crank_phase = .6, crankflip = flip}}, BIKES[2])
+            local same = compose({name = "same", articulation = {crank_phase = .6 + flip}}, BIKES[2])
+            for i = 1, 2 do
+                check(len(sub(arr(turned.targets.spindles[i]), arr(same.targets.spindles[i]))) < 1e-9
+                    and len(sub(arr(turned.targets.ankles[i]), arr(same.targets.ankles[i]))) < 1e-9,
+                    "a crankflip draws the pedals and the held feet where crank_phase plus it would")
+            end
+        end
+        local T = MP.POSE_TARGETS
+        check(table.isfrozen(T) and T.foot.hover and T.hand.behind and T.foot.behind == nil and T.hand.hover == nil,
+            "the targets are one frozen table, a foot's and a hand's apart")
+        for _, r in {0, .4, 1} do
+            local a = {crank_phase = .6, release_left_foot = r, release_right_foot = r, left_foot_target = "hover", right_foot_target = "hover",
+                release_left_hand = r, release_right_hand = r, left_hand_target = "behind", right_hand_target = "behind"}
+            local named = compose({name = "named", articulation = a}, BIKES[2])
+            local held = compose({name = "held", articulation = {crank_phase = .6}}, BIKES[2])
+            for i, side in {1, -1} do
+                local bb, H, B = G.bottom_bracket, T.foot.hover, T.hand.behind
+                local hover = world({side * H.x, bb[2] + MP.CONTACTS.ankle_from_sole + H.above_bottom_bracket, bb[3] - H.behind_bottom_bracket})
+                local behind = world({side * B.point[1], B.point[2], B.point[3]})
+                if r == 0 then
+                    check(len(sub(arr(named.targets.ankles[i]), arr(held.targets.ankles[i]))) < 1e-12
+                        and len(sub(arr(named.targets.palms[i]), arr(held.targets.palms[i]))) < 1e-12, "a release of 0 is the pedal and the grip")
+                elseif r == 1 then
+                    check(len(sub(arr(named.targets.ankles[i]), hover)) < 1e-12, "a release of 1 puts the ankle on 'hover'")
+                    check(len(sub(arr(named.targets.palms[i]), behind)) < 1e-12, "and the palm on 'behind'")
+                    local x = turn(named.targets.hands[i], {1, 0, 0})
+                    local down = turn(q, {0, -math.sqrt(.5), -math.sqrt(.5)})
+                    check(dot(x, down) > 1 - 1e-9 and dot(turn(named.targets.hands[i], {0, 0, 1}), turn(q, {-1, 0, 0})) > 1 - 1e-9,
+                        "the hand behind turned knuckles down and back, its +Z across the rider to the right")
+                else
+                    check(len(sub(arr(named.targets.ankles[i]), hover)) > .01 and len(sub(arr(named.targets.palms[i]), behind)) > .01,
+                        "part way, part way there")
+                end
+            end
+        end
+        -- Part way, the palm is on the authored curve: from the grip out through the waypoint to the point, eased out
+        -- by the release (r(2 - r)), and the ankle r of the way from its pedal to 'hover', as foot_free's is.
+        local B = T.hand.behind
+        for _, r in {.1, 1 - math.sqrt(.5), .5, .8} do
+            local a = {crank_phase = .6, release_left_hand = r, release_right_hand = r, left_hand_target = "behind", right_hand_target = "behind",
+                release_left_foot = r, left_foot_target = "hover"}
+            local named = compose({name = "part way", articulation = a}, BIKES[2])
+            local held = compose({name = "held", articulation = {crank_phase = .6}}, BIKES[2])
+            local u = r * (2 - r)
+            for i, side in {1, -1} do
+                local grip = side > 0 and G.left_grip or G.right_grip
+                local w, p = {side * B.waypoint[1], B.waypoint[2], B.waypoint[3]}, {side * B.point[1], B.point[2], B.point[3]}
+                local curve = {}
+                for j = 1, 3 do curve[j] = grip[j] * (1 - u) ^ 2 + w[j] * 2 * u * (1 - u) + p[j] * u * u end
+                local want = table.clone(arr(held.targets.grips[i]))
+                local there = world(curve)
+                for j = 1, 3 do want[j] += (there[j] - want[j]) * u end
+                check(len(sub(arr(named.targets.palms[i]), want)) < 1e-9, string.format("the palm is on the curve at release %.3f", r))
+                if math.abs(u - .5) < 1e-9 then
+                    -- Half way round, the hand is out past the grip's side of the rider, not through the chest.
+                    local out = turn(conj(q), sub(arr(named.targets.palms[i]), bike.root))
+                    check(out[1] * side > grip[1] * side + .02, string.format("half way, the hand is out beyond its grip: %.3f against %.3f", out[1] * side, grip[1] * side))
+                end
+            end
+            local H = T.foot.hover
+            local bb = G.bottom_bracket
+            local hover = world({H.x, bb[2] + MP.CONTACTS.ankle_from_sole + H.above_bottom_bracket, bb[3] - H.behind_bottom_bracket})
+            local want = table.clone(arr(held.targets.ankles[1]))
+            for j = 1, 3 do want[j] += (hover[j] - want[j]) * r end
+            check(len(sub(arr(named.targets.ankles[1]), want)) < 1e-9, "the ankle is r of the way to 'hover'")
+        end
+    end)
+    test("an unknown target name, a name of the other limb's kind, and a bad crankflip are refused", function()
+        local bike = BIKES[1].bike
+        local function refused(a, why)
+            local out, reason = MP.compose({bike = bike, articulation = a})
+            check(out == nil and type(reason) == "string" and reason:find(why, 1, true) ~= nil, "refused: " .. tostring(reason))
+        end
+        refused({crank_phase = 0, left_hand_target = "stem"}, "articulation left_hand_target is nil or a hand target's name")
+        refused({crank_phase = 0, right_hand_target = "hover"}, "articulation right_hand_target is nil or a hand target's name")
+        refused({crank_phase = 0, left_foot_target = "behind"}, "articulation left_foot_target is nil or a foot target's name")
+        refused({crank_phase = 0, right_foot_target = 1}, "articulation right_foot_target is nil or a foot target's name")
+        refused({crank_phase = 0, right_foot_target = {0, 0, 0}}, "articulation right_foot_target is nil or a foot target's name")
+        refused({crank_phase = 0, crankflip = 0 / 0}, "articulation crankflip is not a finite angle")
+        refused({crank_phase = 0, crankflip = 9 * PI}, "articulation crankflip is not a finite angle")
+        refused({crank_phase = 0, left_hand_point = {0, 1, 0}}, "unknown articulation field left_hand_point")
+        -- The poser refuses it the same way, sending nothing.
+        local api, sent = recording_api(MP)
+        local poser = MP.new(api)
+        check(poser:mount(0).ok == true, "the poser mounts")
+        local before = #sent
+        local r = poser:tick(1, {bike = bike, articulation = {crank_phase = 0, left_foot_target = "stem"}})
+        check(r.ok ~= true and #sent == before, "a tick with an unknown name sends nothing: " .. tostring(r.reason))
+    end)
+
     local failed = {}
     for _, t in CASES_RUN do
         local ok, why = pcall(t.fn)

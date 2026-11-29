@@ -456,6 +456,250 @@ function Tests.run()
         share=math.max(share,math.abs(raise-(1-r/20)*held))
     end
     check(share<=1e-9,string.format("the raise goes with the held share of the feet: %.2e m off",share))
-    return {cases=7,assertions=assertions}
+
+    -- Round seventeen: the Crankflip (both feet to 'hover' while the drawn cranks turn once back) and the Suicide No
+    -- Hander (both hands to 'behind'), tick by tick through the real poser, the releases driven by the contract's
+    -- curves with no adapter: the Crankflip's turn -2 pi smoothstep over CRANK_SECONDS .30 (18 steps), the feet out by
+    -- smoothstep(min(1, progress / .30)) and back in a re-grip of 2 to 4 steps; the no hander's entry .19 s and
+    -- recovery .14 s, its release the smoothstep of each (and that smoothstep's smoothstep, the design prototype's),
+    -- tapped (back on the step after the entry ends, as OneHand recovers) or held 6 steps. Each run is measured as
+    -- one_hander_integration_tests measures the built tricks (the hips and no joint's place out and back on one tick
+    -- more than 1 mm, no joint turned back more than 2 degrees), and by stand-ins for the parts: a foot is its ankle to
+    -- a toe 15 cm on (5 cm round), a crank arm the bottom bracket to its spindle (2 cm), a pedal its spindle (6 cm),
+    -- a forearm 4.5 cm, the torso the hips to the chest (45) to the neck (101) 13 cm, a thigh 12 and a shin 10 with the
+    -- forearm, two thighs 14 and two shins 10 apart. A hand or foot moves no faster a tick than the built One Footer's
+    -- ankle does through the same measure.
+    local cases=7
+    local function case(run) cases+=1;run() end
+    local PI=math.pi
+    local G=require("./bike_geometry")
+    local function smooth(t) return t*t*(3-2*t) end
+    local function v3(p) if typeof(p)=="vector" then return {p.x,p.y,p.z} end return {p[1],p[2],p[3]} end
+    local function sub(a,b) return {a[1]-b[1],a[2]-b[2],a[3]-b[3]} end
+    local function add(a,b) return {a[1]+b[1],a[2]+b[2],a[3]+b[3]} end
+    local function dot(a,b) return a[1]*b[1]+a[2]*b[2]+a[3]*b[3] end
+    local function len(a) return math.sqrt(dot(a,a)) end
+    local function lerp(a,b,t) return {a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t,a[3]+(b[3]-a[3])*t} end
+    local function qmul(a,b)
+        return {a[4]*b[1]+a[1]*b[4]+a[2]*b[3]-a[3]*b[2],a[4]*b[2]-a[1]*b[3]+a[2]*b[4]+a[3]*b[1],
+            a[4]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[4],a[4]*b[4]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3]}
+    end
+    local function qturn(q,p)
+        local t=qmul(qmul(q,{p[1],p[2],p[3],0}),{-q[1],-q[2],-q[3],q[4]})
+        return {t[1],t[2],t[3]}
+    end
+    local function rotation_step(a,b) -- the rotation from a to b as axis times angle
+        local d=qmul(b,{-a[1],-a[2],-a[3],a[4]})
+        if d[4]<0 then d={-d[1],-d[2],-d[3],-d[4]} end
+        local s=math.sqrt(d[1]^2+d[2]^2+d[3]^2)
+        if s<1e-12 then return {0,0,0} end
+        local angle=2*math.atan2(s,d[4])
+        return {d[1]/s*angle,d[2]/s*angle,d[3]/s*angle}
+    end
+    local function reversal(d1,d2)
+        if dot(d1,d2)>=0 then return 0 end
+        return math.sqrt(math.min(dot(d1,d1),dot(d2,d2)))
+    end
+    -- one_hander_integration_tests' fresh_reversal: a turn back sized against the turn already under way.
+    local function fresh_reversal(d0,d1,d2)
+        if dot(d1,d2)>=0 then return 0 end
+        local n1,n2=dot(d1,d1),dot(d2,d2)
+        if n2<9*n1 then return math.sqrt(math.min(n1,n2)) end
+        local d=sub(d1,d0)
+        return math.sqrt(math.min(dot(d,d),n2))
+    end
+    -- The closest two segments come (Ericson's segment-segment distance).
+    local function apart(p1,p2,q1,q2)
+        local d1,d2,r=sub(p2,p1),sub(q2,q1),sub(p1,q1)
+        local a,e,f=dot(d1,d1),dot(d2,d2),dot(d2,r)
+        local s,t
+        if a<=1e-12 and e<=1e-12 then return len(r) end
+        if a<=1e-12 then s,t=0,math.clamp(f/e,0,1)
+        else
+            local c=dot(d1,r)
+            if e<=1e-12 then t,s=0,math.clamp(-c/a,0,1)
+            else
+                local b=dot(d1,d2)
+                local den=a*e-b*b
+                s=den~=0 and math.clamp((b*f-c*e)/den,0,1) or 0
+                t=(b*s+f)/e
+                if t<0 then t,s=0,math.clamp(-c/a,0,1) elseif t>1 then t,s=1,math.clamp((b-c)/a,0,1) end
+            end
+        end
+        return len(sub(lerp(p1,p2,s),lerp(q1,q2,t)))
+    end
+    local STEP,LEVEL=1/60,-.908 -- ride_runtime's crank_level: the cranks level, left foot forward, as the air holds them
+    local function wrap(x) return x-2*PI*math.floor((x+PI)/(2*PI)) end
+    local function rest(phase,n,frames) for _=1,n do frames[#frames+1]={crank_phase=phase} end return frames end
+    local function crankflip(phase,regrip)
+        local frames=rest(phase,3,{})
+        for k=1,18 do
+            local p=math.min(1,k*STEP/.30)
+            local r=smooth(math.min(1,p/.30))
+            frames[#frames+1]={crank_phase=phase,crankflip=wrap(-2*PI*smooth(p)),release_left_foot=r,release_right_foot=r,
+                left_foot_target="hover",right_foot_target="hover"}
+        end
+        for k=1,regrip do
+            local r=(regrip-k)/regrip
+            frames[#frames+1]={crank_phase=phase,release_left_foot=r,release_right_foot=r,
+                left_foot_target=r>0 and "hover" or nil,right_foot_target=r>0 and "hover" or nil}
+        end
+        return rest(phase,4,frames)
+    end
+    local function no_hander(phase,hold,curve)
+        local function at(r) return {crank_phase=phase,release_left_hand=r,release_right_hand=r,
+            left_hand_target=r>0 and "behind" or nil,right_hand_target=r>0 and "behind" or nil} end
+        local frames=rest(phase,3,{})
+        local k,p=0,0
+        repeat k+=1;p=math.min(1,k*STEP/.19);frames[#frames+1]=at(curve(smooth(p))) until p>=1
+        for _=1,hold do frames[#frames+1]=at(1) end
+        k,p=0,0
+        repeat k+=1;p=math.min(1,k*STEP/.14);frames[#frames+1]=at(curve(1-smooth(p))) until p>=1
+        return rest(phase,4,frames)
+    end
+    local function one_footer(phase) -- trick_adapter's OneHand equations for the left foot: .18 s in, held, .12 s back
+        local frames=rest(phase,3,{})
+        local k,p=0,0
+        repeat k+=1;p=math.min(1,k*STEP/.18);frames[#frames+1]={crank_phase=phase,release_left_foot=math.min(1,p/.15)} until p>=1
+        for _=1,6 do frames[#frames+1]={crank_phase=phase,release_left_foot=1} end
+        k,p=0,0
+        repeat k+=1;p=math.min(1,k*STEP/.12);frames[#frames+1]={crank_phase=phase,release_left_foot=1-smooth(p)} until p>=1
+        return rest(phase,4,frames)
+    end
+    local api={skater={pose=function(_,weight)
+        if weight==MP.PROBE_WEIGHT then error("a joint's place has a position, a rotation or both",0) end
+        return true
+    end}}
+    local origin={root={0,0,0},rotation={0,0,0,1}}
+    local function measure(name,frames)
+        local poser=MP.new(api)
+        check(poser:mount(0).ok==true,name..": the poser mounts")
+        local rows={}
+        local w={wrist=0,ankle=0,hips_step=0,clamped=0,foot_other=math.huge,foot_own=math.huge,foot_off=math.huge,legs=math.huge,
+            arm_torso=math.huge,arm_leg=math.huge,hips=0,position=0,rotation=0,at="none"}
+        for i,a in ipairs(frames) do
+            local out=poser:tick(10+i*STEP,{bike=origin,articulation=a})
+            check(out.ok==true and out.plan~=nil,name..": the pose is sent: "..tostring(out.reason))
+            local plan=MP.compose({bike=origin,articulation=a})
+            local P,T=plan.planned,plan.targets
+            local joints={}
+            for id,e in out.plan.pose do
+                local p=e.place
+                joints[id]={position=p.position and v3(p.position) or nil,rotation=p.rotation and {p.rotation[1],p.rotation[2],p.rotation[3],p.rotation[4]} or nil}
+            end
+            local row={hips=v3(out.plan.targets.hips),joints=joints,wrists={v3(T.wrists[1]),v3(T.wrists[2])},ankles={v3(T.ankles[1]),v3(T.ankles[2])}}
+            rows[i]=row
+            for _,limb in ipairs({"left_arm","right_arm","left_leg","right_leg"}) do
+                if plan.diagnostics.limbs[limb].clamped then w.clamped+=1 end
+            end
+            local hips,chest,neck=v3(T.hips),P.torso[45].position,P.torso[101].position
+            for _,arm in ipairs({"left_arm","right_arm"}) do
+                local A=P[arm]
+                w.arm_torso=math.min(w.arm_torso,apart(A.middle,A.tip,hips,chest)-.13-.045,apart(A.middle,A.tip,chest,neck)-.13-.045)
+                for _,leg in ipairs({"left_leg","right_leg"}) do
+                    local L=P[leg]
+                    w.arm_leg=math.min(w.arm_leg,apart(A.middle,A.tip,L.root,L.middle)-.12,apart(A.middle,A.tip,L.middle,L.tip)-.10)
+                end
+            end
+            w.legs=math.min(w.legs,apart(P.left_leg.root,P.left_leg.middle,P.right_leg.root,P.right_leg.middle)-.14,
+                apart(P.left_leg.middle,P.left_leg.tip,P.right_leg.middle,P.right_leg.tip)-.10)
+            local turning=(a.crankflip or 0)~=0
+            for k,leg in ipairs({"left_leg","right_leg"}) do
+                local L=P[leg]
+                local toe=add(L.tip,qturn(L.tip_rotation,{.15,0,0}))
+                for s=1,2 do
+                    local spindle=v3(T.spindles[s])
+                    local clear=math.min(apart(L.tip,toe,G.bottom_bracket,spindle)-.02-.05,apart(L.tip,toe,spindle,spindle)-.06-.05)
+                    -- The other pedal and arm at every step; its own while the cranks turn, from when the foot is
+                    -- more than half off it (the turn's third step: the first two still stand it on the pedal).
+                    if s~=k then w.foot_other=math.min(w.foot_other,clear)
+                    elseif turning and T.releases[k+2]>.5 then
+                        w.foot_own=math.min(w.foot_own,clear)
+                        -- And once it is all the way off, standing on 'hover'.
+                        if T.releases[k+2]>=1 then w.foot_off=math.min(w.foot_off,clear) end
+                    end
+                end
+            end
+            if i>1 then
+                local before=rows[i-1]
+                for s=1,2 do
+                    w.wrist=math.max(w.wrist,len(sub(row.wrists[s],before.wrists[s])))
+                    w.ankle=math.max(w.ankle,len(sub(row.ankles[s],before.ankles[s])))
+                end
+                w.hips_step=math.max(w.hips_step,len(sub(row.hips,before.hips)))
+            end
+        end
+        for i=2,#rows-1 do
+            local a,b,c=rows[i-1],rows[i],rows[i+1]
+            w.hips=math.max(w.hips,reversal(sub(b.hips,a.hips),sub(c.hips,b.hips)))
+            for id,e in b.joints do
+                local ea,ec=a.joints[id],c.joints[id]
+                if ea and ec and e.position and ea.position and ec.position then
+                    w.position=math.max(w.position,reversal(sub(e.position,ea.position),sub(ec.position,e.position)))
+                end
+                if ea and ec and e.rotation and ea.rotation and ec.rotation then
+                    local ez=i>2 and rows[i-2].joints[id] or nil
+                    local d0=ez and ez.rotation and rotation_step(ez.rotation,ea.rotation) or {0,0,0}
+                    local r=fresh_reversal(d0,rotation_step(ea.rotation,e.rotation),rotation_step(e.rotation,ec.rotation))
+                    if r>w.rotation then w.rotation,w.at=r,string.format("joint %d, row %d",id,i) end
+                end
+            end
+        end
+        check(w.hips<=.001,string.format("%s: the hips never go out and back on one tick: %.4f m",name,w.hips))
+        check(w.position<=.001,string.format("%s: no joint's place goes out and back on one tick: %.4f m",name,w.position))
+        check(w.rotation<=math.rad(2),string.format("%s: no joint turns out and back on one tick: %.2f degrees at %s",name,math.deg(w.rotation),w.at))
+        check(w.clamped==0,name..": every hand and foot is within its limb's reach on every tick, none bent short")
+        check(w.legs>0,string.format("%s: the legs stay apart: %.1f cm",name,w.legs*100))
+        return w
+    end
+    local built=measure("the built One Footer",one_footer(LEVEL))
+    local fastest=built.ankle
+    check(fastest>.3 and fastest<.35,string.format("the built One Footer's ankle goes at most %.1f cm a tick",fastest*100))
+    case(function() -- The Crankflip from start phases all round the crank circle, each re-grip.
+        local worst={rotation=0,ankle=0,wrist=0,own=math.huge,other=math.huge}
+        for k=0,12 do
+            local phase=k<12 and k*PI/6 or LEVEL
+            for _,regrip in ipairs({2,3,4}) do
+                local name=string.format("Crankflip from crank %.2f, a %d-step re-grip",phase,regrip)
+                local w=measure(name,crankflip(phase,regrip))
+                check(w.foot_other>0,string.format("%s: each foot clears the other pedal and crank arm: %.1f cm",name,w.foot_other*100))
+                check(w.foot_own>0 and w.foot_own<math.huge,string.format("%s: and its own as they turn: %.1f cm",name,w.foot_own*100))
+                -- The place 'hover' is authored for (mounted_pose.lua MP.POSE_TARGETS.foot.hover): 7.3 cm off its own
+                -- pedal and arm at the least once a foot is all the way off, 2.7 from half off, over every start
+                -- phase and re-grip here. The ankle 4 cm nearer the frame gave 3.6 and 0.8, and 2 cm lower 6.9 and 2.2
+                -- (round 17's tricks review, mutants P8 and P13), and both passed while only a clearance above 0 was held.
+                check(w.foot_off>=.07 and w.foot_own>=.025,string.format("%s: 'hover' keeps the feet off their own pedals: %.2f cm all off, %.2f from half",
+                    name,w.foot_off*100,w.foot_own*100))
+                check(w.ankle<=fastest,string.format("%s: an ankle goes %.1f cm a tick, the One Footer's %.1f",name,w.ankle*100,fastest*100))
+                check(w.wrist<1e-6 and w.hips_step<=.001,name..": the hands stay on the grips and the hips still")
+                worst.rotation=math.max(worst.rotation,w.rotation);worst.ankle=math.max(worst.ankle,w.ankle)
+                worst.own=math.min(worst.own,w.foot_own);worst.other=math.min(worst.other,w.foot_other)
+            end
+        end
+        print(string.format("Crankflip: turn back %.2f degrees, ankle %.1f cm a tick, feet %.1f cm off their own pedals and %.1f off the others",
+            math.deg(worst.rotation),worst.ankle*100,worst.own*100,worst.other*100))
+    end)
+    case(function() -- The Suicide No Hander tapped and held, from the level cranks and round the circle.
+        local curves={["the smoothstep of time"]=function(x) return x end,["that smoothstep's smoothstep"]=function(x) return smooth(x) end}
+        local worst={rotation=0,wrist=0,torso=math.huge,thigh=math.huge}
+        for label,curve in curves do
+            for _,phase in ipairs({LEVEL,0,PI/2,PI,3*PI/2}) do
+                for _,hold in ipairs({0,6}) do
+                    local name=string.format("Suicide No Hander, release %s, crank %.2f, %s",label,phase,hold==0 and "tapped" or "held")
+                    local w=measure(name,no_hander(phase,hold,curve))
+                    check(w.arm_torso>0,string.format("%s: the forearms clear the torso: %.1f cm",name,w.arm_torso*100))
+                    check(w.arm_leg>0,string.format("%s: and the thighs and shins: %.1f cm",name,w.arm_leg*100))
+                    check(w.wrist<=fastest,string.format("%s: a wrist goes %.1f cm a tick, the One Footer's ankle %.1f",name,w.wrist*100,fastest*100))
+                    check(w.hips_step<=.001,string.format("%s: the arms reach behind with the hips still: %.4f m a tick",name,w.hips_step))
+                    check(w.ankle<1e-6,name..": the feet stay on the pedals")
+                    worst.rotation=math.max(worst.rotation,w.rotation);worst.wrist=math.max(worst.wrist,w.wrist)
+                    worst.torso=math.min(worst.torso,w.arm_torso);worst.thigh=math.min(worst.thigh,w.arm_leg)
+                end
+            end
+        end
+        print(string.format("Suicide No Hander: turn back %.2f degrees, wrist %.1f cm a tick, forearms %.1f cm off the torso and %.1f off the legs",
+            math.deg(worst.rotation),worst.wrist*100,worst.torso*100,worst.thigh*100))
+    end)
+    return {cases=cases,assertions=assertions}
 end
 return table.freeze(Tests)

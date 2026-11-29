@@ -999,7 +999,7 @@ local function pose_status(plan)
     T.pose_status=freeze_tree(row)
 end
 local POSE_RELEASED={barspin=0,tailwhip=0,movement_bike_pitch=0,movement_bike_roll=0,barspin_release=0,
-    tailwhip_release=0,release_left_hand=0,release_right_hand=0,release_left_foot=0,release_right_foot=0}
+    tailwhip_release=0,release_left_hand=0,release_right_hand=0,release_left_foot=0,release_right_foot=0,crankflip=0}
 local function pose_step(sample,pose,now)
     T.pose_ticks=(T.pose_ticks or 0)+1
     if not T.pose_mount_ms then
@@ -1016,6 +1016,11 @@ local function pose_step(sample,pose,now)
     articulation.release_left_hand=a.release_left_hand or 0;articulation.release_right_hand=a.release_right_hand or 0
     articulation.tailwhip=a.tailwhip or 0;articulation.tailwhip_release=a.tailwhip_release or 0
     articulation.release_left_foot=a.release_left_foot or 0;articulation.release_right_foot=a.release_right_foot or 0
+    -- Slice 3: the Crankflip's turn of the drawn cranks and the limb targets by name ('hover', 'behind'), which
+    -- mounted_pose.lua authors; a name Ride left out stays nil (the pose refuses false or an empty string).
+    articulation.crankflip=a.crankflip or 0
+    articulation.left_hand_target,articulation.right_hand_target=a.left_hand_target,a.right_hand_target
+    articulation.left_foot_target,articulation.right_foot_target=a.left_foot_target,a.right_foot_target
     -- The bike drawn pitched, lifted and shifted onto the ground under a wheel: the hands and feet go with the bars
     -- and pedals drawn now, as they do with the steer. Ordinary riding has none of them.
     articulation.movement_bike_pitch=a.movement_bike_pitch or 0;articulation.movement_bike_lift=a.movement_bike_lift
@@ -1535,7 +1540,16 @@ local function flight_line(f)
     -- Input made live on the touchdown; neither is printed when absent, so a slice 1 record prints as before.
     local early=f.hop=="quick" and finite(f.hop_early) and f.hop_early>0
     if early then hop=hop.." early" end
-    local manual=finite(f.land_manual) and f.land_manual>0 and "; landing manual "..flight_count(f.land_manual) or ""
+    -- Slice 3: what an early or landing R3 hop got back of the speed the landing had not yet taken out (forces.lua
+    -- hop_give_back), and the bike's pitch on the take-off sample when it is 5 degrees or more either way (a hop
+    -- astride a step). Neither is printed when absent, under 0.005 m/s or under 5 degrees, so an older record
+    -- prints as before.
+    local back=f.hop=="quick" and finite(f.hop_give_back) and f.hop_give_back>.005
+        and string.format(", back %.2f m/s",f.hop_give_back) or ""
+    hop..=back
+    local pitched=finite(f.takeoff_pitch) and math.abs(f.takeoff_pitch)>=5
+        and string.format("; took off pitched %d deg",math.round(f.takeoff_pitch)) or ""
+    local manual=(finite(f.land_manual) and f.land_manual>0 and "; landing manual "..flight_count(f.land_manual) or "")..pitched
     local head=string.format("[BMX] Air %s s, rise %s m, up %s m/s, %s: ",flight_number(f.air,"%.2f"),
         flight_number(f.rise,"%.2f"),flight_number(f.up,"%.2f"),hop)
     local tail="; refused: too_late "..flight_count(f.too_late)..", no_modifier "..flight_count(f.no_modifier)
@@ -1545,7 +1559,7 @@ local function flight_line(f)
     local tricks=type(f.tricks)=="table" and f.tricks or {}
     -- Slice 2's words take no room from the tricks: with both, a Barspin caught late after an early hop did not fit
     -- in 220 characters and printed as "+1 more". A slice 1 record keeps its 220.
-    local limit=FLIGHT_LINE_LIMIT+(early and #" early" or 0)+#manual
+    local limit=FLIGHT_LINE_LIMIT+(early and #" early" or 0)+#back+#manual
     local room=limit-#head-#tail
     local parts,used={},0
     for i,e in ipairs(tricks) do

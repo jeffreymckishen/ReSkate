@@ -52,7 +52,11 @@ local function set_pose(pose)
     lift,shift=pose.movement_bike_lift or 0,pose.movement_bike_shift or 0
     rear_c,rear_s=math.cos(pose.rear_wheel_phase),math.sin(pose.rear_wheel_phase)
     front_c,front_s=math.cos(pose.front_wheel_phase),math.sin(pose.front_wheel_phase)
-    crank_c,crank_s=math.cos(pose.crank_phase),math.sin(pose.crank_phase)
+    -- A Crankflip turns the drawn cranks and pedals on from crank_phase, in whole turns from 0 as
+    -- mounted_pose.lua turns its pedal spindles, so a whole turn draws exactly as none.
+    local crank,flip=pose.crank_phase,pose.crankflip
+    if flip~=nil and flip~=0 then crank+=flip%(2*math.pi) end
+    crank_c,crank_s=math.cos(crank),math.sin(crank)
     local bars=pose.steer+pose.barspin
     bars_c,bars_s=math.cos(bars),math.sin(bars)
     whip_c,whip_s=math.cos(pose.tailwhip),math.sin(pose.tailwhip)
@@ -99,10 +103,12 @@ function V.neutral()
 end
 local NEUTRAL=table.freeze(V.neutral())
 -- Whether pose is an articulation matrices accepts: a table with every field finite, and a lift and a shift, if it
--- has them, within LIFT_LIMIT and SHIFT_LIMIT.
+-- has them, within LIFT_LIMIT and SHIFT_LIMIT, and a crankflip, if it has one, finite. The limb target names
+-- Ride sends beside them are the rider's (mounted_pose.lua refuses an unknown one); no bike part reads them.
 function V.valid_pose(pose)
     if type(pose)~="table" then return false end
     for _,key in POSE_KEYS do if not M.finite(pose[key]) then return false end end
+    if pose.crankflip~=nil and not M.finite(pose.crankflip) then return false end
     local up=pose.movement_bike_lift
     if up~=nil and (not M.finite(up) or math.abs(up)>LIFT_LIMIT) then return false end
     local along=pose.movement_bike_shift

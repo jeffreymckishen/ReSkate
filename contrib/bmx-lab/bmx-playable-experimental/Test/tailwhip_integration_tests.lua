@@ -278,7 +278,9 @@ end
 local function normal(pose)
     return {barspin=0,tailwhip=0,movement_bike_pitch=0,movement_bike_roll=0,barspin_release=0,
         tailwhip_release=0,release_left_hand=0,release_right_hand=0,release_left_foot=0,release_right_foot=0,
-        steer=pose.steer or 0,crank_phase=pose.crank_phase or 0}
+        steer=pose.steer or 0,crank_phase=pose.crank_phase or 0,
+        -- Slice 3: Core's pose step sends the Crankflip's turn, 0 at rest (bike_runtime_core.lua POSE_RELEASED).
+        crankflip=0}
 end
 function Tests.run()
     local assertions=0

@@ -361,6 +361,42 @@ MP.CONTACTS = freeze({
     hand_free = {.08, .12, -.08},
     foot_free = {x = .2792422, above_bottom_bracket = .43, behind_bottom_bracket = .08},
 })
+-- Where a released hand or foot goes instead of hand_free or foot_free when a trick names a target: the
+-- articulation's left_hand_target, right_hand_target, left_foot_target and right_foot_target are nil or a
+-- name here, never a point, and that limb's release blends it in as it blends hand_free and foot_free:
+-- 0 the grip or pedal, 1 the target (a hand target eased by the release, see contacts). Our own numbers,
+-- from the round seventeen design prototype (codex-reports round17-20261128 design-b,
+-- mounted_pose_proto.lua and pose_proto_out.txt), in the bike's own frame, x for the left limb and
+-- mirrored for the right.
+-- hover, the Crankflip's feet, counted as foot_free is (the sole's height): the ankle 0.24 m out, 0.29
+-- above (the sole 0.20) and 0.02 behind the bottom bracket, so the cranks turn between the feet; the
+-- 0.24 m out is what keeps sole and pedal apart (7.3 cm at the least once a foot is off, 2.7 from half
+-- off). The design had the ankle at 0.25: there, with the cranks started 60 degrees off level, a knee
+-- turned 2.2 degrees back on one tick as the foot came off a pedal turning back under it (the suite's
+-- limit is 2); 0.29 gave 1.41 at the most over 72 start phases and re-grips of 2 to 4 steps (coder-m's
+-- probe, round seventeen).
+-- behind, the Suicide No Hander's hands: the palm goes from the grip out round the side through
+-- waypoint to the point, a quadratic curve in the release, so it never passes through the rider; in the
+-- prototype, straight there, the forearm went 8.5 cm into the torso and the elbow flipped 168 degrees
+-- (without the pole and the turn below, at the design's point). The elbow pole goes
+-- by the release to elbow_pole, out and back, and the hand turns to knuckles_down with its palm toward
+-- the midline (+Z across the rider to the right, for both hands): without the pole and the turn the
+-- elbow flipped 165 degrees in a tick as the hand went behind the shoulder. Behind the hips (0.62 m from
+-- the shoulder) is past the arm's 0.57, and so was the design's point (0.14, 1.00, -0.50), by 1.4 cm:
+-- the fit moved the hips up to 1.2 cm a tick as the hands went. 2 cm higher and 4 cm further forward,
+-- at the small of the back and still 4 cm behind it, the arms reach with the hips still (fit 0, the
+-- forearms 4.6 cm off the torso line against 2.5; coder-m's probe, round seventeen).
+MP.POSE_TARGETS = freeze({
+    foot = {hover = {x = .24, above_bottom_bracket = .20, behind_bottom_bracket = .02}},
+    hand = {behind = {waypoint = {.50, 1.12, -.10}, point = {.14, 1.02, -.46}, elbow_pole = {.7, -.2, -.7},
+        knuckles_down = {0, -.7, -.7}, palm_across = {-1, 0, 0}}},
+})
+-- Each hand target's turn of the hand in the bike's frame, made once from its two authored axes.
+local HAND_TARGET_TURNS = {}
+for name, t in MP.POSE_TARGETS.hand do
+    local x = unit(t.knuckles_down)
+    HAND_TARGET_TURNS[name] = from_axes(x, cross(t.palm_across, x), t.palm_across)
+end
 
 ------------------------------------------------------------------- inputs
 local function geometry_of(g)
@@ -493,8 +529,13 @@ function MP.options(o)
     return out
 end
 
+-- crankflip is a Crankflip's turn of the drawn cranks on top of crank_phase (trick_adapter's crank channel,
+-- -pi to pi); the physics crank_phase never carries it. Its bound is the spins' own.
 local ARTICULATION = {steer = .9, crank_phase = 1e6, barspin = 8 * PI, tailwhip = 8 * PI,
-    movement_bike_pitch = 4 * PI, movement_bike_roll = 4 * PI}
+    movement_bike_pitch = 4 * PI, movement_bike_roll = 4 * PI, crankflip = 8 * PI}
+-- The limb target fields and the MP.POSE_TARGETS kind each names.
+local TARGET_FIELDS = {left_hand_target = "hand", right_hand_target = "hand", left_foot_target = "foot",
+    right_foot_target = "foot"}
 -- How far the whole bike is drawn lifted along its own up and shifted along its own forward, in
 -- metres, as bike_visual.lua's movement_bike_lift and movement_bike_shift: Ride lifts it while a
 -- wheel's ray reads it down in the ground, and shifts it so the other wheel stays where it is.
@@ -507,6 +548,7 @@ local function articulation_of(a)
     if type(a) ~= "table" then return nil, "no articulation: crank_phase is needed" end
     local known = {movement_bike_lift = true, movement_bike_shift = true}
     for _, k in RELEASES do known[k] = true end
+    for k in TARGET_FIELDS do known[k] = true end
     for k in a do if ARTICULATION[k] == nil and not known[k] then return nil, "unknown articulation field " .. tostring(k) end end
     if a.crank_phase == nil then return nil, "the articulation has no crank_phase" end
     local out = {}
@@ -533,6 +575,13 @@ local function articulation_of(a)
         if x == nil then x = 0 end
         if not finite(x) or x < 0 or x > 1 then return nil, "articulation " .. k .. " is 0 to 1" end
         out[k] = x
+    end
+    for k, kind in TARGET_FIELDS do
+        local name = a[k]
+        if name ~= nil and (type(name) ~= "string" or MP.POSE_TARGETS[kind][name] == nil) then
+            return nil, "articulation " .. k .. " is nil or a " .. kind .. " target's name"
+        end
+        out[k] = name
     end
     return out
 end
@@ -637,14 +686,18 @@ MP.hold_release = hold_release
 -- only with a tailwhip, and then the whole bike pitches and rolls about the steering pivot, lifts
 -- along its own up and shifts along its own forward. Each hand and foot then goes `release` of the
 -- way from its part to where bmx_rider_pose.h puts a released one (MP.CONTACTS hand_free and
--- foot_free), in place and in turn.
+-- foot_free), or to the target the articulation names (MP.POSE_TARGETS), in place and in turn.
 local function contacts(frame, a, g, o)
     local q, root = frame.rotation, frame.root
     local whole = multiply(axis_angle({0, 0, 1}, a.movement_bike_roll), axis_angle({1, 0, 0}, a.movement_bike_pitch))
     local steered = axis_angle(g.steering_axis, a.steer)
     local bars = axis_angle(g.steering_axis, a.steer + a.barspin)
     local tail = axis_angle(g.steering_axis, a.tailwhip)
-    local cranks = axis_angle({1, 0, 0}, a.crank_phase)
+    -- A Crankflip turns the drawn cranks on, as bike_visual draws them: taken in whole turns from 0, so a
+    -- whole turn draws exactly as none and 0 leaves crank_phase's own numbers.
+    local crank = a.crank_phase
+    if a.crankflip ~= 0 then crank += a.crankflip % (2 * PI) end
+    local cranks = axis_angle({1, 0, 0}, crank)
     local carried = {0, a.movement_bike_lift, a.movement_bike_shift}
     local function about(r, p, pivot) return add(pivot, turn(r, sub(p, pivot))) end
     -- A point of the bike where bike_visual draws it once the whole bike has moved.
@@ -652,7 +705,8 @@ local function contacts(frame, a, g, o)
     local function world(p) return add(root, turn(q, p)) end
     local out = {grips = {}, palms = {}, hands = {}, wrists = {}, spindles = {}, ankles = {}, feet = {},
         platforms = {}, grips_neutral = {}, local_grips = {}, releases = {}, holds = {}, free_palms = {},
-        free_hands = {}, free_ankles = {}, free_feet = {}, held_hands = {}, held_feet = {}, held_ankles = {}, palm_offsets = {}, whole = whole}
+        free_hands = {}, free_ankles = {}, free_feet = {}, held_hands = {}, held_feet = {}, held_ankles = {}, palm_offsets = {}, whole = whole,
+        toward = {}}
     local C = MP.CONTACTS
     local bar_hold = hold_release(a.barspin, o.barspin_hold, o.hold_ramp)
     local tail_hold = hold_release(a.tailwhip, o.tailwhip_hold, o.hold_ramp)
@@ -679,10 +733,29 @@ local function contacts(frame, a, g, o)
         local free_hand = normalized(multiply(multiply(q, steered), hand_local))
         local given = math.max(a.barspin_release, side > 0 and a.release_left_hand or a.release_right_hand)
         local r = math.max(given, bar_hold)
-        out.releases[i], out.holds[i] = r, bar_hold
+        -- How far the hand goes to its free place: the release itself, or eased by it for a named target.
+        local toward = r
+        local hand_target = side > 0 and a.left_hand_target or a.right_hand_target
+        if hand_target then
+            -- The named target's curve: from the grip at 0, near the waypoint half way, at the point at 1, and
+            -- the hand taken that far along it, turned and its elbow pole moved (compose) as far. Eased out by
+            -- the release (r(2 - r): no speed left at 1), so the hand comes to rest at the point however the
+            -- release arrives: a tapped pose reaches 1 on its entry's last step and starts back on the next.
+            -- With the release taken as it is (as hand_free is) a forearm turned 18 degrees back on that tick
+            -- (the suite's limit is 2); eased out, 1.2 degrees, the wrist going at most 18 cm a tick (a
+            -- smoothstep ease, flat at both ends, gave 3.4 degrees and 22 cm; coder-m's probe, the release the
+            -- smoothstep of the entry's and the recovery's time).
+            toward = r * (2 - r)
+            local T = MP.POSE_TARGETS.hand[hand_target]
+            local w, p = T.waypoint, T.point
+            free_palm = world(add(add(mul(grip, (1 - toward) * (1 - toward)), mul({side * w[1], w[2], w[3]},
+                2 * toward * (1 - toward))), mul({side * p[1], p[2], p[3]}, toward * toward)))
+            free_hand = normalized(multiply(q, HAND_TARGET_TURNS[hand_target]))
+        end
+        out.releases[i], out.holds[i], out.toward[i] = r, bar_hold, toward
         out.held_hands[i], out.free_palms[i], out.free_hands[i] = held_hand, free_palm, free_hand
-        out.palms[i] = lerp(out.grips[i], free_palm, r)
-        out.hands[i] = slerp(held_hand, free_hand, r)
+        out.palms[i] = lerp(out.grips[i], free_palm, toward)
+        out.hands[i] = slerp(held_hand, free_hand, toward)
         out.palm_offsets[i] = {C.palm_reach, 0, side * (C.grip_radius + C.palm_gap)}
         out.wrists[i] = sub(out.palms[i], turn(out.hands[i], out.palm_offsets[i]))
         -- Pedal and foot: the spindle turns with the cranks; the ankle stands ankle_from_sole above
@@ -702,6 +775,8 @@ local function contacts(frame, a, g, o)
         -- not cycling with the cranks or chasing the frame through a whip, the sole level with the bike.
         local bb = g.bottom_bracket
         local Fr = C.foot_free
+        local foot_target = side > 0 and a.left_foot_target or a.right_foot_target
+        if foot_target then Fr = MP.POSE_TARGETS.foot[foot_target] end
         local free_ankle = world({side * Fr.x, bb[2] + C.ankle_from_sole + Fr.above_bottom_bracket, bb[3] - Fr.behind_bottom_bracket})
         local free_foot = normalized(multiply(q, foot_local))
         local given_foot = math.max(a.tailwhip_release, side > 0 and a.release_left_foot or a.release_right_foot)
@@ -773,9 +848,9 @@ local function place(pose, id, position, rotation, relative_to)
 end
 
 -- input = {bike = {root | center_of_mass, rotation}, articulation = {crank_phase, steer, barspin,
--- tailwhip, movement_bike_pitch, movement_bike_roll, movement_bike_lift, movement_bike_shift, and the
--- releases}, rider = {crouch, lean, hip_offset}, skater_root = point?}. Returns the plan {pose,
--- count, planned, targets, diagnostics} or nil and why. Pure.
+-- tailwhip, movement_bike_pitch, movement_bike_roll, movement_bike_lift, movement_bike_shift, the
+-- releases, crankflip and the four limb target names}, rider = {crouch, lean, hip_offset}, skater_root =
+-- point?}. Returns the plan {pose, count, planned, targets, diagnostics} or nil and why. Pure.
 function MP.compose(input, options)
     if JOINT_ISSUE then return nil, JOINT_ISSUE end
     local o, why = MP.options(options)
@@ -986,6 +1061,12 @@ function MP.compose(input, options)
         local side = limb.side
         local root_point = add(hip_world, turn(hips_rotation, rig.roots[limb.upper]))
         local pole_local = limb.arm and {side * o.elbow_pole[1], o.elbow_pole[2], o.elbow_pole[3]} or o.knee_pole
+        local hand_target = limb.arm and a[side > 0 and "left_hand_target" or "right_hand_target"]
+        if hand_target then
+            -- A named hand target's elbow pole, moved as far as its palm is.
+            local e = MP.POSE_TARGETS.hand[hand_target].elbow_pole
+            pole_local = lerp(pole_local, {side * e[1], e[2], e[3]}, c.toward[i])
+        end
         local pole = turn(standing_turn and multiply(q, standing_turn) or q, pole_local)
         local la, lb = rig.lengths[limb.upper], rig.lengths[limb.middle]
         local ik = two_bone(root_point, targets[i], pole, la, lb)
@@ -1141,7 +1222,10 @@ end
 local MEMO_STEER, MEMO_CRANK = .001, .01
 local MEMO_ZERO = {"barspin", "tailwhip", "movement_bike_pitch", "movement_bike_roll", "movement_bike_lift",
     "movement_bike_shift", "barspin_release", "tailwhip_release", "release_left_hand", "release_right_hand",
-    "release_left_foot", "release_right_foot"}
+    "release_left_foot", "release_right_foot",
+    -- The memo's key holds neither a Crankflip's turn nor a limb's target name, so a pose with either composes
+    -- in full (a name is not 0): mapped, a crankflip alone drew the cranks unturned under the feet.
+    "crankflip", "left_hand_target", "right_hand_target", "left_foot_target", "right_foot_target"}
 local MEMO_ORIGIN = table.freeze({root = table.freeze({0, 0, 0}), rotation = table.freeze({0, 0, 0, 1})})
 local function memo_world(lp, root, q)
     local function at(p) return add(root, turn(q, p)) end

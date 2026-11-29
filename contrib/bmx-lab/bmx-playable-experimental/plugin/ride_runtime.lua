@@ -310,6 +310,12 @@ end
 local NEUTRAL_POSE = table.freeze({steer=0,front_wheel_phase=0,rear_wheel_phase=0,crank_phase=0,
     barspin=0,tailwhip=0,movement_bike_pitch=0,movement_bike_roll=0})
 local TRICK_RELEASES = table.freeze({"barspin_release","release_left_hand","release_right_hand","tailwhip_release","release_left_foot","release_right_foot"})
+-- Round 17's limb targets, by the one name each may carry (mounted_pose.lua MP.POSE_TARGETS: 'behind' for the No
+-- Hander's hands, 'hover' for the Crankflip's feet). The adapter sets a name only while that limb's release is above
+-- 0 (trick_adapter.lua Model.target); absent, the limb goes to its grip or pedal. Like the zero releases and a zero
+-- crankflip they are left out of the pose, so ordinary riding keeps its eight fields.
+local TRICK_TARGETS = table.freeze({left_hand_target="behind",right_hand_target="behind",
+    left_foot_target="hover",right_foot_target="hover"})
 -- How far a wheel is drawn up out of the ground its row measured: its true
 -- depth (ray_separation on a held row) less LIFT_SLACK, along the ground's
 -- normal as the bike's own pitch sees it (rise_tilt). A row's depth is a
@@ -534,7 +540,9 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
     local crank_phase,crank_motion=cranks(previous.crank_phase,pedaling,wheels[2].angular_speed,h,level,motion.cranks)
     local pose={steer=steer,front_wheel_phase=wrap(previous.front_wheel_phase+wheels[1].angular_speed*h),
         rear_wheel_phase=wrap(previous.rear_wheel_phase+rear),crank_phase=crank_phase,
-        barspin=previous.barspin,tailwhip=previous.tailwhip,movement_bike_pitch=0,movement_bike_roll=0}
+        barspin=previous.barspin,tailwhip=previous.tailwhip,movement_bike_pitch=0,movement_bike_roll=0,
+        crankflip=previous.crankflip,left_hand_target=previous.left_hand_target,right_hand_target=previous.right_hand_target,
+        left_foot_target=previous.left_foot_target,right_foot_target=previous.right_foot_target}
     -- A refused candidate holds the same accepted hand releases as its angle.
     -- Omitted zero releases keep ordinary riding's eight-field pose unchanged.
     for _,name in ipairs(TRICK_RELEASES) do pose[name]=previous[name] end
@@ -858,6 +866,8 @@ local function score_count(v,hi) return score_number(v,0,hi) and v%1==0 end
 -- Key lists the checks below walk, made once rather than on every call.
 local SCORE_TOTALS=table.freeze({"pending_points","pending_score","eligible_pending_score","banked_total","best_combo","landed_combos"})
 local SCORE_TRICK_COUNTS=table.freeze({"tricks","observed_command_tricks"})
+-- The channels score_runtime.lua banks (its channels table); a row on any other turns the score view off.
+local SCORE_CHANNELS=table.freeze({barspin=true,tailwhip=true,one_hander=true,one_footer=true,crankflip=true,no_hander=true})
 local function score_snapshot(v)
     if not score_plain(v) or v.scope~="authored_mod_score_only" or v.calibration~="C0_UNRUN"
         or v.native_score~=false or type(v.active)~="boolean" or type(v.stopped)~="boolean"
@@ -882,7 +892,7 @@ local function score_snapshot(v)
     for i=1,n do
         local r=v.rows[i]
         if not score_plain(r) or type(r.name)~="string" or #r.name==0 or #r.name>80
-            or (r.channel~="barspin" and r.channel~="tailwhip" and r.channel~="one_hander" and r.channel~="one_footer")
+            or not SCORE_CHANNELS[r.channel]
             or not Identity.is_nonzero_u64(r.body_serial) or not Identity.is_nonzero_u64(r.accepted_sequence)
             or (r.state~="prediction_only" and r.state~="force_applied_observed") then return nil end
         out.rows[i]={name=r.name,channel=r.channel,body_serial=r.body_serial,accepted_sequence=r.accepted_sequence,state=r.state}
@@ -908,7 +918,7 @@ local function score_snapshot(v)
             for i=1,count do
                 local r=c.rows[i]
                 if not score_plain(r) or type(r.name)~="string" or #r.name==0 or #r.name>80
-                    or (r.channel~="barspin" and r.channel~="tailwhip" and r.channel~="one_hander" and r.channel~="one_footer")
+                    or not SCORE_CHANNELS[r.channel]
                     or not Identity.is_nonzero_u64(r.body_serial) or not Identity.is_nonzero_u64(r.accepted_sequence)
                     or (r.state~="prediction_only" and r.state~="force_applied_observed") then return nil end
                 -- Only these scalar fields may survive the display boundary.
@@ -1395,11 +1405,15 @@ local function stop(s, reason)
             if ok then s.barspin_state=row end
             s.barspin_candidate,s.barspin_preview,s.barspin_presentation=nil,nil,nil;s.barspin_issue="stopped"
             if s.pose then
-                local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0
+                -- A crankflip or a target name left behind would draw the cranks half turned or the hands behind
+                -- the back after the stop.
+                local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0 or s.pose.crankflip~=nil
                 for _,name in ipairs(TRICK_RELEASES) do changed=changed or s.pose[name]~=nil end
+                for name in next,TRICK_TARGETS do changed=changed or s.pose[name]~=nil end
                 if changed then
-                    local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0
+                    local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0;pose.crankflip=nil
                     for _,name in ipairs(TRICK_RELEASES) do pose[name]=nil end
+                    for name in next,TRICK_TARGETS do pose[name]=nil end
                     s.pose=freeze(pose)
                 end
             end
@@ -2130,11 +2144,13 @@ local function invalidate_authored_tricks(s,frame,reason,failure)
     -- Interrupted support revokes the authored release even when no force command
     -- can be admitted. It must not leave hands or feet frozen off the bike.
     if s.pose then
-        local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0
+        local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0 or s.pose.crankflip~=nil
         for _,name in ipairs(TRICK_RELEASES) do changed=changed or s.pose[name]~=nil end
+        for name in next,TRICK_TARGETS do changed=changed or s.pose[name]~=nil end
         if changed then
-            local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0
+            local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0;pose.crankflip=nil
             for _,name in ipairs(TRICK_RELEASES) do pose[name]=nil end
+            for name in next,TRICK_TARGETS do pose[name]=nil end
             s.pose=freeze(pose)
         end
     end
@@ -2182,7 +2198,13 @@ local function flight_step(s,sample,body,grounded)
             local popped=s.hop_popped_time
             if popped and sample.time-popped>=0 and sample.time-popped<=HOP_TAKEOFF_SECONDS+1e-9 then
                 s.air_hop_kind,s.air_hop_strength,s.air_hop_early=s.hop_popped_kind,s.hop_popped_strength,s.hop_popped_early
-            else s.air_hop_kind,s.air_hop_strength,s.air_hop_early=nil,nil,nil end
+                s.air_hop_back=s.hop_popped_back
+                -- The bike's pitch on this take-off sample, nose down negative, in degrees: half of round 16's plaza
+                -- hops were made astride a 0.2 m step, pitched about -12 (the study's modes probe), and the line says
+                -- so (bike_runtime_core.lua flight_line). Read once a flight, for a hop only.
+                local along=M.dot(M.turn(M.normalized(body.orientation),{0,0,1}),M.unit(M.mul(s.force.tuning.gravity,-1)))
+                s.air_hop_pitch=M.finite(along) and math.deg(math.asin(math.clamp(along,-1,1))) or nil
+            else s.air_hop_kind,s.air_hop_strength,s.air_hop_early,s.air_hop_back,s.air_hop_pitch=nil,nil,nil,nil,nil end
             s.hop_popped_time=nil
             s.air_counts0,s.air_flight0=adapter_read(s)
         elseif y>s.air_top then s.air_top=y end
@@ -2210,6 +2232,7 @@ local function flight_step(s,sample,body,grounded)
     if s.air_hop_kind~=nil or trick_input then
         local started=count_change(counts,counts0,"started_barspin")+count_change(counts,counts0,"started_tailwhip")
             +count_change(counts,counts0,"started_one_hander")+count_change(counts,counts0,"started_one_footer")
+            +count_change(counts,counts0,"started_crankflip")+count_change(counts,counts0,"started_no_hander")
         local too_late,busy=count_change(counts,counts0,"too_late"),count_change(counts,counts0,"busy")
         local unprimed=count_change(counts,counts0,"unprimed")
         -- Selections Input sent that no channel started and no refusal counted: lost unseen, as a pulse on a step
@@ -2227,7 +2250,10 @@ local function flight_step(s,sample,body,grounded)
             -- Slice 2: the early hop's age (input.lua hop_early_seconds), the landing manuals and early tricks Input
             -- counted, and the poses the adapter let go by themselves; a count a side does not have reads 0.
             hop_early=s.air_hop_early,land_manual=count_change(input,before,"land_manual"),
-            early=count_change(input,before,"early"),released=count_change(counts,counts0,"released")}))
+            early=count_change(input,before,"early"),released=count_change(counts,counts0,"released"),
+            -- Slice 3: the m/s an early or landing R3 hop got back (forces.lua hop_give_back, 0 for any other hop)
+            -- and the bike's pitch on the take-off sample in degrees; both nil for a flight with no hop.
+            hop_give_back=s.air_hop_back,takeoff_pitch=s.air_hop_pitch}))
         s.flight_touched=s.air_tricks.last_flight
     elseif mid then air_tricks_view(s) end
     s.air_time0,s.air_counts0,s.air_flight0=nil,nil,nil
@@ -2633,7 +2659,8 @@ local function observe(s,source_frame,raw,context)
     end
     local peg_controls=copy(force_controls)
     if s.crash then peg_controls.enabled=false end
-    if hop_owned then peg_controls.hop_event_id=0;peg_controls.hop_strength=0 end
+    -- With the hop taken away the give-back goes too: Stage refuses a true with no hop (invalid_hop_give_back).
+    if hop_owned then peg_controls.hop_event_id=0;peg_controls.hop_strength=0;peg_controls.hop_give_back=false end
     local grind_result,grind_candidate=s.grind:preview(frame,peg_facts,folded[2],peg_controls,contact.grounded)
     local peg_response=grind_result.valid and (grind_result.active or grind_result.hop_applied)
     local force_samples=folded[3]
@@ -2648,7 +2675,7 @@ local function observe(s,source_frame,raw,context)
         force_controls.rotation_reserved=true
         -- Keep measured contact ownership separate from the raw/operator rotation flag.
         force_controls.contact_rotation_reserved=true
-        force_controls.hop_event_id,force_controls.hop_strength=0,0
+        force_controls.hop_event_id,force_controls.hop_strength,force_controls.hop_give_back=0,0,false
     end
     -- The steps this command stands for: itself, and the step before it when that one had no command. This is
     -- now the fallback. On a runtime whose inbox holds two commands (inbox_depth 2, command_backpressure above) a
@@ -2738,7 +2765,7 @@ local function observe(s,source_frame,raw,context)
     if peg_response then
         -- Preserve the exact fork/frame articulation that the fresh rays
         -- measured. The body's measured rotation still moves the whole bike.
-        for _,name in ipairs({"steer","barspin","tailwhip","movement_bike_pitch","movement_bike_roll",
+        for _,name in ipairs({"steer","barspin","tailwhip","crankflip","movement_bike_pitch","movement_bike_roll",
             "movement_bike_lift","movement_bike_shift","movement_bike_normal"}) do pose[name]=s.pose[name] end
     end
     local p={serial=sample.serial,time=sample.time,seconds=sample.seconds,submitted_at=s.now,
@@ -2802,9 +2829,15 @@ local function observe(s,source_frame,raw,context)
                 or value.accepted_sequence~=sequence or value.realized~=false or value.completion_qualified~=false
                 or type(target)~="table" or target.realized~=false or target.completion_qualified~=false
                 or not M.finite(target.barspin) or math.abs(target.barspin)>math.pi
-                or not M.finite(target.tailwhip) or math.abs(target.tailwhip)>math.pi then
+                or not M.finite(target.tailwhip) or math.abs(target.tailwhip)>math.pi
+                or not M.finite(target.crankflip) or math.abs(target.crankflip)>math.pi then
                 stop(s,"accepted barspin adoption unavailable");return
             end
+            -- The names as the adapter gives them (nil or TRICK_TARGETS' one): mounted_pose refuses any other, and
+            -- bike_visual reads none. Written out rather than looped, as this runs on every accepted step.
+            pose.left_hand_target,pose.right_hand_target=target.left_hand_target,target.right_hand_target
+            pose.left_foot_target,pose.right_foot_target=target.left_foot_target,target.right_foot_target
+            pose.crankflip=target.crankflip~=0 and target.crankflip or nil
             for _,name in ipairs(TRICK_RELEASES) do
                 local release=target[name]
                 if not M.finite(release) or release<0 or release>1 then
@@ -2824,6 +2857,8 @@ local function observe(s,source_frame,raw,context)
         if model.hop_applied==true and type(controls.hop)=="table" then
             s.hop_popped_kind,s.hop_popped_strength,s.hop_popped_time=controls.hop.kind,controls.hop.strength,sample.time
             s.hop_popped_early=controls.hop.early
+            -- Stage's result is a copy of Forces' output: the m/s given back on the step the hop is applied.
+            s.hop_popped_back=model.hop_give_back
         end
         -- The accepted step's manual, which the next step's look ahead reads.
         s.manual_active=model.manual_active==true
@@ -2877,7 +2912,9 @@ local function inbox_depth(force_api)
 end
 function Ride.new(force_api,models,options)
     models,options=models or {},options or {}
-    local accepted_barspin=TrickAdapter.new()
+    -- A test may hand in its own adapter as it does the mapping and the force model: the adapter always wraps its
+    -- angles, so only an injected one reaches the adoption guard's range checks (round 17's reviews).
+    local accepted_barspin=type(models.accepted_barspin)=="table" and models.accepted_barspin or TrickAdapter.new()
     if models.accepted_barspin==false then accepted_barspin=nil end
     local meta={__index=Object}
     local object=setmetatable({},meta)

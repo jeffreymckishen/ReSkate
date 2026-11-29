@@ -148,6 +148,8 @@ local function run(ride)
         local input={pedal=want.pedal or 0,steer=want.steer or 0,brake=want.brake or 0}
         if want.hop_kind then input.hop_kind=want.hop_kind end
         if want.hop then hop_id+=1;input.hop_event_id=hop_id;input.hop_strength=type(want.hop)=="number" and want.hop or 1 end
+        -- Mapping's flag for an early or landing hop (forces.lua, the hop block's give-back), sent with a hop only.
+        if want.hop and want.give_back then input.hop_give_back=true end
         if want.manual or want.nose then
             -- As Mapping sends them: only while a wheel is on the ground, and whether the stick holds one either way.
             local grounded=false
@@ -2532,6 +2534,195 @@ function T.run()
         check(delayed[1]>=.5 and delayed[2]>=delayed[1] and delayed[3]>=delayed[2] and delayed[3]<=.65,
             "on the delayed path the first grounded step's hop rises fully: "..show(delayed))
         check(immediate[1]<delayed[1],"integrated at once it rises less: "..show(immediate))
+    end)
+    -- Round 17, part P: an early or landing hop (Mapping's hop_give_back) gets back the speed the bike still has into
+    -- the ground (forces.lua, the hop block). land_hop flies a quick hop on step 40 (unless first is false: then the
+    -- bike falls from lift), and on the k-th step either wheel is on the ground after it makes a quick hop with give
+    -- (true for the flag). Returns that hop's kernel output facts and the body's velocity three steps after it.
+    local function land_hop(o)
+        local ground=o.ground or Ground.plane(0,0)
+        local measured,air,ground_steps,got,after,pops=nil,false,0,nil,nil,0
+        run({steps=220,speed=o.speed or 3,lift=o.lift,ground=ground,controls=function(step,body)
+            measured=body
+            if o.first~=false and step==40 then return {hop=true,hop_kind="quick"} end
+            if got then return {} end
+            local samples=contacts(ground,body,0)
+            local on=false
+            for i=1,2 do on=on or samples[i].contact.status=="hit" and Forces.eligible_support(body,samples[i],.005,.10) end
+            if not on and (o.first==false and step>2 or pops>=1) then air=true elseif air and on then ground_steps+=1 end
+            return air and ground_steps==o.k and {hop=true,hop_kind="quick",give_back=o.give} or {}
+        end,each=function(step,body,out)
+            if out.valid and out.hop_applied then
+                pops+=1
+                if o.first==false and pops==1 or pops==2 then
+                    got={back=out.hop_give_back,impulse=M.copy(out.hop_impulse),step=step,
+                        packet=M.length(M.add(out.force,M.mul(out.hop_impulse,1/h)))}
+                end
+            end
+            if got and step==got.step+3 then after=M.copy(body.linear_velocity) end
+        end})
+        return got,after
+    end
+    -- One kernel preview of a quick hop from a body with this velocity on the ground (both tyres touching), the
+    -- samples' surface velocity set to surface when given.
+    local function give_preview(ground,velocity,give,surface)
+        local body,wheels=place(ground,0)
+        body.linear_velocity=M.copy(velocity)
+        local samples=contacts(ground,body,0)
+        if surface then for i=1,2 do samples[i].contact.surface_velocity=M.copy(surface) end end
+        local out=Forces.new():preview(h,body,wheels,samples,Forces.controls({hop_event_id=1,hop_strength=1,hop_kind="quick",
+            hop_give_back=give,contact_compliance_available=true,landing_contact_compliance_selected=true}))
+        return out,body
+    end
+    local pop=Forces.tuning().hop_delta_speed
+    case(function() -- An early or landing hop gets back the speed into the ground: only with the flag, capped, gated.
+        local flat=Ground.plane(0,0)
+        local out,body=give_preview(flat,{0,0,0},true)
+        check(out.valid and out.hop_applied and out.hop_give_back==0 and M.length(M.sub(out.hop_impulse,{0,body.mass*pop,0}))==0,
+            "from rest, flagged, the pop is today's exactly: "..out.hop_give_back)
+        out=give_preview(flat,{0,-.5,0},false)
+        check(out.valid and out.hop_applied and out.hop_give_back==0 and M.length(M.sub(out.hop_impulse,{0,body.mass*pop,0}))==0,
+            "falling at 0.5 m/s without the flag: nothing back")
+        local none=Forces.new():preview(h,body,Forces.proposed_wheels(),contacts(flat,body,0),Forces.controls())
+        check(none.valid and not none.hop_applied and none.hop_give_back==0,"a step with no hop reports 0 back")
+        out=give_preview(flat,{0,-.3,2},true)
+        check(out.valid and math.abs(out.hop_give_back-.3)<1e-9 and M.length(M.sub(out.hop_impulse,{0,body.mass*(pop+.3),0}))<1e-9,
+            string.format("falling at 0.3 m/s, rolling at 2: 0.3 back, along the normal: %.6f",out.hop_give_back))
+        -- The cap (forces.lua HOP_GIVE_BACK_LIMIT): never more than 1.0 m/s back, however fast the fall.
+        for _,fall in ipairs({1.2,2.5,4}) do
+            out=give_preview(flat,{0,-fall,0},true)
+            check(out.valid and out.hop_give_back==1 and math.abs(M.length(out.hop_impulse)-body.mass*(pop+1))<1e-9,
+                string.format("falling at %.1f m/s: 1.0 back, not %.4f",fall,out.hop_give_back))
+        end
+        -- The gate (forces.lua landing.floor_cosine, 0.95, about 18 degrees): a 20 degree bank gives nothing back,
+        -- the quick pop keeping world up; a 15 degree one gives it back along its normal.
+        for _,row in ipairs({{20,false},{15,true}}) do
+            local ground=Ground.plane(math.tan(math.rad(row[1])),0)
+            local normal=M.unit({-math.tan(math.rad(row[1])),1,0})
+            local banked,b=give_preview(ground,M.mul(normal,-.5),true)
+            local want=row[2] and M.add({0,b.mass*pop,0},M.mul(normal,b.mass*.5)) or {0,b.mass*pop,0}
+            check(banked.valid and banked.hop_applied and math.abs(banked.hop_give_back-(row[2] and .5 or 0))<1e-9
+                and M.length(M.sub(banked.hop_impulse,want))<1e-8,
+                string.format("into a %d degree bank at 0.5 m/s: %.4f back",row[1],banked.hop_give_back))
+        end
+        -- Under the gate the give-back's sideways part is at most the cap times the gate's sine, 0.312 m/s: 0.309 on
+        -- an 18 degree bank at the cap.
+        local ground=Ground.plane(math.tan(math.rad(18)),0)
+        local normal=M.unit({-math.tan(math.rad(18)),1,0})
+        local side,b=give_preview(ground,M.mul(normal,-3),true)
+        local sideways=math.abs(side.hop_impulse[1])/b.mass
+        check(side.valid and side.hop_give_back==1 and sideways<=math.sqrt(1-.95^2)+1e-9,
+            string.format("an 18 degree bank at the cap: %.4f m/s sideways",sideways))
+        -- Each tyre is gated: the rear on flat, the front tyre's normal turned back by a kerb face's angle, the bike
+        -- rolling at 4 m/s with no fall. With only the two tyres' mean gated, 20 degrees gave 0.69 back and 30 and 35
+        -- the cap (round 17's physics review, probe_bp3).
+        for _,face in ipairs({20,30,35}) do
+            local body,wheels=place(flat,0)
+            body.linear_velocity={0,0,4}
+            local samples=contacts(flat,body,0)
+            local s,a=samples[1],math.rad(face)
+            local n={0,math.cos(a),-math.sin(a)}
+            s.contact.point=M.sub(s.wheel_center,M.mul(n,s.separation+R))
+            local basis=M.basis(n,{0,0,1})
+            s.contact.normal,s.contact.forward=basis.normal,basis.forward
+            local kerb=Forces.new():preview(h,body,wheels,samples,Forces.controls({hop_event_id=1,hop_strength=1,hop_kind="quick",
+                hop_give_back=true,contact_compliance_available=true,landing_contact_compliance_selected=true}))
+            check(kerb.valid and kerb.hop_applied and kerb.hop_give_back==0 and M.length(M.sub(kerb.hop_impulse,{0,body.mass*pop,0}))<1e-9,
+                string.format("the front tyre on a %d degree face, no fall: %.4f back",face,kerb.hop_give_back))
+        end
+        -- Never negative: a flagged hop while the bike rises off the ground pops as today, it is not slowed. 0.04 m/s,
+        -- because a tyre rising faster than 0.05 is no longer support (forces.lua eligible_support) and no hop is made.
+        out=give_preview(flat,{0,.04,0},true)
+        check(out.valid and out.hop_applied and out.hop_give_back==0 and M.length(M.sub(out.hop_impulse,{0,body.mass*pop,0}))<1e-9,
+            string.format("rising at 0.04 m/s, flagged: nothing back, %.4f",out.hop_give_back))
+        -- The kernel checks the flag's type itself (forces.lua CONTROL_FLAGS), not only Stage.
+        local typed=Forces.new():preview(h,body,Forces.proposed_wheels(),contacts(flat,body,0),Forces.controls({hop_event_id=1,
+            hop_strength=1,hop_kind="quick",hop_give_back=1,contact_compliance_available=true,landing_contact_compliance_selected=true}))
+        check(not typed.valid and not typed.hop_applied,"the kernel refuses hop_give_back=1")
+    end)
+    case(function() -- Stage passes the give-back flag only as a boolean and only with a hop, and carries the m/s back.
+        local flat=Ground.plane(0,0)
+        local body,wheels=place(flat,0)
+        body.linear_velocity={0,-.4,0}
+        local samples=contacts(flat,body,0)
+        local function staged(controls) return Stage.new():preview(h,body,wheels,samples,controls) end
+        for _,bad in ipairs({{hop_event_id=1,hop_strength=1,hop_kind="quick",hop_give_back=1},
+            {hop_event_id=1,hop_strength=1,hop_kind="quick",hop_give_back="yes"},{hop_give_back=true},
+            {hop_event_id=0,hop_strength=0,hop_kind="none",hop_give_back=true}}) do
+            local out=staged(bad)
+            check(not out.valid and out.issue=="invalid_hop_give_back",
+                string.format("refused: %s with hop %d, %s",tostring(bad.hop_give_back),bad.hop_event_id or 0,tostring(out.issue)))
+        end
+        for _,fine in ipairs({{},{hop_give_back=false},{hop_event_id=1,hop_strength=1,hop_kind="quick",hop_give_back=false}}) do
+            local out=staged(fine)
+            check(out.valid and out.hop_give_back==0,"admitted with nothing back: "..tostring(out.issue))
+        end
+        local out=staged({hop_event_id=1,hop_strength=1,hop_kind="quick",hop_give_back=true})
+        check(out.valid and out.hop_applied and math.abs(out.hop_give_back-.4)<1e-9,
+            "a flagged hop through Stage carries what it got back: "..tostring(out.hop_give_back))
+    end)
+    case(function() -- Ground moving under the bike is not a fall: the speed into it is taken against its own motion.
+        local flat=Ground.plane(0,0)
+        for _,v in ipairs({.4,-.4}) do
+            local out=give_preview(flat,{0,v,0},true,{0,v,0})
+            check(out.valid and out.hop_applied and out.hop_give_back==0,
+                string.format("riding ground that moves at %.1f m/s: nothing back, not %.4f",v,out.hop_give_back))
+        end
+        local out=give_preview(flat,{0,-.7,0},true,{0,-.4,0})
+        check(out.valid and math.abs(out.hop_give_back-.3)<1e-9,
+            string.format("falling at 0.7 onto ground going down at 0.4: 0.3 back, %.4f",out.hop_give_back))
+        -- Ground sliding along under the bike changes nothing.
+        out=give_preview(flat,{0,-.3,0},true,{0,0,1.5})
+        check(out.valid and math.abs(out.hop_give_back-.3)<1e-9,"ground sliding along: 0.3 back, "..out.hop_give_back)
+        -- The two tyres' grounds are averaged: the front's going down at 0.4, the rear's still, falling at 0.5 gives
+        -- 0.3 back (0.1 with the front's alone, 0.5 with the rear's).
+        local body,wheels=place(flat,0)
+        body.linear_velocity={0,-.5,0}
+        local samples=contacts(flat,body,0)
+        samples[1].contact.surface_velocity,samples[2].contact.surface_velocity={0,-.4,0},{0,0,0}
+        out=Forces.new():preview(h,body,wheels,samples,Forces.controls({hop_event_id=1,hop_strength=1,hop_kind="quick",
+            hop_give_back=true,contact_compliance_available=true,landing_contact_compliance_selected=true}))
+        check(out.valid and math.abs(out.hop_give_back-.3)<1e-9,
+            string.format("the front's ground going down at 0.4, the rear's still: 0.3 back, %.4f",out.hop_give_back))
+    end)
+    case(function() -- On the delayed path the give-back is what the landing owes, sideways bounded, the packet in limits.
+        -- Numbers on this file's harness at 3 m/s: a second hop on grounded steps 1 to 4 gets 0.258, 0.083, 0.034 and
+        -- 0.019 back; from a 1 m drop 0.131 on the first. Ride's packet (ride_runtime.lua packet) refuses a force with
+        -- its hop impulse over h above 40000 N; Ride's car stop may add its push, AHEAD_FORCE (ride_runtime.lua) 5400
+        -- N at most, and the impulse may be 600 N s at most.
+        local AHEAD_FORCE=5400
+        local last=math.huge
+        for k=1,4 do
+            local got=land_hop({k=k,give=true})
+            check(got and got.back>0 and got.back<last and got.back<=.3,
+                string.format("a second hop on grounded step %d gets back %s",k,got and string.format("%.4f",got.back) or "none"))
+            last=got.back
+            check(got.packet+AHEAD_FORCE<=40000 and M.length(got.impulse)<=600,string.format("step %d: the packet %.0f N",k,got.packet))
+        end
+        local without=land_hop({k=1,give=false})
+        check(without.back==0,"without the flag nothing comes back on the delayed path")
+        for _,lift in ipairs({1,2}) do
+            local got=land_hop({first=false,lift=lift,k=1,give=true})
+            check(got and got.back>0 and got.packet+AHEAD_FORCE<=40000 and M.length(got.impulse)<=600,
+                string.format("off a %d m drop: %.4f back, the packet %.0f N",lift,got and got.back or -1,got and got.packet or -1))
+        end
+        -- The most there can be: the full pop and the cap, 482 N s.
+        check(Forces.proposed_body().mass*(pop+1)<=600,"the largest give-back hop impulse is under Ride's 600 N s")
+        -- On side slopes under the gate (17 and 18 degrees, rolling 3 m/s, and off a 1 m drop onto them): three steps
+        -- after the pop the bike goes sideways no more than 0.11 m/s faster than the same hop without the give-back.
+        for _,deg in ipairs({17,18}) do
+            local ground=Ground.plane(math.tan(math.rad(deg)),0)
+            for _,row in ipairs({{k=1},{first=false,lift=1,k=1}}) do
+                row.ground=row.ground or ground
+                row.give=true
+                local got,after=land_hop(row)
+                row.give=false
+                local _,plain=land_hop(row)
+                check(got and got.back>0 and after and plain and math.abs(after[1])-math.abs(plain[1])<=.11,
+                    string.format("%d degrees%s: sideways %.3f against %.3f",deg,row.lift and " off a drop" or "",
+                        after and after[1] or 0,plain and plain[1] or 0))
+            end
+        end
     end)
     return {cases=cases,assertions=n,native_authority=false,constructed=true}
 end

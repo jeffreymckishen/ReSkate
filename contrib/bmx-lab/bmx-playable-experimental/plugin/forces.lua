@@ -111,6 +111,11 @@ end
 -- separate policy, not a native collision or a claim that a clear wheel rests.
 local landing={stiffness=100000,impact_stiffness=10000,maximum_deflection=.015,deflection_tolerance=1e-8,contact_gap=.005,
     approach_gap=.65,approach_acceleration=25,floor_cosine=.95,stationary_speed=.0001,settle_speed=.4,soften_speed=3}
+-- The most of a landing's speed into the ground a hop gets back (the hop block's give-back), m/s. Round 17's study
+-- (physics\pkg2, the delayed pipeline) measured 0.24 and 0.50 m/s owed on the first grounded updates after a 0.61 m
+-- hop, 0.27 and 0.52 seen in the game (t997, t1014, t1018). The round's contract set 1.0, about twice the most seen,
+-- so a forecast that misreads a landing can add no more than that to a 0.61 m hop.
+local HOP_GIVE_BACK_LIMIT=1.0
 -- Keep the firm static spring (about 5.2 mm sag for 106 kg on two wheels),
 -- and soften only closing impacts continuously across 0.4..3 m/s. Ordinary
 -- rolling, lateral motion and opening retain the firm spring; loaded history
@@ -287,14 +292,14 @@ function F.proposed_body() return {mass=106,inertia_body={26,32,10},orientation=
 function F.proposed_wheels() return {{radius=F.wheel_radius,inertia=.23,angular_speed=0},{radius=F.wheel_radius,inertia=.23,angular_speed=0}} end
 -- Contact ownership crosses adapters as metadata; the raw kernel does not interpret it.
 function F.controls(overrides)
-    local c={enabled=true,pedal=0,brake=0,steer=0,manual=0,nose_manual=0,manual_held=false,manual_held_amount=0,nose_manual_held=false,nose_manual_held_amount=0,air_yaw=0,hop_strength=0,hop_event_id=0,hop_kind="legacy",
+    local c={enabled=true,pedal=0,brake=0,steer=0,manual=0,nose_manual=0,manual_held=false,manual_held_amount=0,nose_manual_held=false,nose_manual_held_amount=0,air_yaw=0,hop_strength=0,hop_event_id=0,hop_kind="legacy",hop_give_back=false,
         command_steps=1,recovery_step_verified=false,rotation_reserved=false,contact_rotation_reserved=false,trick_rotation=false,crash=false,air_turn_released=false,pump_operator_available=false,pump_inhibited=false,ground_pump=0,
         contact_compliance_available=false,landing_contact_compliance_selected=false}
     for key,value in overrides or {} do assert(c[key]~=nil,"unknown force control") c[key]=value end return c
 end
 local function result(issue)
     return {valid=false,grounded=false,hop_applied=false,issue=issue or "invalid_sample",force={0,0,0},torque={0,0,0},
-        linear_impulse={0,0,0},angular_impulse={0,0,0},hop_impulse={0,0,0},hop_event_id=0,hop_kind="none",wheels={},
+        linear_impulse={0,0,0},angular_impulse={0,0,0},hop_impulse={0,0,0},hop_event_id=0,hop_kind="none",hop_give_back=0,wheels={},
         normal_load={0,0},normal_impulse={0,0},longitudinal_impulse={0,0},lateral_impulse={0,0},recovery_velocity={0,0},
         front_steer_angle=0,requested_front_steer_angle=0,turning_lean_angle=0,steering_limited=false,contact_scale=1,
         desired_support_angular_velocity={0,0,0},balance_support_mask=0,balance_continuation_mask=0,brake_impulse={0,0},
@@ -467,7 +472,7 @@ function Controller:clone()
 end
 function Controller:consumed_hop_event_id() return self.last_hop_event end
 local CONTROL_NUMBERS=table.freeze({"pedal","brake","steer","manual","manual_held_amount","nose_manual","nose_manual_held_amount","air_yaw","hop_strength","ground_pump"})
-local CONTROL_FLAGS=table.freeze({"enabled","recovery_step_verified","rotation_reserved","contact_rotation_reserved","trick_rotation","crash","air_turn_released","pump_operator_available","pump_inhibited",
+local CONTROL_FLAGS=table.freeze({"enabled","hop_give_back","recovery_step_verified","rotation_reserved","contact_rotation_reserved","trick_rotation","crash","air_turn_released","pump_operator_available","pump_inhibited",
         "contact_compliance_available","landing_contact_compliance_selected","manual_held","nose_manual_held"})
 function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
     local out=result() local t=self.tuning
@@ -1585,6 +1590,30 @@ function Controller:_impl(h,measured,wheels,samples,c,recovery_mask)
         end
         -- Normalizing changes direction only. The pop keeps its existing delta-speed and energy from rest.
         out.hop_impulse=M.mul(hop_up,measured.mass*t.hop_delta_speed*math.clamp(c.hop_strength,0,1))
+        -- The give-back (Mapping's hop_give_back: an early hop, or R3 on a landing's first grounded updates). Such a
+        -- hop pops before the landing has taken the fall out: the pop adds hop_delta_speed to what is left, and once
+        -- the tyres separate nothing more is taken out, so in round 16's trials it took off at 3.12 and 2.87 m/s
+        -- against 3.39 from rest. It also gets back the speed the bike still has into the ground under its supporting
+        -- tyres, along their mean normal and against that ground's own motion (the sample's surface velocity, not the
+        -- solver's biased copy), up to HOP_GIVE_BACK_LIMIT. Only on ground at least landing.floor_cosine near world
+        -- up: on a steeper face that speed is the bike running into it. With the study's 0.9 the cap could go 0.42 m/s
+        -- sideways on a side slope (round 17's skeptic), and the study measured pitch 52 to 58 after 25 degree landings.
+        -- Each tyre is gated, not their mean: with only the mean, a front tyre meeting a 30 degree kerb face with the
+        -- rear on flat gave the cap back while the bike rolled at 4 m/s with no fall at all (round 17's physics review,
+        -- probe_bp3: 0.69 at 20 degrees, 1.0 at 30 and 35), and a landing hop onto a kicker's foot rose 0.98 m.
+        if c.hop_give_back then
+            local front_surface=front and samples[1].contact.surface_velocity
+            local rear_surface=rear and samples[2].contact.surface_velocity
+            local n=front and rear and M.unit(M.add(front,rear)) or front or rear
+            if n and (not front or M.dot(front,world_up)>=landing.floor_cosine) and (not rear or M.dot(rear,world_up)>=landing.floor_cosine) then
+                local ground=front_surface and rear_surface and M.mul(M.add(front_surface,rear_surface),.5) or front_surface or rear_surface
+                local back=math.clamp(-M.dot(M.sub(measured.linear_velocity,ground),n),0,HOP_GIVE_BACK_LIMIT)
+                if back>0 then
+                    out.hop_impulse=M.add(out.hop_impulse,M.mul(n,measured.mass*back))
+                    out.hop_give_back=back
+                end
+            end
+        end
         prediction.linear_velocity=M.add(prediction.linear_velocity,M.mul(out.hop_impulse,1/measured.mass)) out.hop_applied=true out.hop_event_id=c.hop_event_id out.hop_kind=c.hop_kind
     end
     out.wheels=M.copy(wheels)

@@ -459,6 +459,55 @@ function Tests.run()
             end
         end
     end)
+    case(function() -- A Crankflip turns the drawn cranks and pedals on from crank_phase, where the rider's pose puts the pedal spindles.
+        local root,q={14,3,-21},{0,.6,0,.8}
+        local function drawn(m,part,p)
+            local o=G.part_origins[part] or {0,0,0}
+            return apply(m[part],M.sub(p,o))
+        end
+        local worst=0
+        -- Round the crank circle from twelve start phases and the level the air holds, through the turn the adapter
+        -- draws (-2 pi smoothstep over its 18 steps, wrapped to -pi .. pi) and every angle between.
+        for k=0,12 do
+            local phase=k<12 and k*math.pi/6 or -.908
+            for i=0,72 do
+                local flip=-math.pi+i*math.pi/36
+                local pose=Visual.neutral();pose.crank_phase=phase;pose.crankflip=flip;pose.steer=.2
+                check(Visual.valid_pose(pose),"a crankflip is part of a pose the visual draws")
+                local m=Visual.matrices(root,q,pose)
+                local plan=MP.compose({bike={root=root,rotation=q},articulation={crank_phase=phase,crankflip=flip,steer=.2}})
+                for s=1,2 do
+                    local spindle=plan.targets.spindles[s]
+                    -- The crank arm carries the spindle, and the pedal is drawn on it.
+                    local arm,pedal=drawn(m,5,G.pedals[s]),drawn(m,6+s,G.pedals[s])
+                    worst=math.max(worst,M.length(M.sub(arm,spindle)),M.length(M.sub(pedal,spindle)))
+                end
+            end
+        end
+        check(worst<.001,string.format("the drawn crank and pedals agree with the pose's spindles to a millimetre: %.2e m",worst))
+        -- Nothing, 0 and whole turns draw the same matrices, number for number; a part turn does not.
+        local rest=Visual.neutral();rest.crank_phase=.4
+        local base=Visual.matrices(root,q,rest)
+        for _,flip in ipairs({0,2*math.pi,-2*math.pi,4*math.pi}) do
+            local pose=table.clone(rest);pose.crankflip=flip
+            local m=Visual.matrices(root,q,pose)
+            local same=true
+            for part=1,8 do for j=1,16 do if m[part][j]~=base[part][j] then same=false end end end
+            check(same,"a crankflip of "..flip.." draws the bike as none does")
+        end
+        local half=table.clone(rest);half.crankflip=-math.pi/2
+        local m=Visual.matrices(root,q,half)
+        check(not near(drawn(m,7,G.pedals[1]),drawn(base,7,G.pedals[1]),.05),"a quarter turn moves the pedals")
+        for _,part in ipairs({1,2,3,4,6}) do
+            local same=true
+            for j=1,16 do if m[part][j]~=base[part][j] then same=false end end
+            check(same,"and nothing but the cranks and pedals: part "..part)
+        end
+        for _,bad in ipairs({0/0,math.huge,"1"}) do
+            local pose=table.clone(rest);pose.crankflip=bad
+            check(not Visual.valid_pose(pose) and Visual.matrices(root,q,pose)==nil,"a crankflip that is not a finite number is refused")
+        end
+    end)
     return {cases=cases,assertions=assertions}
 end
 return Tests

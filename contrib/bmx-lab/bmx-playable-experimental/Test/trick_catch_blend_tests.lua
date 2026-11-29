@@ -664,6 +664,362 @@ function Tests.run()
         check(f.adapter:counts().invalidated==1 and not rawequal(f.adapter:counts(),before),
             "a turn still going when support proof is lost is counted invalidated")
     end)
+    -- Slice 3 (round seventeen): the Crankflip (54), a third turn channel, the cranks once round backward in 18 steps
+    -- with both feet off to 'hover', re-gripped in 2 to 4; and the Suicide No Hander (24), both hands to 'behind',
+    -- entry 12 steps and recovery 9, held while the stick is held. Both exclusive with every other trick.
+    local HAND_RELEASES={"release_left_hand","release_right_hand"}
+    local FOOT_RELEASES={"release_left_foot","release_right_foot"}
+    local TARGETS={"left_hand_target","right_hand_target","left_foot_target","right_foot_target"}
+    -- Every target at rest: the angles 0, no target name, every release 0.
+    local function at_rest(st,what)
+        local v=st.visual_targets
+        check(v.crankflip==0 and v.barspin==0 and v.tailwhip==0,what..": every angle at 0: "..tostring(v.crankflip))
+        for _,name in ipairs(TARGETS) do check(v[name]==nil,what..": no target name: "..name) end
+        for _,name in ipairs(RELEASES) do check(v[name]==0,what..": release at 0: "..name) end
+    end
+    -- One step of a crank in the air: the angle wraps within -pi .. pi, both feet go together and are named 'hover'
+    -- exactly while they are off, and the hands, the bars and the frame stay as they are.
+    local function crank_step(st,what)
+        local v=st.visual_targets
+        check(type(v.crankflip)=="number" and v.crankflip>=-math.pi and v.crankflip<=math.pi,what..": within -pi .. pi")
+        check(v.release_left_foot==v.release_right_foot,what..": both feet together")
+        local named=v.release_left_foot>0 and "hover" or nil
+        check(v.left_foot_target==named and v.right_foot_target==named,what..": 'hover' while the feet are off")
+        check(v.release_left_hand==0 and v.release_right_hand==0 and v.left_hand_target==nil
+            and v.right_hand_target==nil,what..": the hands stay on")
+        check(v.barspin==0 and v.tailwhip==0 and not st.rotation_reserved,what..": the bars and frame stay, the air turn is kept")
+    end
+    local function no_hand_step(st,what)
+        local v=st.visual_targets
+        check(v.release_left_hand==v.release_right_hand,what..": both hands together")
+        local named=v.release_left_hand>0 and "behind" or nil
+        check(v.left_hand_target==named and v.right_hand_target==named,what..": 'behind' while the hands are off")
+        check(v.release_left_foot==0 and v.release_right_foot==0 and v.left_foot_target==nil
+            and v.right_foot_target==nil and v.crankflip==0,what..": the feet stay on the pedals")
+    end
+    case("a crankflip turns the cranks once backward with the feet off and is caught in the air",function()
+        -- Picked 18 steps up on the 44-step hop: turning on steps 19 to 36, caught on 36 with 9.16 steps left, so the
+        -- re-grip takes 4 steps and its event comes on 40 (designer B's timing prototype: pick 18, event 40).
+        local feet,turned,first_angle={},false,nil
+        local catch,_,adapter=game_flight(44,{[18]=54},nil,function(k,st)
+            if k>=44 then return end
+            crank_step(st,"step "..k)
+            feet[k]=st.visual_targets.release_left_foot
+            if k<=18 then check(st.visual_targets.crankflip==0 and feet[k]==0,"at rest before the pick: step "..k) end
+            if k==19 then first_angle=st.visual_targets.crankflip end
+            if k>19 and k<36 and math.abs(st.visual_targets.crankflip)>3 then turned=true end
+            if k>=40 then check(math.abs(st.visual_targets.crankflip)<1e-9 and feet[k]==0,"back at rest: step "..k) end
+        end)
+        check(first_angle<0,"the cranks turn backward: "..tostring(first_angle))
+        check(turned,"the cranks pass half way round")
+        -- The feet let go on a smoothstep over the first .30 of the turn (5.4 steps): not all at once.
+        check(feet[19]>0 and feet[19]<.1 and feet[23]<1 and feet[25]==1,string.format(
+            "the feet let go over 6 steps: %.3f %.3f %.3f",feet[19],feet[23],feet[25]))
+        for k=25,36 do check(feet[k]==1,"the feet are off until the catch: step "..k) end
+        -- The re-grip is CATCH_BLEND (.06 s) with 9.16 steps left: it ends on its 4th step.
+        for k=37,39 do
+            check(math.abs(feet[k]-(1-(k-36)*H/C.catch_blend))<1e-9,"the re-grip brings the feet back: step "..k)
+        end
+        check(catch==40,"caught on 36 and re-gripped by 40: "..tostring(catch))
+        local c=adapter:status().counts
+        check(c.started_crankflip==1 and c.caught_crankflip==1 and c.scored_crankflip==1 and c.busy==0 and c.too_late==0
+            and c.started_barspin==0 and c.started_tailwhip==0 and c.scored_barspin==0,"started, caught and scored once")
+        local flight=adapter:flight()
+        check(#flight==1 and flight[1].id==54 and flight[1].name=="Crankflip" and flight[1].outcome=="caught"
+            and math.abs(flight[1].at-18*H)<1e-9,"this flight's list: Crankflip at 18 steps, caught")
+    end)
+    case("a crankflip's catch is one event on its own channel",function()
+        local f=fixture(check)
+        f:step(true);f:step(false);f:step(false,54)
+        local rows={}
+        for _=1,30 do
+            local receipt=f:step(false)
+            for _,e in ipairs(receipt.authored_events or {}) do rows[#rows+1]=e end
+        end
+        check(#rows==1,"one event: "..#rows)
+        local e=rows[1]
+        check(e.kind=="authored_channel_catch" and e.channel=="crankflip" and e.direction==-1 and e.movement_id==54
+            and e.catch_phase=="regrip_complete" and e.prediction_only==true and e.native_catch==false
+            and e.completion_qualified==false,"channel crankflip, direction -1, movement 54, an authored catch only")
+        -- The bar's and the tail's events carry no movement id, as before (score_runtime keys them by direction).
+        local g=fixture(check)
+        g:step(true);g:step(false);g:step(false,34)
+        local bar
+        for _=1,30 do bar=bar or catch_event(g:step(false)) end
+        check(bar.channel=="barspin" and bar.movement_id==nil,"the bar's event is as it was")
+        at_rest(f.adapter:status(),"after the crank")
+    end)
+    case("a no hander takes both hands off together and a tap plays it whole",function()
+        -- Tapped 18 steps up: entering on steps 19 to 30, recovering from 30 over 9 steps, back on 39 (B: 39).
+        local hands={}
+        local _,event,adapter=game_flight(44,{[18]=24},nil,function(k,st)
+            if k>=44 then return end
+            no_hand_step(st,"step "..k)
+            hands[k]=st.visual_targets.release_left_hand
+            if k<=18 then check(hands[k]==0,"on before the pick: step "..k) end
+        end)
+        -- The release is the pose's smoothstep phase, not the one hander's 2-step ramp: B drew the path by it.
+        local phase=1/60/.19
+        check(math.abs(hands[19]-phase*phase*(3-2*phase))<1e-9 and hands[29]<1,string.format(
+            "the hands go out by the entry's smoothstep: %.4f %.4f",hands[19],hands[29]))
+        for k=20,29 do check(hands[k]>hands[k-1],"out a little more each step: "..k) end
+        check(hands[30]==1 and hands[31]<1,"the entry ends on 30 and the tap's recovery begins there")
+        check(event==39 and hands[39]==0,"back on 39: "..tostring(event))
+        local c=adapter:status().counts
+        check(c.started_no_hander==1 and c.scored_no_hander==1 and c.released==0 and c.started_one_hander==0
+            and c.scored_one_hander==0,"started and scored once, and a tap is not counted released")
+        local flight=adapter:flight()
+        check(#flight==1 and flight[1].id==24 and flight[1].name=="Suicide" and flight[1].outcome=="done"
+            and math.abs(flight[1].at-18*H)<1e-9,"this flight's list: Suicide at 18 steps, done")
+        -- Its event: the pose channel 'no_hander', movement 24, both sides.
+        local f=fixture(check)
+        f:step(true);f:step(false);f:step(false,24)
+        local rows={}
+        for _=1,30 do
+            local receipt=f:step(false)
+            for _,e in ipairs(receipt.authored_events or {}) do rows[#rows+1]=e end
+        end
+        check(#rows==1 and rows[1].kind=="authored_pose_recovery" and rows[1].channel=="no_hander"
+            and rows[1].movement_id==24 and rows[1].side=="both" and rows[1].prediction_only==true
+            and rows[1].native_landing==false,"one event: no_hander, movement 24, side both")
+        at_rest(f.adapter:status(),"after the no hander")
+    end)
+    case("a no hander held lets go by itself before the touch and is done",function()
+        -- Held from 18 steps up to the end: its own let-go (9 + 1 + 2 = 12 steps) lets go on 34, back on 43 (B: 34, 43).
+        for _,touch in ipairs({44,45}) do
+            -- The recovery begins on the let-go step with the hands still all the way off, and moves them from the next.
+            local coming
+            local _,event,adapter=game_flight(touch,{[18]=24},function(k) return k>=18 end,function(k,st)
+                local r=st.visual_targets.release_left_hand
+                if k>30 and not coming and r<1 then coming=k end
+                if k<touch then no_hand_step(st,"held, step "..k) end
+            end)
+            local what="held from 18, touch on "..touch
+            check(coming==35 and event==43,what..string.format(": let go on 34, coming back from %s, back on %s",
+                tostring(coming),tostring(event)))
+            local c=adapter:status().counts
+            check(c.started_no_hander==1 and c.scored_no_hander==1 and c.released==1 and c.too_late==0,
+                what..": let go by the adapter, counted released, scored once")
+            check(adapter:flight()[1].outcome=="done",what..": done")
+        end
+        -- Let go by the stick before the let-go point: done, not counted released.
+        local _,event,adapter=game_flight(44,{[18]=24},function(k) return k>=18 and k<31 end)
+        local c=adapter:status().counts
+        check(event==40 and c.scored_no_hander==1 and c.released==0,
+            "let go by the stick on 31, back on 40, not released: "..tostring(event).." "..tostring(c.released))
+    end)
+    -- A walk of every pick step for one kind on one flight: the last accepted pick, each accepted pick's event on an
+    -- air step and scored, each later one refused as too_late. watch checks every step of every walk.
+    local function walk(kind,touch,vy,last_step,watch)
+        local last=0
+        for p=1,last_step do
+            local held=kind.held and function(k) return k>=p end or nil
+            local catch,pose,adapter=game_flight(touch,{[p]=kind.id},held,watch,vy)
+            local c=adapter:status().counts
+            local where=string.format("%.2f m/s, touch on %d: a %s picked %d steps up",vy or GAME_VY,touch,kind.name,p)
+            local event=kind.pose and pose or catch
+            if c[kind.count]==1 then
+                check(last==p-1,where..": accepted after a refused step")
+                last=p
+                check(event~=nil and event<touch and c[kind.score]==1,where..": its event comes on an air step and scores: "
+                    ..tostring(event))
+                check(adapter:flight()[1].outcome==kind.outcome,where..": "..kind.outcome)
+            else
+                check(c.too_late==1 and event==nil and c.busy==0,where..": refused as too_late")
+                check(#adapter:flight()==0,where..": nothing in the flight's list")
+            end
+        end
+        return last
+    end
+    local NEW_KINDS={{name="crankflip",id=54,last=23,count="started_crankflip",score="scored_crankflip",outcome="caught"},
+        {name="tapped no hander",id=24,last=22,count="started_no_hander",score="scored_no_hander",outcome="done",pose=true},
+        {name="held no hander",id=24,last=22,count="started_no_hander",score="scored_no_hander",outcome="done",pose=true,
+            held=true}}
+    case("every crankflip and no hander the refusal accepts finishes in the air on 44- and 45-step flights",function()
+        -- Crank need 18 + 2 + 2 = 22 steps: last pick 23 (caught on 41, a 2-step re-grip ends on 43). No hander need
+        -- 12 + 9 + 2 = 23: last pick 22 (back on 43, tapped or held).
+        check(math.abs(C.need.crank-22*H)<1e-12 and math.abs(C.need.no_hander-23*H)<1e-12
+            and math.abs(C.need.no_hander_let_go-12*H)<1e-12,"the needs: 22, 23 and 12 steps")
+        for _,kind in ipairs(NEW_KINDS) do
+            for _,touch in ipairs({44,45}) do
+                local last=walk(kind,touch,nil,30,function(k,st,grounded)
+                    if not grounded then
+                        if kind.pose then no_hand_step(st,kind.name.." step "..k) else crank_step(st,kind.name.." step "..k) end
+                    end
+                end)
+                check(last==kind.last,string.format("a %s is accepted up to %d steps up and refused from %d, touch on %d: %s",
+                    kind.name,kind.last,kind.last+1,touch,tostring(last)))
+            end
+        end
+    end)
+    case("every accepted crankflip and no hander finishes in the air at the other take-off speeds",function()
+        -- The four speeds the built tricks walk (2.0, 3.0, 3.5 and 4.2 m/s), each touching a step before the step
+        -- of its predicted touch, which ends in .5 of a step or more.
+        for _,vy in ipairs({2,3,3.5,4.2}) do
+            local predicted=C.time_left(1,vy,1,0)/H
+            local touch=math.floor(predicted)-1
+            for _,kind in ipairs(NEW_KINDS) do
+                local last=walk(kind,touch,vy,touch-1)
+                local need=kind.pose and C.need.no_hander or C.need.crank
+                -- The last accepted pick is the last whose predicted time left covers the need.
+                check(last>=1 and last==math.floor(predicted-need/H+1e-9),string.format(
+                    "%.1f m/s, touch on %d: a %s accepted up to %d steps up",vy,touch,kind.name,last))
+            end
+        end
+    end)
+    case("the crankflip and the no hander are busy both ways with every trick",function()
+        local others={{id=34,name="barspin",count="started_barspin",score="scored_barspin"},
+            {id=52,name="tailwhip",count="started_tailwhip",score="scored_tailwhip"},
+            {id=36,name="one hander",count="started_one_hander",score="scored_one_hander"},
+            {id=66,name="one footer",count="started_one_footer",score="scored_one_footer"},
+            {id=54,name="crankflip",count="started_crankflip",score="scored_crankflip"},
+            {id=24,name="no hander",count="started_no_hander",score="scored_no_hander"}}
+        for _,new in ipairs({others[5],others[6]}) do
+            for _,other in ipairs(others) do
+                -- Each order: the first picked 2 steps up, the second 8 steps up while the first is still going.
+                for _,pair in ipairs({{new,other},{other,new}}) do
+                    local first,second=pair[1],pair[2]
+                    local _,_,adapter=game_flight(44,{[2]=first.id,[8]=second.id})
+                    local c=adapter:status().counts
+                    local what=first.name.." then "..second.name
+                    if first==second then
+                        check(c[first.count]==1 and c[first.score]==1 and c.busy==1,what..": the second is busy")
+                    else
+                        check(c[first.count]==1 and c[first.score]==1 and c[second.count]==0 and c.busy==1
+                            and c.too_late==0,what..": the first scores, the second is busy and starts nothing")
+                    end
+                    check(#adapter:flight()==1,what..": one trick in the flight's list")
+                end
+            end
+        end
+        -- The re-grips are busy too: a crank caught on 20 re-grips on 21 to 24, a bar caught on 21 on 22 to 25.
+        local _,_,a=game_flight(44,{[2]=54,[21]=34})
+        check(a:status().counts.busy==1 and a:status().counts.started_barspin==0,"a bar during the crank's re-grip is busy")
+        local _,_,b=game_flight(44,{[2]=34,[22]=54})
+        check(b:status().counts.busy==1 and b:status().counts.started_crankflip==0,"a crank during the bar's re-grip is busy")
+        local _,_,d=game_flight(44,{[2]=54,[21]=24})
+        check(d:status().counts.busy==1 and d:status().counts.started_no_hander==0,"a no hander during the crank's re-grip is busy")
+        -- On the held fixture, ungated, the crank turns 18 steps after its pick and re-grips in 4: a bar on the 22nd
+        -- step after is busy (the re-grip ends on it), on the 23rd it starts.
+        for _,row in ipairs({{21,"busy"},{22,"started"}}) do
+            local f=fixture(check)
+            f:step(true);f:step(false);f:step(false,54)
+            for _=1,row[1] do f:step(false) end
+            f:step(false,34)
+            local c=f.adapter:status().counts
+            check(c.scored_crankflip==1 and (row[2]=="busy" and c.busy==1 and c.started_barspin==0
+                or row[2]=="started" and c.busy==0 and c.started_barspin==1),
+                string.format("a bar %d steps after the crank's pick is %s",row[1]+1,row[2]))
+        end
+    end)
+    case("a stop or a lost support in the middle of a crankflip or a no hander leaves every target at rest",function()
+        for _,t in ipairs({{id=54,mid=8,name="crankflip"},{id=54,mid=19,name="crankflip re-gripping"},
+            {id=24,mid=6,name="no hander entering"},{id=24,mid=16,name="no hander held",held=true}}) do
+            for _,how in ipairs({"stop","invalidate"}) do
+                local f=fixture(check)
+                f:step(true);f:step(false);f:step(false,t.id)
+                for k=1,t.mid do f:step(false,255,{neutral=not t.held}) end
+                local mid=f.adapter:status().visual_targets
+                check((mid.left_foot_target or mid.left_hand_target)~=nil,t.name..": a target is named before the "..how)
+                if how=="stop" then
+                    f.adapter:cancel("constructed_ride_stop")
+                    local st=f.adapter:status()
+                    check(st.stopped==true,t.name..": stopped")
+                    at_rest(st,t.name.." stopped")
+                else
+                    f:invalidate((f:next(false)))
+                    local st=f.adapter:status()
+                    neutral(check,st)
+                    at_rest(st,t.name.." invalidated")
+                    check(st.counts.invalidated==1,t.name..": counted invalidated")
+                    -- Known neutral ground again, and a fresh trick runs from rest.
+                    f:step(true);f:step(false);f:step(false,t.id)
+                    for _=1,30 do f:step(false) end
+                    at_rest(f.adapter:status(),t.name.." after a fresh one")
+                end
+                local c=f.adapter:status().counts
+                check(c.scored_crankflip==(how=="invalidate" and t.id==54 and 1 or 0)
+                    and c.scored_no_hander==(how=="invalidate" and t.id==24 and 1 or 0),t.name..": the cut one never scores")
+            end
+        end
+    end)
+    -- One preview refused for its actions in the middle of a trick (here a packet whose h is not the frame's) still
+    -- observes the frame. Without that every later frame read as a gap after it and was refused (body_serial_gap), on
+    -- the ground too, and Ride kept drawing the cranks half turned with the feet on 'hover' until a stop (round 17's
+    -- tricks review, review_probe2 F; the bar froze the same way at 7d6fb151).
+    case("one preview refused in the middle of a trick does not freeze the adapter",function()
+        for _,t in ipairs({{id=54,name="crankflip",score="scored_crankflip"},{id=24,name="no hander",score="scored_no_hander"},
+            {id=34,name="barspin",score="scored_barspin"}}) do
+            local f=fixture(check)
+            f:step(true);f:step(false);f:step(false,t.id)
+            for _=1,6 do f:step(false) end
+            local mid=f.adapter:status().visual_targets
+            check(mid.crankflip~=0 or mid.release_left_hand>0 or mid.barspin~=0,t.name..": going before the refused step")
+            local raw,actions=f:next(false);actions.h=1
+            local out,token=f.adapter:preview(raw,actions)
+            check(out.valid==false and out.issue=="invalid_mapped_barspin_actions" and token==nil,
+                t.name..": the bad packet is refused: "..tostring(out.issue))
+            -- f:step checks every later preview is a candidate and adopts it.
+            for _=1,30 do f:step(false) end
+            local st=f.adapter:status()
+            at_rest(st,t.name.." after the refused step")
+            check(st.counts[t.score]==1,t.name..": it finishes and scores once")
+            for _=1,3 do f:step(true) end
+            at_rest(f.adapter:status(),t.name.." on the ground")
+        end
+    end)
+    case("a crankflip or no hander the touch cuts is late or cut in the flight's list",function()
+        -- Case 19's flight predicts the touch 47.3 steps up and touches on 44. A crank picked 24 steps up is started
+        -- (23.3 steps left, need 22), comes round on 42 with a 3-step re-grip and the wheels touch before it ends. A
+        -- no hander tapped 24 steps up (need 23) would be back on 45.
+        for _,t in ipairs({{id=54,outcome="late",count="started_crankflip",score="scored_crankflip"},
+            {id=24,outcome="cut",count="started_no_hander",score="scored_no_hander"}}) do
+            local f=fixture(check)
+            f:step(true)
+            for k=0,44 do fly(f,k,k==24 and t.id or 255) end
+            local st=f.adapter:status()
+            local c=st.counts
+            check(c[t.count]==1 and c[t.score]==0 and c.too_late==0,t.outcome..": started, not scored")
+            check(c.caught_crankflip==(t.id==54 and 1 or 0),t.outcome..": the crank was caught")
+            local flight=f.adapter:flight()
+            check(#flight==1 and flight[1].id==t.id and flight[1].outcome==t.outcome,"this flight's list says "..t.outcome..": "
+                ..tostring(flight[1] and flight[1].outcome))
+            at_rest(st,t.outcome.." on the ground")
+        end
+        -- Later each is refused: the crank from 26 steps up (21.3 left), the no hander from 25 (22.3).
+        for _,row in ipairs({{54,26},{24,25}}) do
+            local f=fixture(check)
+            f:step(true)
+            for k=0,44 do fly(f,k,k==row[2] and row[1] or 255) end
+            check(f.adapter:status().counts.too_late==1 and #f.adapter:flight()==0,row[1]..": refused "..row[2].." steps up")
+        end
+    end)
+    case("the crankflip's and no hander's requests are checked like the others",function()
+        -- A changed action on an already seen observation is refused, as for every other request.
+        local f
+        for _,id in ipairs({54,24}) do
+            f=fixture(check)
+            f:step(true);f:step(false)
+            local raw,actions=f:next(false,id)
+            local out=f.adapter:preview(raw,actions)
+            check(out.valid==true,id..": the request is admitted")
+            local _,plain=f:make(f.n,false,255,{source=raw.source,neutral=false})
+            plain.physics_epoch=raw.physics_epoch
+            out=f.adapter:preview(raw,plain)
+            check(out.valid==false and out.issue=="actions_duplicate_changed",id..": the same observation cannot lose it")
+        end
+        -- A crank id with a bar side is not a crank.
+        local bad_raw,bad=f:next(false,54);bad.handlebar="left"
+        check(f.adapter:preview(bad_raw,bad).issue=="invalid_mapped_barspin_actions","a crank id with a bar side is refused")
+        -- The counts start at 0 and name every new trick.
+        local c=fixture(check).adapter:counts()
+        for _,name in ipairs({"started_crankflip","caught_crankflip","scored_crankflip","started_no_hander",
+            "scored_no_hander"}) do check(c[name]==0,"counted from 0: "..name) end
+        -- Before any trick the targets are at rest, and the crank's channel is exported for the timing suites.
+        at_rest(fixture(check).adapter:status(),"a new adapter")
+        check(C.crank_seconds==.30 and C.crank_foot_ramp==.30 and C.no_hander.enter_seconds==.19
+            and C.no_hander.recover_seconds==.14,"the channels' times")
+    end)
     return {cases=cases,assertions=n}
 end
 return table.freeze(Tests)

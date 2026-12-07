@@ -1,4 +1,9 @@
 #include "plugin_game_runtime.h"
+#include "Extension/Input/native_input_source.h"
+#include "Extension/Input/native_input_capture.h"
+#include "Extension/Input/pad_output_publication.h"
+#include "Extension/Input/native_menu_observation.h"
+#include "Engine/Game/Input/plugin_input_policy.h"
 #include "plugin_ui_values.h"
 #include "Extension/Rendering/plugin_effects.h"
 #include "Extension/Objects/placement_physics.h"
@@ -92,6 +97,7 @@
 #include "Extension/UI/Overlay/scripted_pad.h"
 #include "Engine/Game/Input/pad_output.h"
 #include "Engine/Game/Skater/animation_values.h"
+#include "Extension/Skater/animation_states.h"
 #include "Extension/Skater/grind_target.h"
 #include "Engine/Game/Input/gameplay_options.h"
 #include "Extension/World/character_room.h"
@@ -201,6 +207,17 @@ std::filesystem::path game_folder() {
 class RealGame final : public Game {
 public:
     explicit RealGame(std::uintptr_t base) : base_(base) {}
+    bool input_lease_request(std::uint64_t owner, std::uint32_t user, input_lease::Handle& h, input_lease::Reason& why) noexcept override { return native_input_source::lease_request(owner, user, h, why); }
+    bool input_lease_read(std::uint64_t owner, input_lease::Handle h, input_lease::Snapshot& s, input_lease::Reason& why) noexcept override { return native_input_source::lease_read(owner, h, s, why); }
+    bool input_lease_renew(std::uint64_t owner, input_lease::Handle h, const input_lease::Snapshot& s, input_lease::Reason& why) noexcept override { return native_input_source::lease_renew(owner, h, s, why); }
+    bool input_lease_release(std::uint64_t owner, input_lease::Handle h, input_lease::Reason& why) noexcept override { return native_input_source::lease_release(owner, h, why); }
+    bool input_lease_state(std::uint64_t owner, input_lease::Handle h, input_lease::Receipt& s, input_lease::Reason& why) noexcept override { return native_input_source::lease_state(owner, h, s, why); }
+    bool input_lease_acknowledge(std::uint64_t owner, input_lease::Handle h, input_lease::Reason& why) noexcept override { return native_input_source::lease_acknowledge(owner, h, why); }
+    void input_lease_release_all(std::uint64_t owner) noexcept override { native_input_source::lease_release_all(owner); }
+    bool input_lease_capture_request(std::uint64_t owner, input_lease::Handle h, const input_lease::Snapshot& s, input_lease_capture::Reason& why) noexcept override { return native_input_source::capture_request(owner, h, s, why); }
+    bool input_lease_capture_state(std::uint64_t owner, input_lease::Handle h, input_lease_capture::Receipt& r) noexcept override { return native_input_source::capture_state(owner, h, r); }
+    bool input_lease_capture_release(std::uint64_t owner, input_lease::Handle h) noexcept override { return native_input_source::capture_release(owner, h); }
+    bool input_lease_capture_acknowledge(std::uint64_t owner, input_lease::Handle h) noexcept override { return native_input_source::capture_acknowledge(owner, h); }
     std::string publish_ui_values(std::string_view plugin, const ui_values::Values& values) override {
         return ui_values::publish(base_, plugin, values);
     }
@@ -335,41 +352,6 @@ public:
     bool input_pulse_cancel(std::uint64_t owner, game_input_pulse::Handle handle) override { return native_input_pulse::cancel(owner, handle); }
     bool input_pulse_acknowledge(std::uint64_t owner, game_input_pulse::Handle handle) override { return native_input_pulse::acknowledge(owner, handle); }
     void input_pulse_release_all(std::uint64_t owner) override { native_input_pulse::release_all(owner); }
-    bool input_lease_request(std::uint64_t owner, std::uint32_t user,
-        input_lease::Handle& handle, input_lease::Reason& reason) override {
-        return native_input_pulse::lease_request(owner, user, handle, reason);
-    }
-    bool input_lease_read(std::uint64_t owner, input_lease::Handle handle,
-        input_lease::Snapshot& snapshot, input_lease::Reason& reason) override {
-        return native_input_pulse::lease_read(owner, handle, snapshot, reason);
-    }
-    bool input_lease_renew(std::uint64_t owner, input_lease::Handle handle,
-        const input_lease::Snapshot& snapshot, input_lease::Reason& reason) override {
-        return native_input_pulse::lease_renew(owner, handle, snapshot, reason);
-    }
-    bool input_lease_release(std::uint64_t owner, input_lease::Handle handle,
-        input_lease::Reason& reason) override {
-        return native_input_pulse::lease_release(owner, handle, reason);
-    }
-    bool input_lease_state(std::uint64_t owner, input_lease::Handle handle,
-        input_lease::Receipt& receipt, input_lease::Reason& reason) override {
-        return native_input_pulse::lease_state(owner, handle, receipt, reason);
-    }
-    bool input_lease_acknowledge(std::uint64_t owner, input_lease::Handle handle,
-        input_lease::Reason& reason) override {
-        return native_input_pulse::lease_acknowledge(owner, handle, reason);
-    }
-    void input_lease_release_all(std::uint64_t owner) override { native_input_pulse::lease_release_all(owner); }
-    bool input_lease_capture_request(std::uint64_t owner, input_lease::Handle handle, const input_lease::Snapshot& snapshot,
-        input_lease_capture::Reason& reason) override { return native_input_pulse::capture_request(owner, handle, snapshot, reason); }
-    bool input_lease_capture_state(std::uint64_t owner, input_lease::Handle handle,
-        input_lease_capture::Receipt& receipt) override { return native_input_pulse::capture_state(owner, handle, receipt); }
-    bool input_lease_capture_release(std::uint64_t owner, input_lease::Handle handle) override {
-        return native_input_pulse::capture_release(owner, handle);
-    }
-    bool input_lease_capture_acknowledge(std::uint64_t owner, input_lease::Handle handle) override {
-        return native_input_pulse::capture_acknowledge(owner, handle);
-    }
     std::string object_physics(std::string_view plugin, std::uint64_t id, const std::optional<ObjectPhysics>& options) override {
         return placement_physics::configure(base_, plugin, id, options);
     }
@@ -553,6 +535,11 @@ public:
         const auto counted = probe_local_surface_bounded(from, to, std::min(allowed, body_query::casts_per_ray));
         const auto& p = counted.surface;
         return {{p.available, p.hit, p.position, p.fraction}, counted.native_casts};
+    }
+    CountedProbe world_trace_bounded(const Vec3& from, const Vec3& to, unsigned allowed) override {
+        if (!allowed) return {};
+        const auto p = probe_local_surface_counted(from, to, {false, true});
+        return {{p.available, p.hit, p.position, p.fraction, p.normal, p.normal_available}, p.native_casts};
     }
     std::optional<MapArea> map_area() override {
         const auto area = overlay::game_map_area();
@@ -1451,7 +1438,8 @@ public:
     }
     std::string hide_pad(std::string_view plugin, const PadHidden& h) override {
         if (!pad_hide::available()) return "hiding pad controls is unavailable for this game build";
-        pad_hide::hide(plugin, {h.left_trigger, h.right_trigger, h.left_x_grinding, h.right_stick, h.left_stick_click, h.right_stick_click, h.buttons});
+        pad_hide::hide(plugin, {h.left_trigger, h.right_trigger, h.left_x_grinding, h.right_stick, h.left_stick_click, h.right_stick_click,
+            static_cast<std::uint16_t>(h.buttons & ~input::menu_button)});
         return {};
     }
     std::optional<Vec3> board_spin() override { return skater_events::board_spin(); }
@@ -1483,6 +1471,10 @@ public:
         plugin_sound::Voice voice;
         voice.owner = plugin;
         voice.wave = std::move(sound.wave);
+        voice.stream = std::move(sound.stream);
+        voice.music_loop = sound.music_loop;
+        voice.clear = sound.clear;
+        voice.sample_range = sound.sample_range;
         voice.volume = sound.volume;
         voice.pitch = sound.pitch;
         voice.range = sound.range;
@@ -1510,9 +1502,9 @@ public:
     // ---- input -------------------------------------------------------------------------------------
     bool camera_mine(std::string_view plugin) const { return !camera_holder_.empty() && camera_holder_ == plugin && camera_shown_; }
     std::optional<FlightInput> flight_input(std::string_view plugin) override {
-        if (!camera_mine(plugin)) return std::nullopt;
-        // Read once a tick: the mouse's movement is used up as it is read.
         const auto now = GetTickCount64();
+        if (!camera_mine(plugin) && (capturer_ != plugin || !capturing())) return std::nullopt;
+        // Read once a tick: the mouse's movement is used up as it is read.
         if (now - flight_read_at_ > 4) {
             flight_read_at_ = now;
             overlay::FlightInput in;
@@ -1593,6 +1585,23 @@ public:
             result.push_back({name, value.number, value.boolean, value.output});
         return result;
     }
+    std::vector<AnimationValue> animation_values(const std::vector<std::string>& names, std::string_view level) override {
+        NoBailSkater skater;
+        std::vector<AnimationValue> result;
+        if (!no_bail_skater(skater)) return result;
+        const auto listed = dingosdk::animation_values::read(skater.base, skater.core);
+        bool missing = false;
+        for (const auto& name : names) {
+            if (const auto at = listed.find(name); at != listed.end())
+                result.push_back({name, at->second.number, at->second.boolean, at->second.output, true});
+            else if (const auto value = animation_states::read(skater.base, skater.core, name))
+                result.push_back({name, value->number, value->boolean, false, false});
+            else if (!animation_states::known(name))
+                missing = true;
+        }
+        animation_states::wanted(skater.base, level, missing, GetTickCount64());
+        return result;
+    }
     std::string set_animation_value(std::string_view name, double value) override {
         if (!input_allowed()) return "gameplay input is unavailable";
         if (auto why = boost_refusal(); !why.empty()) return why;
@@ -1629,14 +1638,33 @@ public:
         if (!pad.valid) return std::nullopt;
         return PadInput{pad.left_x, pad.left_y, pad.right_x, pad.right_y, pad.left_trigger, pad.right_trigger, pad.buttons, pad.playstation};
     }
+    void stop_rumble() noexcept {
+        if (rumble_slot_ >= 0) (void)overlay::set_controller_rumble(rumble_slot_, 0, 0);
+        rumble_slot_ = -1;
+    }
+    std::string rumble_pad(std::string_view plugin, float low, float high, unsigned ms) override {
+        if (viewmodeler_ != plugin) return "only the plugin using the current viewmodel can rumble";
+        if (!ms || (low == 0 && high == 0)) { stop_rumble(); return {}; }
+        if (!input_allowed()) return "the game does not have gameplay input";
+        const auto now = GetTickCount64();
+        if (rumble_slot_ >= 0 && now < rumble_next_) return "a rumble pulse was just sent";
+        const int slot = overlay::first_xinput_slot();
+        if (slot < 0) return "there is no XInput controller";
+        if (rumble_slot_ != slot) stop_rumble();
+        if (!overlay::set_controller_rumble(slot, low, high)) return "the controller did not accept rumble";
+        rumble_slot_ = slot;
+        rumble_until_ = now + ms;
+        rumble_next_ = now + 40;
+        return {};
+    }
     std::string write_pad(std::string_view plugin, unsigned controller, std::optional<PadInput> pad) override {
-        if (!pad) return input::pad_outputs().write(plugin, controller, std::nullopt, GetTickCount64());
+        if (!pad) return native_input_source::write_pad_output(plugin, controller, std::nullopt, GetTickCount64());
         if (!input_allowed()) return "the game does not have gameplay input";
         const auto axis = [](float v) { return static_cast<std::int16_t>(std::round(v * (v < 0 ? 32768.0f : 32767.0f))); };
         const input::PadOutput out{static_cast<std::uint16_t>(pad->buttons),
             static_cast<std::uint8_t>(std::round(pad->left_trigger * 255)), static_cast<std::uint8_t>(std::round(pad->right_trigger * 255)),
             axis(pad->left_x), axis(pad->left_y), axis(pad->right_x), axis(pad->right_y)};
-        return input::pad_outputs().write(plugin, controller, out, GetTickCount64());
+        return native_input_source::write_pad_output(plugin, controller, out, GetTickCount64());
     }
     std::optional<StickInput> joystick(int device) override {
         if (!joystick::game_in_foreground()) return std::nullopt;
@@ -1651,18 +1679,31 @@ public:
         for (const auto& sample : joystick::list()) out.push_back({sample.device, sample.name});
         return out;
     }
+    bool presents_input_scene(std::string_view plugin, std::uint64_t now) const noexcept {
+        // A full-screen world replacement can own its controls, like a native plugin camera.
+        return camera_mine(plugin) || (viewmodeler_ == plugin && now < input_scene_until_);
+    }
     std::string capture_input(std::string_view plugin, bool on) override {
         if (!on) {
             if (capturer_ == plugin) capturer_.clear();
             return {};
         }
-        if (!camera_mine(plugin)) return "only while the plugin's camera is shown";
+        const auto now = GetTickCount64();
+        if (!presents_input_scene(plugin, now)) return "only while the plugin's camera or full-screen scene is shown";
+        if (capturer_ != plugin && capture_held(now)) return "another plugin owns the gameplay input";
         capturer_ = plugin;
-        capture_until_ = GetTickCount64() + 250;
+        capture_until_ = now + 250;
         return {};
     }
+    // Who holds the gameplay input, also while an open game menu has it back for now: another plugin
+    // cannot take it over in the menu.
+    bool capture_held(std::uint64_t now) const noexcept {
+        return !capturer_.empty() && now < capture_until_ && presents_input_scene(capturer_, now);
+    }
+    // Whether the gameplay input is kept from the game: not while a game menu is known to be open.
     bool capturing() const noexcept {
-        return !capturer_.empty() && camera_mine(capturer_) && GetTickCount64() < capture_until_;
+        const auto now = GetTickCount64();
+        return !native_menu_observation::known_open(now) && capture_held(now);
     }
     // ---- skater.animation ---------------------------------------------------------------------------
     // The game's own clips, read in the background from the first ask.
@@ -1764,7 +1805,7 @@ public:
             world_shader::clear(plugin);
             return {};
         }
-        return world_shader::set(plugin, shader->file, shader->bytes, shader->kind, shader->values, shader->heights);
+        return world_shader::set(plugin, shader->file, shader->bytes, shader->kind, shader->values, shader->heights, shader->body);
     }
     std::string world_shader_data(std::string_view plugin, std::shared_ptr<const std::string> bytes) override {
         return world_shader::set_data(plugin, std::move(bytes));
@@ -1773,15 +1814,26 @@ public:
     std::optional<double> world_shader_cost(std::string_view plugin) override { return world_shader::cost_ms(plugin); }
     double world_shader_clock() override { return world_shader::clock_seconds(); }
     // ---- viewmodel -----------------------------------------------------------------------------------
-    std::string viewmodel_load(std::string_view plugin, const std::filesystem::path& file) override {
+    std::string viewmodel_load(std::string_view plugin, const std::filesystem::path& file, const std::vector<std::filesystem::path>& attachments) override {
         if (!viewmodeler_.empty() && viewmodeler_ != plugin) return viewmodeler_ + " has the viewmodel";
         viewmodeler_ = plugin;
-        viewmodel::load(file);
+        viewmodel::load(file,attachments);
         return {};
+    }
+    std::string viewmodel_prepare(std::string_view plugin,const std::filesystem::path& file,const std::vector<std::filesystem::path>& attachments) override {
+        if (!viewmodeler_.empty()&&viewmodeler_!=plugin) return viewmodeler_+" has the viewmodel";
+        if (file.empty()) {if(viewmodeler_==plugin)viewmodel::prepare({});return {};}
+        viewmodeler_=plugin;viewmodel::prepare(file,attachments);return {};
+    }
+    std::string viewmodel_activate_prepared(std::string_view plugin) override {
+        if (viewmodeler_!=plugin) return "this plugin has no viewmodel loaded";
+        return viewmodel::activate_prepared();
     }
     void viewmodel_unload(std::string_view plugin) override {
         if (viewmodeler_ != plugin) return;
         viewmodel::unload();
+        stop_rumble();
+        input_scene_until_ = 0;
         viewmodeler_.clear();
     }
     std::optional<ViewmodelInfo> viewmodel_info(std::string_view plugin) override {
@@ -1792,29 +1844,80 @@ public:
         out.why = now.why;
         for (const auto& clip : now.clips) out.clips.emplace_back(clip.name, clip.duration);
         out.bones = now.bones;
+        out.render_ready = now.render_ready;
+        out.prepared_status=now.prepared_status==viewmodel::Status::ready?"ready":now.prepared_status==viewmodel::Status::loading?"loading":now.prepared_status==viewmodel::Status::failed?"failed":"none";
+        out.prepared_why=now.prepared_why;out.prepared_ready=now.prepared_ready;
+        out.display_status=now.display_status==viewmodel::Status::ready?"ready":now.display_status==viewmodel::Status::loading?"loading":now.display_status==viewmodel::Status::failed?"failed":"none";
+        out.display_why=now.display_why;
         return out;
     }
     std::string viewmodel_show(std::string_view plugin, std::optional<ViewmodelLook> look) override {
         if (viewmodeler_ != plugin) return "this plugin has no viewmodel loaded";
         // Never over the game's own menu (paused, the customization pages): the plugin is told why.
         if (!look || (base_ && multiplayer::sample_game_ui_state(base_).in_menu)) {
+            input_scene_until_ = 0;
+            stop_rumble();
             viewmodel::hide();
             return look ? "the game's menu is open" : std::string{};
         }
         viewmodel::Look v;
+        if (look->reflection) {
+            const auto& source=*look->reflection;viewmodel::Look::Reflection reflection;
+            for (const auto& p:source.portal_views)
+                reflection.portal_views.push_back({p.eye,p.forward,p.up,p.exit,p.normal});
+            reflection.position=source.position;reflection.normal=source.normal;reflection.tint=source.tint;reflection.parts=source.parts;
+            reflection.time=source.time;reflection.distortion=source.distortion;reflection.strength=source.strength;reflection.texture_scale=source.texture_scale;
+            v.reflection=std::move(reflection);
+        }
+        if (look->inset) {
+            const auto& source=*look->inset;viewmodel::Inset inset;
+            inset.position=source.position;inset.forward=source.forward;inset.up=source.up;
+            inset.centre=source.centre;inset.radius=source.radius;inset.projection_offset=source.projection_offset;
+            inset.fov=source.fov;inset.background_alpha=source.background_alpha;
+            inset.hidden_bones=source.hidden_bones;inset.hidden_materials=source.hidden_materials;
+            v.inset=std::move(inset);
+        }
         v.offset = look->offset;
         v.yaw = look->yaw, v.pitch = look->pitch, v.roll = look->roll, v.fov = look->fov;
         v.light = look->light, v.light_colour = look->light_colour, v.sky = look->sky, v.ground = look->ground;
         v.ambient = look->ambient, v.brightness = look->brightness;
+        v.fog=look->fog;v.fog_colour=look->fog_colour;v.fog_exempt_parts=look->fog_exempt_parts;
+        v.transforms = look->transforms;
+        v.opacities = look->opacities;
+        v.depth_points = look->depth_points;
+        v.pose_transform=look->pose_transform;v.part_transforms=look->part_transforms;v.hidden_parts=look->hidden_parts;
+        v.part_effects=look->part_effects;
+        v.material_colours=look->material_colours;
+        v.view_position=look->view_position;v.view_forward=look->view_forward;v.view_up=look->view_up;v.view_fov=look->view_fov;v.backdrop=look->backdrop;
+        v.scene_depth = look->scene_depth;
+        v.scene_clear = look->scene_clear;
+        v.contact_position = look->contact_position; v.contact_normal = look->contact_normal;
+        v.contact_margin = look->contact_margin;
+        v.world_position = look->world_position; v.world_forward = look->world_forward; v.world_up = look->world_up;
         viewmodel::show(v);
+        input_scene_until_ = v.backdrop && v.view_position && v.world_position && !v.scene_depth
+            ? GetTickCount64() + 250 : 0;
         return {};
     }
-    std::string viewmodel_play(std::string_view plugin, std::string_view clip, bool loop, float speed, float fade) override {
+    std::string viewmodel_display(std::string_view plugin,const std::filesystem::path& file,std::optional<ViewmodelDisplay> look) override {
+        if (viewmodeler_!=plugin) return "this plugin has no viewmodel loaded";
+        if (!look) {viewmodel::display({},std::nullopt);return {};}
+        if (base_ && multiplayer::sample_game_ui_state(base_).in_menu) {viewmodel::display({},std::nullopt);return "the game's menu is open";}
+        viewmodel::Display out;out.owner=plugin;out.material=look->material;
+        out.position=look->position;out.forward=look->forward;out.up=look->up;
+        out.depth_points=look->depth_points;out.live=look->live;out.scene_clear=look->scene_clear;
+        viewmodel::display(file,out);return {};
+    }
+    std::string viewmodel_play(std::string_view plugin, std::string_view clip, bool loop, float speed, float fade, bool restart) override {
         if (viewmodeler_ != plugin) return "this plugin has no viewmodel loaded";
-        return viewmodel::play(clip, {-1, loop, speed, fade});
+        return viewmodel::play(clip, {-1, loop, speed, fade, restart});
     }
     void viewmodel_stop(std::string_view plugin) override {
         if (viewmodeler_ == plugin) viewmodel::stop();
+    }
+    std::string viewmodel_seek(std::string_view plugin, double seconds) override {
+        if (viewmodeler_ != plugin) return "this plugin has no viewmodel loaded";
+        return viewmodel::seek(seconds);
     }
     std::optional<ViewmodelState> viewmodel_state(std::string_view plugin) override {
         if (viewmodeler_ != plugin) return std::nullopt;
@@ -2018,6 +2121,9 @@ public:
         return clip;
     }
     std::string current_trick() override { return skater_animation::current_trick(); }
+    void tick_rumble(bool ready) noexcept {
+        if (rumble_slot_ >= 0 && (GetTickCount64() >= rumble_until_ || !ready || !input_allowed())) stop_rumble();
+    }
     void tick_animation(std::uintptr_t base, std::uintptr_t client) {
         xray::tick();
         hud_corner::tick();
@@ -2166,6 +2272,7 @@ public:
         state.replay_editor = multiplayer::replay_editor_open(base_);
         return state;
     }
+    std::optional<double> replay_time() override { return base_ ? multiplayer::replay_playhead(base_) : std::nullopt; }
     std::optional<MenuGrid> menu_grid() override {
         const auto view = item_browser::view();
         if (!view.open) return std::nullopt;
@@ -2314,7 +2421,8 @@ public:
         DWORD process{};
         const auto window = GetForegroundWindow();
         const bool focused = window && GetWindowThreadProcessId(window, &process) && process == GetCurrentProcessId();
-        return focused && !overlay::interface_open() && multiplayer::native_throwdown_gameplay_input_allowed();
+        return focused && !native_menu_observation::known_open(GetTickCount64()) &&
+            !overlay::interface_open() && multiplayer::native_throwdown_gameplay_input_allowed();
     }
     std::string free_camera(std::string_view plugin, bool on) override {
         if (on) free_camera_owner_ = plugin;
@@ -2551,7 +2659,7 @@ public:
         return done > 32 ? std::string{} : std::string("the folder could not be opened");
     }
     void release(std::string_view plugin) override {
-        input::pad_outputs().release(plugin);
+        native_input_source::release_pad_output(plugin);
         grind_target::release(plugin);
         input::gameplay_options().release(plugin);
         placement_physics::release(plugin);
@@ -2626,6 +2734,8 @@ public:
         screen_shader::clear(plugin);
         world_shader::clear(plugin);
         if (viewmodeler_ == plugin) {
+            stop_rumble();
+            input_scene_until_ = 0;
             viewmodel::unload();
             viewmodeler_.clear();
         }
@@ -2720,6 +2830,8 @@ private:
     std::uint64_t pose_at_{};
     std::string looker_;  // the plugin whose look is on the screen (screen_look)
     std::string surfacer_; // the plugin whose surface sound the local skater's sounds have
+    int rumble_slot_{-1};
+    std::uint64_t rumble_until_{}, rumble_next_{}, input_scene_until_{};
     std::string viewmodeler_; // the plugin whose viewmodel is loaded (viewmodel_load)
     std::uint64_t look_at_{};
     std::uint64_t reach_at_{};
@@ -2895,6 +3007,7 @@ bool plugin_freeze_active() noexcept { return the_game && the_game->frozen(); }
 bool plugin_input_capture() noexcept { return the_game && the_game->capturing(); }
 void tick_plugin_sounds(std::uintptr_t image_base, std::uintptr_t client, bool ready) noexcept {
     plugin_sound::tick(image_base, client, ready);
+    if (the_game) the_game->tick_rumble(ready && client != 0);
     try {
         if (the_game) the_game->tick_hud();
     } catch (...) {}

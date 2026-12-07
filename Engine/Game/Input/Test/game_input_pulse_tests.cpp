@@ -1,6 +1,10 @@
 #include "Extension/Skater/native_input_pulse.h"
 #include "Extension/Skater/native_input_pulse_environment.h"
 #include "Extension/Skater/actor_control.h"
+#include "Extension/Input/input_publication.h"
+#include "Extension/Input/input_source_environment.h"
+#include "Extension/Input/native_input_source.h"
+#include "Extension/Input/native_menu_observation.h"
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -121,6 +125,19 @@ bool focused() noexcept { return fixture::env.focus; }
 bool gameplay() noexcept { return fixture::env.gameplay; }
 bool menu_closed() noexcept { return fixture::env.menu; }
 bool interference_clear() noexcept { return fixture::env.interference; }
+}
+
+// The pulse runs under native_input_source's gate, which is linked for real. Its
+// platform facts admit; nothing here is a host UI capture. The clock is the one
+// its unarmed tick stamps.
+namespace dingosdk::native_input_source::environment {
+Facts sample() noexcept {
+    Facts facts;
+    facts.now_ms = GetTickCount64(); facts.thread = GetCurrentThreadId();
+    facts.focused = facts.gameplay = facts.menu_closed = facts.interference_clear = true;
+    return facts;
+}
+bool trusted_capture() noexcept { return false; }
 }
 
 namespace dingosdk::actor_control_native {
@@ -439,8 +456,8 @@ void owner_lock_contention() {
         prime(base); const auto handle = request();
         Frame passthrough; passthrough.raw_packet = 0x44556677; passthrough.prior_packet = 0x11223344;
         const auto before = frame(base, passthrough).value;
-        check(before.dwPacketNumber != passthrough.prior_packet && before.dwPacketNumber != passthrough.raw_packet,
-            "earlier publications keep the per-slot packet domain active across request retirement");
+        check(before.dwPacketNumber == passthrough.prior_packet,
+            "a retired claim with nothing owed has handed the slot's packet numbers back to the source");
         const auto acquired = env.acquire_calls, inspections = env.inspect_calls, clocks = env.clock_reads;
         env.enter_ok = false;
         for (const auto offset : {20u, 40u, 60u}) {
@@ -877,6 +894,91 @@ void environment_guards() {
             "guard stop remains revoked after genuine raw cleanup and claim release");
     }
 }
+// The pulse and native_input_source's leases exclude each other.
+void lease_exclusion() {
+    namespace source = dingosdk::native_input_source;
+    namespace lease = dingosdk::input_lease;
+    // One source tick first, on this thread: a later context change would itself be a publication.
+    source::tick(1, 2, true);
+    check(!source::publication_needed(), "an idle source gates no publication");
+    const auto h = press();
+    check(source::publication_needed(), "an admitted pulse makes every publication take the gate");
+    for (const std::uint32_t user : {0u, 1u}) {
+        lease::Handle refused{}; lease::Reason reason{};
+        check(!source::lease_request(7, user, refused, reason) && reason == lease::Reason::busy,
+            "a lease of any controller is refused busy while the pulse holds its claim");
+    }
+    (void)frame(300); (void)frame(400); retire(401);
+    check(read(h).status == model::Status::released && service::acknowledge(1, h),
+        "the refused lease does not disturb the pulse");
+    (void)frame(402);
+    check(!source::publication_needed(), "a retired pulse whose stream is handed back no longer gates publications");
+}
+// The other direction: a lease of native_input_source, and its originals still in flight
+// after its release, refuse the pulse on every controller before any actor is acquired.
+void source_reserved() {
+    namespace source = dingosdk::native_input_source;
+    namespace lease = dingosdk::input_lease;
+    namespace menu = dingosdk::native_menu_observation;
+    // Both services tick first, so that neither's first context is a publication under the lease.
+    source::tick(1, 2, true);
+    prime(100);
+    menu::publish(menu::State::closed, GetTickCount64());
+    source::tick(1, 2, true);
+    const lease::Pad rest{};
+    const auto report = [&] {
+        source::Poll poll; source::begin(true, 0, poll);
+        source::finish(poll, ERROR_SUCCESS, true, 7, rest, ERROR_SUCCESS, true, 7, rest);
+    };
+    lease::Handle held{}; lease::Reason why{};
+    report();
+    // The first request only arms the source; the next registered report admits the lease.
+    if (!source::lease_request(7, 0, held, why)) { report(); (void)source::lease_request(7, 0, held, why); }
+    check(held.sequence && why == lease::Reason::none, "the real source admits a lease after a registered report");
+    model::Handle refused{}; model::Reason reason{};
+    for (const std::uint32_t user : {0u, 1u})
+        check(!service::request(1, user, 0x1000, refused, reason) && reason == model::Reason::busy &&
+            !refused.sequence && !env.acquire_calls,
+            "an active source lease refuses the pulse on every controller before actor acquisition");
+    source::Poll open; source::begin(true, 0, open);
+    check(source::lease_release(7, held, why), "the lease is released while an original is in flight");
+    for (const std::uint32_t user : {0u, 1u})
+        check(!service::request(1, user, 0x1000, refused, reason) && reason == model::Reason::busy && !env.acquire_calls,
+            "a released lease's original in flight still refuses the pulse on every controller");
+    source::finish(open, ERROR_SUCCESS, true, 7, rest, ERROR_SUCCESS, true, 7, rest);
+    (void)source::lease_acknowledge(7, held, why);
+    // The refusals above were the reservation's: with the source free the same request is admitted.
+    check(!source::source_reserved(), "the source is free once the original has returned");
+    (void)request();
+}
+// A setter's publication while the pulse holds its claim revokes the claim.
+void publication_change() {
+    namespace source = dingosdk::native_input_source;
+    source::PublishedAtomic<bool> flag{false};
+    prime(100); const auto h = request();
+    const auto before = source::publication_revision();
+    flag.store(true);
+    check(source::publication_revision() != before, "a changed published flag advances the revision under an admitted pulse");
+    time(110); service::tick(1, 2, true);
+    const auto r = read(h);
+    check(r.status == model::Status::revoked && r.reason == model::Reason::interference && r.claim_released &&
+        !r.press_publications, "the next tick revokes the claim for interference and retires it");
+    check(service::acknowledge(1, h) && !source::publication_needed(), "the revoked claim leaves no publication duty");
+}
+// Once a pulse has renumbered a stream, a resting source report takes its own
+// packet number back, so a later lease sees the source's packets as they are.
+void packet_handback() {
+    const auto h = press();
+    (void)frame(300); const auto neutral = frame(400).value;
+    retire(401); check(service::acknowledge(1, h), "retire the pulse");
+    check(neutral.dwPacketNumber != 7, "the pulse renumbered the stream while it wrote");
+    check(dingosdk::native_input_source::publication_needed(), "a renumbered stream still holds leases off after retirement");
+    const auto rest = frame(402).value;
+    check(rest.dwPacketNumber == 7 && rest.Gamepad.wButtons == 0, "a resting source report keeps its own packet number");
+    check(!dingosdk::native_input_source::publication_needed(), "the handed-back stream no longer holds leases off");
+    Frame moved; moved.raw_packet = moved.prior_packet = 8; moved.raw = moved.transformed = {0x2000, 0, 0, 0, 0, 0, 0};
+    check(frame(403, moved).value.dwPacketNumber == 8, "later source reports pass with their own numbers");
+}
 }
 
 int main(int argc, char** argv) {
@@ -899,6 +1001,10 @@ int main(int argc, char** argv) {
     else if (name == "resting_noise") resting_noise();
     else if (name == "actor_clock_lost") actor_clock_lost();
     else if (name == "environment_guards") environment_guards();
+    else if (name == "lease_exclusion") lease_exclusion();
+    else if (name == "source_reserved") source_reserved();
+    else if (name == "publication_change") publication_change();
+    else if (name == "packet_handback") packet_handback();
     else { std::cerr << "unknown scenario: " << name << '\n'; return 2; }
     std::cout << "game_input_pulse " << name << " checks=" << checks << " native_actions=0\n";
 }

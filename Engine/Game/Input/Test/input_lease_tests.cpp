@@ -597,6 +597,8 @@ struct CaptureRig {
         in.raw = in.returned = pad;
         in.safety = {true, true, true, true, true, true};
         in.outer_game_poll = in.has_output = in.source_connected = true;
+        // The native service's callback and packet fence; here no other call is in flight.
+        in.publication_can_end = true;
         return in;
     }
     capture::Plan publish(const lease::Pad& pad) {
@@ -661,56 +663,6 @@ void capture_held_hand_back() {
         "releasing A completes the handoff");
 }
 
-void capture_release_bound() {
-    start("release ends at its bound and hands what is held to the caller");
-    CaptureRig rig; rig.capturing(); rig.release();
-    auto plan = rig.publish({button_a, 0, 0, 0, 0, 0, 0});
-    const auto started = rig.now;
-    check(!plan.release && plan.pad == lease::Pad{} && plan.held == capture::Held{button_a}, "the clock starts, A held back");
-    rig.now = started + capture::Capture::maximum_release_ms - 2;
-    plan = rig.publish({button_a, 0, 0, 0, 0, 0, 0});
-    check(!plan.release && rig.policy.state().phase == capture::Phase::releasing, "inside its bound a held A keeps the release open");
-    plan = rig.publish({button_a, 0, 0, 0, 0, 0, 0});
-    check(rig.now - started == capture::Capture::maximum_release_ms, "constructed report lands on the bound");
-    check(plan.suppress && plan.release && plan.pad == lease::Pad{} && plan.held == capture::Held{button_a},
-        "at the bound the last owned report still holds A back and hands it to the caller");
-    const auto& receipt = rig.policy.state();
-    check(receipt.phase == capture::Phase::complete && !receipt.debt && !receipt.quarantined && receipt.neutral_releases == 1,
-        "the slot frees with a witnessed release");
-    check(rig.policy.acknowledge(rig.key), "the bounded release acknowledges");
-    capture::Held held{button_a};
-    held.rest({button_a, 0, 0, 0, 0, 0, 0});
-    check(held.mask({button_a | button_b, 9, 9, 9, 9, 9, 9}) == lease::Pad{button_b, 9, 9, 9, 9, 9, 9},
-        "the caller's hand-back keeps only A out while it is held");
-    held.rest({});
-    check(!held.any() && held.mask({button_a, 0, 0, 0, 0, 0, 0}) == lease::Pad{button_a, 0, 0, 0, 0, 0, 0},
-        "once A rests, a new press passes");
-}
-
-void capture_lost_source_bound() {
-    start("a lost stream's release ends quarantined at the bound");
-    CaptureRig rig; rig.capturing(); rig.release();
-    const auto publications = rig.policy.state().publications;
-    rig.epoch = 92;
-    check(!rig.publish({button_a, 0, 0, 0, 0, 0, 0}).suppress, "a new epoch is never rewritten");
-    const auto started = rig.now;
-    check(rig.policy.state().phase == capture::Phase::releasing && rig.policy.state().quarantined,
-        "the old stream's debt is quarantined");
-    rig.policy.sync(started + capture::Capture::maximum_release_ms - 1, false);
-    check(rig.policy.state().phase == capture::Phase::releasing && rig.policy.state().debt, "inside its bound it waits");
-    CaptureRig present; present.capturing(); present.release();
-    (void)present.publish({button_a, 0, 0, 0, 0, 0, 0});
-    present.policy.sync(present.now + capture::Capture::maximum_release_ms, true);
-    check(present.policy.state().phase == capture::Phase::releasing,
-        "a present stream finishes only on a report, which carries its hand-back");
-    rig.policy.sync(started + capture::Capture::maximum_release_ms, false);
-    const auto& receipt = rig.policy.state();
-    check(receipt.phase == capture::Phase::complete && !receipt.debt && receipt.quarantined &&
-        receipt.neutral_releases == 0 && receipt.publications == publications,
-        "at the bound it ends quarantined, without a neutral release");
-    check(rig.policy.acknowledge(rig.key), "the ended capture acknowledges");
-}
-
 void capture_interfered_release() {
     start("an interfered release leaves held controls to the caller and still sees rest");
     CaptureRig rig; rig.capturing(); rig.release();
@@ -735,7 +687,6 @@ void capture_interfered_release() {
 void capture_neutral_write_rearms() {
     start("a full neutral report during a release holds every control again");
     CaptureRig rig; rig.capturing(); rig.release();
-    const auto started = rig.now + 1;
     capture::Held stick; stick.left_stick = true;
     check(rig.publish({0, 0, 0, 20000, 0, 0, 0}).held == stick, "only the pushed stick stays held");
     rig.policy.continuation_result(rig.key, true);
@@ -746,10 +697,6 @@ void capture_neutral_write_rearms() {
         "A, handed back before, now stays out until it rests");
     check(rig.policy.retain_neutralization(rig.key) && rig.policy.held() == capture::Held::all(),
         "a stale-stage neutral fallback re-arms every control too");
-    rig.now = started + capture::Capture::maximum_release_ms - 1;
-    plan = rig.publish({button_a, 0, 0, 0, 0, 0, 0});
-    check(plan.release && plan.held == capture::Held{button_a},
-        "re-arming never moves the bound: the release still ends there and hands A to the caller");
 }
 }
 
@@ -774,8 +721,6 @@ int main() {
     deadline_overflow();
     capture_rest_admission();
     capture_held_hand_back();
-    capture_release_bound();
-    capture_lost_source_bound();
     capture_interfered_release();
     capture_neutral_write_rearms();
     std::cout << "input lease policy: " << cases << " cases, " << checks << " checks passed\n";

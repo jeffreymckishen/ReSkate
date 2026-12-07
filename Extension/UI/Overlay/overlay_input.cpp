@@ -8,7 +8,7 @@
 #include "Engine/Game/Input/bmx_input_sample.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
 #include "Engine/Game/Input/owned_menu_input.h"
-#include "Extension/Skater/input_publication_gate.h"
+#include "Extension/Input/native_menu_observation.h"
 
 using namespace dingosdk::overlay::detail;
 namespace dingosdk::overlay::detail {
@@ -331,8 +331,12 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         }
         const bool countdown = game::owned_menu_countdown_capture(
             dingosdk::throwdowns::kit::match().input_lock,challenge_panel_owns_input());
-        const bool freecam_capture = s.freecam_controller_active.load(std::memory_order_relaxed) ||
-                                     s.prompt_input_active.load(std::memory_order_relaxed) || bmx_input_capture_active();
+        // BMX's own capture stands aside under a known-open game menu and for Escape, as freecam's does.
+        const bool freecam_capture = ((s.freecam_controller_active.load(std::memory_order_relaxed) ||
+                                       bmx_input_capture_active()) &&
+                                     !native_menu_observation::known_open(GetTickCount64()) &&
+                                     wp != VK_ESCAPE) ||
+                                     s.prompt_input_active.load(std::memory_order_relaxed);
         if (countdown || freecam_capture) release_game_buttons(window, previous);
         const bool capture = owns_pointer() || (countdown && wp != VK_ESCAPE && !console_toggle_key(message, wp, lp));
         if ((capture || freecam_capture) && is_input(message) &&
@@ -505,6 +509,32 @@ void begin_input_access() noexcept { ++detail::overlay_input_access; }
 void end_input_access() noexcept { --detail::overlay_input_access; }
 std::uint64_t controls_touched_at() noexcept { return detail::controls_at.load(std::memory_order_relaxed); }
 void note_joystick(std::uint32_t buttons, const std::array<float, 6>& axes) noexcept { detail::note_pad(5, buttons, axes); }
+int first_xinput_slot() noexcept {
+    const auto slots = xinput_slots().connected.load();
+    for (int i = 0; i < XUSER_MAX_COUNT; ++i) if (slots & (1u << i)) return i;
+    return -1;
+}
+bool set_controller_rumble(int slot, float low, float high) noexcept {
+    if (slot < 0 || slot >= XUSER_MAX_COUNT) return false;
+    using SetState = DWORD (WINAPI*)(DWORD, XINPUT_VIBRATION*);
+    static const auto set_state = []() -> SetState {
+        for (const auto name : {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"}) {
+            const auto module = LoadLibraryExW(name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if (!module) continue;
+            const auto entry = GetProcAddress(module, "XInputSetState");
+            if (entry) {
+                SetState fn{};
+                static_assert(sizeof(fn) == sizeof(entry));
+                std::memcpy(&fn, &entry, sizeof(fn));
+                return fn;
+            }
+            FreeLibrary(module);
+        }
+        return nullptr;
+    }();
+    XINPUT_VIBRATION motors{static_cast<WORD>(low * 65535.0f), static_cast<WORD>(high * 65535.0f)};
+    return set_state && set_state(static_cast<DWORD>(slot), &motors) == ERROR_SUCCESS;
+}
 Gamepad read_gamepad(int controller) {
     detail::OverlayInputAccess access;
     auto sample = controller < 0 ? read_controller_sample() : ControllerSample{};
@@ -587,26 +617,14 @@ BmxInputSample read_bmx_input(bool keyboard_fallback) noexcept {
 } // namespace dingosdk::overlay
 
 extern "C" void DingoSDKOverlaySetFreecamInputCapture(bool active) {
-    bool previous{};
-    {
-        dingosdk::native_input_pulse::PublicationScope publication;
-        if (!publication.owns()) return;
-        previous = state().freecam_controller_active.exchange(active, std::memory_order_relaxed);
-        if (previous != active) dingosdk::native_input_pulse::publication_changed(publication);
-    }
+    const bool previous = state().freecam_controller_active.exchange(active, std::memory_order_relaxed);
     if (previous != active)
         dingosdk::logging::printf(dingosdk::logging::Level::info, dingosdk::logging::Channel::input,
             "Freecam controller input capture %s.", active ? "enabled" : "disabled");
 }
 
 extern "C" void DingoSDKOverlaySetPromptInputCapture(bool active) {
-    bool before{};
-    {
-        dingosdk::native_input_pulse::PublicationScope publication;
-        if (!publication.owns()) return;
-        before = state().prompt_input_active.exchange(active, std::memory_order_relaxed);
-        if (before != active) dingosdk::native_input_pulse::publication_changed(publication);
-    }
+    const bool before = state().prompt_input_active.exchange(active, std::memory_order_relaxed);
     if (before == active) return;
     // For the log: which of the ways input can be kept from the game the game actually read
     // its controller by while it was held. All zero means it reads some other way, and the

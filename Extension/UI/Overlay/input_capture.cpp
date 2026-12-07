@@ -1,10 +1,15 @@
+#include "Extension/Input/native_input_source.h"
+#include "Extension/Input/native_input_capture.h"
+#include "Extension/Input/input_publication.h"
+#include "Extension/Input/pad_output_publication.h"
 #include "Engine/Core/Log/logging.h"
+#include "Engine/Game/Input/plugin_input_policy.h"
+#include "Extension/Input/native_menu_observation.h"
 #include "overlay_internal.h"
 #include "input_capture.h"
 #include "held_input.h"
 #include "scripted_pad.h"
 #include "Extension/Skater/native_input_pulse.h"
-#include "Extension/Skater/input_publication_gate.h"
 #include "Engine/Game/Input/pad_output.h"
 #include "Extension/UI/NativeMenu/throwdown_menu.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
@@ -31,12 +36,13 @@ namespace dingosdk::overlay::detail {
 // Window messages do not cover the game's independently polled input devices.
 // Only the overlay's own Win32 backend and binding reader may bypass these gates.
 thread_local HRAWINPUT noted_raw_input = nullptr;
-std::atomic<ULONGLONG> mode_input_paused_until{};
-std::atomic<std::uint16_t> mode_hidden_buttons{}, mode_held_buttons{};
+native_input_source::PublishedAtomic<ULONGLONG> mode_input_paused_until{};
+native_input_source::PublishedAtomic<std::uint16_t> mode_hidden_buttons{}, mode_held_buttons{};
 std::atomic<int> mode_mouse_wheel{};
-std::atomic<bool> challenge_menu_capture{};
-std::atomic<bool> challenge_native_panel{};
-std::atomic<bool> challenge_menu_release{};
+native_input_source::PublishedAtomic<bool> challenge_menu_capture{};
+native_input_source::PublishedAtomic<bool> challenge_native_panel{};
+native_input_source::PublishedAtomic<bool> challenge_menu_release{};
+native_input_source::PublishedAtomic<bool> countdown_capture{};
 bool suppress_challenge_menu() noexcept {
     return !overlay_input_access && (challenge_menu_capture.load(std::memory_order_relaxed) || challenge_menu_release.load(std::memory_order_relaxed));
 }
@@ -52,7 +58,9 @@ bool challenge_panel_owns_input() noexcept {
 // window's messages.
 std::array<std::atomic<std::uint64_t>, 4> hidden_keys{};
 bool key_hidden(unsigned key) noexcept {
-    return key < 256 && !overlay_input_access && (hidden_keys[key / 64].load(std::memory_order_relaxed) >> (key % 64) & 1) != 0;
+    return key != VK_ESCAPE && key < 256 && !overlay_input_access &&
+        (hidden_keys[key / 64].load(std::memory_order_relaxed) >> (key % 64) & 1) != 0 &&
+        !native_menu_observation::known_open(GetTickCount64());
 }
 namespace {
 // A raw keyboard packet the game is not to have: a hidden key's press, and its release too when the
@@ -88,7 +96,9 @@ void hide_mouse_presses(RAWMOUSE& mouse) noexcept {
 // times a second, and the view stuck and jumped with it). The movement is taken out of the packet;
 // true when nothing is left in it for the game (no button either), so that it is not handed over.
 bool held_mouse_packet(RAWMOUSE& mouse) noexcept {
-    if (overlay_input_access || GetTickCount64() >= state().pointer_held_until.load(std::memory_order_relaxed)) return false;
+    const auto now = GetTickCount64();
+    if (overlay_input_access || now >= state().pointer_held_until.load(std::memory_order_relaxed) ||
+        native_menu_observation::known_open(now)) return false;
     mouse.lLastX = 0;
     mouse.lLastY = 0;
     return mouse.usButtonFlags == 0;
@@ -101,9 +111,9 @@ bool scan_hidden(DWORD scan) noexcept {
 }
 namespace {
 std::atomic<unsigned> prompt_xinput{}, prompt_direct{}, prompt_hid{}, prompt_raw{};
-std::atomic<std::uint64_t> bmx_capture_until{};
-std::atomic<std::uint64_t> bmx_interaction_until{};
-std::atomic<std::uint64_t> bmx_quick_switch_until{};
+native_input_source::PublishedAtomic<std::uint64_t> bmx_capture_until{};
+native_input_source::PublishedAtomic<std::uint64_t> bmx_interaction_until{};
+native_input_source::PublishedAtomic<std::uint64_t> bmx_quick_switch_until{};
 // A read the game made while a card held its input: counted, by the way it read.
 void note_prompt_read(std::atomic<unsigned>& count) {
     if (!overlay_input_access && state().prompt_input_active.load(std::memory_order_relaxed)) count.fetch_add(1, std::memory_order_relaxed);
@@ -121,13 +131,46 @@ bool mode_input_capture_active() noexcept {
         (hidden & mode_held_buttons.load(std::memory_order_relaxed)) ||
         (hidden && bmx_private_pad_reserved());
 }
+// The two reasons the game's polled input is taken from it. ReSkate's own: one of its menus has the
+// cursor, a prompt is up, or a countdown holds the input. Gameplay's: the free camera has the pad, or a
+// plugin paused the input or holds buttons down. The first is as it always was. The second stops while
+// a game menu is known to be open, and never takes the game's menu controls.
+bool trusted_polled_capture() {
+    countdown_capture.store(game::owned_menu_countdown_capture(
+        throwdowns::kit::match().input_lock, challenge_panel_owns_input()), std::memory_order_relaxed);
+    return owns_menu_cursor(state()) || state().prompt_input_active.load(std::memory_order_relaxed) ||
+        countdown_capture.load(std::memory_order_relaxed);
+}
+// The game's menu controls (the pad's Start, the keyboard's Escape) reach the game while only gameplay
+// input is kept from it. They do not while one of ReSkate's own menus holds the input, or while the
+// challenge panel keeps them for itself.
+bool trusted_capture_flags() noexcept {
+    const auto& s = state();
+    return (s.input_attached.load() && !s.stop.load() && !s.failed.load() && interactive_visible(s)) ||
+        s.prompt_input_active.load() || countdown_capture.load();
+}
+bool menu_controls_pass() { return !trusted_polled_capture() && !suppress_challenge_menu(); }
+bool gameplay_capture() noexcept {
+    const auto now = GetTickCount64();
+    return state().freecam_controller_active.load(std::memory_order_relaxed) ||
+        now < mode_input_paused_until.load(std::memory_order_relaxed) ||
+        (mode_hidden_buttons.load(std::memory_order_relaxed) & mode_held_buttons.load(std::memory_order_relaxed));
+}
+std::uint16_t gameplay_hidden_buttons() noexcept {
+    const auto hidden = mode_hidden_buttons.load(std::memory_order_relaxed);
+    return hidden && !native_menu_observation::known_open(GetTickCount64()) ? hidden : 0;
+}
+// BMX: the polled input's capture by category. ReSkate's own menus, prompts and countdowns take all
+// of it; gameplay's captures (the free camera, a paused input, held buttons, the private pad's
+// hidden buttons) and BMX's own riding and interaction captures stand aside while a game menu is
+// known to be open.
 input::BmxNativeCapture polled_capture() {
     const auto error = GetLastError();
+    const bool open = native_menu_observation::known_open(GetTickCount64());
+    const bool private_hidden = mode_hidden_buttons.load(std::memory_order_relaxed) && bmx_private_pad_reserved();
     const auto capture = overlay_input_access ? input::BmxNativeCapture::none : input::bmx_native_capture(false,
-        owns_menu_cursor(state()) || mode_input_capture_active(),
-        state().freecam_controller_active.load(std::memory_order_relaxed),
-        state().prompt_input_active.load(std::memory_order_relaxed), bmx_input_capture_active(),
-        bmx_interaction_capture_active());
+        trusted_polled_capture() || (!open && (gameplay_capture() || private_hidden)), false, false,
+        bmx_input_capture_active() && !open, bmx_interaction_capture_active() && !open);
     SetLastError(error);
     return capture;
 }
@@ -141,7 +184,7 @@ struct PrivateBoardInputReport {
 struct PrivateBoardReadinessCount {std::uint64_t count{},deferred{},first_ms{},last_ms{};};
 struct PrivateBoardInputBridge {
     std::atomic<bool> bound{};
-    native_input_pulse::PublicationAtomic<bool> requested{};
+    native_input_source::PublishedAtomic<bool> requested{};
     SRWLOCK lock=SRWLOCK_INIT;
     bridge_policy::Pulse pulse;
     std::array<PrivateBoardReadinessCount,static_cast<unsigned>(bridge_policy::ReadinessReason::count)> readiness_counts{};
@@ -411,6 +454,9 @@ bool bmx_interaction_capture_active() noexcept {
         s.started.load(std::memory_order_relaxed)&&!s.stop.load(std::memory_order_relaxed)&&
         !s.failed.load(std::memory_order_relaxed));
 }
+bool block_polled_key(unsigned key) {
+    return block_polled_input() && (key != VK_ESCAPE || !menu_controls_pass());
+}
 
 void note_input_record(const RAWINPUT& record) noexcept;
 HeldInput& held_input() { static auto* value = new HeldInput; return *value; }
@@ -435,7 +481,7 @@ struct InputCaptureHooks {
     static constexpr std::size_t device_slots = 8;
     std::array<Hook, device_slots> device_state, device_data, device_format;
     struct Format {
-        DWORD size{}; std::vector<DIOBJECTDATAFORMAT> objects;
+        DWORD size{}; bool keyboard{}; std::vector<DIOBJECTDATAFORMAT> objects;
         bool gamepad{};std::vector<DWORD> north_offsets;
     };
     std::mutex formats_mutex;
@@ -456,8 +502,8 @@ BOOLEAN __stdcall captured_hid_attributes(HANDLE file, PHIDD_ATTRIBUTES attribut
     SetLastError(error);
     return result;
 }
-std::atomic<dingosdk::overlay::GamepadFilter>& gamepad_filter() {
-    static std::atomic<dingosdk::overlay::GamepadFilter> value{};
+native_input_source::PublishedAtomic<dingosdk::overlay::GamepadFilter>& gamepad_filter() {
+    static native_input_source::PublishedAtomic<dingosdk::overlay::GamepadFilter> value{};
     return value;
 }
 void neutral_hid(const InputCaptureHooks::HidRead& read, DWORD size) {
@@ -472,7 +518,10 @@ void neutral_hid(const InputCaptureHooks::HidRead& read, DWORD size) {
     // here, and placed a session marker whenever a menu took the input. (Nothing is asked of
     // the game's handle for this: 2.0.4 did, as the pad was first read.)
     const bool bluetooth = playstation_bluetooth(size);
-    if(!input::bmx_filter_playstation_report(read.kind,bluetooth,bytes,size,capture))return;
+    // The pad's own buttons are read before the BMX filter rewrites the report. The filter parses
+    // the same report again and empties one it cannot parse, so that case is not passed on as it came.
+    const auto physical = parse_playstation_report(read.kind, bluetooth, bytes, size);
+    if(!input::bmx_filter_playstation_report(read.kind,bluetooth,bytes,size,capture)||!physical)return;
     // (Which layout a DualSense's report 0x01 has is told as the parser tells it, by what is in the
     // report: playstation_report.h dualsense_usb_layout.)
     const bool sense_full = read.kind == PlayStationPad::dualsense &&
@@ -480,6 +529,13 @@ void neutral_hid(const InputCaptureHooks::HidRead& read, DWORD size) {
     if(menu) {
         const unsigned offset=bytes[0]==0x31?2:bytes[0]==0x11?3:1;
         bytes[offset+(sense_full?8:5)]&=std::uint8_t{0xdf}; // Options/Start only.
+    }
+    // Options, the report's Start, stays as the pad has it while only gameplay or BMX input is kept
+    // from the game (the bit the branch above clears for the challenge panel).
+    if ((capture==input::BmxNativeCapture::all||capture==input::BmxNativeCapture::controls) && menu_controls_pass() &&
+        (physical->buttons & input::menu_button)) {
+        const unsigned offset=bytes[0]==0x31?2:bytes[0]==0x11?3:1;
+        bytes[offset+(sense_full?8:5)]|=std::uint8_t{0x20};
     }
     refresh_playstation_bluetooth_crc(bytes, size);
     static std::atomic<bool> reported{};
@@ -526,6 +582,7 @@ void dark_pop_hide_hat(std::uint8_t& byte) noexcept;
 void hide_hid_dpad(const InputCaptureHooks::HidRead& read, DWORD size) {
     if (overlay_input_access || bmx_input_capture_active() || bmx_interaction_capture_active() ||
         !read.buffer || size > read.capacity || read.kind == PlayStationPad::none) return;
+    if (native_menu_observation::known_open(GetTickCount64())) return; // the game's menu has the D-pad
     auto* bytes = static_cast<std::uint8_t*>(read.buffer);
     const bool bluetooth = playstation_bluetooth(size);
     if (!parse_playstation_report(read.kind, bluetooth, bytes, size)) return;
@@ -544,7 +601,7 @@ void hide_hid_dpad(const InputCaptureHooks::HidRead& read, DWORD size) {
 // DualShock 4 or DualSense read natively still reached the game with them (D-pad right opened Quick
 // Drop while the Filmer had it).
 void hide_hid_buttons(const InputCaptureHooks::HidRead& read, DWORD size) {
-    const auto hidden = mode_hidden_buttons.load(std::memory_order_relaxed);
+    const auto hidden = gameplay_hidden_buttons();
     if (!hidden || overlay_input_access || !read.buffer || size > read.capacity || read.kind == PlayStationPad::none) return;
     // A playing script's presses (the room walk's) pass, as they do on XInput, where the scripted pad is answered first.
     if (stand_in_connected()) return;
@@ -561,14 +618,15 @@ bool output_allowed() noexcept {
     DWORD process{};
     const auto window = GetForegroundWindow();
     return window && GetWindowThreadProcessId(window, &process) && process == GetCurrentProcessId() &&
+        !native_menu_observation::known_open(GetTickCount64()) &&
         !block_polled_input() && !owns_menu_cursor(state()) && multiplayer::native_throwdown_gameplay_input_allowed();
 }
 void replace_pad(unsigned controller, dingosdk::overlay::GamepadValues& pad) noexcept {
     if (overlay_input_access) return;
     const auto saved_error = GetLastError();
-    const auto output = input::pad_outputs().read(controller, GetTickCount64(), output_allowed());
+    const auto output = native_input_source::read_pad_output(controller, GetTickCount64(), output_allowed());
     SetLastError(saved_error);
-    if (output) pad = {output->buttons, output->left_trigger, output->right_trigger,
+    if (output) pad = {input::preserve_menu_button(pad.buttons, output->buttons), output->left_trigger, output->right_trigger,
         output->left_x, output->left_y, output->right_x, output->right_y};
 }
 void filter_hid(const InputCaptureHooks::HidRead& read, DWORD size) noexcept {
@@ -589,7 +647,8 @@ void filter_hid(const InputCaptureHooks::HidRead& read, DWORD size) noexcept {
         OverlayInputAccess access;
         filter(hid_filter_slot, pad);
     }
-    const PlayStationGamepad replacement{pad.buttons, pad.left_trigger, pad.right_trigger, pad.left_x, pad.left_y, pad.right_x, pad.right_y};
+    const PlayStationGamepad replacement{input::preserve_menu_button(before.buttons, pad.buttons),
+        pad.left_trigger, pad.right_trigger, pad.left_x, pad.left_y, pad.right_x, pad.right_y};
     if (replace_playstation_report(read.kind, bluetooth, bytes, size, replacement)) refresh_playstation_bluetooth_crc(bytes, size);
 }
 // A finished native PlayStation read of the game's: neutral while a menu holds the input, else
@@ -617,7 +676,7 @@ void handle_hid(const InputCaptureHooks::HidRead& read, DWORD size) noexcept {
         // or camera that holds the input (block_polled_input) discards every plugin replacement,
         // so returning to play needs a fresh publication.
         if(capture==input::BmxNativeCapture::interaction)filter_hid(read,size);
-        else (void)input::pad_outputs().read(input::PadOutputs::playstation,GetTickCount64(),false);
+        else (void)native_input_source::read_pad_output(input::PadOutputs::playstation,GetTickCount64(),false);
         neutral_hid(read,size);
     }
     // A scripted press (the character room's walk: RB from page to page) reaches a PlayStation pad the game reads itself too,
@@ -802,7 +861,7 @@ void filter_pad(bool outer, DWORD user, XINPUT_STATE* output) noexcept {
         OverlayInputAccess access;
         filter(static_cast<unsigned>(user), pad);
     }
-    g.wButtons = pad.buttons;
+    g.wButtons = input::preserve_menu_button(g.wButtons, pad.buttons);
     g.bLeftTrigger = pad.left_trigger;
     g.bRightTrigger = pad.right_trigger;
     g.sThumbLX = pad.left_x;
@@ -811,7 +870,7 @@ void filter_pad(bool outer, DWORD user, XINPUT_STATE* output) noexcept {
     g.sThumbRY = pad.right_y;
     // Synthetic changes must be noticed even when the physical packet stays unchanged.
     // Keep physical packet numbers when no replacement is active.
-    if (input::pad_outputs().read(static_cast<unsigned>(user), GetTickCount64(), true))
+    if (native_input_source::read_pad_output(static_cast<unsigned>(user), GetTickCount64(), true))
         output->dwPacketNumber = static_cast<DWORD>(GetTickCount64());
 }
 // Another program's hook on XInput that was put in front of the capture's own after it was
@@ -842,12 +901,6 @@ bool input_pulse_available() noexcept {
         !gamepad_filter().load(std::memory_order_acquire) && !native_pad_authorship() &&
         !scripted_pad_active();
 }
-void set_gamepad_filter_locked(const native_input_pulse::PublicationScope& scope,
-    GamepadFilter filter, bool aggregate_changed) noexcept {
-    if (!scope.owns()) return;
-    const auto before = gamepad_filter().exchange(filter, std::memory_order_acq_rel);
-    if (before != filter || aggregate_changed) native_input_pulse::publication_changed(scope);
-}
 
 bool copy_xinput(const XINPUT_STATE* input, XINPUT_STATE& output) noexcept {
     __try { output = *input; return true; }
@@ -859,14 +912,17 @@ bool copy_xinput(const XINPUT_STATE* input, XINPUT_STATE& output) noexcept {
 // BMX's interaction capture still lets replacements through filter_pad.
 void discard_held_pad_outputs(input::BmxNativeCapture capture) noexcept {
     if (capture == input::BmxNativeCapture::all || capture == input::BmxNativeCapture::controls)
-        (void)input::pad_outputs().read(0, GetTickCount64(), false);
+        (void)native_input_source::read_pad_output(0, GetTickCount64(), false);
 }
 
 // Both wrapper lanes share this derivation. Normal reports stay local until the
 // shared finalizer commits them. The explicit legacy private branch keeps its
 // live-buffer offers. Original calls and extension callbacks never hold the gate.
+// sdk_written tells the source's capture finalizer that ReSkate itself wrote this
+// report (a script's walk or the private lanes), so a capture leaves it as it is.
 DWORD finish_game_pad(native_input_pulse::Poll& poll, bool outer, DWORD user,
-    DWORD original_result, std::uint64_t original_ms, XINPUT_STATE* output) noexcept {
+    DWORD original_result, std::uint64_t original_ms, XINPUT_STATE* output, bool* sdk_written) noexcept {
+    *sdk_written = false;
     XINPUT_STATE raw_state{};
     const bool original_output_known = original_result == ERROR_SUCCESS && output && copy_xinput(output, raw_state);
     const auto raw_pad = original_output_known ? raw_state.Gamepad : XINPUT_GAMEPAD{};
@@ -875,26 +931,32 @@ DWORD finish_game_pad(native_input_pulse::Poll& poll, bool outer, DWORD user,
     note_private_bmx_original_xinput(user, original_result, original_output_known ? &raw_state : nullptr);
     note_human_native_original(outer, user, original_result, original_output_known ? &raw_state : nullptr);
     if (!outer) return original_result;
+    // This poll's own reads retire a plugin's pad replacement that has expired or is no longer
+    // allowed, and retiring one publishes. Do that before the stage's revision is read, so the
+    // finalizer does not take this poll's own change for a foreign one and blank the report.
+    (void)native_input_source::read_pad_output(static_cast<unsigned>(user), GetTickCount64(), output_allowed());
 
-    auto capture = input::BmxNativeCapture::all;
+    auto capture = input::BmxNativeCapture::none;
     std::uint16_t hidden{};
-    bool private_reserved = true;
-    bool snapshot_known{};
+    bool private_reserved{};
     std::uint64_t authored_deadline{};
     std::uint64_t staged_revision{};
     {
-        native_input_pulse::PublicationScope snapshot;
-        if (snapshot.owns()) {
-            snapshot_known = true;
-            capture = polled_capture();
-            hidden = static_cast<std::uint16_t>(mode_hidden_buttons.load(std::memory_order_relaxed) |
-                (suppress_challenge_menu() ? XINPUT_GAMEPAD_START : 0));
-            private_reserved = bmx_private_pad_reserved();
-            authored_deadline = native_pad_deadline();
-            staged_revision = native_input_pulse::publication_revision(snapshot);
-        }
+        // One consistent view of the flags and the revision they were read at. Nothing here
+        // depends on owns(): a stubbed gate in the overlay tests never owns it.
+        native_input_source::PublicationScope snapshot;
+        capture = polled_capture();
+        hidden = static_cast<std::uint16_t>(gameplay_hidden_buttons() |
+            (suppress_challenge_menu() ? XINPUT_GAMEPAD_START : 0));
+        private_reserved = bmx_private_pad_reserved();
+        authored_deadline = native_pad_deadline();
+        staged_revision = native_input_source::publication_revision();
     }
-    if (snapshot_known && private_reserved) {
+    // The game's menu control (Start/Options) still reaches it under a gameplay or BMX
+    // capture, unless one of ReSkate's own menus or the challenge panel holds the input.
+    const bool start_passes = (capture == input::BmxNativeCapture::all || capture == input::BmxNativeCapture::controls) &&
+        menu_controls_pass();
+    if (private_reserved) {
         // Existing private diagnostics record their own live-buffer offers.
         // Keep that ordering and their receipts intact; they never supply
         // generic source or capture authority, including a neutral release.
@@ -903,6 +965,7 @@ DWORD finish_game_pad(native_input_pulse::Poll& poll, bool outer, DWORD user,
                 discard_held_pad_outputs(capture);
                 if (capture == input::BmxNativeCapture::interaction) filter_pad(true, user, output);
                 input::bmx_filter_native_pad(output->Gamepad, capture);
+                if (start_passes) output->Gamepad.wButtons |= static_cast<WORD>(raw_pad.wButtons & input::menu_button);
             } else game_pad_read(user, output);
             if (hidden) output->Gamepad.wButtons &= static_cast<WORD>(~hidden);
             output->dwPacketNumber ^= input::bmx_native_packet_tag(capture, hidden);
@@ -912,25 +975,29 @@ DWORD finish_game_pad(native_input_pulse::Poll& poll, bool outer, DWORD user,
         }
         native_input_pulse::finish_private(poll, outer, user, original_result,
             original_ms, raw_packet, raw_pad, original_result, output, original_output_known);
+        // The private lanes wrote this report; a source capture must not replace it.
+        *sdk_written = true;
         return original_result;
     }
     XINPUT_STATE candidate = raw_state;
-    // Scripts compare the input revision under their own token and return only
-    // their own resulting revision. A foreign change cannot bless stale flags.
-    const bool scripted = output && staged_revision && !private_reserved && scripted_pad(user, candidate, staged_revision);
+    const bool scripted = output && !private_reserved && scripted_pad(user, candidate, sdk_written);
+    // A scripted report is not built from the flags read at the snapshot, so it does not
+    // fall back to a stale stage: any publication up to here, the script's own included,
+    // is taken in. A change after this point still yields the neutral fallback.
+    if (scripted) staged_revision = native_input_source::publication_revision();
     const auto returned_result = scripted ? ERROR_SUCCESS : original_result;
     if (!scripted && original_output_known) {
         if (capture != input::BmxNativeCapture::none) {
-            // Without a snapshot the capture is only the fail-closed default, not a menu seen.
-            if (snapshot_known) discard_held_pad_outputs(capture);
+            discard_held_pad_outputs(capture);
             if (capture == input::BmxNativeCapture::interaction) filter_pad(true, user, &candidate);
             input::bmx_filter_native_pad(candidate.Gamepad, capture);
+            if (start_passes) candidate.Gamepad.wButtons |= static_cast<WORD>(raw_pad.wButtons & input::menu_button);
         } else game_pad_read(user, &candidate);
         if (hidden) candidate.Gamepad.wButtons &= static_cast<WORD>(~hidden);
         candidate.dwPacketNumber ^= input::bmx_native_packet_tag(capture, hidden);
     }
     native_input_pulse::prepare_finish(poll);
-    native_input_pulse::PublicationScope publication;
+    native_input_source::PublicationScope publication;
     // A deadline can elapse without another script call to change the revision.
     // Expired scripted success uses the same bounded stale-stage fallback.
     if (scripted && !scripted_pad_active()) staged_revision = 0;
@@ -942,12 +1009,38 @@ DWORD finish_game_pad(native_input_pulse::Poll& poll, bool outer, DWORD user,
         staged_revision, output, !scripted && input_pulse_available(), original_output_known);
 }
 
+namespace {
+input_lease::Pad passive_pad(const XINPUT_GAMEPAD& pad) noexcept {
+    return {pad.wButtons, pad.bLeftTrigger, pad.bRightTrigger,
+        pad.sThumbLX, pad.sThumbLY, pad.sThumbRX, pad.sThumbRY};
+}
+bool capture_publish(void* destination, std::uint32_t packet, const input_lease::Pad& pad) noexcept {
+    if (!destination) return false;
+    const XINPUT_STATE value{packet, {pad.buttons, pad.left_trigger, pad.right_trigger,
+        pad.left_x, pad.left_y, pad.right_x, pad.right_y}};
+    __try { *static_cast<XINPUT_STATE*>(destination) = value; return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+#if defined(DINGOSDK_INPUT_SOURCE_TEST)
+std::atomic<unsigned> passive_copy_calls{};
+#endif
+bool passive_copy(const XINPUT_STATE* source, XINPUT_STATE& target) noexcept {
+#if defined(DINGOSDK_INPUT_SOURCE_TEST)
+    passive_copy_calls.fetch_add(1, std::memory_order_relaxed);
+#endif
+    if (!source) return false;
+    __try { target = *source; return true; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+}
 template<std::size_t I>
 DWORD WINAPI captured_front(DWORD user, XINPUT_STATE* output) {
     const auto entry_error = GetLastError();
     const bool outer = overlay_input_access == 0;
     native_input_pulse::Poll pulse_poll;
     native_input_pulse::begin(outer, user, pulse_poll);
+    native_input_source::Poll passive_poll;
+    native_input_source::begin(outer, user, passive_poll);
     note_prompt_read(prompt_xinput);
     DWORD result;
     { // It may go on to XInput's own entry point, which is hooked as well.
@@ -957,10 +1050,19 @@ DWORD WINAPI captured_front(DWORD user, XINPUT_STATE* output) {
     }
     const auto original_error = GetLastError();
     const auto original_ms = GetTickCount64();
+    XINPUT_STATE raw{};
+    const bool raw_known = passive_poll.observed() && result == ERROR_SUCCESS && passive_copy(output, raw);
+    const auto staged_revision = passive_poll.observed() ? native_input_source::publication_revision() : 0;
+    bool sdk_written{};
     // finish_game_pad also discards plugin pad replacements while a menu holds the input.
-    const auto returned_result = finish_game_pad(pulse_poll, outer, user, result, original_ms, output);
+    const auto returned_result = finish_game_pad(pulse_poll, outer, user, result, original_ms, output, &sdk_written);
+    XINPUT_STATE returned{};
+    const bool returned_known = passive_poll.observed() && returned_result == ERROR_SUCCESS && passive_copy(output, returned);
+    const auto published_result = native_input_source::finish_capture(passive_poll, result, raw_known,
+        raw.dwPacketNumber, passive_pad(raw.Gamepad), returned_result, returned_known,
+        returned.dwPacketNumber, passive_pad(returned.Gamepad), staged_revision, output, &capture_publish, sdk_written);
     SetLastError(original_error);
-    return returned_result;
+    return published_result;
 }
 void keep_xinput_capture_first() {
     auto& h = input_hooks();
@@ -989,15 +1091,19 @@ void keep_xinput_capture_first() {
 }
 SHORT WINAPI captured_async_key(int key) {
     const auto value = original<SHORT(WINAPI*)(int)>(input_hooks().async_key)(key);
-    return block_polled_input() || challenge_menu_key(key) || key_hidden(static_cast<unsigned>(key)) ? 0 : value;
+    return block_polled_key(static_cast<unsigned>(key)) || challenge_menu_key(key) || key_hidden(static_cast<unsigned>(key)) ? 0 : value;
 }
 SHORT WINAPI captured_key(int key) {
     const auto value = original<SHORT(WINAPI*)(int)>(input_hooks().key)(key);
-    return block_polled_input() || challenge_menu_key(key) || key_hidden(static_cast<unsigned>(key)) ? 0 : value;
+    return block_polled_key(static_cast<unsigned>(key)) || challenge_menu_key(key) || key_hidden(static_cast<unsigned>(key)) ? 0 : value;
 }
 BOOL WINAPI captured_keyboard(PBYTE keys) {
     const auto result = original<BOOL(WINAPI*)(PBYTE)>(input_hooks().keyboard)(keys);
-    if (result && keys && block_polled_input()) std::memset(keys, 0, 256);
+    if (result && keys && block_polled_input()) {
+        const auto escape = keys[VK_ESCAPE];
+        std::memset(keys, 0, 256);
+        if (menu_controls_pass()) keys[VK_ESCAPE] = escape;
+    }
     else if(result && keys && challenge_menu_key(VK_ESCAPE))keys[VK_ESCAPE]=0;
     if (result && keys)
         for (unsigned key = 0; key < 256; ++key)
@@ -1034,7 +1140,8 @@ UINT WINAPI captured_raw_data(HRAWINPUT input, UINT command, LPVOID data, PUINT 
             raw->data.keyboard={};raw->data.keyboard.VKey=255;
             raw->data.keyboard.Flags=RI_KEY_BREAK;raw->data.keyboard.Message=WM_KEYUP;
         } else if (capture==input::BmxNativeCapture::none||
-            (capture==input::BmxNativeCapture::interaction&&(mouse||keyboard))) {
+            (capture==input::BmxNativeCapture::interaction&&(mouse||keyboard))||
+            (keyboard && raw->data.keyboard.VKey == VK_ESCAPE && menu_controls_pass())) {
             if ((mouse || keyboard) && !overlay_input_access) held_input().seen(*raw);
         } else if(capture==input::BmxNativeCapture::interaction) {
             if(raw->header.dwType==RIM_TYPEHID&&result>=offsetof(RAWINPUT,data)+8&&
@@ -1211,7 +1318,11 @@ UINT WINAPI captured_raw_buffer(PRAWINPUT data, PUINT size, UINT header_size) {
                     write = align(write + bytes);
                     ++kept;
                 }
-            } else if ((mouse || keyboard) && held_input().release_only(*record)) {
+            } else if (const bool escape = keyboard && record->data.keyboard.VKey == VK_ESCAPE && menu_controls_pass();
+                       escape || ((mouse || keyboard) && held_input().release_only(*record))) {
+                // Escape stays the game's while only gameplay or BMX input is kept from it, and a key
+                // or button the game holds still comes up.
+                if (escape && !overlay_input_access) held_input().seen(*record);
                 // Kept records move forward over the dropped ones, in the same layout.
                 if (write != reinterpret_cast<std::uintptr_t>(record))
                     std::memmove(reinterpret_cast<void*>(write), record, bytes);
@@ -1346,8 +1457,8 @@ BOOL WINAPI captured_cursor_position(LPPOINT output) {
 // the landing stays hidden until it is really let go, so its release is never a tap. On the ground the D-pad is the
 // game's. ReSkate's own readers (overlay_input_access), which Dark Pop reads through, always get the real pad.
 struct DarkPopHide {
-    std::atomic<std::uint64_t> until{};   // GetTickCount64 the air lease runs to; 0 = no lease
-    std::atomic<bool> latched{};          // a hidden press is still held past the lease
+    native_input_source::PublishedAtomic<std::uint64_t> until{};   // GetTickCount64 the air lease runs to; 0 = no lease
+    native_input_source::PublishedAtomic<bool> latched{};          // a hidden press is still held past the lease
     std::atomic<std::uint64_t> hidden{};  // game polls changed so far (for the log)
 };
 DarkPopHide& dark_pop_hide() { static auto* value = new DarkPopHide; return *value; }
@@ -1355,21 +1466,13 @@ constexpr std::uint64_t dark_pop_air_lease = 120; // ms; the selector hook runs 
 constexpr WORD dark_pop_xinput_dpad = 0x0004 | 0x0002 | 0x0008; // XINPUT_GAMEPAD_DPAD_LEFT | DOWN | RIGHT
 // Whether the D-pad (Left, Down or Right, `down` = one of them is pressed in this poll) is hidden from this poll.
 bool dark_pop_hiding(bool down) noexcept {
-    native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return false;
     auto& h = dark_pop_hide();
     if (GetTickCount64() < h.until.load(std::memory_order_relaxed)) {
-        // A press let go in the air leaves nothing to carry past the landing.
-        if (h.latched.exchange(down, std::memory_order_relaxed) != down)
-            native_input_pulse::publication_changed(publication);
+        h.latched.store(down, std::memory_order_relaxed); // a press let go in the air leaves nothing to carry past the landing
         return down;
     }
     if (!h.latched.load(std::memory_order_relaxed)) return false;
-    if (!down) {
-        h.latched.store(false, std::memory_order_relaxed);
-        native_input_pulse::publication_changed(publication);
-        return false;
-    }
+    if (!down) { h.latched.store(false, std::memory_order_relaxed); return false; }
     return true;
 }
 // A PlayStation report's hat nibble: 0 up, 1 up-right, 2 right, 3 down-right, 4 down, 5 down-left, 6 left, 7 up-left,
@@ -1391,8 +1494,8 @@ std::atomic<std::uint64_t>& grind_stick_mirrored() { static std::atomic<std::uin
 // from the left stick) and whose up and down is the player's own, times `y_scale`, plus `y_add`. For 150 ms after the
 // player's right stick jumps (the flick of a pop) the game sees the stick as it is. `sent_*` is what the game last saw.
 struct GrindStickTurn {
-    std::atomic<bool> on{};
-    std::atomic<std::uint64_t> until{};
+    native_input_source::PublishedAtomic<bool> on{};
+    native_input_source::PublishedAtomic<std::uint64_t> until{};
     std::atomic<float> x{}, y_add{}, y_scale{1.0f};
     std::atomic<float> sent_x{}, sent_y{}, raw_y{};
     std::atomic<int> last_ry{0};
@@ -1424,8 +1527,8 @@ bool turn_grind_stick(XINPUT_GAMEPAD& pad) noexcept {
 // as the player's own left stick is at rest (a stick the player moves is theirs). `raw_*` is the player's own stick as
 // the last poll had it, for the trainer's own reads of the left stick.
 struct GrindStickLean {
-    std::atomic<bool> on{};
-    std::atomic<std::uint64_t> until{};
+    native_input_source::PublishedAtomic<bool> on{};
+    native_input_source::PublishedAtomic<std::uint64_t> until{};
     std::atomic<float> x{}, y{}, raw_x{}, raw_y{};
     std::atomic<std::uint64_t> given{0};
 };
@@ -1468,12 +1571,31 @@ void lean_grind_stick(XINPUT_GAMEPAD& pad) noexcept {
 // another program's XInput hook (Steam's overlay) answers the game first.
 void game_pad_read(DWORD user, XINPUT_STATE* output) noexcept {
     filter_pad(true, user, output);
+    // Dark Pop and the grind sticks are for riding: a game menu that is open has the pad as it is.
+    if (native_menu_observation::known_open(GetTickCount64())) return;
     if (dark_pop_hiding((output->Gamepad.wButtons & dark_pop_xinput_dpad) != 0)) {
         output->Gamepad.wButtons = static_cast<WORD>(output->Gamepad.wButtons & ~dark_pop_xinput_dpad);
         dark_pop_hide().hidden.fetch_add(1, std::memory_order_relaxed);
     }
     (void)turn_grind_stick(output->Gamepad);
     lean_grind_stick(output->Gamepad);
+}
+bool passive_source_available() noexcept {
+    const auto& s = state();
+    const auto now = GetTickCount64();
+    return s.started.load() && s.input_attached.load() && !s.stop.load() && !s.failed.load() &&
+        s.window.load() && !s.selected_window_destroyed.load() && !overlay_input_access &&
+        !mode_hidden_buttons.load() && !mode_held_buttons.load() &&
+        now >= mode_input_paused_until.load() && !suppress_challenge_menu() &&
+        !block_polled_input() && !overlay::interface_open() && !gamepad_filter().load() &&
+        now >= dark_pop_hide().until.load() && !dark_pop_hide().latched.load() &&
+        !(grind_stick_turn().on.load() && now < grind_stick_turn().until.load()) &&
+        !(grind_stick_lean().on.load() && now < grind_stick_lean().until.load()) &&
+        !scripted_pad_active() && !input::pad_outputs().active(now) &&
+        // BMX: a lease never observes a report that BMX's own captures, private lanes or
+        // native helpers wrote.
+        polled_capture() == input::BmxNativeCapture::none && !mode_input_capture_active() &&
+        !bmx_private_pad_reserved() && !native_pad_authorship();
 }
 template<std::size_t I, bool Extended = false>
 DWORD WINAPI captured_xinput(DWORD user, XINPUT_STATE* output) {
@@ -1482,6 +1604,8 @@ DWORD WINAPI captured_xinput(DWORD user, XINPUT_STATE* output) {
     const bool outer = overlay_input_access == 0;
     native_input_pulse::Poll pulse_poll;
     native_input_pulse::begin(outer, user, pulse_poll);
+    native_input_source::Poll passive_poll;
+    native_input_source::begin(outer, user, passive_poll);
     note_prompt_read(prompt_xinput);
     DWORD result;
     { // XInput exports can forward through another hooked XInput export.
@@ -1491,10 +1615,19 @@ DWORD WINAPI captured_xinput(DWORD user, XINPUT_STATE* output) {
     }
     const auto original_error = GetLastError();
     const auto original_ms = GetTickCount64();
+    XINPUT_STATE raw{};
+    const bool raw_known = passive_poll.observed() && result == ERROR_SUCCESS && passive_copy(output, raw);
+    const auto staged_revision = passive_poll.observed() ? native_input_source::publication_revision() : 0;
+    bool sdk_written{};
     // finish_game_pad also discards plugin pad replacements while a menu holds the input.
-    const auto returned_result = finish_game_pad(pulse_poll, outer, user, result, original_ms, output);
+    const auto returned_result = finish_game_pad(pulse_poll, outer, user, result, original_ms, output, &sdk_written);
+    XINPUT_STATE returned{};
+    const bool returned_known = passive_poll.observed() && returned_result == ERROR_SUCCESS && passive_copy(output, returned);
+    const auto published_result = native_input_source::finish_capture(passive_poll, result, raw_known,
+        raw.dwPacketNumber, passive_pad(raw.Gamepad), returned_result, returned_known,
+        returned.dwPacketNumber, passive_pad(returned.Gamepad), staged_revision, output, &capture_publish, sdk_written);
     SetLastError(original_error);
-    return returned_result;
+    return published_result;
 }
 template<std::size_t I>
 DWORD WINAPI captured_capabilities(DWORD user, DWORD flags, XINPUT_CAPABILITIES* output) {
@@ -1517,8 +1650,12 @@ template<std::size_t I>
 DWORD WINAPI captured_keystroke(DWORD user, DWORD reserved, PXINPUT_KEYSTROKE output) {
     const auto result = original<DWORD(WINAPI*)(DWORD, DWORD, PXINPUT_KEYSTROKE)>(
         input_hooks().xinput_keystroke[I])(user, reserved, output);
-    if (result == ERROR_SUCCESS && output && !input::bmx_native_dpad_keystroke(output->VirtualKey,polled_capture())) {
-        *output = {}; return ERROR_EMPTY;
+    if (result == ERROR_SUCCESS && output) {
+        // Start reaches the game under a gameplay or BMX capture, as it does in the pad's state.
+        const auto capture = polled_capture();
+        if (!input::bmx_native_dpad_keystroke(output->VirtualKey, capture) &&
+            !((capture == input::BmxNativeCapture::all || capture == input::BmxNativeCapture::controls) &&
+              output->VirtualKey == VK_PAD_START && menu_controls_pass())) { *output = {}; return ERROR_EMPTY; }
     }
     if(result==ERROR_SUCCESS && output && suppress_challenge_menu() && output->VirtualKey==VK_PAD_START) {
         *output={};return ERROR_EMPTY;
@@ -1526,7 +1663,7 @@ DWORD WINAPI captured_keystroke(DWORD user, DWORD reserved, PXINPUT_KEYSTROKE ou
     // The buttons a plugin keeps from the game: their presses and releases are not the game's either (a
     // menu of the game's that reads keystrokes, not the pad's state, still opened on them).
     if (result == ERROR_SUCCESS && output && !overlay_input_access) {
-        if (const auto hidden = mode_hidden_buttons.load(std::memory_order_relaxed)) {
+        if (const auto hidden = gameplay_hidden_buttons()) {
             WORD bit = 0;
             switch (output->VirtualKey) {
             case VK_PAD_A: bit = XINPUT_GAMEPAD_A; break;
@@ -1552,6 +1689,7 @@ DWORD WINAPI captured_keystroke(DWORD user, DWORD reserved, PXINPUT_KEYSTROKE ou
     // Preserve BMX's native D-pad route; Dark Pop owns these only outside that lease.
     if (result == ERROR_SUCCESS && output && !overlay_input_access && !bmx_input_capture_active() &&
         !bmx_interaction_capture_active() && output->VirtualKey >= 0x5811 && output->VirtualKey <= 0x5813 &&
+        !native_menu_observation::known_open(GetTickCount64()) &&
         dark_pop_hiding((output->Flags & XINPUT_KEYSTROKE_KEYUP) == 0)) { *output = {}; return ERROR_EMPTY; }
     return result;
 }
@@ -1577,6 +1715,10 @@ HRESULT STDMETHODCALLTYPE captured_device_format(void* device, const DIDATAFORMA
         // Typed joystick axes+POV distinguish a pad from keyboard scan-code
         // buttons and relative mouse buttons. No state-size-only inference.
         copy.gamepad=absolute_axis&&pov;
+        copy.keyboard = copy.size == 256 && copy.objects.size() == 256 &&
+            std::all_of(copy.objects.begin(), copy.objects.end(), [](const auto& object) {
+                return object.dwOfs < 256 && (object.dwType & DIDFT_BUTTON) != 0;
+            });
         std::lock_guard lock(input_hooks().formats_mutex);
         input_hooks().formats[device] = std::move(copy);
     }
@@ -1615,7 +1757,12 @@ HRESULT STDMETHODCALLTYPE captured_device_state(void* device, DWORD size, LPVOID
                 for(DWORD i=0;i<4;++i)remember(static_cast<DWORD>(offsetof(DIJOYSTATE,rgdwPOV))+i*sizeof(DWORD));
             }
         }
+        // A keyboard's Escape stays the game's while only gameplay input is kept from it. Only a
+        // keyboard's layout is known here: any other device's state is emptied whole.
+        const bool keyboard = found != input_hooks().formats.end() && found->second.keyboard && size == 256;
+        const std::uint8_t escape = keyboard && menu_controls_pass() ? static_cast<std::uint8_t*>(data)[DIK_ESCAPE] : 0;
         std::memset(data, 0, size);
+        if (keyboard) static_cast<std::uint8_t*>(data)[DIK_ESCAPE] = escape;
         if (found != input_hooks().formats.end() && found->second.size == size) {
             for (const auto& object : found->second.objects) {
                 if (object.dwOfs > size || size - object.dwOfs < 4) continue;
@@ -1681,11 +1828,15 @@ HRESULT STDMETHODCALLTYPE captured_device_data(void* device, DWORD size, LPDIDEV
             return result;
         }
         DWORD kept{};
-        if(capture==input::BmxNativeCapture::controls&&data&&*count<=capacity&&*count<=1024&&
-           (size==sizeof(DIDEVICEOBJECTDATA)||size==4*sizeof(DWORD))) {
+        // A keyboard's Escape events stay the game's while only gameplay or BMX input is kept from it.
+        // (Asked before the formats lock: the question can take the input publication gate.)
+        const bool escape_passes=size==sizeof(DIDEVICEOBJECTDATA)&&menu_controls_pass();
+        if(data&&*count<=capacity&&*count<=1024&&(size==sizeof(DIDEVICEOBJECTDATA)||size==4*sizeof(DWORD))) {
             std::lock_guard lock(input_hooks().formats_mutex);
             const auto found=input_hooks().formats.find(device);
-            if(found!=input_hooks().formats.end())for(DWORD i=0;i<*count;++i) {
+            if(found!=input_hooks().formats.end()&&found->second.keyboard) {
+                if(escape_passes)for(DWORD i=0;i<*count;++i)if(data[i].dwOfs==DIK_ESCAPE)data[kept++]=data[i];
+            } else if(capture==input::BmxNativeCapture::controls&&found!=input_hooks().formats.end())for(DWORD i=0;i<*count;++i) {
                 auto* record=reinterpret_cast<std::byte*>(data)+i*size;DWORD offset{},value{};
                 std::memcpy(&offset,record,sizeof(offset));
                 const bool pov=std::any_of(found->second.objects.begin(),found->second.objects.end(),[&](const auto& object) {
@@ -1957,43 +2108,24 @@ bool text_entry_open() noexcept {
     return s.chat_visible.load() || s.console_visible.load() || s.hub_typing.load() || s.item_search_visible.load();
 }
 void hide_game_buttons(std::uint16_t buttons) noexcept {
-    native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
-    if (detail::mode_hidden_buttons.exchange(buttons, std::memory_order_relaxed) != buttons)
-        native_input_pulse::publication_changed(publication);
+    detail::mode_hidden_buttons.store(static_cast<std::uint16_t>(buttons & ~input::menu_button), std::memory_order_relaxed);
 }
 void capture_challenge_menu_input(bool active,bool native_panel,bool opening_key_down) noexcept {
-    native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
-    const auto release = game::owned_menu_release_latch(
-        detail::challenge_menu_release.load(std::memory_order_relaxed), active, opening_key_down);
-    bool changed = detail::challenge_menu_release.exchange(release, std::memory_order_relaxed) != release;
-    changed = (detail::challenge_menu_capture.exchange(active, std::memory_order_relaxed) != active) || changed;
-    changed = (detail::challenge_native_panel.exchange(native_panel, std::memory_order_relaxed) != native_panel) || changed;
-    if (changed) native_input_pulse::publication_changed(publication);
+    detail::challenge_menu_release.store(game::owned_menu_release_latch(
+        detail::challenge_menu_release.load(std::memory_order_relaxed),active,opening_key_down),std::memory_order_relaxed);
+    detail::challenge_menu_capture.store(active,std::memory_order_relaxed);
+    detail::challenge_native_panel.store(native_panel,std::memory_order_relaxed);
 }
 void hide_game_keys(std::span<const std::uint8_t> keys) noexcept {
     std::array<std::uint64_t, 4> bits{};
     for (const auto key : keys) bits[key / 64] |= std::uint64_t{1} << (key % 64);
-    native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
-    bool changed{};
-    for (std::size_t i = 0; i < bits.size(); ++i)
-        changed = (detail::hidden_keys[i].exchange(bits[i], std::memory_order_relaxed) != bits[i]) || changed;
-    if (changed) native_input_pulse::publication_changed(publication);
+    for (std::size_t i = 0; i < bits.size(); ++i) detail::hidden_keys[i].store(bits[i], std::memory_order_relaxed);
 }
 void hold_game_buttons(std::uint16_t held) noexcept {
-    native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
-    if (detail::mode_held_buttons.exchange(held, std::memory_order_relaxed) != held)
-        native_input_pulse::publication_changed(publication);
+    detail::mode_held_buttons.store(static_cast<std::uint16_t>(held & ~input::menu_button), std::memory_order_relaxed);
 }
 void pause_game_input(bool paused) noexcept {
-    native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
-    const auto until = paused ? GetTickCount64() + 500 : 0;
-    if (detail::mode_input_paused_until.exchange(until, std::memory_order_relaxed) != until)
-        native_input_pulse::publication_changed(publication, native_input_pulse::PublicationChange::paused);
+    detail::mode_input_paused_until.store(paused ? GetTickCount64() + 500 : 0, std::memory_order_relaxed);
 }
 // (A mouse button: Windows' own state of it stops while Skate takes the mouse raw, its controller
 // mode, so the buttons the raw packets last said are down count too, while those are coming.)
@@ -2011,11 +2143,7 @@ int take_mouse_wheel() noexcept { return detail::mode_mouse_wheel.exchange(0, st
 
 // Dark Pop: the local skater is in the air with the D-pad hide on; renewed every physics step (see DarkPopHide).
 extern "C" void DingoSDKOverlayDarkPopAir() noexcept {
-    dingosdk::native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
-    const auto until = GetTickCount64() + dingosdk::overlay::detail::dark_pop_air_lease;
-    if (dingosdk::overlay::detail::dark_pop_hide().until.exchange(until, std::memory_order_relaxed) != until)
-        dingosdk::native_input_pulse::publication_changed(publication);
+    dingosdk::overlay::detail::dark_pop_hide().until.store(GetTickCount64() + dingosdk::overlay::detail::dark_pop_air_lease, std::memory_order_relaxed);
 }
 // Game polls (XInput states, keystrokes, PlayStation reports) whose D-pad Dark Pop hid so far.
 extern "C" std::uint64_t DingoSDKOverlayDarkPopHidden() noexcept {
@@ -2023,16 +2151,13 @@ extern "C" std::uint64_t DingoSDKOverlayDarkPopHidden() noexcept {
 }
 // Skate 3's turn on a grind: the right stick the game's own polls see (see GrindStickTurn). Asked for again every tick.
 extern "C" void DingoSDKOverlaySetGrindStickTurn(bool on, float x, float y_add, float y_scale) noexcept {
-    dingosdk::native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
     auto& turn = dingosdk::overlay::detail::grind_stick_turn();
-    const auto until = on ? GetTickCount64() + dingosdk::overlay::detail::stick_lease : 0;
-    bool changed = turn.x.exchange(x, std::memory_order_relaxed) != x;
-    changed = (turn.y_add.exchange(y_add, std::memory_order_relaxed) != y_add) || changed;
-    changed = (turn.y_scale.exchange(y_scale, std::memory_order_relaxed) != y_scale) || changed;
-    changed = (turn.until.exchange(until, std::memory_order_relaxed) != until) || changed;
-    changed = (turn.on.exchange(on, std::memory_order_relaxed) != on) || changed;
-    if (changed) dingosdk::native_input_pulse::publication_changed(publication);
+    turn.x.store(x, std::memory_order_relaxed);
+    turn.y_add.store(y_add, std::memory_order_relaxed);
+    turn.y_scale.store(y_scale, std::memory_order_relaxed);
+    // The trainer also refreshes disabled helpers. Idle deadlines must not revoke an input lease.
+    turn.until.store(on ? GetTickCount64() + dingosdk::overlay::detail::stick_lease : 0, std::memory_order_relaxed);
+    turn.on.store(on, std::memory_order_relaxed);
 }
 // What the game's last poll saw of the right stick (x, y) and the player's own right stick up / down.
 extern "C" void DingoSDKOverlayGrindStickSent(float* values) noexcept {
@@ -2043,17 +2168,11 @@ extern "C" void DingoSDKOverlayGrindStickSent(float* values) noexcept {
 }
 // Leaning into the ramp on a coping grind: the left stick the game's own polls see while the player's is at rest.
 extern "C" void DingoSDKOverlaySetGrindStickLean(bool on, float x, float y) noexcept {
-    dingosdk::native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
     auto& lean = dingosdk::overlay::detail::grind_stick_lean();
-    const auto safe_x = x == x ? x : 0.0f;
-    const auto safe_y = y == y ? y : 0.0f;
-    const auto until = on ? GetTickCount64() + dingosdk::overlay::detail::stick_lease : 0;
-    bool changed = lean.x.exchange(safe_x, std::memory_order_relaxed) != safe_x;
-    changed = (lean.y.exchange(safe_y, std::memory_order_relaxed) != safe_y) || changed;
-    changed = (lean.until.exchange(until, std::memory_order_relaxed) != until) || changed;
-    changed = (lean.on.exchange(on, std::memory_order_relaxed) != on) || changed;
-    if (changed) dingosdk::native_input_pulse::publication_changed(publication);
+    lean.x.store(x == x ? x : 0.0f, std::memory_order_relaxed);
+    lean.y.store(y == y ? y : 0.0f, std::memory_order_relaxed);
+    lean.until.store(on ? GetTickCount64() + dingosdk::overlay::detail::stick_lease : 0, std::memory_order_relaxed);
+    lean.on.store(on, std::memory_order_relaxed);
 }
 // The player's own left stick as the game's last poll had it, while the lean is on (false: it is off, read the controller).
 extern "C" bool DingoSDKOverlayGrindStickLeanRaw(float* values) noexcept {
@@ -2072,43 +2191,32 @@ extern "C" std::uint64_t DingoSDKOverlayGrindStickMirrored() noexcept {
     return dingosdk::overlay::detail::grind_stick_mirrored().load(std::memory_order_relaxed);
 }
 extern "C" void DingoSDKOverlaySetGamepadFilter(dingosdk::overlay::GamepadFilter filter) {
-    dingosdk::native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
-    dingosdk::overlay::detail::set_gamepad_filter_locked(publication, filter);
+    dingosdk::overlay::detail::gamepad_filter().store(filter, std::memory_order_release);
 }
 
 extern "C" void DingoSDKOverlaySetBmxInputCapture(bool active) {
     using namespace dingosdk::overlay::detail;
-    dingosdk::native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
     const auto& s = state();
     const bool alive = s.started.load(std::memory_order_relaxed) && !s.stop.load(std::memory_order_relaxed) &&
         !s.failed.load(std::memory_order_relaxed);
     const auto until = active && alive ? GetTickCount64() + dingosdk::input::bmx_capture_lease_ms : 0;
-    if (bmx_capture_until.exchange(until, std::memory_order_acq_rel) != until)
-        dingosdk::native_input_pulse::publication_changed(publication);
+    (void)bmx_capture_until.exchange(until, std::memory_order_acq_rel);
 }
 
 extern "C" void DingoSDKOverlaySetBmxInteractionCapture(bool active) {
     using namespace dingosdk::overlay::detail;
-    dingosdk::native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
     const auto& s=state();
     const bool alive=s.started.load(std::memory_order_relaxed)&&!s.stop.load(std::memory_order_relaxed)&&
         !s.failed.load(std::memory_order_relaxed);
     const auto until = active && alive ? GetTickCount64() + dingosdk::input::bmx_capture_lease_ms : 0;
-    if (bmx_interaction_until.exchange(until, std::memory_order_acq_rel) != until)
-        dingosdk::native_input_pulse::publication_changed(publication);
+    (void)bmx_interaction_until.exchange(until, std::memory_order_acq_rel);
 }
 
 extern "C" void DingoSDKOverlaySetBmxQuickSwitchCapture(bool active) {
     using namespace dingosdk::overlay::detail;
-    dingosdk::native_input_pulse::PublicationScope publication;
-    if (!publication.owns()) return;
     const auto& s=state();
     const bool alive=s.started.load(std::memory_order_relaxed)&&!s.stop.load(std::memory_order_relaxed)&&
         !s.failed.load(std::memory_order_relaxed);
     const auto until = active && alive ? GetTickCount64() + dingosdk::input::bmx_capture_lease_ms : 0;
-    if (bmx_quick_switch_until.exchange(until, std::memory_order_acq_rel) != until)
-        dingosdk::native_input_pulse::publication_changed(publication);
+    (void)bmx_quick_switch_until.exchange(until, std::memory_order_acq_rel);
 }

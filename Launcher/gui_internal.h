@@ -1,9 +1,11 @@
 #pragma once
 
+#include "background.h"
 #include "gamepad_input.h"
 #include "game_settings.h"
 #include "launch.h"
 #include "text_encoding.h"
+#include "mod_manager.h"
 #include "mod_profiles.h"
 #include "start_maps.h"
 #include "thunderstore.h"
@@ -210,6 +212,8 @@ struct Settings {
     int height{1080};
     bool loose_files{true};
     bool gpu_diagnostics{};
+    BackgroundMode background_mode{BackgroundMode::legacy};
+    BackgroundImages background_images;
     bool discord_status{true};
     bool offline{};
     // The map the game starts in, by its level asset (start_maps.h); empty: San Vansterdam.
@@ -498,6 +502,11 @@ struct Ui {
     std::optional<bool> plugin_developer;
     int binding{};              // 1 = menu key, 2 = console key, while waiting for a press
     std::string key_error;
+    struct BackgroundRequest { BackgroundMode mode; fs::path image; };
+    bool browse_backgrounds{};
+    std::optional<BackgroundRequest> background_request;
+    bool background_loading{};
+    std::string background_error;
     bool mods{};
     bool sign_in{};
     bool sign_in_validate{};
@@ -576,6 +585,7 @@ struct Icons {
     std::condition_variable wake;
     std::deque<std::string> queue;
     std::vector<Decoded> done;
+    std::deque<Decoded> pending; // decoded icons waiting for a GPU slot, UI thread
     bool stop{};
 
     ~Icons() {
@@ -677,6 +687,7 @@ struct ModItemsView {
     std::set<std::string> off;        // left out; may hold keys the mod no longer has
     std::string problem, error;       // why not all could be read; why the choice could not be saved
     std::vector<ImTextureID> atlases; // the thumbnails, a hundred to a texture
+    std::deque<std::vector<unsigned char>> pending_atlases;
     // Atlases no longer shown, and the frame each was last in a draw list: freed in a later frame.
     std::vector<std::pair<ImTextureID, int>> retired;
 
@@ -704,7 +715,7 @@ struct ModVramScan {
 
     std::thread worker;
     std::atomic<bool> running{}, stop{};
-    std::atomic<bool> interrupted{};  // stopped for an install or uninstall: to be read again
+    std::atomic<bool> refresh_requested{};
     std::mutex mutex;
     std::vector<std::pair<std::string, mods::ModVram>> done;   // worker -> UI, under mutex
 
@@ -719,6 +730,8 @@ struct ModsPanel {
     bool scanned{};
     fs::path root;
     mods::ModList list;
+    // The folders in Mods holding a mod the game passes by (launcher_mods::skipped_folders), read with the list.
+    std::vector<launcher_mods::SkippedFolder> skipped;
     // What each installed mod's folder holds on disk, by folder name; measured
     // when the folder is scanned.
     std::map<std::string, std::uint64_t, std::less<>> sizes;
@@ -862,6 +875,7 @@ void downloads_bar(const Fonts& fonts, ModsPanel& panel, ImVec2 position, float 
 // The Windows file (or folder) picker; empty when cancelled. A file picker shows
 // `filter_pattern` ("*.zip") under `filter_name`.
 fs::path pick_path(HWND owner, bool folder, const wchar_t* title, const wchar_t* filter_name, const wchar_t* filter_pattern);
+std::vector<fs::path> pick_files(HWND owner, const wchar_t* title, const wchar_t* filter_name, const wchar_t* filter_pattern);
 
 // ---------------------------------------------------------------- Profiles (gui_mods_profiles.cpp)
 
@@ -944,7 +958,7 @@ void read_items_left_out(ModsPanel& panel);
 // stopped before mods are installed or removed (it holds their files open), and starts again
 // after. A mod's figures (null until it is read, or when it could not be), the most it takes as a
 // row says it ("1.64 GB"; empty when nothing), and the lines that say what of it loads when.
-void start_vram_scan(ModsPanel& panel);
+void request_vram_scan(ModVramScan& scan) noexcept;
 void pump_vram_scan(ModsPanel& panel);
 void wait_for_vram_scan(ModsPanel& panel);
 const mods::ModVram* mod_vram(const ModsPanel& panel, std::string_view name);

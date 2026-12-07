@@ -1,5 +1,5 @@
 #include "native_menu.h"
-#include "Extension/Skater/input_publication_atomic.h"
+#include "Extension/Input/input_publication.h"
 #include "native_menu_internal.h"
 #if defined(DINGOSDK_DEV_TOOLS)
 #include "native_menu_dump.h"
@@ -201,7 +201,7 @@ namespace {
 // seen selected with the pause menu up (GetTickCount64; 0: not now), and which.
 std::atomic<std::uint64_t> page_seen{};
 std::atomic<int> page_shown{}; // 0: Multiplayer, 1: Mod Options, 2: Mod Manager, overlay::hub_home_section: the game's HUB
-native_input_pulse::PublicationAtomic<bool> game_in_menu{};
+native_input_source::PublishedAtomic<bool> game_in_menu{};
 std::atomic<bool> back_wanted{}; // hold_native_menu_back
 std::atomic<int> page_wanted{-1}; // show_native_menu_page
 // Selects the tab of ReSkate's page `slot`, as restore_last_tab does when the menu reopens.

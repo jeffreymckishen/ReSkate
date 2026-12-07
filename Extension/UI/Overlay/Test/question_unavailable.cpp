@@ -10,6 +10,8 @@
 #include "Extension/Skater/no_bail.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
 #include "Extension/UI/NativeMenu/throwdown_menu.h"
+#include "Extension/Skater/actor_control.h"
+#include "Extension/Skater/native_input_pulse_environment.h"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -60,6 +62,33 @@ bool inspect_bmx_switch_admission_owner(std::uintptr_t, std::uintptr_t,
 bool try_no_bail_skater(std::uintptr_t, NoBailSkater&, std::uintptr_t&) noexcept {
     unavailable("try_no_bail_skater");
 }
+}
+// The real input pulse service is linked for its references from input_capture.cpp. No
+// question scenario requests a pulse, so its platform facts and actor claim are never asked.
+namespace dingosdk::native_input_pulse::environment {
+std::uint64_t now() noexcept { unavailable("native_input_pulse::environment::now"); }
+DWORD thread() noexcept { unavailable("native_input_pulse::environment::thread"); }
+bool focused() noexcept { unavailable("native_input_pulse::environment::focused"); }
+bool gameplay() noexcept { unavailable("native_input_pulse::environment::gameplay"); }
+bool menu_closed() noexcept { unavailable("native_input_pulse::environment::menu_closed"); }
+bool interference_clear() noexcept { unavailable("native_input_pulse::environment::interference_clear"); }
+}
+namespace dingosdk::actor_control_native {
+bool acquire(std::uint64_t, std::uint64_t, Admission, Actor&, Reason&, Continuity) noexcept {
+    unavailable("actor_control_native::acquire");
+}
+bool inspect(std::uint64_t, std::uint64_t, const Actor&, Actor&, State&, Reason&, Observation&, bool) noexcept {
+    unavailable("actor_control_native::inspect");
+}
+bool enter(std::uint64_t, std::uint64_t, const Actor&, actor_control::Call&, Observation&) noexcept {
+    unavailable("actor_control_native::enter");
+}
+bool retire(std::uint64_t, std::uint64_t, const Actor&, bool) noexcept { unavailable("actor_control_native::retire"); }
+bool enable_clock(std::uint64_t, std::uint64_t, const Actor&, Reason&) noexcept {
+    unavailable("actor_control_native::enable_clock");
+}
+bool read_clock(std::uint64_t, std::uint64_t, const Actor&, Clock&) noexcept { unavailable("actor_control_native::read_clock"); }
+bool disable_clock(std::uint64_t, std::uint64_t, const Actor&) noexcept { unavailable("actor_control_native::disable_clock"); }
 }
 
 // Logging is linked for its real ordinary write path. These lifecycle paths

@@ -12,33 +12,33 @@ void run_bmx_first_ride_import_fixture(const std::filesystem::path& plugin_direc
         std::array<unsigned, 10> callbacks{};
         std::array<unsigned, 6> vm_cleanup{};
         unsigned owner_releases{};
-        bool input_lease_request(std::uint64_t, std::uint32_t, lease::Handle&, lease::Reason& reason) override {
+        bool input_lease_request(std::uint64_t, std::uint32_t, lease::Handle&, lease::Reason& reason) noexcept override {
             ++callbacks[0]; reason = lease::Reason::unavailable; return false;
         }
-        bool input_lease_read(std::uint64_t, lease::Handle, lease::Snapshot&, lease::Reason& reason) override {
+        bool input_lease_read(std::uint64_t, lease::Handle, lease::Snapshot&, lease::Reason& reason) noexcept override {
             ++callbacks[1]; reason = lease::Reason::unavailable; return false;
         }
-        bool input_lease_renew(std::uint64_t, lease::Handle, const lease::Snapshot&, lease::Reason& reason) override {
+        bool input_lease_renew(std::uint64_t, lease::Handle, const lease::Snapshot&, lease::Reason& reason) noexcept override {
             ++callbacks[2]; reason = lease::Reason::unavailable; return false;
         }
-        bool input_lease_release(std::uint64_t, lease::Handle, lease::Reason& reason) override {
+        bool input_lease_release(std::uint64_t, lease::Handle, lease::Reason& reason) noexcept override {
             ++callbacks[3]; reason = lease::Reason::unavailable; return false;
         }
-        bool input_lease_state(std::uint64_t, lease::Handle, lease::Receipt&, lease::Reason& reason) override {
+        bool input_lease_state(std::uint64_t, lease::Handle, lease::Receipt&, lease::Reason& reason) noexcept override {
             ++callbacks[4]; reason = lease::Reason::unavailable; return false;
         }
-        bool input_lease_acknowledge(std::uint64_t, lease::Handle, lease::Reason& reason) override {
+        bool input_lease_acknowledge(std::uint64_t, lease::Handle, lease::Reason& reason) noexcept override {
             ++callbacks[5]; reason = lease::Reason::unavailable; return false;
         }
-        bool input_lease_capture_request(std::uint64_t, lease::Handle, const lease::Snapshot&, capture::Reason& reason) override {
+        bool input_lease_capture_request(std::uint64_t, lease::Handle, const lease::Snapshot&, capture::Reason& reason) noexcept override {
             ++callbacks[6]; reason = capture::Reason::unavailable; return false;
         }
-        bool input_lease_capture_state(std::uint64_t, lease::Handle, capture::Receipt&) override {
+        bool input_lease_capture_state(std::uint64_t, lease::Handle, capture::Receipt&) noexcept override {
             ++callbacks[7]; return false;
         }
-        bool input_lease_capture_release(std::uint64_t, lease::Handle) override { ++callbacks[8]; return false; }
-        bool input_lease_capture_acknowledge(std::uint64_t, lease::Handle) override { ++callbacks[9]; return false; }
-        void input_lease_release_all(std::uint64_t) override { ++vm_cleanup[0]; }
+        bool input_lease_capture_release(std::uint64_t, lease::Handle) noexcept override { ++callbacks[8]; return false; }
+        bool input_lease_capture_acknowledge(std::uint64_t, lease::Handle) noexcept override { ++callbacks[9]; return false; }
+        void input_lease_release_all(std::uint64_t) noexcept override { ++vm_cleanup[0]; }
         void input_pulse_release_all(std::uint64_t) override { ++vm_cleanup[1]; }
         void input_trace_release_all(std::uint64_t) override { ++vm_cleanup[2]; }
         void native_recovery_release_all(std::uint64_t) override { ++vm_cleanup[3]; }
@@ -165,10 +165,12 @@ void run_bmx_first_ride_import_fixture(const std::filesystem::path& plugin_direc
         check(environment.fake.no_api_callbacks() && environment.world_callbacks == 0,
             "VM close does not turn inert Lua objects into native API requests");
         // Current Plugin::unload closes the VM, then ~Plugin calls close again;
-        // all six release_all callbacks precede close's L_ test. Observe this
-        // existing behavior; do not change SDK cleanup for an import fixture.
-        check(environment.fake.vm_cleanup == control.fake.vm_cleanup &&
-            std::all_of(environment.fake.vm_cleanup.begin(), environment.fake.vm_cleanup.end(),
+        // the five unconditional release_all callbacks precede close's L_ test.
+        // Lease release is conditional on use, and this VM never asked for a
+        // lease, so it is never called. Observe this existing behavior; do not
+        // change SDK cleanup for an import fixture.
+        check(environment.fake.vm_cleanup == control.fake.vm_cleanup && environment.fake.vm_cleanup[0] == 0 &&
+            std::all_of(environment.fake.vm_cleanup.begin() + 1, environment.fake.vm_cleanup.end(),
                 [](unsigned value) { return value == 2; }) &&
             environment.fake.owner_releases == 1 && control.fake.owner_releases == 1,
             "current Host/VM cleanup matches empty control separately from ten Lua API callbacks");

@@ -423,7 +423,8 @@ bool setup_graphics() {
     ImGui_ImplDX12_InitInfo info;
     info.Device = s.device.Get();
     info.CommandQueue = s.queue.Get();
-    info.NumFramesInFlight = static_cast<int>(description.BufferCount);
+    // A world display can draw its plugin layer before the normal overlay.
+    info.NumFramesInFlight = static_cast<int>(description.BufferCount)*2;
     info.RTVFormat = format;
     info.SrvDescriptorHeap = s.srvs.Get();
     info.LegacySingleSrvCpuDescriptor = s.srvs->GetCPUDescriptorHandleForHeapStart();
@@ -821,10 +822,9 @@ void render(IDXGISwapChain* presented, UINT flags) {
     const bool viewmodel_frame = viewmodel::pending();
     if (trainer_open_requested()) s.visible.store(true);
     {
-        // The pending request remains input ownership until visibility replaces it.
-        native_input_pulse::PublicationScope publication;
-        if (dingosdk::overlay::menu_open_flag().set(publication, false))
-            s.visible.set(publication, true);
+        // The pending request remains input ownership until visibility replaces it: one scope covers both.
+        native_input_source::PublicationScope publication(native_input_source::publication_needed());
+        if (dingosdk::overlay::menu_open_flag().exchange(false)) s.visible.store(true); // `menu`, or its controller bind
     }
     const bool menu_frame = interactive_visible(s);
     if (!menu_frame) {
@@ -972,6 +972,7 @@ void render(IDXGISwapChain* presented, UINT flags) {
             const auto& fence = state().fence;
             return fence ? fence->GetCompletedValue() : std::uint64_t{0};
         };
+        target.draw_surface_overlay=render_viewmodel_surface;
         (void)viewmodel::record(target);
     }
     if (shader_frame) {

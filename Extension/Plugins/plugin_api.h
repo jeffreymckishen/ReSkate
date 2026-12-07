@@ -30,7 +30,6 @@ void install_physics_api(Plugin& plugin, lua_State* L);
 void install_native_actions_api(Plugin& plugin, lua_State* L);
 void install_input_trace_api(Plugin& plugin, lua_State* L);
 void install_input_pulse_api(Plugin& plugin, lua_State* L);
-void install_input_lease_api(Plugin& plugin, lua_State* L);
 // General services for a game layer: the skater's telemetry and Bone Cam, the pad and keys, the
 // free and pad-flown cameras, the session's world, competition physics and the trick feed
 // (plugin_api_services.cpp).
@@ -46,6 +45,8 @@ void install_values_api(Plugin& plugin, lua_State* L);
 void install_effects_api(Plugin& plugin, lua_State* L);
 // A rigged, animated model in front of the camera (plugin_api_viewmodel.cpp).
 void install_viewmodel_api(Plugin& plugin, lua_State* L);
+// Selected-stream passive leases and separately permissioned capture (plugin_api_input_lease.cpp).
+void install_input_lease_api(Plugin& plugin, lua_State* L);
 void install_object_physics_api(Plugin& plugin, lua_State* L);
 // A file's size and time, moving, copying, the Recycle Bin, a file's hash and a zip file unpacked
 // (reskate.files), and the base set's reskate.hash and reskate.zip (plugin_api_files.cpp).

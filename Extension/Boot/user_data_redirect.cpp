@@ -29,6 +29,7 @@ using KnownFolderPath = HRESULT (WINAPI*)(REFKNOWNFOLDERID, DWORD, HANDLE, PWSTR
 
 std::atomic<FolderPath> original_folder_path{};
 std::atomic<KnownFolderPath> original_known_folder_path{};
+std::atomic<bool> redirect_ready{};
 std::uintptr_t game_begin{}, game_end{};
 
 bool from_game(const void* return_address) noexcept {
@@ -38,7 +39,9 @@ bool from_game(const void* return_address) noexcept {
 
 // How logs name the redirect target: without the Windows user name (logs travel with crash
 // reports), and without path::string(), which throws on characters outside the ANSI code page.
-constexpr const char* shown_target = R"(%LOCALAPPDATA%\ReSkate\Game)";
+const char* shown_target() noexcept {
+    return user_data::development_requested() ? R"(%RESKATE_DATA_ROOT%\Game)" : R"(%LOCALAPPDATA%\ReSkate\Game)";
+}
 
 // Logs each distinct folder the game asks for once, so any other live-game
 // location that still leaks through is visible in ReSkate.log.
@@ -50,14 +53,15 @@ void note(const char* api, unsigned long folder, bool redirected) {
         if (!seen.emplace(api, folder).second) return;
     }
     logging::log(logging::Level::info, logging::Channel::runtime, "Game user-data lookup: {} 0x{:x}{}",
-            api, folder, redirected ? std::string(" -> ") +
-                (user_data::development_requested() ? "%RESKATE_DATA_ROOT%\\Game" : shown_target) : "");
+        api, folder, redirected ? std::string(" -> ") + shown_target() : "");
 }
 
 HRESULT WINAPI folder_path(HWND owner, int folder, HANDLE token, DWORD flags, LPWSTR path) {
     const auto result = original_folder_path.load()(owner, folder, token, flags, path);
     if (!from_game(_ReturnAddress())) return result;
     const bool local = (folder & CSIDL_FOLDER_MASK) == CSIDL_LOCAL_APPDATA;
+    // A launch with a separate user-data root fails the lookup rather than hand the game the
+    // player's own LocalAppData.
     const bool isolated = local && user_data::development_requested();
     try {
         note("SHGetFolderPathW", static_cast<unsigned long>(folder & CSIDL_FOLDER_MASK), local && SUCCEEDED(result));
@@ -122,7 +126,9 @@ fs::path redirected_local_app_data() {
 }
 
 bool start_user_data_redirect(std::string& error) noexcept {
+    redirect_ready.store(false, std::memory_order_release);
     try {
+        // Checked again in the game (the launcher did it first), before anything uses the folder.
         user_data::initialize_development_root();
         const auto game = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
         const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(game);
@@ -137,12 +143,17 @@ bool start_user_data_redirect(std::string& error) noexcept {
         hook(shell, "SHGetFolderPathW", reinterpret_cast<void*>(&folder_path), original_folder_path);
         hook(shell, "SHGetKnownFolderPath", reinterpret_cast<void*>(&known_folder_path), original_known_folder_path);
 #pragma warning(pop)
-        error = user_data::development_requested() ? "%RESKATE_DATA_ROOT%\\Game" : shown_target;
+        error = shown_target();
+        redirect_ready.store(true, std::memory_order_release);
         return true;
     } catch (const std::exception& exception) {
         error = exception.what();
         return false;
     }
+}
+
+bool user_data_redirect_ready() noexcept {
+    return redirect_ready.load(std::memory_order_acquire);
 }
 
 } // namespace dingosdk

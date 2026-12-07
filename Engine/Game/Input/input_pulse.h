@@ -1,32 +1,25 @@
 #pragma once
+#include "Engine/Game/Input/input_lease.h"
 #include <cmath>
 #include <cstdint>
 #include <limits>
 
 namespace dingosdk::input_pulse {
-struct Pad {
-    std::uint16_t buttons{};
-    std::uint8_t left_trigger{}, right_trigger{};
-    std::int16_t left_x{}, left_y{}, right_x{}, right_y{};
-    bool operator==(const Pad&) const = default;
-};
-// The SDK's one definition of a pad at rest. A controller resting in the hands
-// reports small stick and trigger noise, so rest is the XInput SDK's own dead
-// zones (XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE,
+// The SDK's one definition of a pad at rest lives in input_lease.h, and the pulse
+// uses it as it stands. A controller resting in the hands reports small stick and
+// trigger noise, so rest is the XInput SDK's own dead zones
+// (XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE,
 // XINPUT_GAMEPAD_TRIGGER_THRESHOLD), not exact zero. XInput gives the stick
 // values as radii, so a stick rests inside a circle: a square of the same size
 // would count a diagonal push at 1.41 times the radius as rest. A trigger above
 // the threshold counts as pressed, as XInput says. No button has a dead zone.
-inline constexpr std::int32_t left_stick_rest = 7849, right_stick_rest = 8689, trigger_rest = 30;
-constexpr bool stick_at_rest(std::int16_t x, std::int16_t y, std::int32_t radius) noexcept {
-    const std::int64_t dx = x, dy = y, r = radius;
-    return dx * dx + dy * dy <= r * r;
-}
+using Pad = input_lease::Pad;
+using input_lease::left_stick_rest;
+using input_lease::right_stick_rest;
+using input_lease::trigger_rest;
+using input_lease::stick_at_rest;
+using input_lease::neutral;
 constexpr bool trigger_at_rest(std::uint8_t value) noexcept { return value <= trigger_rest; }
-constexpr bool neutral(const Pad& pad) noexcept {
-    return !pad.buttons && trigger_at_rest(pad.left_trigger) && trigger_at_rest(pad.right_trigger) &&
-        stick_at_rest(pad.left_x, pad.left_y, left_stick_rest) && stick_at_rest(pad.right_x, pad.right_y, right_stick_rest);
-}
 struct Key {
     std::uint64_t owner{}, sequence{}, source_epoch{}, actor_ticket{};
     std::uint32_t source{};
@@ -296,6 +289,26 @@ public:
         raw_ = raw;
         final_ = final;
         return packet_;
+    }
+
+    bool active() const noexcept { return active_; }
+    // Ends the translation once nothing is owed on this stream and the report is
+    // the source's own: from here on the game sees the source's packet numbers
+    // again, which a lease of that controller needs. Equal numbers must not hide
+    // a changed pad, so a number that collides with the last translated one is
+    // handed back only on an unchanged pad. History stays, so a later activation
+    // counts on from the number recorded here.
+    bool handback(std::uint64_t epoch, std::uint64_t revision, std::uint32_t original,
+                  std::uint32_t returned, const Pad& raw, const Pad& final) noexcept {
+        if (!active_ || original != returned || final != raw || (returned == packet_ && raw != final_)) return false;
+        active_ = false;
+        seen_ = true;
+        epoch_ = epoch;
+        revision_ = revision;
+        packet_ = original_ = returned_ = returned;
+        raw_ = raw;
+        final_ = final;
+        return true;
     }
 
 private:

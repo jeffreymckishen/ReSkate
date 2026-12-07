@@ -38,7 +38,9 @@ Log& log() { static auto* value = new Log; return *value; }
 constexpr int breadcrumb_launches = 3;
 // %LOCALAPPDATA%\ReSkate\gpu-breadcrumbs.txt: how many launches are still to record them.
 std::filesystem::path breadcrumbs_note() {
-    return user_data::known_folder_root() / L"gpu-breadcrumbs.txt";
+    // Empty, as when the folder lookup failed, if the user-data folder cannot be used: a GPU
+    // failure is still recorded without it.
+    try { return user_data::known_folder_root() / L"gpu-breadcrumbs.txt"; } catch (...) { return {}; }
 }
 int breadcrumbs_left() {
     const auto path = breadcrumbs_note();

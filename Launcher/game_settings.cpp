@@ -454,7 +454,8 @@ const char* level_value(const Setting& setting, int level) {
 }
 
 fs::path save_root() {
-    return user_data::root() / L"Game" / L"Skate" / L"data";
+    // Empty, as it was without LocalAppData, when the user-data folder cannot be used.
+    try { return user_data::root() / L"Game" / L"Skate" / L"data"; } catch (...) { return {}; }
 }
 
 Saved load(const fs::path& root) {

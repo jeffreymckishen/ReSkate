@@ -13,7 +13,7 @@ public:
     explicit Broker(std::uint64_t first_sequence = 1) noexcept : next_sequence_(first_sequence) {}
 
     bool request(std::uint64_t owner, std::uint32_t user, const Source& source,
-                 const Guard& guard, bool pulse_busy, Handle& out, Reason& reason) noexcept {
+                 const Guard& guard, bool source_busy, Handle& out, Reason& reason) noexcept {
         reason = advance(guard);
         if (reason != Reason::none) return false;
         if (!owner) return fail(reason, Reason::invalid_owner);
@@ -26,7 +26,7 @@ public:
         if (source.observed_ms > guard.now_ms) return fail(reason, Reason::stale_epoch);
         if (guard.now_ms - source.observed_ms > maximum_age_ms)
             return fail(reason, Reason::source_stale);
-        if (active_index_ != retained_capacity || pulse_busy) return fail(reason, Reason::busy);
+        if (active_index_ != retained_capacity || source_busy) return fail(reason, Reason::busy);
         const auto index = vacant();
         if (index == retained_capacity) return fail(reason, Reason::capacity);
         if (!next_sequence_) return fail(reason, Reason::sequence_exhausted);

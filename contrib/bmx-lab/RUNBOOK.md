@@ -451,6 +451,9 @@ Durations from earlier receipts: `plugins` 8-16 s; a plugin-tests-only rebuild a
 - Codex's 46-test Lua-route selection (passed 46 of 46 in 10.8 s, receipt
   `E:\RESKATE DEV\lua-api-modal-normal-20261025T050117464Z\test-counts.json`):
   `^(launcher_mod_manager|mod_store_view|launcher_mod_profiles|native_menu_browser|native_menu_lifetime|trainer_session_extras|trainer_landing|trainer_presets|owned_body|actor_control|body_follow|owned_body_source|plugins|question_ownership_fresh_refusal|question_ownership_other_prompt|question_ownership_reentrant|input_lease_capture_native_.*)$`.
+  That receipt is from before the upstream merge of 2026-12-07, which removed the
+  `input_lease_capture_native_*` tests with BMX's earlier lease form; upstream's
+  `input_lease_source_*` and `input_capture_source_*` tests cover leases and captures now.
 - The Python tests (`cmake/BmxTests.cmake`) use fakes only and the `build\bmx-gamepad-runtime`
   environment. The PowerShell tests run with the only PowerShell 7 on this machine, Codex's copy at
   `C:\Users\Jeffr\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe`.

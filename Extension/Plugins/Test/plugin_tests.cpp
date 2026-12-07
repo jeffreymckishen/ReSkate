@@ -19,7 +19,6 @@
 #include "Engine/Game/BMX/bmx_chassis_control.h"
 #include "Engine/Game/BMX/bmx_interaction.h"
 #include "Engine/Game/BMX/equipment_switch.h"
-#include "Engine/Game/Input/input_lease_policy.h"
 #include "Engine/Game/World/motion_refresh_probe.h"
 #include "Extension/BMX/bmx_world_transform.h"
 #include "Extension/BMX/bmx_collision_envelope.h"
@@ -107,6 +106,8 @@ struct FakeGame final : Game {
             at->second.receipt.report_debt || !at->second.receipt.claim_released || at->second.receipt.quarantined) return false;
         input_pulses.erase(at); return true;
     }
+    // A VM that used a lease releases it first at its close, before the pulse and the rest.
+    void input_lease_release_all(std::uint64_t owner) noexcept override { release_order.emplace_back(owner, "input_lease"); }
     void input_pulse_release_all(std::uint64_t owner) override {
         input_pulse_releases.push_back(owner);
         bool pulse_release_recorded{};
@@ -956,6 +957,7 @@ struct FakeGame final : Game {
     std::string score_line(std::string_view plugin, const std::optional<ScoreLine>& line) override {
         if (!line) calls.push_back(std::format("score_line {} clear", plugin));
         else {
+            score_line_requests.push_back(*line);
             std::string tricks;
             for (const auto& trick : line->tricks) tricks += (tricks.empty() ? "" : "|") + trick;
             calls.push_back(std::format("score_line {} tricks={} points={} line={} x{:.2f} timer={:.2f} closed={}", plugin, tricks, line->points,
@@ -965,6 +967,7 @@ struct FakeGame final : Game {
         return score_lines.ask(plugin, line, clock ? *clock : 0);
     }
     dingosdk::score_line::LineOwner score_lines;
+    std::vector<ScoreLine> score_line_requests;
     std::string score_refusal;
     const double* clock{};
     std::string game_speed(std::string_view plugin, float speed) override {
@@ -983,6 +986,9 @@ struct FakeGame final : Game {
                              ? std::format(" stick {} {} {}", h.right_stick, h.left_stick_click, h.right_stick_click) : std::string{}) +
                         (h.buttons ? std::format(" buttons {:04x}", h.buttons) : std::string{}));
         return {};
+    }
+    void game_buttons(std::string_view plugin, std::uint16_t hidden, std::uint16_t held, bool paused) override {
+        calls.push_back(std::format("game_buttons {} {:04x} {:04x} {}", plugin, hidden, held, paused));
     }
     std::string cruise(std::string_view plugin, float speed, bool may_slow) override {
         calls.push_back(std::format("cruise {} {:.1f} {}", plugin, speed, may_slow));
@@ -1113,6 +1119,7 @@ struct FakeGame final : Game {
         }
         calls.push_back(std::format("world {} {} {} {} {} {:.2f} {:.2f}", plugin, s->file, static_cast<int>(s->kind), s->bytes ? s->bytes->size() : 0,
                                     s->heights, s->values[0], s->values[47]));
+        if (s->body) calls.push_back(std::format("world body {} {}", plugin, s->file));
         return {};
     }
     std::string world_shader_data(std::string_view plugin, std::shared_ptr<const std::string> bytes) override {
@@ -1143,7 +1150,19 @@ struct FakeGame final : Game {
     }
     // One plugin's viewmodel at a time, as the real one.
     std::string viewmodeler;
-    std::string viewmodel_load(std::string_view plugin, const std::filesystem::path& file) override {
+    std::string prepared_model;
+    bool prepared_ready{};
+    std::string viewmodel_prepare(std::string_view plugin,const std::filesystem::path& file,const std::vector<std::filesystem::path>&) override {
+        if (!viewmodeler.empty()&&viewmodeler!=plugin) return "another plugin owns the model";
+        if (!file.empty()) viewmodeler=plugin;
+        prepared_model=file.filename().string();prepared_ready=false;return {};
+    }
+    std::string viewmodel_activate_prepared(std::string_view plugin) override {
+        if (viewmodeler!=plugin||prepared_model.empty()||!prepared_ready) return "prepared model not ready or not owned";
+        calls.push_back("activated "+prepared_model);prepared_model.clear();prepared_ready=false;return {};
+    }
+    std::string viewmodel_load(std::string_view plugin, const std::filesystem::path& file, const std::vector<std::filesystem::path>& attachments) override {
+        if (!attachments.empty()) calls.push_back("attached model");
         if (!viewmodeler.empty() && viewmodeler != plugin) return viewmodeler + " has the viewmodel";
         viewmodeler = plugin;
         calls.push_back(std::format("viewmodel load {} {}", plugin, file.filename().string()));
@@ -1152,21 +1171,42 @@ struct FakeGame final : Game {
     void viewmodel_unload(std::string_view plugin) override {
         if (viewmodeler != plugin) return;
         viewmodeler.clear();
+        prepared_model.clear();prepared_ready=false;
         calls.push_back(std::format("viewmodel unload {}", plugin));
     }
     std::optional<ViewmodelInfo> viewmodel_info(std::string_view plugin) override {
         if (viewmodeler != plugin) return std::nullopt;
-        return ViewmodelInfo{"ready", "", {{"FPS_Pistol_Fire", 0.25}, {"FPS_Pistol_Idle", 2}}, {"Root", "Rif_end"}};
+        ViewmodelInfo out{"ready", "", {{"FPS_Pistol_Fire", 0.25}, {"FPS_Pistol_Idle", 2}}, {"Root", "Rif_end"}};
+        out.render_ready=true;
+        out.prepared_status=prepared_model.empty()?"none":prepared_ready?"ready":"loading";out.prepared_ready=prepared_ready;
+        return out;
+    }
+    std::string viewmodel_seek(std::string_view plugin, double seconds) override {
+        if (viewmodeler != plugin) return "this plugin has no viewmodel loaded";
+        calls.push_back(std::format("viewmodel seek {} {:.2f}",plugin,seconds));
+        return {};
     }
     std::string viewmodel_show(std::string_view plugin, std::optional<ViewmodelLook> l) override {
         if (viewmodeler != plugin) return "this plugin has no viewmodel loaded";
+        if (l && l->world_position) calls.push_back("world placement");
+        if (l && l->scene_clear) calls.push_back("verified clear");
+        if (l && l->material_colours==std::vector<std::pair<std::string,Vec3>>{{"Glass",{.25f,.5f,1}}}) calls.push_back("material colours");
+        if (l && l->reflection && l->reflection->parts==std::vector<std::string>{"Water/0"} &&
+            l->reflection->position==Vec3{0,-2,0} && l->reflection->time==5 &&
+            l->reflection->normal==Vec3{0,1,0}) calls.push_back("bounded reflection");
+        if (l && l->fog==std::array<float,3>{1,10,4} && l->fog_colour==std::array<float,3>{.25f,.5f,.75f} && l->fog_exempt_parts==std::vector<std::string>{"Sky/0"}) calls.push_back("bounded fog");
         calls.push_back(l ? std::format("viewmodel show {} {:.2f} {:.2f} {:.2f} {:.0f} {:.0f} {:.0f} {:.0f} {:.1f} {:.1f}", plugin, l->offset[0], l->offset[1],
                                         l->offset[2], l->yaw, l->pitch, l->roll, l->fov, l->ambient, l->brightness)
                           : std::format("viewmodel hide {}", plugin));
         return {};
     }
-    std::string viewmodel_play(std::string_view plugin, std::string_view clip, bool loop, float speed, float fade) override {
+    std::string viewmodel_display(std::string_view plugin,const std::filesystem::path& file,std::optional<ViewmodelDisplay> look) override {
+        if (viewmodeler!=plugin) return "this plugin has no viewmodel loaded";
+        calls.push_back(look?"world display "+file.filename().string():"world display hidden");return {};
+    }
+    std::string viewmodel_play(std::string_view plugin, std::string_view clip, bool loop, float speed, float fade, bool restart) override {
         if (viewmodeler != plugin) return "this plugin has no viewmodel loaded";
+        if (!restart) calls.push_back("continuous clip");
         if (clip != "FPS_Pistol_Fire" && clip != "FPS_Pistol_Idle") return "the viewmodel has no clip \"" + std::string(clip) + "\"";
         calls.push_back(std::format("viewmodel play {} {} {} {:.1f} {:.2f}", plugin, clip, loop, speed, fade));
         return {};
@@ -1305,6 +1345,9 @@ struct FakeGame final : Game {
         const auto cast_count = std::min(allowed, query_cast_cost); native_casts += cast_count;
         const auto probe = world_probe(from, to);
         return {cast_count && cast_count == query_cast_cost ? probe : WorldProbe{}, cast_count};
+    }
+    CountedProbe world_trace_bounded(const Vec3& from, const Vec3& to, unsigned allowed) override {
+        return world_probe_bounded(from, to, allowed);
     }
     // The loaded level's map: none until a test gives it one.
     std::optional<MapArea> the_map;
@@ -1523,6 +1566,10 @@ struct FakeGame final : Game {
     std::string current_trick() override { return "kickflip"; }
     std::optional<FlightInput> flight_input(std::string_view) override { return FlightInput{1, 0, 0.5f, 3, 4, true}; }
     std::optional<PadInput> pad = PadInput{0.25f, 0, 0, 0, 0, 1, 0x1000, false};
+    std::string rumble_pad(std::string_view plugin, float low, float high, unsigned ms) override {
+        calls.push_back(std::format("rumble {} {:.2f} {:.2f} {}", plugin, low, high, ms));
+        return {};
+    }
     std::optional<PadInput> gamepad(int controller) override { read_controller = controller; return pad; }
     std::optional<bool> gameplay_option(std::string_view name) override { return name == "example" ? std::optional<bool>{true} : std::nullopt; }
     std::string hold_gameplay_option(std::string_view, std::string_view name, std::optional<bool>) override { return name == "example" ? "" : "unknown option"; }
@@ -1533,6 +1580,20 @@ struct FakeGame final : Game {
     std::optional<FlipState> flip_state() override { ++flip_state_reads; return flip_state_result; }
     std::optional<SkaterFrame> skater_frame() override { return SkaterFrame{{1, 2, 3}, {0, 0, 1}, false, true, false, false, 42}; }
     std::vector<AnimationValue> animation_values() override { return {{"Animation/Dingo/Bool.Anim.DoingTrick", 1, true, false}, {"Animation/Dingo/Float.Physics.Example", 0.5, false, true}}; }
+    // By name: the two the graph lists, and two it does not (the player pumping, the manual asked for).
+    std::vector<std::string> animation_names_asked;
+    std::string animation_names_level;
+    std::vector<AnimationValue> animation_values(const std::vector<std::string>& names, std::string_view level) override {
+        animation_names_asked = names;
+        animation_names_level = level;
+        std::vector<AnimationValue> out;
+        for (const auto& name : names) {
+            if (name == "Animation/Dingo/Bool.Anim.DoingTrick") out.push_back({name, 1, true, false, true});
+            else if (name == "Animation/Dingo/Bool.Intent.Pumping") out.push_back({name, 1, true, false, false});
+            else if (name == "Animation/Dingo/Enum.Intent.Manual") out.push_back({name, 2, false, false, false});
+        }
+        return out;
+    }
     std::string set_animation_value(std::string_view name, double) override { return name == "Animation/Dingo/Float.Physics.Example" ? "" : "not a live numeric physics output"; }
     int read_controller = -1;
     std::optional<PadInput> written_pad; unsigned written_controller{};
@@ -1555,6 +1616,15 @@ struct FakeGame final : Game {
     bool hold_waves{}; // keep each sound's wave, as a voice still playing does
     std::vector<std::shared_ptr<const Wave>> held_waves;
     std::uint64_t play_sound(std::string_view plugin, SoundStart sound) override {
+        if (sound.clear && sound.wave) {
+            calls.push_back(std::format("clear {} {} {}", plugin, sound.sample_range.first, sound.sample_range.frames));
+            return ++sound_ids;
+        }
+        if (sound.stream) {
+            calls.push_back(std::format("music {} {} {} {} {} {}", plugin, sound.stream->rate, sound.stream->frames(), sound.loop,
+                                        sound.music_loop.first, sound.music_loop.frames));
+            return ++sound_ids;
+        }
         calls.push_back(std::format("sound {} {} {:.2f} {:.2f} {}{}", plugin, sound.wave ? std::to_string(sound.wave->samples.size()) : "motor", sound.volume,
                                     sound.pitch, sound.loop, sound.position ? std::format(" at {} {} {}", (*sound.position)[0], (*sound.position)[1], (*sound.position)[2]) : sound.listener ? " at listener" : ""));
         if (hold_waves && sound.wave) held_waves.push_back(std::move(sound.wave));
@@ -1936,6 +2006,8 @@ struct FakeGame final : Game {
     GameMenu game_menu() override { ++menu_reads; return menu_now; }
     MenuState menu_state_now; // what is up over the game (menu.state, menu_changed)
     MenuState menu_state() override { return menu_state_now; }
+    std::optional<double> replay_time_now; // the replay editor's playhead (menu.replay_time)
+    std::optional<double> replay_time() override { return replay_time_now; }
     std::string capture_start(std::string_view plugin, const CaptureStart& request) override {
         capture_starts.push_back(request);
         capture_now = {"recording"};
@@ -1967,12 +2039,11 @@ struct FakeGame final : Game {
         calls.push_back(std::format("reveal {} {}", plugin, folder));
         return {};
     }
-    // The keys and pad buttons kept from the game, the items worn on top and what the item
-    // grid was asked to show and mark (Item Tabs). (key_down is upstream's, above: the 1 key is held.)
+    // The keys kept from the game, the items worn on top and what the item grid was asked to
+    // show and mark (Item Tabs). (key_down and game_buttons are upstream's, above: the 1 key is
+    // held, and the pad buttons kept from the game are recorded as calls.)
     std::vector<std::uint8_t> kept_keys;
-    std::uint16_t kept_buttons{};
     void game_keys(std::string_view, std::vector<std::uint8_t> keys) override { kept_keys = std::move(keys); }
-    void game_buttons(std::string_view, std::uint16_t hidden, std::uint16_t, bool) override { kept_buttons = hidden; }
     std::vector<std::string> on_top_now;
     static std::string joined(const std::vector<std::string>& list) {
         std::string out;
@@ -2870,8 +2941,8 @@ void plugin_approval_follows_the_plugins_own_files() {
         for (const auto name : known_permissions()) all += (all.empty() ? "\"" : ", \"") + std::string(name) + "\"";
         const auto everything = permission_groups(parse_manifest(manifest(all)));
         const auto prompt = approval_prompt(everything);
-        // (3300 here, 3000 upstream: this branch has seven permissions upstream does not have yet, the
-        // input control, lease and capture, the input trace and the three follow permissions.)
+        // (3300 here, 3000 upstream: this branch has five permissions upstream does not have yet, the
+        // input control, the input trace and the three follow permissions.)
         check(prompt.size() < 3300, "Summaries for every capability stay concise enough for the question: " + std::to_string(prompt.size()) + " bytes");
         for (const auto& group : everything)
             check(approval_prompt(std::vector<PermissionGroup>{group}).find("\n- ") != std::string::npos,
@@ -4156,7 +4227,8 @@ void input_pulse_api_enforces_permission_client_phase_and_shared_budget() {
 
 void input_pulse_unload_retains_debt_before_other_actor_cleanup() {
     TestEnvironment environment; Host host(environment,Side::client);
-    host.apply({script("input-pulse-orphan","assert(reskate.input.pulse(0,0x1000))",R"("input.control")")});
+    // The lease request is refused by this host, but asking is enough for the close to release it.
+    host.apply({script("input-pulse-orphan","assert(reskate.input.pulse(0,0x1000)); reskate.input.lease(0)",R"("input.control","input.lease")")});
     running(host,"input-pulse-orphan",environment);
     auto& row=environment.fake.input_pulses.begin()->second;
     const auto owner=row.owner; const auto handle=row.receipt.handle;
@@ -4164,8 +4236,9 @@ void input_pulse_unload_retains_debt_before_other_actor_cleanup() {
     environment.fake.release_order.clear(); host.apply({});
     check(environment.fake.input_pulses.size()==1 && row.receipt.report_debt && row.receipt.orphaned &&
         row.receipt.quarantined && !row.receipt.claim_released,"VM unload discarded unresolved report duty");
-    check(!environment.fake.release_order.empty() && environment.fake.release_order.front()==std::pair{owner,std::string("input_pulse")},
-        "pulse unload did not precede other actor/body cleanup");
+    check(environment.fake.release_order.size()>=2 && environment.fake.release_order[0]==std::pair{owner,std::string("input_lease")} &&
+        environment.fake.release_order[1]==std::pair{owner,std::string("input_pulse")},
+        "lease release did not precede pulse unload, or pulse unload did not precede other actor/body cleanup");
     environment.fake.input_pulse_available=false; environment.fake.input_pulse_refusal=game_input_pulse::Reason::busy;
     host.apply({script("input-pulse-orphan",R"(
         local h,why=reskate.input.pulse(0,"a");assert(h==nil and why=="busy")
@@ -4175,897 +4248,6 @@ void input_pulse_unload_retains_debt_before_other_actor_cleanup() {
     check(fresh_owner!=owner && !environment.fake.input_pulse_read(fresh_owner,handle,denied) &&
         !environment.fake.input_pulse_cancel(fresh_owner,handle) && !environment.fake.input_pulse_acknowledge(fresh_owner,handle),
         "reload acquired an orphaned VM's pulse authority");
-}
-
-// Real Host/Luau boundary over the portable observation broker. Source, guards,
-// and clocks below are constructed trusted facts, never live controller evidence.
-void input_lease_api_observes_only_qualified_owner_scoped_streams() {
-    namespace lease = dingosdk::input_lease;
-    struct LeaseGame final : Game {
-        lease::Broker broker{9007199254740995ULL};
-        lease::Guard guard{9007199254740997ULL, 9007199254741011ULL, true, true, true, true, true};
-        lease::Source source{2, 4294967295u, 9007199254741009ULL, 9007199254741001ULL,
-            9007199254740997ULL, 9007199254741011ULL,
-            {0xf3ff, 1, 255, -32768, 32767, -1, 1}, true, true};
-        unsigned requests{}, reads{}, renewals{}, releases{}, states{}, acknowledgements{}, explicit_pulse_requests{};
-        std::uint64_t owner{}, last_owner{};
-        lease::Handle handle{};
-        bool pulse_busy{}, zero_request_handle{}, refuse{};
-        lease::Reason refusal{lease::Reason::unavailable};
-        std::function<void(lease::Snapshot&)> alter_sample;
-        std::function<void(lease::Receipt&)> alter_receipt;
-        std::vector<std::pair<std::uint64_t, std::string>> cleanup;
-        unsigned calls() const { return requests + reads + renewals + releases + states + acknowledgements; }
-        bool denied(lease::Reason& reason) const {
-            if (!refuse) return false;
-            reason = refusal; return true;
-        }
-        bool input_lease_request(std::uint64_t who, std::uint32_t user, lease::Handle& out, lease::Reason& reason) override {
-            ++requests; last_owner = who;
-            if (denied(reason)) return false;
-            if (!broker.request(who, user, source, guard, pulse_busy, out, reason)) return false;
-            owner = who; handle = out;
-            if (zero_request_handle) out = {};
-            return true;
-        }
-        bool input_lease_read(std::uint64_t who, lease::Handle value, lease::Snapshot& out, lease::Reason& reason) override {
-            ++reads;
-            if (denied(reason) || !broker.read(who, value, guard, out, reason)) return false;
-            if (alter_sample) alter_sample(out);
-            return true;
-        }
-        bool input_lease_renew(std::uint64_t who, lease::Handle value, const lease::Snapshot& epoch, lease::Reason& reason) override {
-            ++renewals;
-            return !denied(reason) && broker.renew(who, value, epoch, guard, reason);
-        }
-        bool input_lease_release(std::uint64_t who, lease::Handle value, lease::Reason& reason) override {
-            ++releases;
-            if (denied(reason)) return false;
-            const bool ok = broker.release(who, value);
-            reason = ok ? lease::Reason::none : lease::Reason::unavailable;
-            return ok;
-        }
-        bool input_lease_state(std::uint64_t who, lease::Handle value, lease::Receipt& out, lease::Reason& reason) override {
-            ++states;
-            if (denied(reason)) return false;
-            broker.tick(guard);
-            const bool ok = broker.state(who, value, out);
-            reason = ok ? lease::Reason::none : lease::Reason::unavailable;
-            if (ok && alter_receipt) alter_receipt(out);
-            return ok;
-        }
-        bool input_lease_acknowledge(std::uint64_t who, lease::Handle value, lease::Reason& reason) override {
-            ++acknowledgements;
-            if (denied(reason)) return false;
-            const bool ok = broker.acknowledge(who, value);
-            reason = ok ? lease::Reason::none : lease::Reason::unavailable;
-            return ok;
-        }
-        void input_lease_release_all(std::uint64_t who) override {
-            cleanup.emplace_back(who, "lease"); broker.release_all(who);
-        }
-        void input_pulse_release_all(std::uint64_t who) override { cleanup.emplace_back(who, "pulse"); }
-        void input_trace_release_all(std::uint64_t who) override { cleanup.emplace_back(who, "trace"); }
-        void native_recovery_release_all(std::uint64_t who) override { cleanup.emplace_back(who, "recovery"); }
-        void native_action_release_all(std::uint64_t who) override { cleanup.emplace_back(who, "action"); }
-        void body_release_all(std::uint64_t who) override { cleanup.emplace_back(who, "body"); }
-        bool input_pulse_request(std::uint64_t, std::uint32_t, std::uint16_t,
-            game_input_pulse::Handle&, game_input_pulse::Reason& reason) override {
-            ++explicit_pulse_requests; reason = game_input_pulse::Reason::unavailable; return false;
-        }
-        void observe(lease::Handle cookie) {
-            ++guard.now_ms; source.observed_ms = guard.now_ms; ++source.observation_serial;
-            broker.observe(cookie, source, guard);
-        }
-        void observe() { observe(broker.active()); }
-    };
-    struct LeaseEnvironment final : Environment {
-        LeaseGame fake;
-        double now{1000};
-        std::vector<std::string> logs;
-        void log(LogLevel, std::string_view text) override { logs.emplace_back(text); }
-        void console(std::string_view) override {}
-        double now_ms() override { return now; }
-        // Constructed test host has no player approval provider.
-        std::optional<bool> approved(const Candidate&) override { return std::nullopt; }
-        std::filesystem::path storage_root() override { return scratch / "lease-storage"; }
-        bool builtin_command(std::string_view) override { return false; }
-        Game& game() override { return fake; }
-        bool logged(std::string_view part) const {
-            return std::any_of(logs.begin(), logs.end(), [&](const auto& line) { return line.find(part) != std::string::npos; });
-        }
-        std::string all() const { std::string result; for (const auto& line : logs) result += line + "\n"; return result; }
-    };
-    unsigned scenarios{};
-    const auto running_lease = [&](const Host& host, std::string_view id, const LeaseEnvironment& environment) {
-        const auto status = status_of(host, id);
-        check(status.state == "running", std::string(id) + ": " + status.state + ": " + status.reason + "\n" + environment.all());
-    };
-    const auto tick = [&](Host& host, LeaseEnvironment& environment) {
-        environment.now += 16; host.tick(16);
-    };
-    const auto main_script = [&](const std::string& id, const std::string& main) {
-        return script(id, main, R"("input.lease")");
-    };
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e, Side::client);
-        // lease_read is the only route to sample.neutral, so the rest fact is behind input.lease too.
-        host.apply({script("lease-denied", R"(
-            for _,name in {"lease","lease_read","lease_renew","lease_release","lease_state","lease_acknowledge"} do
-                local ok,why=pcall(reskate.input[name],{}, {}, {})
-                assert(not ok and why:find('input.lease'),name)
-            end
-            reskate.log('all six permission first')
-        )", R"("input","input.control","skater.control")")});
-        running_lease(host, "lease-denied", e);
-        check(e.logged("all six permission first") && !e.fake.calls() && !e.fake.explicit_pulse_requests,
-            "all six source lease calls require their permission before parsing or backend work");
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e, Side::server);
-        host.apply({package("lease-server", {{manifest_file, manifest(R"("input.lease")", "server")}, {"plugin/main.lua", R"(
-            for _,name in {"lease","lease_read","lease_renew","lease_release","lease_state","lease_acknowledge"} do
-                local ok,why=pcall(reskate.input[name],{}, {}, {})
-                assert(not ok and why:find('client phase only'),name)
-            end
-        )"}})});
-        running_lease(host, "lease-server", e);
-        check(!e.fake.calls(), "server lease calls reached the observation backend");
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e, Side::client);
-        host.apply({main_script("lease-arguments", R"(
-            local P=reskate.input
-            assert(not pcall(P.lease) and not pcall(P.lease,2,nil))
-            for _,bad in {-1,4,.5,math.huge,0/0,'2',false,{}} do assert(not pcall(P.lease,bad)) end
-            local h=assert(P.lease(2))
-            assert(typeof(h)=='userdata' and getmetatable(h)=='locked')
-            assert(not pcall(function() h.sequence='1' end))
-            for _,fn in {P.lease_read,P.lease_release,P.lease_state,P.lease_acknowledge} do
-                assert(not pcall(fn) and not pcall(fn,h,nil))
-                for _,bad in {{},false,'9007199254740995',2} do assert(not pcall(fn,bad)) end
-            end
-            assert(not pcall(P.lease_renew,h) and not pcall(P.lease_renew,h,{},nil))
-            for _,bad in {{},false,'epoch',h} do assert(not pcall(P.lease_renew,h,bad)) end
-            reskate.log('arguments refused before backend')
-        )")});
-        running_lease(host, "lease-arguments", e);
-        check(e.logged("arguments refused before backend") && e.fake.requests == 1 && e.fake.calls() == 1,
-            "malformed source slots/handles/epoch/arity reached backend or consumed admission budget");
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e, Side::client);
-        host.apply({main_script("lease-stream", R"(
-            local P=reskate.input
-            local h=assert(P.lease(2)); local stage=0
-            local r=assert(P.lease_state(h))
-            assert(r.status=='warming' and r.observed_ms=='0' and r.last_observation=='0')
-            assert(not r.terminal and not r.source_released and not P.lease_read(h))
-            assert(not P.lease_acknowledge(h))
-            reskate.on('tick',function()
-                if stage==0 then
-                    assert(P.lease_read(h)==nil); stage=1; reskate.log('pre-cookie unavailable'); return
-                elseif stage==1 then
-                    local s=assert(P.lease_read(h))
-                    assert(typeof(s.epoch)=='userdata' and getmetatable(s.epoch)=='locked')
-                    assert(s.sequence=='9007199254740995' and s.source_epoch=='9007199254741009')
-                    assert(s.context_generation=='9007199254741011' and s.observation_serial=='9007199254741003')
-                    assert(s.observed_ms=='9007199254740999' and s.user==2 and s.packet==4294967295)
-                    assert(s.transport=='xinput' and s.source_identity=='observed_stream')
-                    assert(s.physical_device_identity=='unobserved' and s.mode=='observe' and not s.capturing and not s.report_debt)
-                    local p=s.pad
-                    assert(p.left_x==-1 and p.left_y==1 and p.right_x==-1/32768 and p.right_y==1/32767)
-                    assert(p.left_trigger==1/255 and p.right_trigger==1 and p.playstation==false)
-                    assert(s.neutral==false,'full deflection and held buttons are not at rest')
-                    local n=0; for name,value in p.buttons do assert(type(value)=='boolean' and value,name); n+=1 end
-                    assert(n==14 and p.buttons.y and p.buttons.start and p.buttons.left_stick)
-                    local opaque=s.epoch
-                    s.sequence='1'; s.source_epoch='1'; s.observation_serial='1'; s.pad.left_x=0
-                    assert(P.lease_renew(h,opaque))
-                    local ok,why=P.lease_renew(h,opaque); assert(not ok and why=='stale_epoch')
-                    assert(not pcall(P.lease_renew,h,s))
-                    local r=assert(P.lease_state(h)); assert(r.status=='active' and r.renewals=='1')
-                    assert(not r.capturing and not r.report_debt and not r.terminal and not r.orphaned)
-                    assert(P.lease_release(h))
-                    r=assert(P.lease_state(h)); assert(r.status=='released' and r.terminal and r.source_released)
-                    assert(not r.report_debt and not r.capturing and P.lease_read(h)==nil)
-                    assert(P.lease_acknowledge(h) and P.lease_state(h)==nil)
-                    stage=2; reskate.log('qualified stream released')
-                end
-            end)
-        )")});
-        running_lease(host, "lease-stream", e);
-        e.fake.observe({}); tick(host,e); running_lease(host,"lease-stream",e);
-        check(e.logged("pre-cookie unavailable"), "a report begun before admission became readable");
-        const auto pad_before = e.fake.source.pad;
-        e.fake.observe(); tick(host,e); running_lease(host,"lease-stream",e);
-        check(e.logged("qualified stream released") && e.fake.renewals == 2 && e.fake.source.pad == pad_before &&
-            e.fake.source.packet == 4294967295u && !e.fake.explicit_pulse_requests && !e.fake.broker.active().sequence,
-            "qualified held-pad observation failed, rewrote a report or requested an actuator");
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e, Side::client);
-        host.apply({main_script("lease-neutral", R"(
-            local P=reskate.input
-            local h=assert(P.lease(2)); local last
-            reskate.on('tick',function()
-                local s=P.lease_read(h)
-                if s and s.observation_serial~=last then
-                    last=s.observation_serial
-                    assert(type(s.neutral)=='boolean' and s.pad.neutral==nil)
-                    reskate.log(s.neutral and 'sample neutral' or 'sample active')
-                end
-            end)
-        )")});
-        running_lease(host, "lease-neutral", e);
-        // A pad resting in the hands, then one control at a time just past XInput's rest thresholds.
-        struct Sample { lease::Pad pad; bool neutral; };
-        const Sample samples[] = {
-            {{0, 30, 12, 7000, -3000, -8000, 2000}, true}, {{0, 0, 0, 5550, 5550, 0, 8689}, true},
-            {{0, 0, 0, 6000, 6000, 0, 0}, false}, {{0, 0, 0, 0, 0, 0, 8690}, false},
-            {{0, 0, 31, 0, 0, 0, 0}, false}, {{0x0020, 0, 0, 0, 0, 0, 0}, false}, {{}, true}};
-        for (const auto& sample : samples) {
-            e.fake.source.pad = sample.pad; e.logs.clear();
-            e.fake.observe(); tick(host, e); running_lease(host, "lease-neutral", e);
-            check(e.logged(sample.neutral ? "sample neutral" : "sample active") &&
-                !e.logged(sample.neutral ? "sample active" : "sample neutral"),
-                "lease_read's neutral fact disagrees with the SDK's XInput rest thresholds");
-        }
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e, Side::client);
-        host.apply({main_script("lease-wrong-epoch", R"(
-            local P=reskate.input; local h=assert(P.lease(2)); local stage=0; local first
-            reskate.on('tick',function()
-                if stage==0 then
-                    first=assert(P.lease_read(h)).epoch
-                    assert(P.lease_release(h) and P.lease_acknowledge(h))
-                    h=assert(P.lease(2)); stage=1
-                    local ok,why=pcall(P.lease_renew,h,first)
-                    assert(not ok and why:find('another lease'))
-                    reskate.log('wrong lease epoch blocked')
-                end
-            end)
-        )")});
-        running_lease(host,"lease-wrong-epoch",e);
-        e.fake.observe(); tick(host,e); running_lease(host,"lease-wrong-epoch",e);
-        check(e.logged("wrong lease epoch blocked") && !e.fake.renewals && e.fake.requests == 2,
-            "another lease's opaque epoch reached renewal backend");
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e, Side::client);
-        host.apply({main_script("lease-budget", R"(
-            local P=reskate.input
-            for i=1,4 do
-                local h=assert(P.lease(2))
-                for j=1,5 do assert(P.lease_state(h).status=='warming') end
-                assert(P.lease_release(h) and P.lease_acknowledge(h))
-            end
-            local h,why=P.lease(2); assert(h==nil and why:find('4 times'))
-            reskate.log('four admissions')
-        )")});
-        running_lease(host,"lease-budget",e);
-        check(e.logged("four admissions") && e.fake.requests == 4 && e.fake.states == 20,
-            "lease state polling consumed control budget or a fifth admission reached backend");
-        host.apply({script("lease-shared-budget", R"(
-            local P=reskate.input
-            assert(P.pulse(2,'a')==nil)
-            for i=1,3 do local h=assert(P.lease(2)); assert(P.lease_release(h) and P.lease_acknowledge(h)) end
-            local h,why=P.lease(2); assert(h==nil and why:find('4 times'))
-        )", R"("input.lease","input.control")")});
-        running_lease(host,"lease-shared-budget",e);
-        check(e.fake.requests == 7 && e.fake.explicit_pulse_requests == 1,
-            "observation leases bypassed the existing shared four-per-second control request budget");
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e, Side::client);
-        host.apply({main_script("lease-malformed-sample", R"(
-            local P=reskate.input; local h=assert(P.lease(2))
-            reskate.on('tick',function()
-                local s,why=P.lease_read(h)
-                assert(s==nil and why:find('invalid observations'))
-                reskate.log('malformed sample refused')
-            end)
-        )")});
-        running_lease(host,"lease-malformed-sample",e); e.fake.observe();
-        const std::vector<std::function<void(lease::Snapshot&)>> malformed{
-            [](auto& s) { ++s.handle.sequence; }, [](auto& s) { s.user=1; }, [](auto& s) { s.user=4; },
-            [](auto& s) { s.source_epoch=0; }, [](auto& s) { s.observation_serial=0; },
-            [](auto& s) { s.context_generation=0; }, [](auto& s) { s.observed_ms=0; },
-            [](auto& s) { s.observed_ms=std::numeric_limits<std::uint64_t>::max(); }
-        };
-        for (const auto& alter : malformed) {
-            ++scenarios; e.logs.clear(); e.fake.alter_sample=alter; tick(host,e); running_lease(host,"lease-malformed-sample",e);
-            check(e.logged("malformed sample refused"), "malformed backend sample became an epoch authority");
-        }
-        check(!e.fake.renewals, "malformed backend samples were allowed to renew");
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e, Side::client);
-        host.apply({main_script("lease-malformed-receipt", R"(
-            local P=reskate.input; local h=assert(P.lease(2))
-            reskate.on('tick',function()
-                local r,why=P.lease_state(h)
-                assert(r==nil and why:find('invalid observations'))
-                reskate.log('malformed receipt refused')
-            end)
-        )")});
-        running_lease(host,"lease-malformed-receipt",e); e.fake.observe();
-        const std::vector<std::function<void(lease::Receipt&)>> malformed{
-            [](auto& r) { ++r.handle.sequence; }, [](auto& r) { r.user=1; }, [](auto& r) { r.user=4; },
-            [](auto& r) { r.status=static_cast<lease::Status>(999); }, [](auto& r) { r.reason=static_cast<lease::Reason>(999); },
-            [](auto& r) { r.source_epoch=0; }, [](auto& r) { r.context_generation=0; },
-            [](auto& r) { r.requested_ms=0; }, [](auto& r) { r.requested_ms=std::numeric_limits<std::uint64_t>::max(); },
-            [](auto& r) { r.expires_ms=r.requested_ms; }, [](auto& r) { r.observed_ms=r.requested_ms-1; },
-            [](auto& r) { r.last_observation=0; }, [](auto& r) { r.observed_ms=r.expires_ms; },
-            [](auto& r) { r.source_released=true; }, [](auto& r) { r.status=lease::Status::released; },
-            [](auto& r) { r.status=lease::Status::warming; r.last_observation=0; }
-        };
-        for (const auto& alter : malformed) {
-            ++scenarios; e.logs.clear(); e.fake.alter_receipt=alter; tick(host,e); running_lease(host,"lease-malformed-receipt",e);
-            check(e.logged("malformed receipt refused"), "malformed backend receipt became a public observation");
-        }
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e,Side::client);
-        host.apply({main_script("lease-backend-refusal", R"(
-            local P=reskate.input; local h=assert(P.lease(2)); local epoch; local stage=0
-            reskate.on('tick',function()
-                if stage==0 then epoch=assert(P.lease_read(h)).epoch; stage=1; return end
-                local value,why=P.lease_read(h); assert(value==nil and why=='interference')
-                value,why=P.lease_state(h); assert(value==nil and why=='interference')
-                value,why=P.lease_renew(h,epoch); assert(value==false and why=='interference')
-                value,why=P.lease_release(h); assert(value==false and why=='interference')
-                value,why=P.lease_acknowledge(h); assert(value==false and why=='interference')
-                value,why=P.lease(2); assert(value==nil and why=='interference')
-                reskate.log('all six precise backend refusals')
-            end)
-        )")});
-        running_lease(host,"lease-backend-refusal",e); e.fake.observe(); tick(host,e);
-        running_lease(host,"lease-backend-refusal",e);
-        e.fake.refuse=true; e.fake.refusal=lease::Reason::interference;
-        tick(host,e); running_lease(host,"lease-backend-refusal",e);
-        check(e.logged("all six precise backend refusals") && e.fake.requests==2 && e.fake.reads==2 &&
-            e.fake.states==1 && e.fake.renewals==1 && e.fake.releases==1 && e.fake.acknowledgements==1,
-            "a backend refusal was dropped, retried or converted to an observation/action");
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; e.fake.zero_request_handle=true; Host host(e,Side::client);
-        host.apply({main_script("lease-zero-handle", R"(
-            local h,why=reskate.input.lease(2)
-            assert(h==nil and why=='input lease handle unavailable')
-        )")});
-        running_lease(host,"lease-zero-handle",e);
-        const auto old_owner=e.fake.owner; host.apply({});
-        check(!e.fake.broker.active().sequence && old_owner, "invalid backend handle leaked its admitted reservation through VM unload");
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; e.fake.refuse=true; e.fake.refusal=lease::Reason::source_unavailable; Host host(e,Side::client);
-        host.apply({main_script("lease-unavailable", R"(
-            local h,why=reskate.input.lease(2); assert(h==nil and why=='source_unavailable')
-        )")});
-        running_lease(host,"lease-unavailable",e);
-        check(e.fake.requests==1 && !e.fake.broker.active().sequence && !e.fake.explicit_pulse_requests,
-            "unavailable source fell back to a pulse, report mutation or other ownership");
-        e.fake.refusal=static_cast<lease::Reason>(999);
-        host.apply({main_script("lease-invalid-refusal", R"(
-            local h,why=reskate.input.lease(2); assert(h==nil and why=='input lease unavailable')
-        )")});
-        running_lease(host,"lease-invalid-refusal",e);
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e,Side::client);
-        host.apply({main_script("lease-unload", R"(
-            local h=assert(reskate.input.lease(2))
-            reskate.on('unload',function() assert(reskate.input.lease_state(h).status=='warming') end)
-        )")});
-        running_lease(host,"lease-unload",e);
-        const auto old_owner=e.fake.owner; const auto old_handle=e.fake.handle;
-        const auto original_report=e.fake.source.pad;
-        e.fake.cleanup.clear(); host.apply({});
-        check(e.fake.cleanup.size()>=6 && e.fake.cleanup[0]==std::pair{old_owner,std::string("lease")} &&
-            e.fake.cleanup[1].second=="pulse" && e.fake.cleanup[2].second=="trace" &&
-            e.fake.cleanup[3].second=="recovery" && e.fake.cleanup[4].second=="action" && e.fake.cleanup[5].second=="body",
-            "observation source release did not precede pulse/actor/body cleanup");
-        check(!e.fake.broker.active().sequence && e.fake.source.pad==original_report && !e.fake.explicit_pulse_requests,
-            "lease unload left an owner reservation or changed the native report");
-        host.apply({main_script("lease-unload", "assert(reskate.input.lease(2))")});
-        running_lease(host,"lease-unload",e);
-        const auto new_owner=e.fake.owner;
-        lease::Snapshot sample; lease::Receipt receipt; lease::Reason reason;
-        check(new_owner!=old_owner && !e.fake.broker.read(new_owner,old_handle,e.fake.guard,sample,reason) &&
-            !e.fake.broker.state(new_owner,old_handle,receipt) && !e.fake.broker.release(new_owner,old_handle) &&
-            !e.fake.broker.acknowledge(new_owner,old_handle), "reload inherited a foreign VM's old source authority");
-        check(!e.fake.broker.read(old_owner,e.fake.handle,e.fake.guard,sample,reason),
-            "stopped VM owner read its replacement's source handle");
-    }
-    for (unsigned scenario=0; scenario<5; ++scenario) {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e,Side::client);
-        const std::array<const char*,5> reasons{"source_stale","deadline","source_changed","context_changed","focus_lost"};
-        const auto main=std::string(R"(
-            local P=reskate.input; local h=assert(P.lease(2))
-            reskate.on('tick',function()
-                local r=assert(P.lease_state(h))
-                assert(r.terminal and r.source_released and not r.capturing and not r.report_debt)
-                assert(r.reason==')")+reasons[scenario]+R"(')
-                assert(P.lease_read(h)==nil and P.lease_acknowledge(h))
-                reskate.log('expired or revoked without actions')
-            end)
-        )";
-        host.apply({main_script("lease-facts-"+std::to_string(scenario),main)});
-        running_lease(host,"lease-facts-"+std::to_string(scenario),e);
-        const auto unchanged=e.fake.source.pad;
-        if (scenario==0) e.fake.guard.now_ms+=101;
-        else if (scenario==1) e.fake.guard.now_ms+=250;
-        else if (scenario==2) { ++e.fake.source.epoch; e.fake.observe(); }
-        else if (scenario==3) ++e.fake.guard.context_generation;
-        else e.fake.guard.focused=false;
-        tick(host,e); running_lease(host,"lease-facts-"+std::to_string(scenario),e);
-        check(e.logged("expired or revoked without actions") && e.fake.source.pad==unchanged && !e.fake.explicit_pulse_requests,
-            "source expiry/revocation invented native actions or report debt");
-    }
-    {
-        ++scenarios;
-        LeaseEnvironment e; Host host(e,Side::client);
-        host.apply({main_script("lease-library", R"(
-            local h=assert(reskate.input.lease(2))
-            reskate.expose({opaque=function() return h end, plain=function() return {sequence='9007199254740995'} end})
-        )"), script("lease-consumer",R"(
-            reskate.on('tick',function()
-                local lib=assert(reskate.require_plugin('lease-library'))
-                assert(not pcall(lib.opaque),'raw userdata must not cross plugin VMs')
-                local plain=lib.plain(); assert(plain.sequence=='9007199254740995')
-                assert(not pcall(reskate.input.lease_read,plain),'shared descriptive numbers are not handles')
-                reskate.log('foreign VM cannot receive authority')
-            end)
-        )",R"("input.lease")")});
-        running_lease(host,"lease-library",e); running_lease(host,"lease-consumer",e);
-        tick(host,e); running_lease(host,"lease-consumer",e);
-        check(e.logged("foreign VM cannot receive authority") && !e.fake.reads,
-            "inter-plugin JSON exchange transferred opaque source authority");
-    }
-    std::cout << "input lease actual Host: " << scenarios
-        << " constructed-source scenarios, opaque owner/epoch isolation, zero native report writes; no gameplay claim\n";
-}
-
-// The public capture contract over real portable policies, with constructed
-// publication facts. No fixture write is evidence of native consumption.
-void input_lease_capture_api_keeps_publication_duty_owner_scoped() {
-    namespace lease = dingosdk::input_lease;
-    namespace capture = dingosdk::input_lease_capture;
-    struct CaptureGame final : Game {
-        lease::Broker broker{9007199254740995ULL};
-        capture::Capture capture_policy{9007199254741019ULL, 9007199254741021ULL};
-        lease::Guard guard{9007199254740997ULL, 9007199254741011ULL, true, true, true, true, true};
-        lease::Source source{2, 27, 9007199254741009ULL, 9007199254741001ULL,
-            9007199254740997ULL, 9007199254741011ULL, {0x1000}, true, true};
-        lease::Handle handle{};
-        std::uint64_t owner{}, last_owner{};
-        unsigned lease_requests{}, lease_reads{}, capture_requests{}, capture_states{}, capture_releases{}, capture_acks{};
-        unsigned fixture_buffer_writes{}, pulse_requests{};
-        bool default_native{}, orphaned{}, in_flight{};
-        std::vector<std::pair<std::uint64_t,std::string>> cleanup;
-        std::function<void(capture::Receipt&)> alter_capture;
-        std::function<void(lease::Receipt&)> alter_passive;
-        bool capture_busy() const { return capture_policy.reserved() || (capture_policy.state().phase!=capture::Phase::idle && in_flight); }
-        bool owns(std::uint64_t who, lease::Handle h) const {
-            const auto& r=capture_policy.state();
-            return who && r.phase!=capture::Phase::idle && r.key.owner==who && r.key.lease_sequence==h.sequence;
-        }
-        capture::Input input() const {
-            capture::Input in;
-            in.source_epoch=source.epoch; in.context_generation=source.context_generation;
-            in.observation_serial=source.observation_serial; in.observed_ms=source.observed_ms; in.now_ms=guard.now_ms;
-            in.user=source.user; in.raw=in.returned=source.pad;
-            in.safety={broker.accepted(owner,handle,source),guard.ready,guard.focused,guard.gameplay,guard.menu_closed,guard.interference_clear};
-            in.outer_game_poll=in.has_output=true; in.source_connected=source.connected;
-            return in;
-        }
-        bool input_lease_request(std::uint64_t who,std::uint32_t user,lease::Handle& out,lease::Reason& reason) override {
-            ++lease_requests; last_owner=who;
-            if (capture_busy()) { reason=lease::Reason::busy; return false; }
-            if (!broker.request(who,user,source,guard,false,out,reason)) return false;
-            owner=who; handle=out; return true;
-        }
-        bool input_lease_read(std::uint64_t who,lease::Handle h,lease::Snapshot& out,lease::Reason& reason) override {
-            ++lease_reads; return broker.read(who,h,guard,out,reason);
-        }
-        bool input_lease_renew(std::uint64_t who,lease::Handle h,const lease::Snapshot& epoch,lease::Reason& reason) override {
-            return broker.renew(who,h,epoch,guard,reason);
-        }
-        bool input_lease_release(std::uint64_t who,lease::Handle h,lease::Reason& reason) override {
-            const bool ok=broker.release(who,h);
-            if (ok && owns(who,h)) (void)capture_policy.release(capture_policy.state().key);
-            reason=ok?lease::Reason::none:lease::Reason::unavailable; return ok;
-        }
-        bool input_lease_state(std::uint64_t who,lease::Handle h,lease::Receipt& out,lease::Reason& reason) override {
-            broker.tick(guard);
-            const bool ok=broker.state(who,h,out);
-            if (ok && owns(who,h) && capture_busy()) { out.source_released=false; out.capture_reserved=true; }
-            if (ok && alter_passive) alter_passive(out);
-            reason=ok?lease::Reason::none:lease::Reason::unavailable; return ok;
-        }
-        bool input_lease_acknowledge(std::uint64_t who,lease::Handle h,lease::Reason& reason) override {
-            if (owns(who,h) && capture_busy()) { reason=lease::Reason::busy; return false; }
-            const bool ok=broker.acknowledge(who,h);
-            reason=ok?lease::Reason::none:lease::Reason::unavailable; return ok;
-        }
-        bool input_lease_capture_request(std::uint64_t who,lease::Handle h,const lease::Snapshot& epoch,capture::Reason& reason) override {
-            ++capture_requests;
-            if (default_native) return Game::input_lease_capture_request(who,h,epoch,reason);
-            reason=capture::Reason::authority_lost;
-            broker.tick(guard); lease::Receipt r;
-            if (!broker.state(who,h,r) || r.status!=lease::Status::active || !broker.issued(who,h,epoch) ||
-                !broker.accepted(who,h,source) || epoch.observation_serial!=source.observation_serial || epoch.pad!=source.pad) return false;
-            auto in=input(); in.safety.source_authorized=true;
-            return capture_policy.request({who,h.sequence,r.source_epoch,r.context_generation,r.user},r.expires_ms,in,false,reason);
-        }
-        bool input_lease_capture_state(std::uint64_t who,lease::Handle h,capture::Receipt& out) override {
-            ++capture_states;
-            if (default_native || !owns(who,h)) return false;
-            out=capture_policy.state(); if (alter_capture) alter_capture(out); return true;
-        }
-        bool input_lease_capture_release(std::uint64_t who,lease::Handle h) override {
-            ++capture_releases;
-            if (default_native || !owns(who,h)) return false;
-            const bool ok=capture_policy.release(capture_policy.state().key);
-            if (ok) broker.invalidate(lease::Reason::cancelled);
-            return ok;
-        }
-        bool input_lease_capture_acknowledge(std::uint64_t who,lease::Handle h) override {
-            ++capture_acks;
-            return !default_native && owns(who,h) && !in_flight && capture_policy.acknowledge(capture_policy.state().key);
-        }
-        void input_lease_release_all(std::uint64_t who) override {
-            cleanup.emplace_back(who,"capture/source");
-            if (capture_policy.state().key.owner==who && capture_policy.state().phase!=capture::Phase::idle) {
-                orphaned=true; (void)capture_policy.release(capture_policy.state().key);
-            }
-            broker.release_all(who);
-        }
-        void input_pulse_release_all(std::uint64_t who) override { cleanup.emplace_back(who,"pulse"); }
-        void input_trace_release_all(std::uint64_t who) override { cleanup.emplace_back(who,"trace"); }
-        void native_recovery_release_all(std::uint64_t who) override { cleanup.emplace_back(who,"recovery"); }
-        void native_action_release_all(std::uint64_t who) override { cleanup.emplace_back(who,"action"); }
-        void body_release_all(std::uint64_t who) override { cleanup.emplace_back(who,"body"); }
-        bool input_pulse_request(std::uint64_t,std::uint32_t,std::uint16_t,game_input_pulse::Handle&,
-            game_input_pulse::Reason& reason) override {
-            ++pulse_requests; reason=game_input_pulse::Reason::unavailable; return false;
-        }
-        void observe(lease::Pad pad={}) {
-            source.pad=pad; source.observed_ms=++guard.now_ms; ++source.observation_serial;
-            broker.observe(broker.active(),source,guard);
-        }
-        capture::Plan publish_fixture(lease::Pad pad={},bool published=true) {
-            observe(pad); const auto plan=capture_policy.plan(capture_policy.ticket(),input());
-            if (plan.suppress) { ++fixture_buffer_writes; (void)capture_policy.confirm(plan,published); }
-            return plan;
-        }
-        unsigned capture_calls() const { return capture_requests+capture_states+capture_releases+capture_acks; }
-    };
-    struct CaptureEnvironment final : Environment {
-        CaptureGame fake;
-        double now{1000}; std::vector<std::string> logs;
-        void log(LogLevel,std::string_view text) override { logs.emplace_back(text); }
-        void console(std::string_view) override {}
-        double now_ms() override { return now; }
-        // Constructed test host has no player approval provider.
-        std::optional<bool> approved(const Candidate&) override { return std::nullopt; }
-        std::filesystem::path storage_root() override { return scratch/"capture-storage"; }
-        bool builtin_command(std::string_view) override { return false; }
-        Game& game() override { return fake; }
-        bool logged(std::string_view part) const {
-            return std::any_of(logs.begin(),logs.end(),[&](const auto& line){return line.find(part)!=std::string::npos;});
-        }
-        std::string all() const {std::string out;for(const auto& line:logs)out+=line+"\n";return out;}
-    };
-    unsigned scenarios{};
-    const auto running_capture=[&](const Host& host,std::string_view id,const CaptureEnvironment& e) {
-        const auto s=status_of(host,id);
-        check(s.state=="running",std::string(id)+": "+s.state+": "+s.reason+"\n"+e.all());
-    };
-    const auto tick=[&](Host& host,CaptureEnvironment& e){e.now+=16;host.tick(16);};
-    const auto captured_script=[&](const std::string& id,const std::string& code) {
-        return script(id,code,R"("input.lease","input.capture")");
-    };
-    for(const auto& permissions : {std::string{},std::string(R"("input.lease")"),std::string(R"("input.capture")")}) {
-        ++scenarios; CaptureEnvironment e;Host host(e,Side::client);
-        const auto missing=permissions==R"("input.lease")"?"input.capture":"input.lease";
-        host.apply({script("capture-denied",std::string(R"(
-            for _,name in {'lease_capture','lease_capture_state','lease_release_capture','lease_acknowledge_capture'} do
-                local ok,why=pcall(reskate.input[name],{}, {}, {})
-                assert(not ok and why:find(')")+missing+R"('),name)
-            end
-        )",permissions)});
-        running_capture(host,"capture-denied",e);
-        check(!e.fake.capture_calls()&&!e.fake.lease_requests,"capture permission denial parsed arguments or reached backend");
-    }
-    {
-        ++scenarios;CaptureEnvironment e;Host host(e,Side::server);
-        host.apply({package("capture-server",{{manifest_file,manifest(R"("input.lease","input.capture")","server")},{"plugin/main.lua",R"(
-            for _,name in {'lease_capture','lease_capture_state','lease_release_capture','lease_acknowledge_capture'} do
-                local ok,why=pcall(reskate.input[name],{}, {}, {})
-                assert(not ok and why:find('client phase only'),name)
-            end
-        )"}})});
-        running_capture(host,"capture-server",e);check(!e.fake.capture_calls(),"server capture reached backend");
-    }
-    {
-        ++scenarios;CaptureEnvironment e;Host host(e,Side::client);
-        host.apply({captured_script("capture-arguments",R"(
-            local P=reskate.input;local h=assert(P.lease(2))
-            assert(not pcall(P.lease_capture) and not pcall(P.lease_capture,h))
-            assert(not pcall(P.lease_capture,h,{},nil))
-            for _,bad in {{},2,false,'epoch',h} do assert(not pcall(P.lease_capture,h,bad)) end
-            for _,fn in {P.lease_capture_state,P.lease_release_capture,P.lease_acknowledge_capture} do
-                assert(not pcall(fn) and not pcall(fn,h,nil))
-                for _,bad in {{},false,2,'handle'} do assert(not pcall(fn,bad)) end
-            end
-            assert(P.lease_capture_state(h)==nil)
-            reskate.log('no epoch no capture')
-        )")});
-        running_capture(host,"capture-arguments",e);
-        check(e.logged("no epoch no capture")&&!e.fake.capture_calls()&&e.fake.lease_requests==1,
-            "malformed capture arguments or an unadmitted handle reached backend state");
-    }
-    {
-        ++scenarios;CaptureEnvironment e;e.fake.default_native=true;Host host(e,Side::client);
-        host.apply({captured_script("capture-native-unavailable",R"(
-            local P=reskate.input;local h=assert(P.lease(2))
-            reskate.on('tick',function()
-                local epoch=assert(P.lease_read(h)).epoch
-                for _,bad in {{},false,2,'handle',epoch} do assert(not pcall(P.lease_capture,bad,epoch)) end
-                assert(not pcall(P.lease_capture,h,epoch,nil))
-                local ok,why=P.lease_capture(h,epoch);assert(ok==false and why=='unavailable')
-                assert(P.lease_capture_state(h)==nil)
-                assert(not P.lease_release_capture(h) and not P.lease_acknowledge_capture(h))
-                assert(P.lease_state(h).mode=='observe')
-                reskate.log('default capture unavailable')
-            end)
-        )")});
-        running_capture(host,"capture-native-unavailable",e);e.fake.observe();tick(host,e);
-        running_capture(host,"capture-native-unavailable",e);
-        check(e.logged("default capture unavailable")&&e.fake.capture_requests==1&&!e.fake.capture_states&&
-            !e.fake.fixture_buffer_writes&&!e.fake.pulse_requests,"default capture backend fabricated ownership or fell back to an actuator");
-    }
-    {
-        ++scenarios;CaptureEnvironment e;Host host(e,Side::client);
-        host.apply({captured_script("capture-wrong-epoch",R"(
-            local P=reskate.input;local h=assert(P.lease(2));local stage=0;local old
-            reskate.on('tick',function()
-                if stage==0 then
-                    old=assert(P.lease_read(h)).epoch
-                    assert(P.lease_release(h) and P.lease_acknowledge(h));h=assert(P.lease(2));stage=1
-                    local ok,why=pcall(P.lease_capture,h,old);assert(not ok and why:find('another lease'))
-                    reskate.log('foreign lease epoch blocked')
-                end
-            end)
-        )")});
-        running_capture(host,"capture-wrong-epoch",e);e.fake.observe();tick(host,e);running_capture(host,"capture-wrong-epoch",e);
-        check(e.logged("foreign lease epoch blocked")&&!e.fake.capture_requests,"wrong lease epoch crossed capture API owner/key boundary");
-    }
-    {
-        ++scenarios;CaptureEnvironment e;Host host(e,Side::client);
-        host.apply({captured_script("capture-stale-epoch",R"(
-            local P=reskate.input;local h=assert(P.lease(2));local stage=0;local old
-            reskate.on('tick',function()
-                if stage==0 then old=assert(P.lease_read(h)).epoch;stage=1;return end
-                local ok,why=P.lease_capture(h,old);assert(not ok and why=='authority_lost')
-                assert(P.lease_capture_state(h)==nil)
-                local current=assert(P.lease_read(h));assert(P.lease_capture(h,current.epoch))
-                ok,why=P.lease_capture(h,current.epoch);assert(not ok and why=='busy')
-                assert(P.lease_capture_state(h).phase=='waiting_neutral')
-                reskate.log('stale then replay refused');stage=2
-            end)
-        )")});
-        running_capture(host,"capture-stale-epoch",e);e.fake.observe();tick(host,e);
-        e.fake.observe();tick(host,e);running_capture(host,"capture-stale-epoch",e);
-        check(e.logged("stale then replay refused")&&e.fake.capture_requests==3&&!e.fake.fixture_buffer_writes,
-            "stale snapshot or replayed admitted epoch produced capture publication");
-    }
-    {
-        ++scenarios;CaptureEnvironment e;Host host(e,Side::client);
-        host.apply({captured_script("capture-lifecycle",R"(
-            local P=reskate.input;local h=assert(P.lease(2));local stage=0
-            reskate.on('tick',function()
-                if stage==0 then
-                    local s=assert(P.lease_read(h));assert(P.lease_capture(h,s.epoch))
-                    s.source_epoch='1';s.observation_serial='1'
-                    local r=assert(P.lease_capture_state(h))
-                    assert(r.phase=='waiting_neutral' and r.reason=='none' and not r.terminal)
-                    assert(r.sequence=='9007199254740995' and r.source_epoch=='9007199254741009')
-                    assert(r.context_generation=='9007199254741011' and r.user==2)
-                    assert(r.generation=='9007199254741020' and r.revision=='9007199254741022')
-                    assert(r.expires_ms=='9007199254741247' and r.publications=='0' and r.neutral_releases=='0')
-                    assert(r.transport=='xinput' and r.mode=='capture' and r.source_identity=='observed_stream')
-                    assert(r.physical_device_identity=='unobserved' and r.capture_scope=='selected_observed_xinput_stream')
-                    assert(r.publication_scope=='process_outer_xinput_buffer')
-                    assert(r.consumption=='unobserved' and r.semantic_completion=='unobserved')
-                    assert(not r.capturing and not r.report_debt and not r.quarantined)
-                    assert(not P.lease_acknowledge_capture(h));stage=1;return
-                elseif stage==1 then
-                    local r=assert(P.lease_capture_state(h));assert(r.phase=='capturing' and r.capturing and r.report_debt)
-                    assert(r.publications=='1' and not r.terminal)
-                    assert(P.lease_release(h))
-                    local passive=assert(P.lease_state(h))
-                    assert(passive.status=='released' and passive.terminal and not passive.source_released and passive.capture_reserved)
-                    assert(passive.mode=='observe' and not passive.capturing and not passive.report_debt)
-                    local ok,why=P.lease_acknowledge(h);assert(not ok and why=='busy')
-                    r=assert(P.lease_capture_state(h));assert(r.phase=='releasing' and r.report_debt and not r.capturing)
-                    assert(not P.lease_acknowledge_capture(h));stage=2;return
-                elseif stage==2 then
-                    local r=assert(P.lease_capture_state(h));assert(r.phase=='releasing' and r.quarantined and r.report_debt)
-                    assert(not P.lease_acknowledge_capture(h));stage=3;return
-                elseif stage==3 then
-                    local r=assert(P.lease_capture_state(h));assert(r.phase=='complete' and r.terminal and not r.report_debt)
-                    assert(r.publications=='2' and r.neutral_releases=='1' and not r.quarantined)
-                    local passive=assert(P.lease_state(h));assert(passive.source_released and not passive.capture_reserved)
-                    assert(P.lease_acknowledge(h))
-                    assert(P.lease_capture_state(h).terminal,'capture evidence outlives passive acknowledgement')
-                    assert(P.lease_acknowledge_capture(h))
-                    assert(P.lease_capture_state(h)==nil)
-                    reskate.log('capture duty resolved and acknowledged');stage=4
-                end
-            end)
-        )")});
-        running_capture(host,"capture-lifecycle",e);e.fake.observe();tick(host,e);running_capture(host,"capture-lifecycle",e);
-        const auto first=e.fake.publish_fixture();
-        check(first.suppress&&first.start&&first.pad==lease::Pad{},"constructed neutral successor did not start portable capture");
-        tick(host,e);running_capture(host,"capture-lifecycle",e);
-        const auto source_epoch=e.fake.source.epoch;++e.fake.source.epoch;
-        const auto foreign=e.fake.publish_fixture({0x1000});
-        check(!foreign.suppress,"portable cleanup rewrote a replacement observed stream");
-        tick(host,e);running_capture(host,"capture-lifecycle",e);
-        e.fake.source.epoch=source_epoch;
-        const auto release=e.fake.publish_fixture();
-        check(release.suppress&&release.release,"portable same-source neutral cleanup was not published");
-        tick(host,e);running_capture(host,"capture-lifecycle",e);
-        check(e.logged("capture duty resolved and acknowledged")&&e.fake.fixture_buffer_writes==2&&!e.fake.pulse_requests,
-            "capture lifecycle lost debt, claimed native consumption or used pulse ownership");
-    }
-    {
-        // A pad resting in the hands reads neutral, starts capture and releases it;
-        // a stick pushed past its rest radius does not start it.
-        ++scenarios;CaptureEnvironment e;Host host(e,Side::client);
-        host.apply({captured_script("capture-resting-noise",R"(
-            local P=reskate.input;local h=assert(P.lease(2));local stage=0
-            reskate.on('tick',function()
-                if stage==0 then
-                    local s=assert(P.lease_read(h))
-                    assert(s.neutral==true and s.pad.left_x~=0 and s.pad.left_trigger>0)
-                    assert(P.lease_capture(h,s.epoch));stage=1;return
-                elseif stage==1 then
-                    local r=assert(P.lease_capture_state(h));assert(r.phase=='capturing' and r.report_debt)
-                    assert(P.lease_release_capture(h));stage=2;return
-                elseif stage==2 then
-                    local r=assert(P.lease_capture_state(h))
-                    assert(r.phase=='complete' and not r.report_debt and r.neutral_releases=='1' and not r.quarantined)
-                    assert(P.lease_acknowledge_capture(h) and P.lease_acknowledge(h))
-                    reskate.log('resting noise captured and released');stage=3
-                end
-            end)
-        )")});
-        const lease::Pad resting{0,30,12,7000,-3000,-8000,2000};
-        running_capture(host,"capture-resting-noise",e);e.fake.observe(resting);tick(host,e);
-        running_capture(host,"capture-resting-noise",e);
-        const auto pushed=e.fake.publish_fixture({0,0,0,6000,6000,0,0});
-        check(!pushed.suppress&&e.fake.capture_policy.state().phase==capture::Phase::waiting_neutral,
-            "a diagonal push past the stick's rest radius started capture");
-        const auto first=e.fake.publish_fixture(resting);
-        check(first.suppress&&first.start&&first.pad==lease::Pad{},"resting noise did not start capture with an exact neutral report");
-        tick(host,e);running_capture(host,"capture-resting-noise",e);
-        const auto release=e.fake.publish_fixture(resting);
-        check(release.suppress&&release.release&&release.pad==resting&&!release.held.any(),
-            "a resting pad did not finish the handoff on its first report");
-        tick(host,e);running_capture(host,"capture-resting-noise",e);
-        check(e.logged("resting noise captured and released")&&e.fake.fixture_buffer_writes==2,
-            "a resting pad's capture lifecycle did not resolve");
-    }
-    {
-        ++scenarios;CaptureEnvironment e;Host host(e,Side::client);
-        host.apply({captured_script("capture-malformed",R"(
-            local P=reskate.input;local h=assert(P.lease(2));local first=true
-            reskate.on('tick',function()
-                if first then assert(P.lease_capture(h,assert(P.lease_read(h)).epoch));first=false;return end
-                local r,why=P.lease_capture_state(h);assert(r==nil and why:find('invalid observations'))
-                reskate.log('capture malformed refused')
-            end)
-        )")});
-        running_capture(host,"capture-malformed",e);e.fake.observe();tick(host,e);e.fake.publish_fixture();
-        const std::vector<std::function<void(capture::Receipt&)>> malformed{
-            [](auto& r){++r.key.owner;},[](auto& r){++r.key.lease_sequence;},[](auto& r){++r.key.source_epoch;},
-            [](auto& r){++r.key.context_generation;},[](auto& r){r.key.user=1;},[](auto& r){r.key.user=4;},
-            [](auto& r){r.key.source_epoch=0;},[](auto& r){r.key.context_generation=0;},
-            [](auto& r){r.generation=0;},[](auto& r){r.revision=0;},[](auto& r){r.expires_ms=0;},
-            [](auto& r){r.phase=static_cast<capture::Phase>(999);},[](auto& r){r.reason=static_cast<capture::Reason>(999);},
-            [](auto& r){r.phase=capture::Phase::idle;},[](auto& r){r.debt=false;},
-            [](auto& r){r.publications=0;},[](auto& r){r.quarantined=true;},
-            [](auto& r){r.neutral_releases=r.publications+1;},
-            [](auto& r){r.phase=capture::Phase::waiting_neutral;},
-            [](auto& r){r.phase=capture::Phase::waiting_neutral;r.debt=false;},
-            [](auto& r){r.phase=capture::Phase::waiting_neutral;r.debt=false;r.publications=0;r.quarantined=true;},
-            [](auto& r){r.phase=capture::Phase::waiting_neutral;r.debt=false;r.publications=0;r.neutral_releases=1;},
-            [](auto& r){r.phase=capture::Phase::releasing;r.debt=false;},
-            [](auto& r){r.phase=capture::Phase::complete;}
-        };
-        for(const auto& alter:malformed) {
-            ++scenarios;e.logs.clear();e.fake.alter_capture=alter;tick(host,e);running_capture(host,"capture-malformed",e);
-            check(e.logged("capture malformed refused"),"malformed capture receipt became public publication evidence");
-        }
-    }
-    for(unsigned admitted=0;admitted<2;++admitted) {
-        ++scenarios;CaptureEnvironment e;Host host(e,Side::client);
-        const auto code=std::string(R"(
-            local P=reskate.input;local h=assert(P.lease(2));local first=true
-            reskate.on('tick',function()
-                if first then
-                    local epoch=assert(P.lease_read(h)).epoch
-        )")+(admitted?"assert(P.lease_capture(h,epoch))":"")+R"(
-                    first=false;return
-                end
-                local r,why=P.lease_state(h);assert(r==nil and why:find('invalid observations'))
-                reskate.log('passive capture flags refused')
-            end)
-        )";
-        host.apply({captured_script("capture-passive-flags",code)});
-        running_capture(host,"capture-passive-flags",e);e.fake.observe();tick(host,e);
-        const std::vector<std::function<void(lease::Receipt&)>> malformed{
-            [](auto& r){r.capture_reserved=true;r.source_released=true;},
-            [](auto& r){r.status=lease::Status::released;r.source_released=false;r.capture_reserved=false;},
-            [](auto& r){r.status=lease::Status::released;r.source_released=false;r.capture_reserved=true;++r.source_epoch;},
-            [](auto& r){r.status=lease::Status::released;r.source_released=false;r.capture_reserved=true;++r.context_generation;}
-        };
-        for(const auto& alter:malformed) {
-            ++scenarios;e.logs.clear();e.fake.alter_passive=alter;tick(host,e);running_capture(host,"capture-passive-flags",e);
-            check(e.logged("passive capture flags refused"),"unproven capture reservation weakened passive receipt validation");
-        }
-        if(!admitted) {
-            ++scenarios;e.logs.clear();e.fake.alter_passive=[](auto& r){r.capture_reserved=true;};
-            tick(host,e);running_capture(host,"capture-passive-flags",e);
-            check(e.logged("passive capture flags refused"),"a backend flag fabricated local capture admission");
-        }
-    }
-    {
-        ++scenarios;CaptureEnvironment e;Host host(e,Side::client);
-        host.apply({captured_script("capture-unload",R"(
-            local P=reskate.input;local h=assert(P.lease(2));local first=true
-            reskate.on('tick',function()if first then assert(P.lease_capture(h,assert(P.lease_read(h)).epoch));first=false end end)
-        )")});
-        running_capture(host,"capture-unload",e);e.fake.observe();tick(host,e);e.fake.publish_fixture();
-        const auto old_owner=e.fake.owner;const auto old_handle=e.fake.handle;
-        e.fake.cleanup.clear();host.apply({});
-        check(e.fake.orphaned&&e.fake.capture_policy.state().phase==capture::Phase::releasing&&e.fake.capture_policy.state().debt&&
-            e.fake.cleanup.size()>=6&&e.fake.cleanup[0]==std::pair{old_owner,std::string("capture/source")}&&
-            e.fake.cleanup[1].second=="pulse"&&e.fake.cleanup[2].second=="trace"&&
-            e.fake.cleanup[3].second=="recovery"&&e.fake.cleanup[4].second=="action"&&e.fake.cleanup[5].second=="body",
-            "VM close discarded capture publication debt or ran actor/body cleanup first");
-        ++e.fake.source.epoch;e.fake.publish_fixture();
-        check(e.fake.capture_policy.state().quarantined&&e.fake.capture_policy.state().debt,"replacement source retired an orphan's publication debt");
-        host.apply({captured_script("capture-unload",R"(
-            local h,why=reskate.input.lease(2);assert(h==nil and why=='busy')
-        )")});running_capture(host,"capture-unload",e);
-        const auto replacement_owner=e.fake.last_owner;capture::Receipt r;
-        check(replacement_owner!=old_owner&&!e.fake.input_lease_capture_state(replacement_owner,old_handle,r)&&
-            !e.fake.input_lease_capture_release(replacement_owner,old_handle)&&!e.fake.input_lease_capture_acknowledge(replacement_owner,old_handle),
-            "replacement VM inherited an orphan's capture key/duty");
-        check(!e.fake.pulse_requests,"capture cleanup fell back to pulse arbitration");
-    }
-    std::cout<<"input lease capture actual Host: "<<scenarios
-        <<" constructed-source/publication cases, real portable policies, no native controller/consumption/gameplay claim\n";
 }
 
 void input_trace_api_keeps_bounded_observations_opaque_and_vm_owned() {
@@ -6288,6 +5470,10 @@ void a_score_line_needs_its_own_permission() {
         assert(reskate.hud.corner(false))
         local ok, err = pcall(reskate.hud.score_line, {points = 5})
         assert(not ok and err:find("needs the \"hud.score\" permission"), err)
+        ok, err = pcall(reskate.hud.score_line, {tricks = {"Action"}, trick_ids = {1}})
+        assert(not ok and err:find("needs the \"hud.score\" permission"), err)
+        ok, err = pcall(reskate.hud.score_line, {tricks = {"Action"}, trick_ids = false})
+        assert(not ok and err:find("needs the \"hud.score\" permission"), err)
         reskate.log("hud alone is refused")
     )", R"("hud")")});
     running(host, "corner", environment);
@@ -6349,6 +5535,92 @@ void a_score_line_is_checked_before_the_game_sees_it() {
     check(game.called("points=999999999 line=0 x99.00 timer=0.00 closed=0"), "and one at the top of each range");
     const auto lines = std::count_if(game.calls.begin(), game.calls.end(), [](const auto& c) { return c.starts_with("score_line "); });
     check(lines == 6 && game.called("score_line sample-line clear"), "No refused line reached the game, and nil clears it");
+}
+
+void a_score_line_checks_parallel_row_ids() {
+    TestEnvironment environment;
+    auto& game = environment.fake;
+    game.clock = &environment.now;
+    Host host(environment, Side::client);
+    host.apply({script("row-ids", R"(
+        assert(reskate.hud.score_line({tricks = {"Same action", "Same action"}, trick_ids = {1, 9007199254740991}}))
+        assert(reskate.hud.score_line({trick_ids = {}}), "an empty id list matches no tricks")
+        assert(reskate.hud.score_line({tricks = {"Legacy"}, trick_ids = nil}))
+        assert(reskate.hud.score_line({tricks = {"Legacy"}}))
+        local function refused(ids, tricks, part)
+            local ok, err = pcall(reskate.hud.score_line, {tricks = tricks, trick_ids = ids})
+            assert(not ok and err:find(part, 1, true), tostring(err))
+        end
+        for _, ids in ipairs({false, true, 1, "1"}) do
+            refused(ids, {"Action"}, "trick_ids is a dense list")
+        end
+        refused({}, {"Action"}, "trick_ids is a dense list")
+        refused({1}, {}, "trick_ids is a dense list")
+        refused({1, 2}, {"Action"}, "trick_ids is a dense list")
+        refused({[2] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({[1] = 1, [3] = 2}, {"A", "B"}, "trick_ids is a dense list")
+        refused({[0] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({[-1] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({[1.5] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({["1"] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({[false] = 1}, {"Action"}, "trick_ids is a dense list")
+        refused({1, extra = 2}, {"Action"}, "trick_ids is a dense list")
+        refused({1, 2, 3, 4, 5, 6}, {"1", "2", "3", "4", "5"}, "trick_ids is a dense list")
+        for _, id in ipairs({false, true, "1", {}}) do
+            refused({id}, {"Action"}, "trick_ids holds whole numbers")
+        end
+        for _, id in ipairs({0, -1, 0.5, 1.5, 0 / 0, math.huge, -math.huge, 9007199254740992}) do
+            refused({id}, {"Action"}, "trick_ids holds whole numbers")
+        end
+        refused({4, 4}, {"A", "B"}, "trick_ids holds no duplicate ids")
+        reskate.log("ids checked")
+    )", R"("hud.score")")});
+    running(host, "row-ids", environment);
+    check(environment.logged("[row-ids] ids checked"), "The API checks row id shape, type, bounds and uniqueness\n" + environment.all());
+    check(game.score_line_requests.size() == 4, "Only valid row id snapshots reach the game");
+    check(game.score_line_requests[0].trick_ids == std::vector<std::uint64_t>{1, 9007199254740991ULL},
+          "The API forwards the exact first and largest supported ids without narrowing them");
+    check(game.score_line_requests[1].tricks.empty() && game.score_line_requests[1].trick_ids.empty(),
+          "An empty id list is accepted for an empty trick list");
+    check(game.score_line_requests[2].tricks == std::vector<std::string>{"Legacy"} && game.score_line_requests[2].trick_ids.empty() &&
+              game.score_line_requests[3].tricks == std::vector<std::string>{"Legacy"} && game.score_line_requests[3].trick_ids.empty(),
+          "Omitted and nil ids keep the legacy name-only request");
+}
+
+// The host forwards snapshots; it does not flush native HUD rows from inside the API call.
+void a_score_line_keeps_row_ids_across_host_ticks() {
+    TestEnvironment environment;
+    auto& game = environment.fake;
+    game.clock = &environment.now;
+    Host host(environment, Side::client);
+    host.apply({script("repeated-rows", R"(
+        local newest = 0
+        reskate.on("tick", function()
+            newest += 1
+            local names, ids = {}, {}
+            for id = math.max(1, newest - 4), newest do
+                table.insert(names, "Same action")
+                table.insert(ids, id)
+            end
+            assert(reskate.hud.score_line({tricks = names, trick_ids = ids}))
+        end)
+    )", R"("hud.score")")});
+    running(host, "repeated-rows", environment);
+    check(game.score_line_requests.empty(), "Registering a tick handler does not publish a score line");
+    for (std::uint64_t newest = 1; newest <= 7; ++newest) {
+        environment.now += 16;
+        host.tick(16);
+        running(host, "repeated-rows", environment);
+        check(game.score_line_requests.size() == static_cast<std::size_t>(newest), "Each host tick forwards exactly one snapshot");
+        std::vector<std::uint64_t> expected;
+        for (auto id = newest > 4 ? newest - 4 : 1; id <= newest; ++id) expected.push_back(id);
+        const auto& line = game.score_line_requests.back();
+        check(line.trick_ids == expected && line.tricks.size() == expected.size() &&
+                  std::all_of(line.tricks.begin(), line.tricks.end(), [](const auto& name) { return name == "Same action"; }),
+              "Seven identical actions keep one distinct id each while the newest five remain in order");
+        const auto* held = game.score_lines.current(environment.now);
+        check(held && held->trick_ids == expected, "The latest owner snapshot retains the forwarded ids");
+    }
 }
 
 // A refusal of the game's comes back to the plugin as false and why, and the plugin goes on.
@@ -6972,6 +6244,63 @@ void plugins_distinguish_clear_unavailable_and_hit_world_probes() {
     running(host, "surface", environment);
 }
 
+void world_traces_measure_normals_without_exposing_native_state() {
+    TestEnvironment environment;
+    Host host(environment, Side::client);
+    host.apply({script("bare-trace", R"(
+        local ok, why = pcall(reskate.world.trace, vector.create(1, 2, 3), vector.create(1, -2, 3))
+        assert(not ok and why:find("world.raycast"))
+    )"), script("trace", R"(
+        local a, b = vector.create(1, 2, 3), vector.create(1, -2, 3)
+        reskate.console.command("trace", "x", function(args)
+            local r = reskate.world.trace(a, b)
+            assert(r.status == args[1], r.status)
+            assert(r.body == nil and r.world == nil and r.surface_velocity == nil)
+            if r.status == "hit" then
+                assert(r.position == vector.create(1, 0, 3) and r.fraction == .5)
+                assert(r.normal_available == (args[2] == "normal"))
+                assert(r.normal == (if args[2] == "normal" then vector.create(0, 1, 0) else nil))
+                assert(reskate.world.probe(a, b).normal == nil, "old probe contract")
+            else
+                assert(r.normal == nil and r.normal_available == nil and r.position == nil)
+            end
+        end)
+        reskate.console.command("trace-bad", "x", function()
+            assert(not pcall(reskate.world.trace, a, b, {}))
+            assert(not pcall(reskate.world.trace, vector.create(0/0, 0, 0), b))
+            assert(not pcall(reskate.world.trace, a, vector.create(1001, 0, 0)))
+            assert(reskate.world.trace(a, a).status == "unavailable")
+        end)
+        reskate.console.command("trace-budget", "x", function()
+            for i = 1, 32 do reskate.world.trace(a, b) end
+            for i = 1, 32 do reskate.world.probe(a, b) end
+            local ok, why = pcall(reskate.world.trace, a, b)
+            assert(not ok and why:find("more than 64 raycasts"))
+        end)
+    )", R"("console", "world.raycast")")});
+    auto& game = environment.fake;
+    check(game.probes == 0, "Trace permission denial never casts");
+    check(host.run_console("trace unavailable"), "Missing trace backend is unavailable");
+    game.probe_result = {true, false, {}, 0};
+    check(host.run_console("trace clear"), "A successful trace miss is clear");
+    game.probe_result = {true, true, {1, 0, 3}, .5f, {0, 1, 0}, true};
+    check(host.run_console("trace hit normal"), "Trace returns the measured unit normal");
+    for (const Vec3 normal : {Vec3{}, Vec3{0, 2, 0}, Vec3{0, std::numeric_limits<float>::quiet_NaN(), 0}}) {
+        game.probe_result.normal = normal;
+        check(host.run_console("trace hit"), "Malformed normals are not exposed as contact geometry");
+    }
+    game.probe_result.normal_available = false;
+    check(host.run_console("trace hit"), "A normal-less hit remains a hit");
+    game.probe_result.position = {3, 0, 1};
+    check(host.run_console("trace unavailable"), "Malformed hit geometry cannot become clear");
+    const auto before = game.probes;
+    check(host.run_console("trace-bad") && game.probes == before, "Bad trace inputs never cast");
+    ticks(host, environment, 1);
+    check(host.run_console("trace-budget"), "Trace and probe share the ray and native cast budgets");
+    running(host, "bare-trace", environment);
+    running(host, "trace", environment);
+}
+
 void the_skater_can_be_read_moved_and_the_world_probed() {
     TestEnvironment environment;
     Host host(environment, Side::client);
@@ -7160,7 +6489,7 @@ void plugins_draw_pictures() {
     Host host(environment, Side::client);
     const std::string main = R"(
         reskate.on("draw", function(d)
-            d:image("icons/flag.png", vector.create(0, 0, 0), vector.create(64, 64, 0), {colour = 0xffffff80})
+            d:image("icons/flag.png", vector.create(0, 0, 0), vector.create(64, 64, 0), {colour = 0xffffff80,rotation=45})
             d:world_image("icons/flag.png", vector.create(0, 2, -10), 1.5, {uv = {0, 0, 0.5, 0.25}})
             assert(not pcall(d.image, d, "icons/flag.png", vector.create(0, 0, 0), vector.create(1, 1, 0), {uv = {0, 0, 2, 1}}), "uv 0 to 1")
             assert(not pcall(d.image, d, "notes.txt", vector.create(0, 0, 0), vector.create(1, 1, 0)), "only pictures")
@@ -7177,7 +6506,7 @@ void plugins_draw_pictures() {
     check(environment.logged("[pictures] drew") && environment.layers.size() == 1 && environment.layers[0].shapes.size() == 2,
           "A plugin draws pictures from its package\n" + environment.all());
     const auto& picture = environment.layers[0].shapes[0];
-    check(picture.kind == plugin_ui::Shape::Kind::image && picture.text.ends_with("flag.png") && picture.style.colour == 0x80ffffff,
+    check(picture.kind == plugin_ui::Shape::Kind::image && picture.text.ends_with("flag.png") && picture.style.colour == 0x80ffffff && picture.style.rotation==45,
           "as the picture's file, tinted");
     check(environment.layers[0].shapes[1].kind == plugin_ui::Shape::Kind::world_image && environment.layers[0].shapes[1].radius == 1.5f &&
               environment.layers[0].shapes[1].style.uv[2] == 0.5f && environment.layers[0].shapes[1].style.uv[3] == 0.25f,
@@ -8862,6 +8191,63 @@ void plugins_have_what_a_prop_hunt_needs() {
 
 // A viewmodel (a shooter's arms and gun): loaded from the package, shown with a placement, its clips
 // played, a bone read back; one plugin's at a time, given up when it stops, and only with the permission.
+void plugins_prepare_only_their_own_package_models() {
+    TestEnvironment environment;Host owner(environment,Side::client);
+    owner.apply({package("prepare-owner",{{manifest_file,manifest(R"("viewmodel", "console")")},
+        {"model.rsvm","RSVM"},{"next.rsvm","RSVM"},{"plugin/main.lua",R"(
+            assert(reskate.viewmodel.load('model.rsvm'))
+            assert(reskate.viewmodel.prepare('next.rsvm',{append={'model.rsvm'}}))
+            assert(reskate.viewmodel.info().prepared_status=='loading')
+            assert(not reskate.viewmodel.activate_prepared(),'CPU completion is not GPU completion')
+            assert(not pcall(reskate.viewmodel.prepare,'../foreign.rsvm'))
+            assert(not pcall(reskate.viewmodel.prepare,'missing.rsvm'))
+            assert(not pcall(reskate.viewmodel.prepare,'next.rsvm',{append={'../foreign.rsvm'}}))
+            reskate.console.command('activate-test','x',function()
+                assert(reskate.viewmodel.info().prepared_ready)
+                assert(reskate.viewmodel.activate_prepared())
+                assert(reskate.viewmodel.prepare('next.rsvm'))
+                assert(reskate.viewmodel.prepare(nil))
+                assert(reskate.viewmodel.info().prepared_status=='none')
+            end)
+        )"}})});
+    running(owner,"prepare-owner",environment);
+    Host other(environment,Side::client);
+    other.apply({script("prepare-other",R"(
+        assert(not reskate.viewmodel.prepare(nil),'foreign cancellation is refused')
+        assert(not reskate.viewmodel.activate_prepared(),'foreign activation is refused')
+    )",R"("viewmodel")"),script("prepare-denied",R"(
+        assert(not pcall(reskate.viewmodel.prepare,nil))
+        assert(not pcall(reskate.viewmodel.activate_prepared))
+    )")});
+    running(other,"prepare-other",environment);running(other,"prepare-denied",environment);
+    check(environment.fake.prepared_model=="next.rsvm","foreign plugin changed the preparation slot");
+    environment.fake.prepared_ready=true;owner.run_console("activate-test");running(owner,"prepare-owner",environment);
+    check(std::find(environment.fake.calls.begin(),environment.fake.calls.end(),"activated next.rsvm")!=environment.fake.calls.end(),
+          "owned GPU-ready model was not activated");
+}
+void plugins_seek_only_their_own_animations() {
+    TestEnvironment environment;Host owner(environment,Side::client);
+    owner.apply({package("seek-owner",{{manifest_file,manifest(R"("viewmodel")")},{"model.rsvm","RSVM"},
+        {"plugin/main.lua",R"(
+            assert(reskate.viewmodel.load('model.rsvm'))
+            assert(reskate.viewmodel.seek(1.25))
+            for _,bad in {-1,86401,0/0,math.huge} do assert(not pcall(reskate.viewmodel.seek,bad)) end
+        )"}})});
+    running(owner,"seek-owner",environment);
+    check(std::find(environment.fake.calls.begin(),environment.fake.calls.end(),"viewmodel seek seek-owner 1.25")!=environment.fake.calls.end(),
+          "seek did not reach the owned model");
+    Host other(environment,Side::client);
+    other.apply({script("seek-other",R"(assert(not reskate.viewmodel.seek(.5),'foreign model must not be seekable'))",R"("viewmodel")"),
+        script("seek-denied",R"(
+            assert(not pcall(reskate.viewmodel.seek,.5),'seek requires viewmodel permission')
+            local ok,why=pcall(reskate.viewmodel.show,{inset={}})
+            assert(not ok and why:find('viewmodel'),'secondary view requires viewmodel permission')
+            ok,why=pcall(reskate.viewmodel.show,{reflection={}})
+            assert(not ok and why:find('viewmodel'),'reflection requires viewmodel permission')
+            assert(not pcall(reskate.viewmodel.show,{material_colours={Glass=vector.create(1,0,0)}}),'material tint requires viewmodel permission')
+        )")});
+    running(other,"seek-other",environment);running(other,"seek-denied",environment);
+}
 void plugins_show_a_viewmodel() {
     TestEnvironment environment;
     auto& game = environment.fake;
@@ -8873,15 +8259,90 @@ void plugins_show_a_viewmodel() {
         assert(not pcall(reskate.viewmodel.load, "../other/gun.rsvm"), "inside the package")
         assert(not pcall(reskate.viewmodel.load, "missing.rsvm"), "a file that is there")
         assert(reskate.viewmodel.load("gun/pistol.rsvm"))
+        assert(reskate.viewmodel.show({fog=vector.create(1,10,4),fog_colour=vector.create(.25,.5,.75),fog_exempt_parts={"Sky/0"}}))
+        assert(not pcall(reskate.viewmodel.show,{fog=vector.create(10,1,4)}),"increasing fog distances")
+        assert(not pcall(reskate.viewmodel.show,{fog=vector.create(1,10,8)}),"bounded fog curve")
+        assert(not pcall(reskate.viewmodel.show,{fog_colour=vector.create(0/0,0,0)}),"finite fog colour")
+        local names={};for i=1,4097 do names[i]="Sky/"..i end
+        assert(not pcall(reskate.viewmodel.show,{fog_exempt_parts=names}),"bounded fog part list")
+        assert(not pcall(reskate.viewmodel.load,"gun/pistol.rsvm",{append={"../outside.rsvm"}}),"attachment stays inside package")
+        assert(not pcall(reskate.viewmodel.load,"gun/pistol.rsvm",{append={"missing.rsvm"}}),"attachment must exist")
+        assert(not pcall(reskate.viewmodel.load,"gun/pistol.rsvm",{append=table.create(9,"gun/pistol.rsvm")}),"bounded attachment count")
+        assert(reskate.viewmodel.load("gun/pistol.rsvm",{append={"gun/pistol.rsvm"}}))
+        local affine={1,0,0,0,0,1,0,0,0,0,1,0}
+        assert(reskate.viewmodel.show({pose_transform=affine,part_transforms={Slide=affine},hidden_parts={"Magazine"},backdrop=vector.create(.1,.2,.3),
+            world={position=vector.create(1,2,3),camera={position=vector.create(0,2,0),forward=vector.create(0,0,1),up=vector.create(0,1,0),fov=60}}}))
+        assert(not pcall(reskate.viewmodel.show,{pose_transform={1,2}}),"bounded body pose")
+        assert(not pcall(reskate.viewmodel.show,{part_transforms={Slide={1,0,0,0,0,1,0,0,0,0,0/0,0}}}),"finite named part pose")
+        assert(not pcall(reskate.viewmodel.show,{world={camera={forward=vector.create(0,1,0),up=vector.create(0,1,0)}}}),"paired camera axes independent")
+        assert(not pcall(reskate.viewmodel.show,{backdrop=vector.create(2,0,0)}),"bounded backdrop colour")
+        assert(reskate.viewmodel.show({part_effects={Slide=vector.create(.5,.2,-.3)}}))
+        assert(not pcall(reskate.viewmodel.show,{part_effects={Slide=vector.create(2,0,0)}}),"bounded part opacity")
+        assert(not pcall(reskate.viewmodel.show,{part_effects={Slide=vector.create(1,0/0,0)}}),"finite texture scroll")
+        assert(not pcall(reskate.viewmodel.show,{part_effects={Slide={1,0,0}}}),"part effects are vectors")
+        assert(reskate.viewmodel.show({material_colours={Glass=vector.create(.25,.5,1)}}))
+        for _,c in {vector.create(0/0,0,0),vector.create(-1,0,0),vector.create(0,2,0)} do
+            assert(not pcall(reskate.viewmodel.show,{material_colours={Glass=c}}),"finite bounded material colour")
+        end
+        assert(not pcall(reskate.viewmodel.show,{material_colours={Glass={1,1,1}}}),"material colours use vectors")
+        local colours={};for i=1,129 do colours[tostring(i)]=vector.create(1,1,1) end
+        assert(not pcall(reskate.viewmodel.show,{material_colours=colours}),"bounded material colour count")
+        assert(not pcall(reskate.viewmodel.load, "gun/pistol.rsvm", {append={bad="gun/pistol.rsvm"}}))
         local info = reskate.viewmodel.info()
+        assert(info.render_ready)
         assert(info.status == "ready" and #info.clips == 2 and info.clips[1].name == "FPS_Pistol_Fire" and info.clips[1].duration == 0.25, "its clips")
         assert(info.bones[2] == "Rif_end", "its bones")
         assert(reskate.viewmodel.show({offset = vector.create(0.02, -0.01, 0.03), pitch = 4, roll = -2, fov = 55, ambient = 0.8, brightness = 1.2}))
+        assert(reskate.viewmodel.show({world={position=vector.create(-2000,40,-3000),forward=vector.create(0,0,1),up=vector.create(0,1,0)},depth_points={vector.create(-2000,0,-3000)}}))
+        assert(not pcall(reskate.viewmodel.show,{world={forward=vector.create(0,1,0),up=vector.create(0,1,0)}}),"independent world axes")
+        assert(not pcall(reskate.viewmodel.show,{world={position=vector.create(0/0,0,0)}}),"finite world position")
         assert(not pcall(reskate.viewmodel.show, {fov = 170}), "a lens of 20 to 120 degrees")
         assert(not pcall(reskate.viewmodel.show, {offset = vector.create(0, 0, 9)}), "within 5 m of the eye")
         assert(not pcall(reskate.viewmodel.show, {sky = 2}), "colours are vectors")
+        assert(reskate.viewmodel.show({transforms={Muzzle={1,0,0,.1,0,1,0,.2,0,0,1,.3}},opacities={glass=.5},
+            scene_depth=true,depth_points={vector.create(1,0,2),vector.create(0,0,4),vector.create(-1,0,6)}}))
+        assert(not pcall(reskate.viewmodel.show, {transforms={Muzzle={1,2}}}), "a complete affine transform")
+        assert(not pcall(reskate.viewmodel.show, {transforms={Muzzle={1,0,0,0,0,1,0,0,0,0,0/0,0}}}), "finite transform")
+        assert(not pcall(reskate.viewmodel.show, {opacities={glass=2}}), "bounded opacity")
+        assert(not pcall(reskate.viewmodel.show, {depth_points={vector.create(0,0,-1)}}), "depth is in front of camera")
+        local world={position=vector.create(0,1,4)}
+        assert(reskate.viewmodel.show({world=world,scene_clear=true}))
+        local camera={position=vector.create(0,10,0),forward=vector.create(0,-1,0),up=vector.create(0,0,1)}
+        world.camera=camera
+        local reflection={position=vector.create(0,-2,0),normal=vector.create(0,1,0),parts={"Water/0"},time=5}
+        assert(reskate.viewmodel.show({world=world,reflection=reflection}),"owned planar reflection")
+        assert(not pcall(reskate.viewmodel.show,{reflection=reflection}),"reflection needs an owned world camera")
+        for _,bad in {0/0,math.huge,-1} do
+            reflection.time=bad
+            assert(not pcall(reskate.viewmodel.show,{world=world,reflection=reflection}),"finite nonnegative reflection time")
+        end
+        reflection.time=5;reflection.normal=vector.create(0,0,0)
+        assert(not pcall(reskate.viewmodel.show,{world=world,reflection=reflection}),"nonzero reflection normal")
+        reflection.normal=vector.create(0,1,0);reflection.parts={}
+        assert(not pcall(reskate.viewmodel.show,{world=world,reflection=reflection}),"reflection requires named parts")
+        reflection.parts=table.create(65,"Water/0")
+        assert(not pcall(reskate.viewmodel.show,{world=world,reflection=reflection}),"bounded reflection parts")
+        reflection.parts={"Water/0"};reflection.distortion=.1
+        assert(not pcall(reskate.viewmodel.show,{world=world,reflection=reflection}),"bounded reflection distortion")
+        local inset={position=camera.position,forward=camera.forward,up=camera.up,centre=vector.create(1,.9,0),radius=vector.create(.1,.2,0),
+            projection_offset=vector.create(.8,-.6,0),hidden_bones={"Backdrop"},hidden_materials={"Glass"}}
+        assert(reskate.viewmodel.show({world=world,inset=inset}),"bounded secondary view")
+        assert(not pcall(reskate.viewmodel.show,{inset=inset}),"inset requires world camera")
+        inset.radius=vector.create(0,.2,0)
+        assert(not pcall(reskate.viewmodel.show,{world=world,inset=inset}),"positive clipping radii")
+        inset.radius=vector.create(.1,.2,0);inset.forward=inset.up
+        assert(not pcall(reskate.viewmodel.show,{world=world,inset=inset}),"independent inset camera axes")
+        inset.forward=camera.forward;inset.position=vector.create(0/0,0,0)
+        assert(not pcall(reskate.viewmodel.show,{world=world,inset=inset}),"finite inset position")
+        assert(not pcall(reskate.viewmodel.show,{scene_clear=true}), "verified visibility requires world coordinates")
+        assert(reskate.viewmodel.show({world=world,contact={position=vector.create(0,0,4),normal=vector.create(0,1,0),margin=.08}}))
+        assert(not pcall(reskate.viewmodel.show,{contact={}}), "contact requires world coordinates")
+        assert(not pcall(reskate.viewmodel.show,{world=world,contact={normal=vector.create(0,0,0)}}), "nonzero contact normal")
+        assert(not pcall(reskate.viewmodel.show,{world=world,contact={margin=.3}}), "contact relief bounded to 20 cm")
+        assert(not pcall(reskate.viewmodel.show,{world=world,contact={position=vector.create(0/0,0,0)}}), "finite contact point")
         assert(reskate.viewmodel.play("FPS_Pistol_Fire", {speed = 1.5, fade = 0.05}))
         assert(reskate.viewmodel.play("FPS_Pistol_Idle", {loop = true}))
+        assert(reskate.viewmodel.play("FPS_Pistol_Idle", {loop=true,speed=1.2,restart=false}))
         local ok, why = reskate.viewmodel.play("Dance")
         assert(not ok and why:find("no clip"), "a clip it does not have")
         assert(not pcall(reskate.viewmodel.play, "FPS_Pistol_Fire", {speed = 20}), "speed 0 to 10")
@@ -8892,13 +8353,19 @@ void plugins_show_a_viewmodel() {
         assert(reskate.viewmodel.bone("Nope") == nil)
         reskate.viewmodel.stop()
         assert(reskate.viewmodel.hide())
+        assert(reskate.viewmodel.display('gun/pistol.rsvm',{position=vector.create(1,2,3),material='Screen',live=true,depth_points={vector.create(0,0,4)}}))
+        assert(not pcall(reskate.viewmodel.display,'gun/pistol.rsvm',{material='Screen',position=vector.create(0/0,0,0)}),'finite display placement')
+        assert(not pcall(reskate.viewmodel.display,'gun/pistol.rsvm',{material='Screen',forward=vector.create(0,1,0)}),'independent display axes')
+        assert(not pcall(reskate.viewmodel.display,'../outside.rsvm',{material='Screen'}),'display files stay in the package')
+        assert(not pcall(reskate.viewmodel.display,'gun/pistol.rsvm',{material='Screen',depth_points={vector.create(0/0,0,0)}}),'finite display calibration')
+        assert(reskate.viewmodel.display(nil))
         reskate.log("armed")
     )";
     host.apply({package("shooter", {{manifest_file, manifest(R"("viewmodel")")}, {"plugin/main.lua", main}, {"gun/pistol.rsvm", "RSVM"}})});
     ticks(host, environment, 1);
     running(host, "shooter", environment);
     check(environment.logged("[shooter] armed"), "A viewmodel's calls work\n" + environment.all());
-    check(game.called("viewmodel load shooter pistol.rsvm") && game.called("viewmodel show shooter 0.02 -0.01 0.03 0 4 -2 55 0.8 1.2") &&
+    check(game.called("material colours") && game.called("world display pistol.rsvm") && game.called("world display hidden") && game.called("bounded reflection") && game.called("bounded fog") && game.called("continuous clip") && game.called("verified clear") && game.called("world placement") && game.called("viewmodel load shooter pistol.rsvm") && game.called("viewmodel show shooter 0.02 -0.01 0.03 0 4 -2 55 0.8 1.2") &&
               game.called("viewmodel play shooter FPS_Pistol_Fire false 1.5 0.05") && game.called("viewmodel play shooter FPS_Pistol_Idle true 1.0 0.10") &&
               game.called("viewmodel stop shooter") && game.called("viewmodel hide shooter"),
           "Loaded, shown where asked, played, stopped and hidden\n" + environment.all());
@@ -8914,10 +8381,10 @@ void plugins_show_a_viewmodel() {
     host.apply({package("sneaky", {{manifest_file, manifest()}, {"plugin/main.lua", R"(
         reskate.log(tostring(pcall(reskate.viewmodel.load, "gun.rsvm")) .. " " .. tostring(pcall(reskate.viewmodel.show, {})) .. " " ..
             tostring(pcall(reskate.viewmodel.play, "FPS_Pistol_Fire")) .. " " .. tostring(pcall(reskate.viewmodel.bone, "Rif_end")) .. " " ..
-            tostring(pcall(reskate.viewmodel.info)))
+            tostring(pcall(reskate.viewmodel.info)) .. ' ' .. tostring(pcall(reskate.viewmodel.display,nil)))
     )"}, {"gun.rsvm", "RSVM"}})});
     ticks(host, environment, 1);
-    check(environment.logged("[sneaky] false false false false false"), "viewmodel is needed\n" + environment.all());
+    check(environment.logged("[sneaky] false false false false false false"), "viewmodel is needed\n" + environment.all());
     check(game.viewmodeler.empty(), "Given up when its plugin stops\n" + environment.all());
 }
 
@@ -9085,6 +8552,74 @@ void animation_values_require_occupied_typed_local_pages() {
     put(page, 4, 0.5f); put(node, layout::type, std::uintptr_t{});
     check(av::read(base, address(core)).empty(), "wrong descriptor types are refused");
 }
+// The values the rider's graph does not list: their descriptors are found in a block of memory by their type, kept by
+// name, and read like a listed one once the game has bound them.
+void animation_values_are_found_in_memory_by_their_descriptors() {
+    namespace av = dingosdk::animation_values;
+    namespace layout = av::layout;
+    alignas(8) std::array<std::uint8_t, 0x700> core{};
+    alignas(8) std::array<std::uint8_t, 0x100> model{};
+    alignas(8) std::array<std::uint8_t, 0x740> page{};
+    alignas(8) std::array<std::uint8_t, 0x1000> block{}; // a piece of the game's memory: three descriptors and a look-alike
+    const auto address = [](const auto& v) { return reinterpret_cast<std::uintptr_t>(v.data()); };
+    const auto put = [](auto& bytes, std::size_t offset, auto value) { std::memcpy(bytes.data() + offset, &value, sizeof(value)); };
+    const std::uintptr_t base = 0x140000000;
+    const auto descriptor = [&](std::size_t at, std::uintptr_t type, std::uintptr_t secondary, std::size_t name_at, const std::string& name,
+                                std::uint32_t key) {
+        put(block, at + layout::type, base + type);
+        if (secondary) put(block, at + layout::secondary_type, base + secondary);
+        put(block, at + layout::key, key);
+        std::memcpy(block.data() + at + name_at, name.c_str(), name.size() + 1);
+    };
+    const std::string manual = "Animation/Dingo/Enum.Intent.Manual", phase = "Animation/Dingo/Float.Anim.TrickPhase",
+                      grinding = "Animation/Dingo/Bool.State.Is.GrindInto";
+    descriptor(0x100, layout::enum_type, layout::enum_secondary, layout::bool_name, manual, 0x04008001);  // page 1, place 8
+    descriptor(0x300, layout::float_type, 0, layout::float_name, phase, 0x0400c001);                      // page 1, place 12
+    descriptor(0x500, layout::bool_type, layout::bool_secondary, layout::bool_name, grinding, 0);         // not bound yet
+    descriptor(0x700, layout::bool_type, layout::bool_secondary, layout::bool_name, "Sound/Dingo/Bool.NotOurs", 0x01010001);
+    put(block, 0x900, base + layout::bool_type); // the type's word with nothing of a descriptor round it
+    put(core, layout::model, address(model));
+    put(model, layout::pages + sizeof(std::uintptr_t), address(page));
+    put(page, 8, std::int32_t{2});
+    put(page, 12, 0.25f);
+
+    av::Found found;
+    found.add_block(base, address(block), block.size());
+    check(found.descriptors.size() == 3 && found.knows(manual) && found.knows(phase) && found.knows(grinding),
+          "the three descriptors are found by their type and kept by name; what only looks like one is not");
+    check(!found.read(base, address(core), manual), "a value the rider's page does not hold is not read");
+    put(page, layout::occupied, std::uint32_t{(1u << 8) | (1u << 12)});
+    const auto intent = found.read(base, address(core), manual);
+    const auto turned = found.read(base, address(core), phase);
+    check(intent && intent->number == 2 && !intent->boolean && !intent->real, "a choice is read from the rider's page");
+    check(turned && turned->number == 0.25 && turned->real, "a number is read from the rider's page");
+    check(!found.read(base, address(core), grinding), "a descriptor the game has not bound has no value");
+    put(block, 0x500 + layout::key, std::uint32_t{0x01010001}); // the game binds it: page 1, place 16
+    put(page, 16, std::uint8_t{1});
+    put(page, layout::occupied, std::uint32_t{(1u << 8) | (1u << 12) | (1u << 16)});
+    const auto into = found.read(base, address(core), grinding);
+    check(into && into->boolean && into->number == 1, "once bound it reads, without another search");
+    // The memory is used again for something else (its level went): no value from it.
+    put(block, 0x100 + layout::type, std::uintptr_t{});
+    check(!found.read(base, address(core), manual), "a descriptor that is no longer one is not read");
+    // A second descriptor of the same name, the bound one: the first that reads is the value.
+    descriptor(0xb00, layout::enum_type, layout::enum_secondary, layout::bool_name, manual, 0x04008001);
+    found.add_block(base, address(block), block.size());
+    check(found.read(base, address(core), manual).has_value(), "another descriptor of the name is read in its place");
+    // A key naming a page the rider cannot have.
+    put(block, 0xb00 + layout::key, std::uint32_t{0x04008fff});
+    check(!found.read(base, address(core), manual), "a key past the rider's pages is refused");
+
+    // When a search runs: three seconds into a level, fifteen seconds apart, four a level, and anew on the next level.
+    av::SearchRule rule;
+    check(rule.new_level("levels/a", 1000) && !rule.new_level("levels/a", 1500), "a new level is seen once");
+    check(!rule.due(true, false, 2000), "not before the level is in");
+    check(!rule.due(false, false, 5000), "not while nothing asked for is missing");
+    check(!rule.due(true, true, 5000), "not while a search runs");
+    check(rule.due(true, false, 5000) && !rule.due(true, false, 6000) && rule.due(true, false, 20000), "fifteen seconds apart");
+    check(rule.due(true, false, 40000) && rule.due(true, false, 60000) && !rule.due(true, false, 90000), "four searches a level");
+    check(rule.new_level("levels/b", 100000) && !rule.due(true, false, 102000) && rule.due(true, false, 103000), "and again on the next level");
+}
 #endif
 
 void plugins_read_flip_state() {
@@ -9156,6 +8691,22 @@ void plugins_read_frames_and_hold_gameplay_options() {
         local a = reskate.skater.animation_values()
         assert(a["Animation/Dingo/Bool.Anim.DoingTrick"].value == true)
         assert(a["Animation/Dingo/Float.Physics.Example"].output)
+        -- By name: a pump meter reads whether the player pumps, a value the rider's graph does not list.
+        local named = reskate.skater.animation_values({"Animation/Dingo/Bool.Intent.Pumping", "Animation/Dingo/Enum.Intent.Manual",
+            "Animation/Dingo/Bool.Anim.DoingTrick", "Animation/Dingo/Bool.NoSuchValue"})
+        assert(named["Animation/Dingo/Bool.Intent.Pumping"].value == true)
+        assert(named["Animation/Dingo/Bool.Intent.Pumping"].output == nil, "whether an unlisted value is an output is not known")
+        assert(named["Animation/Dingo/Enum.Intent.Manual"].value == 2)
+        assert(named["Animation/Dingo/Bool.Anim.DoingTrick"].output == false)
+        assert(named["Animation/Dingo/Bool.NoSuchValue"] == nil, "a name the game does not have is left out")
+        assert(not pcall(reskate.skater.animation_values, "Animation/Dingo/Bool.Intent.Pumping"))
+        assert(not pcall(reskate.skater.animation_values, {}))
+        assert(not pcall(reskate.skater.animation_values, {1}))
+        assert(not pcall(reskate.skater.animation_values, {""}))
+        assert(not pcall(reskate.skater.animation_values, {string.rep("a", 121)}))
+        local many = {}
+        for i = 1, 65 do many[i] = "Animation/Dingo/Bool.Value" .. i end
+        assert(not pcall(reskate.skater.animation_values, many))
         assert(reskate.skater.set_animation_value("Animation/Dingo/Float.Physics.Example", 1.6))
         assert(not reskate.skater.set_animation_value("unknown", 1))
         assert(not pcall(reskate.skater.set_animation_value, "example", 0/0))
@@ -9167,6 +8718,8 @@ void plugins_read_frames_and_hold_gameplay_options() {
     )", R"("settings.read", "settings.write", "skater.read", "skater.animation", "skater.control", "input")")});
     running(host, "observations", environment);
     check(environment.fake.read_controller == 2, "physical pad selection reaches the game");
+    check(environment.fake.animation_names_asked.size() == 4 && environment.fake.animation_names_asked[1] == "Animation/Dingo/Enum.Intent.Manual",
+          "the names asked for reach the game");
     host.apply({script("denied", R"(
         assert(not pcall(reskate.settings.gameplay, "example"))
         assert(not pcall(reskate.settings.hold_gameplay, "example", false))
@@ -9174,6 +8727,7 @@ void plugins_read_frames_and_hold_gameplay_options() {
         assert(not pcall(reskate.skater.select_rail_target, 2))
         assert(not pcall(reskate.skater.frame))
         assert(not pcall(reskate.skater.animation_values))
+        assert(not pcall(reskate.skater.animation_values, {"Animation/Dingo/Bool.Intent.Pumping"}))
         assert(not pcall(reskate.skater.set_animation_value, "example", 1))
     )")});
     running(host, "denied", environment);
@@ -9318,6 +8872,7 @@ void plugins_run_a_world_shader() {
         assert(not pcall(reskate.world.shader_data, buffer.create(65536 + 16)), "at most 64 KB")
         assert(not pcall(reskate.world.shader_data, "not a buffer"), "a buffer")
         assert(not pcall(reskate.world.shader, "shaders/tint.hlsl", {heights = "yes"}), "heights is true or false")
+        assert(not pcall(reskate.world.shader, "shaders/tint.hlsl", {body = true}), "the body needs skater.read")
         assert(not pcall(reskate.world.shader, "shaders/tint.hlsl", {values = {"a"}}), "values are numbers")
         assert(not pcall(reskate.world.shader, "shaders/vertex.dxil"), "a pixel shader")
         assert(not pcall(reskate.world.shader_anchor, "here"), "an anchor is a position")
@@ -9345,6 +8900,17 @@ void plugins_run_a_world_shader() {
     check(environment.logged("[sneaky] world false false false false false"), "world.shader is needed\n" + environment.all());
     check(!game.called("world sneaky") && !game.called("world data sneaky") && !game.called("world anchor sneaky"),
           "Nothing of a plugin without it reaches the game");
+    check(!game.called("world body world"), "The body is not asked for by a plugin without skater.read");
+    // With "skater.read" too, the body coordinates are asked for.
+    host.apply({package("bodied", {{manifest_file, manifest(R"("world.shader", "skater.read")")}, {"shaders/tint.hlsl", files.at("shaders/tint.hlsl")},
+                                   {"plugin/main.lua", R"(
+        assert(reskate.world.shader("shaders/tint.hlsl", {body = true}))
+        assert(not pcall(reskate.world.shader, "shaders/tint.hlsl", {body = "yes"}), "body is true or false")
+        reskate.log("bodied")
+    )"}})});
+    ticks(host, environment, 1);
+    check(environment.logged("[bodied] bodied") && game.called("world body bodied shaders/tint.hlsl"),
+          "A plugin with skater.read asks for the body\n" + environment.all());
 }
 
 void plugins_reach_cruise_and_read_the_mouse() {
@@ -9375,6 +8941,9 @@ void plugins_reach_cruise_and_read_the_mouse() {
         -- Buttons kept from the game by name; Start never is.
         assert(reskate.input.hide({buttons = {"y", "b"}}))
         assert(not pcall(reskate.input.hide, {buttons = {"start"}}), "Start always reaches the game")
+        -- Raw button masks are accepted here; the native gate must remove Start from both masks.
+        reskate.input.game_buttons(0xffff, 0xffff, false)
+        reskate.input.game_buttons(0, 0, false)
         assert(not pcall(reskate.input.hide, {buttons = "y"}), "buttons is a list")
         assert(reskate.input.hide({right_stick = true, right_stick_click = true}))
         -- Keys kept from the game: the mouse's buttons are keys too, Escape never is.
@@ -9414,6 +8983,8 @@ void plugins_reach_cruise_and_read_the_mouse() {
     check(game.called("velocity filmer 1.0 5.0 -2.0") && game.called("velocity filmer 0.0 3.0 0.0 add"), "A velocity set, and one added");
     check(game.called("hide filmer false false false stick true false true"), "The right stick and its click kept from the game");
     check(game.called("hide filmer false false false buttons a000"), "Y and B kept from the game");
+    check(game.called("game_buttons filmer ffff ffff false") && game.called("game_buttons filmer 0000 0000 false"),
+          "A plugin can request raw Start masks, which the native input gate must remove");
     check(game.called("look filmer 0.80 110 0.35 truetruetruefalsefalsetruefalsefalsefalsefalsetrue 2.0 [#REC|0:00:02||4:05 PM|OCT.20 2026]") &&
               game.called("slap filmer") && game.called("look filmer none"),
           "A camcorder look on the screen, its text in capitals, a slap, and off\n" + environment.all());
@@ -11168,6 +10739,10 @@ void plugins_play_their_own_sounds() {
             assert(reskate.audio.set(motor, {throttle = 0.9, position = "skater"}))
             assert(reskate.audio.playing(beep))
             reskate.audio.stop(beep)
+            assert(reskate.audio.play("sounds/beep.wav", {clear=true, from=0.125, length=0.25}))
+            assert(reskate.audio.play("sounds/beep.wav", {clear=true, loop=true}))
+            assert(not reskate.audio.play("sounds/beep.wav", {clear=true, from=0.6}))
+            assert(not reskate.audio.play("sounds/beep.wav", {clear=true, length=0}))
             assert(not pcall(reskate.audio.play, "notes.txt"), "a wave")
             assert(not pcall(reskate.audio.play, "../x/beep.wav"), "its own package")
             assert(not pcall(reskate.audio.play, "sounds/beep.wav", {volume = 3}), "a sane volume")
@@ -11185,10 +10760,42 @@ void plugins_play_their_own_sounds() {
     running(host, "noisy", environment);
     host.run_console("noise");
     check(environment.logged("[noisy] sounded"), "A plugin plays its own sounds\n" + environment.all());
+    check(environment.fake.called("clear noisy 6000 12000") && environment.fake.called("clear noisy 0 24000"),
+          "Direct playback uses the selected slice or the entire decoded sound");
     check(environment.logged("[noisy] burst: more than 60 sounds in a second"), "sixty a second, and the next is refused\n" + environment.all());
     for (const auto* call : {"sound noisy 24000 0.50 2.00 true at 1 2 3", "sound noisy motor 1.00 1.00 false", "sound noisy 24000 0.25 1.00 false at listener",
                              "change noisy 2 0.9 skater", "stop sound noisy 1"})
         check(environment.fake.called(call), std::string("The game was asked: ") + call + "\n" + environment.all());
+}
+
+void plugins_stream_packaged_music() {
+    TestEnvironment environment;
+    Host host(environment, Side::client);
+    host.apply({package("music", {{manifest_file, manifest(R"("console", "audio")")}, {"music.wav", wave_file(8000, 4000)},
+        {"plugin/main.lua", R"(
+            reskate.console.command("track", "x", function()
+                assert(not pcall(reskate.audio.play, "../music.wav", {stream=true}))
+                assert(not pcall(reskate.audio.play, "motor", {stream=true}))
+                local id, why = reskate.audio.play("music.wav", {stream=true, loop=true, loop_from=0.125, loop_length=0.25})
+                if id then
+                    assert(reskate.audio.playing(id))
+                    assert(reskate.audio.set(id, {volume=0.3}))
+                    reskate.audio.stop(id)
+                else
+                    assert(why == "file-backed audio is available on Windows clients")
+                end
+                reskate.log("checked track")
+            end)
+        )"}}), script("quiet", R"(
+            local ok, why = pcall(reskate.audio.play, "music.wav", {stream=true})
+            assert(not ok and string.find(tostring(why), 'needs the "audio" permission', 1, true))
+            reskate.log("permission checked")
+        )", "")});
+    host.run_console("track");
+    check(environment.logged("permission checked") && environment.logged("checked track"), environment.all());
+#if defined(_WIN32)
+    check(environment.fake.called("music music 8000 4000 true 1000 2000") && environment.fake.called("stop sound music 1"), environment.all());
+#endif
 }
 
 void plugins_play_any_number_of_different_sounds() {
@@ -12270,6 +11877,9 @@ void the_wider_set_reaches_the_game() {
             assert(reskate.input.joystick(1).name == "Pad" and reskate.input.joystick(5) == nil, "a chosen controller")
             assert(not pcall(reskate.input.joystick, -1) and not pcall(reskate.input.joystick, 1.5), "a controller's number")
             assert(reskate.input.capture(true))
+            assert(reskate.input.rumble(0.25, 0.5, 115))
+            assert(not pcall(reskate.input.rumble, 0/0, 0, 10))
+            assert(not pcall(reskate.input.rumble, 1, 1, 251))
             reskate.camera.release()
             assert(reskate.skater.freeze(true))
             assert(reskate.throwdowns.state().active == false)
@@ -12299,7 +11909,7 @@ void the_wider_set_reaches_the_game() {
     for (const auto* call : {"control noclip_on", "control boost_up", "hud wide on", "place 0 bench_01 5.0", "move 42  6.0", "delete 42",
                              "env tod night", "env control fog 1", "env park historic skatepark_02", "travel location bam", "ai spawn 2",
                              "ai clear", "tag wide 7 IT ff0000ff", "voice 7 0.0", "chat hello all", "notice wide note 5 ff00ff00", "camera wide 0.0 5.0 0.0 back 0.00 0.00 -1.00 fov 70",
-                             "camera wide 0.0 5.0 0.0 back -0.00 -0.00 1.00 fov 80", "capture wide on",
+                             "camera wide 0.0 5.0 0.0 back -0.00 -0.00 1.00 fov 80", "capture wide on", "rumble wide 0.25 0.50 115",
                              "camera release wide", "freeze wide on", "host wide ThrowdownSkate 2 players max 4", "music next"})
         check(game.called(call), std::string("The game was asked: ") + call);
     check(environment.teleports.size() == 1, "The save point teleports back");
@@ -12438,6 +12048,32 @@ void plugins_know_what_menu_is_up() {
     const auto heard = std::count_if(environment.logs.begin(), environment.logs.end(),
                                      [](const std::string& line) { return line.find("[menus] menu ") != std::string::npos; });
     check(heard == 5, std::format("Once each, not every tick ({} heard)\n", heard) + environment.all());
+}
+
+// The replay editor's playhead, in seconds: read with menu.replay_time, nil while there is none. A plugin without the menu
+// permission cannot read it.
+void a_plugin_reads_the_replay_time() {
+    TestEnvironment environment;
+    auto& game = environment.fake;
+    Host host(environment, Side::client);
+    host.apply({script("replay", R"(
+        local none = reskate.menu.replay_time()
+        reskate.log("replay time at load " .. tostring(none))
+        reskate.on("tick", function()
+            reskate.log("replay time now " .. tostring(reskate.menu.replay_time()))
+        end)
+    )", R"("menu")"), script("blind", R"(
+        local ok, err = pcall(reskate.menu.replay_time)
+        assert(not ok and err:find("needs the \"menu\" permission"), err)
+        reskate.log("blind refused")
+    )")});
+    running(host, "replay", environment);
+    running(host, "blind", environment);
+    check(environment.logged("replay time at load nil") && environment.logged("blind refused"),
+          "No time outside the editor, and none without the permission\n" + environment.all());
+    game.replay_time_now = 12.5;
+    ticks(host, environment, 2);
+    check(environment.logged("replay time now 12.5"), "The playhead is read\n" + environment.all());
 }
 
 void timers_run_when_due() {
@@ -13560,6 +13196,8 @@ void thunderstore_says_which_packages_run_plugins() {
 #include "body_command_cleanup_host_fixture.inc"
 #include "shape_categories_host_fixture.inc"
 #include "exclusion_facts_host_fixture.inc"
+#include "input_lease_host_fixture.inc"
+#include "input_lease_capture_host_fixture.inc"
 
 int main() {
     const auto run = [](void (*test)()) { test(); };
@@ -13569,6 +13207,7 @@ int main() {
         run(a_manifest_says_what_a_plugin_is);
         run(a_variant_can_wait_for_the_next_launch);
         run(a_plugin_holds_a_trainer_preset);
+        run(a_plugin_reads_the_replay_time);
         run(the_skater_surface_sound_is_set_for_some_fields);
         run(the_time_of_day_and_world_controls_are_read);
         run(ui_value_reservations_enforce_limits_and_collisions);
@@ -13609,8 +13248,6 @@ int main() {
         run(input_pulse_api_keeps_report_receipts_opaque_and_owner_bound);
         run(input_pulse_api_enforces_permission_client_phase_and_shared_budget);
         run(input_pulse_unload_retains_debt_before_other_actor_cleanup);
-        run(input_lease_api_observes_only_qualified_owner_scoped_streams);
-        run(input_lease_capture_api_keeps_publication_duty_owner_scoped);
         run(the_tracked_input_pulse_fixture_loads_and_ticks_inert);
         run(the_tracked_input_pulse_fixture_bounds_and_separates_active_observations);
         run(the_private_input_trace_fixture_loads_inert_when_present);
@@ -13620,6 +13257,8 @@ int main() {
         run(owned_body_batches_select_a_named_query_preset);
         run(shape_categories_host_fixture_v1);
         run(exclusion_facts_host_fixture_v1);
+        run(passive_input_lease_host_fixture_v1);
+        run(selected_stream_capture_host_fixture_v1);
         run(owned_body_batches_share_actual_and_logical_query_limits);
         run(traffic_vehicle_queries_share_native_and_logical_budgets);
         run(effects_require_resident_roots);
@@ -13638,6 +13277,8 @@ int main() {
         run(a_permission_must_be_declared);
         run(a_score_line_needs_its_own_permission);
         run(a_score_line_is_checked_before_the_game_sees_it);
+        run(a_score_line_checks_parallel_row_ids);
+        run(a_score_line_keeps_row_ids_across_host_ticks);
         run(a_score_line_refusal_comes_back_to_the_plugin);
         run(one_plugins_score_line_shows_at_a_time);
         run(plugins_choose_stand_ins);
@@ -13661,6 +13302,7 @@ int main() {
         run(the_skater_can_be_read_moved_and_the_world_probed);
         run(teleport_equipment_choices_keep_permissions_and_host_limits);
         run(plugins_distinguish_clear_unavailable_and_hit_world_probes);
+        run(world_traces_measure_normals_without_exposing_native_state);
         run(tricks_reach_plugins_that_ask_for_them);
         run(plugins_draw_on_the_overlay);
         run(plugins_draw_pictures);
@@ -13689,10 +13331,13 @@ int main() {
         run(plugins_read_frames_and_hold_gameplay_options);
 #ifdef _WIN32
         run(animation_values_require_occupied_typed_local_pages);
+        run(animation_values_are_found_in_memory_by_their_descriptors);
 #endif
         run(plugins_reach_cruise_and_read_the_mouse);
         run(plugins_set_the_flip_speed);
         run(plugins_show_a_viewmodel);
+        run(plugins_prepare_only_their_own_package_models);
+        run(plugins_seek_only_their_own_animations);
         run(plugins_carry_and_take_a_step_in_the_camera_cycle);
         run(screen_shader_files_are_checked);
         run(plugins_run_a_screen_shader);
@@ -13714,6 +13359,7 @@ int main() {
         run(plugins_play_their_own_sounds);
         run(plugins_play_ima_adpcm_sounds);
         run(plugins_play_any_number_of_different_sounds);
+        run(plugins_stream_packaged_music);
         run(plugins_have_menu_panels);
         run(camera_inspector_prepares_then_explicitly_requests_a_view);
         run(bmx_lua_spawn_uses_owned_chassis_and_measured_part_placement);

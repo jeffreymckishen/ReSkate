@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cwchar>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
@@ -12,9 +13,12 @@
 #include <string_view>
 #include <vector>
 
-// RESKATE_DATA_ROOT is the whole ReSkate user-data folder, not LocalAppData. A requested
-// override is never replaced with the normal profile on failure. Keep ordinary defaults at
-// their original locations; the Known Folder variant preserves older feature preferences.
+// Where ReSkate keeps what it stores for the player: %LOCALAPPDATA%\ReSkate, or the folder
+// RESKATE_DATA_ROOT names (the launcher's --dev-data-root sets it). That variable replaces the whole
+// ReSkate folder, not LocalAppData, so a test profile never shares a file with the player's own.
+// A folder that was asked for and cannot be used is an error everywhere: nothing falls back to the
+// normal profile. Without the variable every path is where it always was; known_folder_root() is
+// for the features that have always found LocalAppData through the Known Folder API.
 namespace dingosdk::user_data {
 namespace detail {
 inline std::optional<std::wstring> environment(const wchar_t* name) {
@@ -33,11 +37,15 @@ inline std::filesystem::path normal_root() {
 inline std::filesystem::path normal_known_root() {
     PWSTR value{};
     const auto result = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY, nullptr, &value);
-    if (FAILED(result) || !value) throw std::runtime_error("Local AppData is unavailable");
+    if (FAILED(result) || !value) {
+        CoTaskMemFree(value);
+        throw std::runtime_error("Local AppData is unavailable");
+    }
     const std::filesystem::path local(value);
     CoTaskMemFree(value);
     return local / L"ReSkate";
 }
+// Whether path is parent or below it, comparing folder names as Windows does (case-insensitively).
 inline bool within(const std::filesystem::path& path, const std::filesystem::path& parent) {
     auto p = path.begin();
     for (auto q = parent.begin(); q != parent.end(); ++q, ++p)
@@ -49,6 +57,15 @@ inline std::filesystem::path canonical(const std::filesystem::path& path) {
     auto value = std::filesystem::weakly_canonical(path, error);
     if (error || value.empty()) throw std::runtime_error("Cannot resolve RESKATE_DATA_ROOT");
     return value;
+}
+// The running program's folder. The launcher sits beside Skate.exe, so in the launcher, its crash
+// helper and the game alike this is the game's folder.
+inline std::filesystem::path program_folder() {
+    std::wstring file(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, file.data(), static_cast<DWORD>(file.size()));
+    if (!length || length >= file.size()) throw std::runtime_error("Cannot find the program's folder");
+    file.resize(length);
+    return std::filesystem::path(file).parent_path();
 }
 inline void set_environment(const wchar_t* name, const std::filesystem::path& value) {
     if (!SetEnvironmentVariableW(name, value.c_str())) throw std::runtime_error("Cannot configure isolated user-data environment");
@@ -114,13 +131,16 @@ inline bool runtime_development_selected(std::wstring_view filename = {}, std::w
         (expected_root.empty() || expected_root == configuration->root);
 }
 
+// True when RESKATE_DATA_ROOT is set at all, even to something unusable: such a launch must not
+// quietly use the normal profile.
 inline bool development_requested() noexcept {
     SetLastError(ERROR_SUCCESS);
     const auto length = GetEnvironmentVariableW(L"RESKATE_DATA_ROOT", nullptr, 0);
     return length != 0 || GetLastError() != ERROR_ENVVAR_NOT_FOUND;
 }
 
-// Public for focused path-validation tests. Resolves existing junctions as well as '..'.
+// The checked folder for a requested root (public for the path tests). Junctions and '..' are
+// resolved first, so a link into the normal profile is refused as well.
 inline std::filesystem::path validate_override(std::wstring_view value) {
     if (value.empty() || value.find(L'\0') != std::wstring_view::npos)
         throw std::runtime_error("RESKATE_DATA_ROOT requires an absolute development directory");
@@ -128,19 +148,28 @@ inline std::filesystem::path validate_override(std::wstring_view value) {
     if (!supplied.is_absolute()) throw std::runtime_error("RESKATE_DATA_ROOT must be absolute");
     const auto path = detail::canonical(supplied);
     if (path == path.root_path()) throw std::runtime_error("RESKATE_DATA_ROOT cannot be a drive root");
-    // The legacy game folder API has a MAX_PATH buffer. Reserve room for Game/Skate/data
-    // and save names so its redirection cannot silently fall through to the live profile.
+    // The game's older folder API has a MAX_PATH buffer. This leaves room for Game\Skate\data and
+    // the save names under it, so the game's own redirect cannot fall through to the live profile.
     if (path.native().size() > 180) throw std::runtime_error("RESKATE_DATA_ROOT is too long for game user-data paths");
     const auto reject_overlap = [&](const std::filesystem::path& original) {
         const auto normal = detail::canonical(original);
         if (detail::within(path, normal) || detail::within(normal, path))
             throw std::runtime_error("RESKATE_DATA_ROOT must be separate from the normal ReSkate user data");
     };
+    // Both ways the normal folder can be found, since a process's LOCALAPPDATA can differ from the
+    // Known Folder.
     const auto local = detail::environment(L"LOCALAPPDATA");
     if (local && !local->empty()) reject_overlap(std::filesystem::path(*local) / L"ReSkate");
     reject_overlap(detail::normal_known_root());
+    // Part of the normal profile is kept in the game's folder: the launcher's settings, the item
+    // browser's favourites and logs\ReSkate.log, which the launcher empties. A root there would use
+    // those same files under the same names.
+    const auto program = detail::canonical(detail::program_folder());
+    if (detail::within(path, program) && detail::within(program, path))
+        throw std::runtime_error("RESKATE_DATA_ROOT cannot be the game's folder, which holds the launcher's settings and logs");
     return path;
 }
+// The requested root, checked again on every call: nothing is cached that could go stale.
 inline std::optional<std::filesystem::path> override_root() {
     const auto value = detail::environment(L"RESKATE_DATA_ROOT");
     if (!value) return {};
@@ -154,13 +183,17 @@ inline std::filesystem::path known_folder_root() {
     if (const auto value = override_root()) return *value;
     return detail::normal_known_root();
 }
+// The launcher's settings stay beside the launcher, unless a separate root is in use.
 inline std::filesystem::path launcher_settings(const std::filesystem::path& executable_directory) {
     if (const auto value = override_root()) return *value / L"ReSkateLauncher.settings.json";
     return executable_directory / L"ReSkateLauncher.settings.json";
 }
 
-// Must run before launcher/runtime logging, cache/profile reads or game resume. The check
-// writes only beneath the explicit root and never creates or migrates the normal profile.
+// With a requested root: checks it can be written, makes its logs and tmp folders, and points the
+// process's log, favourites and temporary-file variables into it, which the game inherits. It must
+// run before logging starts and before any cache or profile is read. It writes only beneath the
+// requested folder, and never creates or changes the normal profile. Without one it does nothing.
+// The first successful call also selects the configuration runtime_development_selected() reports.
 inline void initialize_development_root() {
     auto& selection = detail::runtime_development_selection();
     const bool first = !selection.attempted.exchange(true, std::memory_order_acq_rel);
@@ -196,8 +229,9 @@ inline void initialize_development_root() {
     }
 }
 
-// Remove this launcher-only flag before parse_launch_options can forward unknown flags to
-// Skate.exe. An inherited RESKATE_DATA_ROOT also works for launcher relaunch/crash helpers.
+// Takes --dev-data-root <folder> or --dev-data-root=<folder> out of the launcher's arguments before
+// they are parsed, since unknown flags are passed on to Skate.exe, and sets RESKATE_DATA_ROOT from
+// it. The variable is inherited, so the launcher's relaunches and crash helper use the same root.
 inline void consume_development_root_option(std::vector<std::wstring>& arguments) {
     std::optional<std::wstring> requested;
     for (std::size_t index = 0; index < arguments.size();) {

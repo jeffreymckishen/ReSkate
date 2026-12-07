@@ -1,12 +1,26 @@
 #pragma once
-#include "Engine/Game/Input/input_pulse.h"
 #include <cstddef>
 #include <cstdint>
 
 // A selected observed XInput stream, not native actor or physical device ownership.
 // No operation in this observation-only contract changes a game input report.
 namespace dingosdk::input_lease {
-using Pad = input_pulse::Pad;
+struct Pad {
+    std::uint16_t buttons{};
+    std::uint8_t left_trigger{}, right_trigger{};
+    std::int16_t left_x{}, left_y{}, right_x{}, right_y{};
+    bool operator==(const Pad&) const = default;
+};
+inline constexpr std::int32_t left_stick_rest = 7849, right_stick_rest = 8689, trigger_rest = 30;
+constexpr bool stick_at_rest(std::int16_t x, std::int16_t y, std::int32_t radius) noexcept {
+    const std::int64_t dx = x, dy = y, r = radius;
+    return dx * dx + dy * dy <= r * r;
+}
+constexpr bool neutral(const Pad& pad) noexcept {
+    return !pad.buttons && pad.left_trigger <= trigger_rest && pad.right_trigger <= trigger_rest &&
+        stick_at_rest(pad.left_x, pad.left_y, left_stick_rest) &&
+        stick_at_rest(pad.right_x, pad.right_y, right_stick_rest);
+}
 inline constexpr std::size_t retained_capacity = 8;
 inline constexpr std::uint64_t lifetime_ms = 250, maximum_age_ms = 100;
 struct Handle {
@@ -73,8 +87,10 @@ struct Receipt {
     std::uint64_t requested_ms{}, expires_ms{}, observed_ms{}, source_epoch{}, context_generation{};
     std::uint64_t last_observation{}, renewals{};
     bool source_released{}, orphaned{};
-    // A separate capture or its in-flight poll still reserves this source.
-    // Capture receipts report the associated publication debt independently.
+    // Only callbacks that began with this lease reserve its terminal record.
+    // A zero count is not evidence that native input consumed a report.
+    std::uint32_t polls_in_flight{};
+    // Matching capture ownership/debt or an exact captured callback still reserves the source.
     bool capture_reserved{};
 };
 // Trusted native facts. Context is the observed client/readiness generation;

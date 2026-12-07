@@ -27,6 +27,7 @@ std::filesystem::path log_directory(const std::filesystem::path& game_directory)
         CloseHandle(probe);
         return path;
     };
+    // A separate user-data root keeps its own logs, never beside the game or in the normal profile.
     if (const auto isolated = user_data::override_root()) {
         if (auto path = attempt(*isolated / L"logs"); !path.empty()) return path;
         throw std::runtime_error("Cannot create the isolated log directory");

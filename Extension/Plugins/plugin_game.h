@@ -2,6 +2,9 @@
 #include "plugin_ui_values.h"
 #include "plugin_effects.h"
 #include "plugin_wave.h"
+#include "Engine/Game/Input/input_lease.h"
+#include "Engine/Game/Input/input_lease_capture.h"
+#include "plugin_stream_wave.h"
 #include "plugin_object_physics.h"
 #include "plugin_skater_movement.h"
 #include "plugin_picture.h"
@@ -17,8 +20,6 @@
 #include "Engine/Game/Skater/native_recovery.h"
 #include "Engine/Game/Input/native_input_trace.h"
 #include "Engine/Game/Input/game_input_pulse.h"
-#include "Engine/Game/Input/input_lease.h"
-#include "Engine/Game/Input/input_lease_capture_policy.h"
 #include "Extension/AnimationStudio/anim_core.h"
 #include "Extension/Skater/pose_place.h"
 #include "Extension/Throwdowns/throwdown_kit.h"
@@ -109,6 +110,10 @@ struct StickDevice {
 };
 // A sound a plugin plays (reskate.audio): its wave, or the motor synth when it has none.
 struct SoundStart {
+    std::shared_ptr<const StreamWave> stream;
+    MusicLoop music_loop;
+    bool clear{};
+    MusicLoop sample_range; // Decoded short sound, in 48 kHz frames.
     std::shared_ptr<const Wave> wave;
     float volume{1}, pitch{1}, range{40}, throttle{}, speed{};
     bool loop{};
@@ -310,6 +315,20 @@ struct Progress {
 class Game {
 public:
     virtual ~Game() = default;
+    // One VM's passive reservation of an observed XInput stream. No report is
+    // suppressed or changed, and none of these observations controls an actor.
+    virtual bool input_lease_request(std::uint64_t, std::uint32_t, input_lease::Handle&, input_lease::Reason& reason) noexcept { reason = input_lease::Reason::unavailable; return false; }
+    virtual bool input_lease_read(std::uint64_t, input_lease::Handle, input_lease::Snapshot&, input_lease::Reason& reason) noexcept { reason = input_lease::Reason::unavailable; return false; }
+    virtual bool input_lease_renew(std::uint64_t, input_lease::Handle, const input_lease::Snapshot&, input_lease::Reason& reason) noexcept { reason = input_lease::Reason::unavailable; return false; }
+    virtual bool input_lease_release(std::uint64_t, input_lease::Handle, input_lease::Reason& reason) noexcept { reason = input_lease::Reason::unavailable; return false; }
+    virtual bool input_lease_state(std::uint64_t, input_lease::Handle, input_lease::Receipt&, input_lease::Reason& reason) noexcept { reason = input_lease::Reason::unavailable; return false; }
+    virtual bool input_lease_acknowledge(std::uint64_t, input_lease::Handle, input_lease::Reason& reason) noexcept { reason = input_lease::Reason::unavailable; return false; }
+    virtual void input_lease_release_all(std::uint64_t) noexcept {}
+    // Selected-stream capture is a separate permission and owns no native actor.
+    virtual bool input_lease_capture_request(std::uint64_t, input_lease::Handle, const input_lease::Snapshot&, input_lease_capture::Reason& why) noexcept { why = input_lease_capture::Reason::unavailable; return false; }
+    virtual bool input_lease_capture_state(std::uint64_t, input_lease::Handle, input_lease_capture::Receipt&) noexcept { return false; }
+    virtual bool input_lease_capture_release(std::uint64_t, input_lease::Handle) noexcept { return false; }
+    virtual bool input_lease_capture_acknowledge(std::uint64_t, input_lease::Handle) noexcept { return false; }
     // Publish incremental, plugin-owned float models for authored game UI; unavailable on dedicated servers.
     virtual std::string publish_ui_values(std::string_view, const ui_values::Values&) { return unavailable; }
     // ---- native bodies a plugin owns (reskate.world.physics; Extension/World/owned_bodies.h) ------
@@ -401,36 +420,6 @@ public:
     virtual bool input_pulse_cancel(std::uint64_t, game_input_pulse::Handle) { return false; }
     virtual bool input_pulse_acknowledge(std::uint64_t, game_input_pulse::Handle) { return false; }
     virtual void input_pulse_release_all(std::uint64_t) {}
-    // A continuous, selected observed XInput stream. This reserves an SDK input
-    // reader only: it does not capture reports or grant actor or rider ownership.
-    virtual bool input_lease_request(std::uint64_t, std::uint32_t, input_lease::Handle&, input_lease::Reason& reason) {
-        reason = input_lease::Reason::unavailable; return false;
-    }
-    virtual bool input_lease_read(std::uint64_t, input_lease::Handle, input_lease::Snapshot&, input_lease::Reason& reason) {
-        reason = input_lease::Reason::unavailable; return false;
-    }
-    virtual bool input_lease_renew(std::uint64_t, input_lease::Handle, const input_lease::Snapshot&, input_lease::Reason& reason) {
-        reason = input_lease::Reason::unavailable; return false;
-    }
-    virtual bool input_lease_release(std::uint64_t, input_lease::Handle, input_lease::Reason& reason) {
-        reason = input_lease::Reason::unavailable; return false;
-    }
-    virtual bool input_lease_state(std::uint64_t, input_lease::Handle, input_lease::Receipt&, input_lease::Reason& reason) {
-        reason = input_lease::Reason::unavailable; return false;
-    }
-    virtual bool input_lease_acknowledge(std::uint64_t, input_lease::Handle, input_lease::Reason& reason) {
-        reason = input_lease::Reason::unavailable; return false;
-    }
-    virtual void input_lease_release_all(std::uint64_t) {}
-    // Optional selected-stream report capture, admitted from an exact issued
-    // observation. General native route coverage decides availability.
-    virtual bool input_lease_capture_request(std::uint64_t, input_lease::Handle, const input_lease::Snapshot&,
-        input_lease_capture::Reason& reason) {
-        reason = input_lease_capture::Reason::unavailable; return false;
-    }
-    virtual bool input_lease_capture_state(std::uint64_t, input_lease::Handle, input_lease_capture::Receipt&) { return false; }
-    virtual bool input_lease_capture_release(std::uint64_t, input_lease::Handle) { return false; }
-    virtual bool input_lease_capture_acknowledge(std::uint64_t, input_lease::Handle) { return false; }
     // Client-only particles and projected materials. Handles are owned by their plugin.
     virtual std::uint64_t effect_create(std::string_view, const EffectRequest&) { return 0; }
     // Asks for one of the game's effect bundles, so the named effect in it can be played.
@@ -525,6 +514,8 @@ public:
         bool available{}, hit{};
         Vec3 position{};
         float fraction{};
+        Vec3 normal{};
+        bool normal_available{};
     };
     virtual WorldProbe world_probe(const Vec3& /*from*/, const Vec3& /*to*/) { return {}; }
     // At most `allowed` native casts (what is left of the VM's native cast budget, never more than
@@ -534,6 +525,9 @@ public:
     struct CountedProbe { WorldProbe probe{}; unsigned native_casts{}; };
     // No fallback to an uncounted adapter: an unavailable backend consumes zero native casts.
     virtual CountedProbe world_probe_bounded(const Vec3&, const Vec3&, unsigned) { return {}; }
+    // A current-world ray with a measured contact normal, when the native contact reader is
+    // available. No body, owner, motion or world epoch is exposed; the cast uses the camera filter.
+    virtual CountedProbe world_trace_bounded(const Vec3&, const Vec3&, unsigned) { return {}; }
     // The world raycast and the object it meets (Extension/Objects/ParkEditor/park_editor_runtime.h,
     // local_world_pick): where; and the object's transform (rows right, up, forward with their
     // scale, then position) and blueprint, when known.
@@ -721,6 +715,9 @@ public:
         bool operator==(const MenuState&) const = default;
     };
     virtual MenuState menu_state() { return {}; }
+    // Where the replay editor's playhead is, in seconds from the start of the clip (reskate.menu.replay_time): nothing while
+    // the editor is not open. Not part of MenuState: it changes every frame and menu_changed would be heard each tick.
+    virtual std::optional<double> replay_time() { return std::nullopt; }
     // The customization grid that has the focus (Extension/Customization/item_browser.h), when one does.
     struct MenuGrid {
         std::string focused, title, category; // the highlighted item: key, title, catalog category
@@ -1387,14 +1384,15 @@ public:
     };
     virtual std::string screen_shader(std::string_view /*plugin*/, std::optional<ScreenShader>) { return unavailable; }
     // The plugin's own pixel shader in the game's lit picture of the world, before its UI (reskate.world.shader;
-    // Extension/UI/Overlay/world_shader.h): as ScreenShader, and whether the ground heights are measured for it. On until
-    // none. Empty, or why it is not drawn.
+    // Extension/UI/Overlay/world_shader.h): as ScreenShader, whether the ground heights are measured for it, and whether
+    // the local skater's body coordinates are drawn for it. On until none. Empty, or why it is not drawn.
     struct WorldShader {
         std::string file;
         std::shared_ptr<const std::string> bytes;
         screen_shader::Kind kind{};
         std::array<float, screen_shader::value_count> values{};
         bool heights{};
+        bool body{};
     };
     virtual std::string world_shader(std::string_view /*plugin*/, std::optional<WorldShader>) { return unavailable; }
     // Its data (float4s, at most 64 KB; none: none), where its near distance is measured (for 300 ms), and its average
@@ -1433,12 +1431,17 @@ public:
         std::optional<bool> underflip_anim, underflip_state, underflip_window;
     };
     virtual std::optional<FlipState> flip_state() { return std::nullopt; }
-    struct AnimationValue { std::string name; double value{}; bool boolean{}, output{}; };
+    // `listed`: among the values the rider's animation graph lists, so whether it is an output is known.
+    struct AnimationValue { std::string name; double value{}; bool boolean{}, output{}, listed{true}; };
     virtual std::vector<AnimationValue> animation_values() { return {}; }
+    // The ones named, wherever the game keeps them: a name the graph does not list is looked for among every value
+    // the game has (on `level`: what is found is a level's own). One the rider does not hold is left out.
+    virtual std::vector<AnimationValue> animation_values(const std::vector<std::string>& /*names*/, std::string_view /*level*/) { return {}; }
     virtual std::string set_animation_value(std::string_view, double) { return unavailable; }
     virtual std::optional<bool> gameplay_option(std::string_view) { return std::nullopt; }
     virtual std::string hold_gameplay_option(std::string_view, std::string_view, std::optional<bool>) { return unavailable; }
     virtual std::optional<PadInput> gamepad(int /*controller*/ = -1) { return std::nullopt; }
+    virtual std::string rumble_pad(std::string_view, float, float, unsigned) { return unavailable; }
     virtual std::string write_pad(std::string_view /*plugin*/, unsigned /*controller*/, std::optional<PadInput>) { return unavailable; }
     // The first controller (a radio first), or with device >= 0 that one (StickDevice::device).
     // Neither ever waits on Windows: a thread of ReSkate's reads the controllers.
@@ -1452,27 +1455,77 @@ public:
     // ---- viewmodel: a rigged, animated model in front of the camera (Extension/UI/Overlay/viewmodel.h) --
     // One plugin's at a time: the one that loaded it, until it unloads it or stops. Its file (.rsvm,
     // from contrib/viewmodel_export.py) and pictures are read in the background.
-    virtual std::string viewmodel_load(std::string_view /*plugin*/, const std::filesystem::path& /*file*/) { return unavailable; }
+    virtual std::string viewmodel_load(std::string_view /*plugin*/, const std::filesystem::path& /*file*/, const std::vector<std::filesystem::path>& /*attachments*/ = {}) { return unavailable; }
+    virtual std::string viewmodel_prepare(std::string_view /*plugin*/, const std::filesystem::path& /*file*/, const std::vector<std::filesystem::path>& /*attachments*/) { return unavailable; }
+    virtual std::string viewmodel_activate_prepared(std::string_view /*plugin*/) { return unavailable; }
     virtual void viewmodel_unload(std::string_view /*plugin*/) {}
     struct ViewmodelInfo {
         std::string status;  // "loading", "ready" or "failed"
         std::string why;
         std::vector<std::pair<std::string, double>> clips; // name, seconds
         std::vector<std::string> bones;
+        bool render_ready{};
+        std::string prepared_status,prepared_why;
+        bool prepared_ready{};
+        std::string display_status,display_why;
     };
     virtual std::optional<ViewmodelInfo> viewmodel_info(std::string_view /*plugin*/) { return std::nullopt; }
     // Where and how it is drawn, for the next 300 ms (view space: x right, y up, z forward, metres).
     struct ViewmodelLook {
+        struct Reflection {
+            struct PortalView { Vec3 eye{}, forward{0,0,1}, up{0,1,0}, exit{}, normal{0,0,1}; };
+            std::vector<PortalView> portal_views;
+            Vec3 position{},normal{0,1,0},tint{1,1,1};
+            std::vector<std::string> parts;
+            float time{},distortion{.01f},strength{.6f},texture_scale{1};
+        };
+        std::optional<Reflection> reflection;
+        struct Inset {
+            Vec3 position{},forward{0,0,1},up{0,1,0};
+            Vec3 centre{1,1,0},radius{.2f,.2f,0},projection_offset{};
+            float fov{60},background_alpha{.35f};
+            std::vector<std::string> hidden_bones,hidden_materials;
+        };
+        std::optional<Inset> inset;
         Vec3 offset{};
         float yaw{}, pitch{}, roll{}, fov{60};
         Vec3 light{-0.35f, 0.75f, -0.55f}, light_colour{1.0f, 0.96f, 0.9f}, sky{0.55f, 0.62f, 0.75f}, ground{0.32f, 0.29f, 0.26f};
         float ambient{0.6f}, brightness{1};
+        std::array<float,3> fog{}, fog_colour{};
+        std::vector<std::string> fog_exempt_parts;
+        std::vector<std::pair<std::string, std::array<float, 12>>> transforms;
+        std::vector<std::pair<std::string, float>> opacities;
+        // Known visible surface points in view space, for matching the scene's depth projection.
+        std::vector<std::array<float, 3>> depth_points;
+        std::optional<std::array<float,12>> pose_transform;
+        std::vector<std::pair<std::string,std::array<float,12>>> part_transforms;
+        std::vector<std::string> hidden_parts;
+        std::vector<std::pair<std::string,std::array<float,3>>> part_effects;
+        std::vector<std::pair<std::string,std::array<float,3>>> material_colours;
+        std::optional<std::array<float,3>> view_position, backdrop;
+        std::array<float,3> view_forward{0,0,1}, view_up{0,1,0};
+        float view_fov{60};
+        bool scene_depth{};
+        bool scene_clear{}; // caller verified this object is unobstructed with world queries
+        std::optional<std::array<float, 3>> contact_position;
+        std::array<float, 3> contact_normal{0,1,0};
+        float contact_margin{0.08f};
+        std::optional<std::array<float, 3>> world_position;
+        std::array<float, 3> world_forward{0,0,1}, world_up{0,1,0};
     };
     virtual std::string viewmodel_show(std::string_view /*plugin*/, std::optional<ViewmodelLook>) { return unavailable; }
-    virtual std::string viewmodel_play(std::string_view /*plugin*/, std::string_view /*clip*/, bool /*loop*/, float /*speed*/, float /*fade*/) {
+    struct ViewmodelDisplay {
+        Vec3 position{},forward{0,0,1},up{0,1,0};
+        std::string material;
+        std::vector<Vec3> depth_points;
+        bool live{},scene_clear{};
+    };
+    virtual std::string viewmodel_display(std::string_view,const std::filesystem::path&,std::optional<ViewmodelDisplay>) {return unavailable;}
+    virtual std::string viewmodel_play(std::string_view /*plugin*/, std::string_view /*clip*/, bool /*loop*/, float /*speed*/, float /*fade*/, bool /*restart*/ = true) {
         return unavailable;
     }
     virtual void viewmodel_stop(std::string_view /*plugin*/) {}
+    virtual std::string viewmodel_seek(std::string_view /*plugin*/, double /*seconds*/) { return unavailable; }
     struct ViewmodelState {
         std::string clip;
         double time{}, duration{};

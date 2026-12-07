@@ -1,5 +1,6 @@
 #include "overlay_internal.h"
 #include "Engine/Game/Input/controller_bindings.h"
+#include "Extension/Input/input_publication.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -9,14 +10,15 @@
 
 // A message the player has to see and say OK to, in the middle of the screen: that they were
 // kicked or banned from a server, and why (Runtime/client_tick.cpp shows it when a session
-// ends that way). In the look of the map download's card and the vote for the next map
+// ends that way), or that a map was stopped for needing more textures than the game can hold
+// (Extension/World/texture_handle_limit.cpp). In the look of the map download's card and the vote for the next map
 // (map_download_card.cpp), and answered as they are: A or B on a controller, Enter or Esc, or
 // a click on OK. The overlay has the pointer while it is up, and the runtime holds the game's
 // input, so the button that answers is not also a press in the game.
 namespace dingosdk::overlay {
 namespace {
 std::mutex mutex;
-std::string title_text, body_text; // under the mutex
+std::string title_text, body_text, label_text; // under the mutex
 std::atomic<bool> up{};
 // The question (ask_question): what it says and its answers, under the mutex; whether it is up and
 // which answer is picked.
@@ -26,8 +28,10 @@ struct Question {
     bool back_is_yes{};
 };
 Question question; // under the mutex
-native_input_pulse::PublicationAtomic<bool> question_up{};
-std::atomic<bool> question_yes{true};
+// BMX: question_up is a fact of input ownership (interface_open). It changes only inside a
+// publication scope taken before the mutex, then publication_changed(), as scripted_pad does, so the
+// gate is never taken while the mutex is held.
+std::atomic<bool> question_up{}, question_yes{true};
 // The plugins asked about (ask_plugins), when the question is that list: which is up, and what was
 // answered for the ones before it (-1: not yet). Under the mutex.
 struct Review {
@@ -39,11 +43,12 @@ struct Review {
 Review review;
 }
 
-void show_message(std::string title, std::string text) noexcept {
+void show_message(std::string title, std::string text, std::string label) noexcept {
     try {
         std::lock_guard lock(mutex);
         title_text = std::move(title);
         body_text = std::move(text);
+        label_text = std::move(label);
         up.store(true);
     } catch (...) {}
 }
@@ -53,21 +58,19 @@ void message_dismiss() noexcept { up.store(false); }
 void ask_question(std::string label, std::string title, std::string text, std::string yes, std::string no,
                   std::function<void(bool)> answer, bool back_is_yes) noexcept {
     try {
-        native_input_pulse::PublicationScope publication;
-        if (!publication.owns()) return;
+        native_input_source::PublicationScope publication(native_input_source::publication_needed());
         std::lock_guard lock(mutex);
         question = {std::move(label), std::move(title), std::move(text), std::move(yes), std::move(no), std::move(answer), back_is_yes};
         review = {};   // (the plugins left unanswered are asked about again)
         question_yes.store(true);
-        (void)question_up.set(publication, true);
+        if (!question_up.exchange(true)) native_input_source::publication_changed();
     } catch (...) {}
 }
 void ask_plugins(std::vector<PluginQuestion> plugins, std::function<void(std::size_t, bool)> answer) noexcept {
     try {
         if (plugins.empty()) return;
         // The gate before the mutex, as ask_question takes them.
-        native_input_pulse::PublicationScope publication;
-        if (!publication.owns()) return;
+        native_input_source::PublicationScope publication(native_input_source::publication_needed());
         std::lock_guard lock(mutex);
         review.answers.assign(plugins.size(), -1);
         review.plugins = std::move(plugins);
@@ -76,7 +79,7 @@ void ask_plugins(std::vector<PluginQuestion> plugins, std::function<void(std::si
         question = {};
         question.back_is_yes = true;   // going back keeps the plugin off
         question_yes.store(true);
-        (void)question_up.set(publication, true);
+        if (!question_up.exchange(true)) native_input_source::publication_changed();
     } catch (...) {}
 }
 void question_step_back() noexcept {
@@ -101,8 +104,7 @@ void question_answer(bool yes) noexcept {
     std::size_t place{};
     try {
         // The gate before the mutex, as ask_question takes them: the last plugin's answer takes the question down.
-        native_input_pulse::PublicationScope publication;
-        if (!publication.owns()) return;
+        native_input_source::PublicationScope publication(native_input_source::publication_needed());
         std::lock_guard lock(mutex);
         if (question_up.load() && !review.plugins.empty()) {
             place = review.at;
@@ -110,7 +112,7 @@ void question_answer(bool yes) noexcept {
             answered = review.answer;
             question_yes.store(true);
             if (++review.at >= review.plugins.size()) {
-                (void)question_up.set(publication, false);
+                if (question_up.exchange(false)) native_input_source::publication_changed();
                 review = {};
             }
         }
@@ -120,11 +122,11 @@ void question_answer(bool yes) noexcept {
         return;
     }
     {
-        native_input_pulse::PublicationScope publication;
-        if (!publication.owns()) return;
+        native_input_source::PublicationScope publication(native_input_source::publication_needed());
         std::lock_guard lock(mutex);
         if (!review.plugins.empty()) return;
-        if (!question_up.set(publication, false)) return;
+        if (!question_up.exchange(false)) return;
+        native_input_source::publication_changed();
         answer = std::move(question.answer);
         question.answer = nullptr;
     }
@@ -421,11 +423,12 @@ void draw_message() {
         }
         return;
     }
-    std::string title, text;
+    std::string title, text, label;
     {
         std::lock_guard lock(mutex);
         title = title_text;
         text = body_text;
+        label = label_text;
     }
     auto& s = state();
     auto* bold = s.menu.bold ? s.menu.bold : ImGui::GetFont();
@@ -455,7 +458,7 @@ void draw_message() {
     draw->AddRectFilled(min, ImVec2(min.x + 10 * u, max.y), skate_theme::danger);
     const float left = min.x + inset;
     float y = min.y + inset;
-    draw->AddText(bold, label_size, ImVec2(left, y), skate_theme::danger, "MULTIPLAYER");
+    draw->AddText(bold, label_size, ImVec2(left, y), skate_theme::danger, label.c_str());
     y += label_size + 20 * u;
     draw->AddText(heading, title_size, ImVec2(left, y), theme::paper, title.c_str());
     y += title_size + 34 * u;

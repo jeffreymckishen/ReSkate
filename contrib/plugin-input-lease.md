@@ -1,5 +1,12 @@
 # Selected-source input leases and capture
 
+**Out of date since the upstream merge of 2026-12-07.** This page describes BMX's earlier form of
+the lease API. The runtime now serves upstream's form (pull request #456), which
+`Extension/Plugins/plugin_api_input_lease.cpp` defines: the pad is raw integers (a button bitmask,
+triggers 0 to 255, sticks as 16-bit values) with no `playstation` field, `lease_renew` and
+`lease_capture` take the sample table itself, and the receipts have other fields. The page is
+rewritten when the BMX mod's Lua moves to that form.
+
 The client API reserves one explicitly selected observed XInput stream for fresh
 read-only snapshots. Optional capture neutralizes that stream's admitted outer
 XInput output reports. Loading a plugin does not acquire a lease or start capture.

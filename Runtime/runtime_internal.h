@@ -9,6 +9,7 @@
 #include "Engine/Game/Settings/named_settings.h"
 #include "Engine/Game/World/custom_level_manifest.h"
 #include "Engine/Game/World/world_model.h"
+#include "Extension/Input/input_publication.h"
 #include "Extension/Multiplayer/Session/session.h"
 #include "Extension/UI/Overlay/overlay.h"
 #include <Windows.h>
@@ -87,7 +88,7 @@ struct Runtime {
     // The first level the game loads was the launcher's start map, the "load" at the front of the
     // startup commands (queue_menu_bam): the startup commands drop it rather than load it again.
     bool startup_map_taken{};
-    native_input_pulse::PublicationAtomic<bool, native_input_pulse::PublicationChange::context> observer_failed{};
+    native_input_source::PublishedAtomic<bool> observer_failed{};
     // Refreshed with the 500 ms world model; the spectate camera reads it every tick.
     bool spectate_ready{};
     std::uintptr_t spectate_client{};

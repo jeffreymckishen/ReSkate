@@ -1,5 +1,5 @@
 #pragma once
-#include "Extension/Skater/input_publication_atomic.h"
+#include "Extension/Input/input_publication.h"
 #include "Engine/Game/World/park_rotation.h"
 #include <functional>
 #include "Engine/Game/World/park_editor.h"
@@ -480,10 +480,11 @@ void set_menu_map_install_times(const std::vector<MenuMapInstalled>& times) noex
 // holds the game's input while it is up: whether it is, moving the pick, voting for the pick
 // (the popup then closes), and closing it without a vote. Any thread.
 // A message the player has to see and say OK to, in the middle of the screen (message_card.cpp):
-// that they were kicked or banned from a server, and why. One at a time: a new one takes the
-// place of one still up. For the runtime, which reads the controller and holds the game's input
-// while it is up, as for the vote below: whether it is, and closing it. Any thread.
-void show_message(std::string title, std::string text) noexcept;
+// that they were kicked or banned from a server, and why. `label` says what it is about, above the
+// title. One at a time: a new one takes the place of one still up. For the runtime, which reads the
+// controller and holds the game's input while it is up, as for the vote below: whether it is, and
+// closing it. Any thread.
+void show_message(std::string title, std::string text, std::string label = "MULTIPLAYER") noexcept;
 bool message_asking() noexcept;
 void message_dismiss() noexcept;
 // A question with two answers, in the message's look (message_card.cpp), held and answered by the
@@ -770,6 +771,8 @@ struct Gamepad {
     unsigned buttons = 0;
 };
 Gamepad read_gamepad(int controller = -1);
+int first_xinput_slot() noexcept;
+bool set_controller_rumble(int slot, float low, float high) noexcept;
 // The ReSkate menu's page reads the controller itself (recording a controller bind): the pad and the
 // arrow keys then go to it, not to ImGui's navigation.
 inline std::atomic<bool>& menu_page_owns_pad() {
@@ -784,8 +787,9 @@ inline std::atomic<bool>& menu_pad_in_charge() {
     return value;
 }
 // `menu` (and the controller bind for it) asks for the ReSkate menu to open; the overlay takes it.
-inline native_input_pulse::PublicationAtomic<bool>& menu_open_flag() {
-    static native_input_pulse::PublicationAtomic<bool> value{false};
+// BMX: published, so a request to open the menu revokes an armed lease or a live input pulse.
+inline native_input_source::PublishedAtomic<bool>& menu_open_flag() {
+    static native_input_source::PublishedAtomic<bool> value{false};
     return value;
 }
 // BMX reads one normalized source sample, including source-set identity and gates. The

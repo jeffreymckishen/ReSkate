@@ -328,6 +328,7 @@ public:
     State state() const noexcept { return state_; }
     const std::string& reason() const noexcept { return reason_; }
     std::size_t memory() const noexcept { return memory_; }
+    std::string level() const { return services_.level(); } // the level being played, or empty
     void collect_when_nearly_full();
     double tick_ms() const noexcept { return last_window_ms_; }
     // The budget it was loaded with (Limits::tick_ms): its average a tick may not stay over.
@@ -451,6 +452,8 @@ private:
     std::uint64_t body_query_sequence_{};
     unsigned sync_probe_starts_{}, sync_probe_polls_{}; // bounded passive observation calls since the last tick
     unsigned body_prepares_{}; // explicit generic setup/readiness attempts since the last tick
+    unsigned input_lease_requests_{}, input_lease_calls_{};
+    bool input_lease_used_{}; // release a touched passive source before other VM cleanup
     unsigned body_reuses_{};   // creates that asked to reuse a parked native body since the last tick
     unsigned follow_reserves_{}, follow_publishes_{}, follow_reads_{}, follow_stops_{}, follow_acknowledgements_{};
     unsigned follow_renewals_{}, follow_lease_reads_{}; // their own counters, so neither starves the receipt reads

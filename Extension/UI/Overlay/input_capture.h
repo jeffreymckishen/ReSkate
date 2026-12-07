@@ -9,7 +9,6 @@
 #include "Engine/Game/BMX/bmx_native_input_handoff.h"
 #include "Engine/Game/BMX/bmx_human_native_handoff.h"
 #include "Engine/Game/BMX/bmx_human_native_return.h"
-namespace dingosdk::native_input_pulse { class PublicationScope; }
 namespace dingosdk::overlay::detail {
 extern thread_local unsigned overlay_input_access;
 struct OverlayInputAccess {
@@ -21,6 +20,14 @@ struct OverlayInputAccess {
 // through GetRawInputData is then not noted a second time.
 extern thread_local HRAWINPUT noted_raw_input;
 bool block_polled_input();
+// SDK menus and prompts keep their own input. Gameplay captures cannot take
+// Start/Options or Escape away from the player.
+bool trusted_polled_capture();
+// Atomic host-owned flags only; safe under the input publication gate.
+bool trusted_capture_flags() noexcept;
+bool block_polled_key(unsigned key);
+// Current upstream report writers/lifecycle permit passive raw publication.
+bool passive_source_available() noexcept;
 // Additional plugin/countdown input ownership, excluding the BMX lease itself.
 bool mode_input_capture_active() noexcept;
 bool bmx_input_capture_active() noexcept;
@@ -49,10 +56,6 @@ void keep_xinput_capture_first();
 bool install_input_capture();
 // Current competing capture/filter state for permissioned report publication.
 bool input_pulse_available() noexcept;
-// The caller owns the publication token. Aggregate filter changes count even
-// when the native callback pointer remains the same; no callback runs here.
-void set_gamepad_filter_locked(const native_input_pulse::PublicationScope& scope,
-    GamepadFilter filter, bool aggregate_changed = false) noexcept;
 // Explicit, once-per-process XInput slot0 experiment; requires fresh passive
 // NativeOnly, deferred observer arming and the private flag present at install.
 bool queue_private_native_board_input() noexcept;

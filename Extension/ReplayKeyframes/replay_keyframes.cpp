@@ -238,7 +238,8 @@ std::string behaviour_name(std::size_t index) { return index < behaviours - 1 ? 
 std::string subject_name(std::size_t index) { return index < subjects - 1 ? std::to_string(index) : "other"; }
 
 std::filesystem::path settings_path() {
-    return user_data::known_folder_root() / L"KeySmooth.settings";
+    // Empty, as when the folder lookup failed, if the user-data folder cannot be used.
+    try { return user_data::known_folder_root() / L"KeySmooth.settings"; } catch (...) { return {}; }
 }
 void load_settings() {
     try {

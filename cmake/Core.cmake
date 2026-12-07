@@ -63,10 +63,13 @@ add_library(dingosdk_frostbite STATIC
     Engine/Resource/binary_io.cpp
     Engine/Resource/binary_bundle.cpp
     Engine/Resource/cas_codec.cpp
+    Engine/Resource/ebx_boxed.cpp
     Engine/Resource/ebx_document.cpp
     Engine/Resource/ebx_fixup_repair.cpp
     Engine/Resource/ebx_merge.cpp
     Engine/Resource/material_grid.cpp
+    Engine/Resource/mesh_variation_merge.cpp
+    Engine/Resource/shader_block_depot.cpp
     Engine/Resource/shader_lookup.cpp
     Engine/Resource/bundle_ref_table.cpp
     Engine/Resource/ebx_writer.cpp
@@ -112,6 +115,7 @@ if(WIN32)
         Engine/Vfs/mod_merge_scan.cpp
         Engine/Vfs/mod_merge_scan_cache.cpp
         Engine/Vfs/mod_merge_textures.cpp
+        Engine/Vfs/mod_merge_verify.cpp
         Engine/Vfs/mod_merge_grid.cpp
         Engine/Vfs/mod_merge_load_screens.cpp
         Engine/Vfs/mod_music.cpp
@@ -160,8 +164,8 @@ add_library(dingosdk_plugins STATIC
     Extension/Plugins/plugin_api_actions.cpp
     Extension/Plugins/plugin_api_input_trace.cpp
     Extension/Plugins/plugin_api_input_pulse.cpp
-    Extension/Plugins/plugin_api_input_lease.cpp
     Extension/Plugins/plugin_api_services.cpp
+    Extension/Plugins/plugin_api_input_lease.cpp
     Extension/Plugins/plugin_api_throwdowns.cpp
     Extension/Plugins/plugin_api_capture.cpp
     Extension/Plugins/plugin_api_object_physics.cpp
@@ -184,6 +188,7 @@ add_library(dingosdk_plugins STATIC
     Extension/Skater/pose_offset.cpp
     Extension/Skater/pose_place.cpp
     Extension/Skater/pose_replay.cpp
+    Extension/Plugins/plugin_stream_wave.cpp
     Extension/Plugins/plugin_wave.cpp)
 target_link_libraries(dingosdk_plugins PUBLIC dingosdk_json dingosdk_console_core PRIVATE dingosdk_luau dingosdk_launcher_support dingosdk_miniz)
 if(WIN32)

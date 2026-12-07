@@ -145,6 +145,13 @@ bool initialize_local_profile(std::uintptr_t base) noexcept {
         s.attempted = true;
         std::array<wchar_t, 2> flag{};
         if (GetEnvironmentVariableW(L"RESKATE_BMX_LOCAL_PROFILE", flag.data(), static_cast<DWORD>(flag.size())) != 1 || flag[0] != L'1') return false;
+        // Upstream's offline local settings (Extension/Boot/offline_local_settings.cpp) hook the same
+        // two native functions and check their bytes first. When that form is asked for, this earlier
+        // one stands aside, so those checks still see the game's own code and the game starts.
+        SetLastError(ERROR_SUCCESS);
+        if (GetEnvironmentVariableW(L"RESKATE_OFFLINE_LOCAL_SETTINGS", nullptr, 0) || GetLastError() != ERROR_ENVVAR_NOT_FOUND) {
+            s.status.store("upstream_local_settings_selected"); return false;
+        }
         const auto root = user_data::override_root();
         if (!launcher::offline_mode() || !user_data::development_requested() || !root) {
             s.status.store("requires_isolated_offline_launch"); return false;

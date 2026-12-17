@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "entry": "main.lua",
+  "side": "client",
+  "permissions": [
+    "input",
+    "skater.read",
+    "world.entities",
+    "world.raycast"
+  ]
+}

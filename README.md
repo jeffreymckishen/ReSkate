@@ -43,6 +43,13 @@ the launcher, the runtime that loads into the game, and the dedicated server.
 
 ## BMX development (`BMX` branch)
 
+For the offline plugin, start with [BMX 0.2.41](contrib/bmx-lab/stock/).
+It uses the public APIs in [ReSkate main at e9391084](https://github.com/Dingo-Shenanigans/ReSkate/commit/e939108455e135c45138947133f49345204caea1)
+or a compatible runtime. See the [controls and installation instructions](contrib/bmx-lab/stock/package/README.md)
+and the [high-jump and bank-landing report](contrib/bmx-lab/stock/BMX-0.2.41-test.md).
+
+### Native prototype
+
 This branch adds BMX directly to ReSkate's runtime, with a generated native bike content pack and
 development tools. It is an **experimental offline prototype**. Handling, ramp riding, landings,
 collisions, rider animation and equipment transitions are still being developed. The normal

@@ -1,0 +1,5 @@
+# Keep shipping source and pinned Luau fixtures byte-identical on Windows.
+/package/** -text
+/package/icon.png binary
+/tests/**/*.lua -text
+/tests/**/*.py text eol=lf

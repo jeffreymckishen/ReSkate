@@ -1,0 +1,7 @@
+{
+  "name": "BMX",
+  "version_number": "0.2.41",
+  "website_url": "",
+  "description": "Ride BMX offline with spins, flips, linked tricks, grinds and manuals. Requires ReSkate with skater follow and collision presets (main e9391084 or compatible).",
+  "dependencies": []
+}

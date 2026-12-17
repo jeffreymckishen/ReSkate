@@ -1,0 +1,19 @@
+# Locally assembled game data and packages
+/package/Win32/
+/package/layout.toc
+/package/.reskate-studio-patch
+/package/BMX-NATIVE.txt
+*.zip
+*.tar
+/sdk/
+/out/
+/play*/
+/local-profile*/
+/results*/
+/stock-pad.in
+/flight-check/
+/tests/compat/out/
+/tests/terrain/stage-*/
+*.log
+*.jsonl
+/live-*.json

@@ -34,6 +34,23 @@ local receipt_flags={"claim_known","orphaned","park_observed","native_retirement
 -- milliseconds left are. Trial copies change RIDE_WINDOW_MS by the same
 -- reviewed substitution as the gate literals.
 local RIDE_WINDOW_MS=60000
+-- closed_ready is checked every tick. The old 600 ms dwell had no recorded reason; t620 (2026-11-26) rode at 170 ms.
+local ARM_READY_MS=200
+-- Until the 2 s wait below, the dwell counts only while the rider moves up or down at no more than this.
+-- The Mount chord's A, pressed on foot, makes the rider jump: in game trials t636 and t637 (2026-11-26) the
+-- height rose 0.95 m and was back 1.05 s after the Mount's first line, with both airborne flags false and speed
+-- 0.000 throughout. With a 200 ms dwell and nothing else the bike appeared 0.95 s in, the rider 0.3 to 0.4 m up
+-- and falling. The Return's target, which is the rider's height then, was 0.31 and 0.37 m too high (t634, t636).
+-- In t637 the old 600 ms dwell followed the first Mount's 0.45 s module load and the bike appeared at 1.35 s,
+-- after landing; the old 600 ms was not tried on a later Mount pressed on foot. An unread vertical speed keeps
+-- that old 600 ms.
+-- From the first ready tick that is not level, ready time adds up; after 2 s, ticks that are not level count as
+-- unread. While the rider stays ready the level rule holds a Mount for about 2.6 s at most from that first tick;
+-- a ready run broken after the 2 s needs the 600 ms again, as every run did before this rule. After the 2 s a
+-- Mount may arm while the rider moves up or down. This fallback has no game trial.
+-- Since y_button.lua keeps the chord's A from the game on foot, this rule is for the chords it cannot cover: a pad
+-- the SDK reads natively, outside the XInput mask, a pad that could not be read, and LB and A arriving together.
+local ARM_LEVEL_MPS,ARM_UNREAD_MS,ARM_LEVEL_WAIT_MS=.1,600,2000
 local BASE_LEASE_MS=3000
 -- The 100 ms force command lifetime, plus clock resolution and call time.
 local LEASE_MARGIN_MS=150
@@ -289,6 +306,10 @@ end
 function BikeRuntime.follow_pose(ride_status)
     return type(ride_status)=="table" and ride_status.presentation_pose or nil
 end
+-- Round nineteen: the rider's body cue of the same accepted step (ride_runtime.lua body_cue), or nil.
+function BikeRuntime.follow_body(ride_status)
+    return type(ride_status)=="table" and ride_status.presentation_body or nil
+end
 -- The stop text for a follow visual that did not draw. A refusal carries
 -- Spawn's own reason (a pose, the body, the envelope, its clock or a part
 -- request), which the plain text hid. A call that threw or was cancelled keeps
@@ -504,6 +525,8 @@ local supplied=services or reskate
 local R=type(supplied)=="table" and supplied or {}
 local qualification_only=type(options)=="table" and options.qualification_only==true
 local session_renewable=type(options)=="table" and options.session_renewable==true
+local parked_bike=type(options)=="table" and options.parked_bike or nil
+local tick_cost=type(options)=="table" and options.tick_cost or nil
 local T=shared_state or {phase="idle",detail="Stock switching and inspection only; native bike qualification unavailable.",
     generation=0,cancel_version=0,calls={},counts={},receipts={},omitted_calls=0,omitted_receipts=0,
     remove_attempted={},remove_accepted={}}
@@ -685,6 +708,47 @@ local function visuals_accepted()
     for id=1,8 do if not T.remove_attempted[id] or not T.remove_accepted[id] then return false end end
     return true
 end
+-- What cycle_ready's capture_only reads from the Source and Spawn: the last capture and lease receipts the Source's
+-- cleanup read before its acknowledgements, and Spawn's own count of creates. All three ended lease statuses come on
+-- this path, from reading the SDK (native_input_pulse.cpp, input_lease_policy.h): revoked when the Source's release of
+-- a still-waiting capture ends the live lease (invalidate(cancelled), as t24 logged), or a menu, focus, unplug seen or
+-- context change ends it first; released when the SDK had already ended the capture and the Source's lease_release
+-- ends the live lease; expired when the lease's own deadline or source age ran out first.
+local function capture_handed_back()
+    local f=status_of(source)
+    local c,l=f and f.capture_state,f and f.lease_state
+    local b=status_of(spawn)
+    return type(c)=="table" and c.phase=="complete" and c.debt==false and c.quarantined==false and c.orphaned==false
+        and c.callbacks_unknown==false and c.polls_in_flight==0 and c.publications=="0"
+        and type(l)=="table" and (l.status=="released" or l.status=="revoked" or l.status=="expired")
+        and l.source_released==true and l.capture_reserved==false and l.orphaned==false and l.polls_in_flight==0
+        and type(b)=="table" and b.creation_attempts==0 and b.body==false
+end
+-- What cycle_ready's uncreated reads: a Mount whose capture went live and whose bike was asked for, and whose Spawn
+-- then closed by itself before any create. The capture's receipt is the one the Source acknowledges only after the
+-- SDK's confirmed handback (lease_source.lua drain): complete, out of debt, no unknown callbacks or poll in flight,
+-- not orphaned, and handed back (nothing published, or a neutral release counted) or closed with its stream
+-- (quarantined, source_changed). The lease receipt is as capture_handed_back reads it.
+local function capture_ended_clean()
+    local f=status_of(source)
+    local c,l=f and f.capture_state,f and f.lease_state
+    return type(c)=="table" and c.phase=="complete" and c.debt==false and c.orphaned==false
+        and c.callbacks_unknown==false and c.polls_in_flight==0
+        and (c.quarantined==false and (c.publications=="0" or c.neutral_releases~="0")
+            or c.quarantined==true and c.reason=="source_changed")
+        and type(l)=="table" and (l.status=="released" or l.status=="revoked" or l.status=="expired")
+        and l.source_released==true and l.capture_reserved==false and l.orphaned==false and l.polls_in_flight==0
+end
+-- Spawn's own status of such a Mount: asked for once and closed, no create made, no body, nothing unknown, nothing
+-- handed to Follow or released, and every visual it asked for removed through this owner's ledger (none asked for
+-- when it stopped on its first update, as in the user's session of 2026-11-16 22:20:32).
+local function spawn_closed_clean()
+    local b=status_of(spawn)
+    return type(b)=="table" and b.phase=="closed" and b.used==true and b.creation_attempts==0 and b.body==false
+        and b.creation_unknown==false and b.cleanup_unknown==false and b.follow_handed_off==false
+        and b.body_release_attempted==false
+        and (b.visual_requested==false or b.visual_requested==true and b.visual_remove_requested==true and visuals_accepted())
+end
 local function spawn_cleanup_allowed()
     -- Unknown handoff/reservation results can hide SDK ownership even without a handle.
     if not force_clear() or T.handoff_unknown or T.reserve_unknown or T.follow then return false end
@@ -700,6 +764,17 @@ local function stop_spawn_when_allowed(why)
     if T.visual_cleanup_deferred then return end
     -- Removal can advance the native entity lifetime stamp. Keep visuals frozen
     -- while Follow still needs that same lifetime to observe park and complete.
+    if parked_bike and T.published_seen and not T.unloaded and not T.parked_visual_attempted then
+        T.parked_visual_attempted=true
+        local _,sample=spawn:owned_measurement()
+        -- The last drawn pose without the Invert's roll: the parked bike is on the ground, where the drawing is the
+        -- physics (a ride stopped mid-roll had its first parked frame laid over until it settled).
+        local pose=spawn.pose
+        if type(pose)=="table" and (pose.trick_roll~=nil or pose.trick_pitch~=nil) then
+            pose=table.clone(pose);pose.trick_roll=nil;pose.trick_pitch=nil
+        end
+        if sample then pcall(parked_bike.leave,parked_bike,sample,pose,T.level) end
+    end
     call("spawn.stop",spawn.stop,spawn,why)
     if flush_removals then flush_removals() end
 end
@@ -845,11 +920,17 @@ end
 -- Its one SDK function, skater.pose, goes through call(), so the call ledger and the per-call
 -- timing see it; a raise is raised again with its own value, which MP.classify_probe reads.
 -- prepare_backend makes the Poser (it calls nothing). pose_tick runs once a following tick, after
--- the follow visual drew the bike: mount once, then one tick a tick, on the body pose_body gives,
+-- the follow visual drew the bike: mount once, then one tick a tick, on that same measured body,
 -- with Ride's presentation steer and crank phase. A refusal is kept in T.pose_issue and never stops
 -- the ride; the Poser then sends nothing more (Poser:tick on a refused state). pose_stop ends the
 -- pose once (skater.pose(nil) when one is held), from stop_all and from unload.
 local MP,poser
+-- Round nineteen: the rider's body (rider_body.lua), one for the ride, stepped once by each accepted step's body cue
+-- and asked for the rider the Poser composes. Bound in prepare_backend with the Poser; nil leaves today's rider.
+local RB,rider_body
+local ride_camera
+-- bike_visual, for the Invert's turned frame (trick_frame); bound in prepare_backend, where bike_spawn has loaded it.
+local TrickVisual
 local pose_api={skater={pose=function(...)
     local first=...
     local r=call("skater.pose",lookup("skater.pose"),...)
@@ -925,6 +1006,12 @@ local function pose_status(plan)
         issue=T.pose_issue,mount_ms=T.pose_mount_ms,mounted_ms=T.pose_mounted_ms,ticks=T.pose_ticks or 0,
         sent_ticks=T.pose_sent_ticks or 0,nil_calls=T.pose_nil_calls or 0,nil_accepted=T.pose_nil_accepted,
         stopped=T.pose_stopped==true,memo_hits=poser.memo_hits or 0,memo_misses=poser.memo_misses or 0}
+    -- Round nineteen: the rider's body (rider_body.lua): the stance's weight, and the largest step its own fields moved
+    -- the hips, in metres.
+    if rider_body then
+        local b=rider_body:status()
+        row.body={stance=b.stance,target=b.target,flips=b.flips,steps=b.steps,hip_step_max=b.hip_step_max}
+    end
     if plan then
         local t=plan.targets
         row.plan={at_ms=T.now,hips=pose_xyz(t.hips),wrists={pose_xyz(t.wrists[1]),pose_xyz(t.wrists[2])},
@@ -932,18 +1019,15 @@ local function pose_status(plan)
     end
     T.pose_status=freeze_tree(row)
 end
-local POSE_RELEASED={barspin=0,tailwhip=0,movement_bike_pitch=0,movement_bike_roll=0,barspin_release=0,
-    tailwhip_release=0,release_left_hand=0,release_right_hand=0,release_left_foot=0,release_right_foot=0}
--- The rider is posed from the body one step before the one the bike is drawn from. Frames from beside the bike at
--- top speed, moving one against the other a step at a time: on the same step the hands sit ahead of the grips, one
--- step late they close on them, and two steps late they fall behind. Only the body is late. Steer and crank stay
--- current, because the hands and feet are solved against the bars and pedals being drawn now.
-local function pose_body(sample)
-    if T.pose_body and T.pose_body.serial~=sample.serial then T.pose_body_before=T.pose_body end
-    T.pose_body=sample
-    return T.pose_body_before or sample
+-- Round nineteen (the fixer's review): the largest foot release of a pose, for the rider's body (rider_body.lua
+-- Body:step): its tuck folded a let-go leg across the other one.
+local function body_feet(a)
+    local function n(x) return type(x)=="number" and x==x and x or 0 end
+    return math.max(n(a.release_left_foot),n(a.release_right_foot),n(a.tailwhip_release))
 end
-local function pose_step(sample,pose,now)
+local POSE_RELEASED={barspin=0,tailwhip=0,movement_bike_pitch=0,movement_bike_roll=0,barspin_release=0,
+    tailwhip_release=0,release_left_hand=0,release_right_hand=0,release_left_foot=0,release_right_foot=0,crankflip=0}
+local function pose_step(sample,pose,now,cue)
     T.pose_ticks=(T.pose_ticks or 0)+1
     if not T.pose_mount_ms then
         T.pose_mount_ms=now
@@ -959,25 +1043,64 @@ local function pose_step(sample,pose,now)
     articulation.release_left_hand=a.release_left_hand or 0;articulation.release_right_hand=a.release_right_hand or 0
     articulation.tailwhip=a.tailwhip or 0;articulation.tailwhip_release=a.tailwhip_release or 0
     articulation.release_left_foot=a.release_left_foot or 0;articulation.release_right_foot=a.release_right_foot or 0
+    -- Slice 3: the Crankflip's turn of the drawn cranks and the limb targets by name ('hover', 'behind'), which
+    -- mounted_pose.lua authors; a name Ride left out stays nil (the pose refuses false or an empty string).
+    articulation.crankflip=a.crankflip or 0
+    articulation.left_hand_target,articulation.right_hand_target=a.left_hand_target,a.right_hand_target
+    articulation.left_foot_target,articulation.right_foot_target=a.left_foot_target,a.right_foot_target
     -- The bike drawn pitched, lifted and shifted onto the ground under a wheel: the hands and feet go with the bars
     -- and pedals drawn now, as they do with the steer. Ordinary riding has none of them.
     articulation.movement_bike_pitch=a.movement_bike_pitch or 0;articulation.movement_bike_lift=a.movement_bike_lift
     articulation.movement_bike_shift=a.movement_bike_shift
-    local body=pose_body(sample)
-    local input={bike={center_of_mass=body.position,rotation=body.rotation},articulation=articulation}
+    -- Round nineteen: the Invert's roll goes to the poser too, so the rider's own body can bend inside the lay-over;
+    -- the frame below is still turned by it as before.
+    articulation.trick_roll=a.trick_roll
+    -- Use the same measured frame and current articulation as the bike visual.
+    -- Delaying only the rider's body shifts its CPU targets away from the requested grips and pedals.
+    local body=sample
+    local com,rotation=body.position,body.rotation
+    -- Part I's Invert: the rider is posed on the bike frame turned by the pose's trick_roll, the same
+    -- bike_visual.trick_frame on the same body numbers the follow visual drew the bike from, so the grips and pedals
+    -- are where the drawn bars and pedals are. Its frame is a table of doubles: a vector holds single floats and
+    -- would put the rider tens of micrometres off the bike hundreds of metres from the origin. The rotation is
+    -- normalized first as from_sample normalizes it (force_math normalized), so both turn the same numbers. With no
+    -- roll the body's very position and rotation go to the poser, as they always did.
+    local roll=a.trick_roll
+    if roll~=nil and roll~=0 or a.trick_pitch~=nil and a.trick_pitch~=0 then
+        local p,q=body.position,body.rotation
+        local n=0 for i=1,4 do n+=q[i]*q[i] end n=math.sqrt(n)
+        com,rotation=TrickVisual.trick_frame({p.x,p.y,p.z},{q[1]/n,q[2]/n,q[3]/n,q[4]/n},a)
+        if not com then error("trick frame unavailable",0) end
+    end
+    local input={bike={center_of_mass=com,rotation=rotation},articulation=articulation}
     -- In a manual Ride publishes how far the physics shifts the rider's weight; the rider is posed there,
     -- standing as far as Ride has it up on the pedals, which it eases in and out with the manual, and in a
     -- nose manual on the front wheel as far as Ride has it, forward over the bars as far as the cranks allow.
     if a.rider_shift~=nil then input.rider=MP.manual_rider(a.rider_shift,a.rider_standing,a.rider_nose,a.rider_over) end
+    -- Round nineteen: the rider's body from Ride's body cue of the same accepted step (rider_body.lua): stepped once a
+    -- new accepted step, it puts its fields on the manual's, which it leaves as they are while the manual has the
+    -- rider all the way up; with nothing to add it gives back the manual's rider (nil out of one), today's pose.
+    -- An Invert's lay-over (trick_roll) fades the hop's air tuck and reach, so the laid-over rider is the Invert's, and
+    -- a let-go foot fades the hop's whole body (body_feet); a nose manual fades its crouch (rider_nose).
+    if rider_body then
+        rider_body:step(cue,a.trick_roll,body_feet(a))
+        input.rider=rider_body:rider(input.rider,a.rider_standing,a.rider_nose)
+    end
+    if a.rider_pitch then
+        input.rider=input.rider or {}
+        input.rider.manual_pitch=a.rider_pitch
+    end
     local r=poser:tick(now/1000,input)
+    -- The full composes (the memo's misses and the composes outside it) go to the body's flight record, for its line.
+    if rider_body then rider_body:count_composes((poser.memo_misses or 0)+(poser.memo_skips or 0)) end
     if r.sent==true then T.pose_sent_ticks=(T.pose_sent_ticks or 0)+1 end
     if r.ok~=true and r.reason~=nil then T.pose_issue=T.pose_issue or short(r.reason) end
     if not T.pose_mounted_ms and r.state=="mounted" then T.pose_mounted_ms=now end
     pose_status(r.sent==true and r.plan or nil)
 end
-local function pose_tick(sample,pose,now)
+local function pose_tick(sample,pose,now,cue)
     if T.pose_dead or T.pose_stopped then return end
-    local ok,why=pcall(pose_step,sample,pose,now)
+    local ok,why=pcall(pose_step,sample,pose,now,cue)
     if not ok then T.pose_dead=true;T.pose_issue=T.pose_issue or short("pose step raised: "..tostring(why)) end
     -- S2c declared change: a pose lost mid-ride (its step raised, or the Poser refused and ended it with
     -- skater.pose(nil); it stays refused, since Core mounts once) leaves the native rider drawn on foot, so
@@ -1039,6 +1162,11 @@ stop_all=function(why)
     T.cleanup_busy=true
     -- Stop known follow FIRST, before Source can release capture or another body read occurs.
     follow_stop_once()
+    if ride_camera then
+        local view=ride_camera
+        ride_camera=nil
+        pcall(view.stop,view)
+    end
     pose_stop() -- S2 declared change: the rider's pose ends with the Follow
     if T.source_inflight then T.cleanup_busy=false;return end
     if source then call("source.stop",source.stop,source,T.stop_reason) end
@@ -1093,6 +1221,21 @@ end
 -- Source's own capture watchdog bounds their time.
 local CAPTURE_RETRY_REASONS={authority_lost=true,busy=true,source_stale=true}
 local CAPTURE_REFUSAL_LIMIT=8
+-- Why the Source stopped by itself, when its own release is what latches the stop. The Source releases only after
+-- stop() has set its reason (lease_source.lua stop), and on a nil lease_read it reads the lease receipt before it stops
+-- (advance), so both are in its cached status by the time a release reaches this proxy. Until 2026-11-16 this stop said
+-- only "input source began cleanup": in t23 (2026-11-14) all three rides a 100 ms stall ended logged that, while the
+-- status line printed with it read lease=revoked/menu_open, and the owner's play logs of 2026-11-02 to 06 have 11 such
+-- ends whose cause cannot be read. The lease part is the receipt the Source read last; for a stop that is not a nil
+-- read (a refused renewal, a lost capture) that receipt is from an earlier read and can still say active/none, and
+-- the Source's own reason then says what failed. Called only on that one stop, never on a riding tick.
+local function source_stop_reason()
+    local f=status_of(source)
+    local l=f and f.lease_state
+    local lease=type(l)=="table" and tostring(l.status).."/"..tostring(l.reason) or "unread"
+    local why=f and type(f.reason)=="string" and f.reason or "no reason given"
+    return "input source began cleanup (lease "..lease.."): "..why
+end
 local input_proxy={}
 local input_methods={"lease","lease_read","lease_renew","lease_state","lease_release","lease_acknowledge",
     "lease_capture","lease_capture_state","lease_release_capture","lease_acknowledge_capture"}
@@ -1108,7 +1251,7 @@ for _,method in ipairs(input_methods) do
         if T.stop_latched and name=="lease" then return nil,"bike lifecycle cancelled before lease acquisition" end
         if T.stop_latched and name=="lease_renew" then return false,"bike lifecycle cancelled before lease renewal" end
         if name=="lease_release" or name=="lease_release_capture" then
-            latch_stop("input source began cleanup")
+            if not T.stop_latched then latch_stop(source_stop_reason()) end
             follow_stop_once()
         end
         if name=="lease_capture" then
@@ -1129,6 +1272,8 @@ for _,method in ipairs(input_methods) do
             -- and a cycle that was only refused stays untouched for cycle_ready.
             if refused then T.capture_refusals=(T.capture_refusals or 0)+1;T.capture_refusal=short(r[3] or "no reason given")
             else T.capture_attempted=true end
+            -- Only a plain true is an admission whose end the Source's cleanup can see; an unknown outcome is not.
+            if yes(r) then T.capture_admitted=true end
             -- A refusal the SDK expects to be retried goes back to the Source unchanged, which asks again on its next
             -- fresh observation.
             local retry=refused and CAPTURE_RETRY_REASONS[r[3]]==true and T.capture_refusals<=CAPTURE_REFUSAL_LIMIT
@@ -1241,9 +1386,11 @@ local function available()
 end
 
 -- Frozen: a facts table is never changed after it is read, and the snapshot
--- then shares it rather than copying it each tick.
-facts=function()
-    local f=Admission.facts(call,lookup)
+-- then shares it rather than copying it each tick. A table passed in is filled with which of the game's answers
+-- could be read, and with whether skater.get answered nil and the level's name (bike_admission.lua facts), for a
+-- caller that has to tell no skater from an answer not given, and in which level.
+facts=function(diagnostic)
+    local f=Admission.facts(call,lookup,diagnostic,diagnostic)
     if type(f)=="table" then table.freeze(f) end
     return f
 end
@@ -1444,6 +1591,113 @@ local function same_selected(frame,bound)
     for _,name in ipairs(source_identity_names) do if frame.sample[name]~=bound[name] then return false end end
     return true
 end
+-- One line when a flight ends, for each flight that began with a hop or had trick input (Ride's air_tricks): how
+-- long and high it went, the hop, each trick started and how it ended, and why selections came to nothing. It
+-- never claims a score: banking is decided at the landing by score_runtime. Building it never raises.
+local FLIGHT_LINE_LIMIT=220
+local logged_flight
+local function flight_number(v,format) return finite(v) and string.format(format,v) or "?" end
+local function flight_count(v) return finite(v) and v>=0 and v%1==0 and string.format("%d",v) or "?" end
+local function flight_line(f)
+    local hop=f.hop=="quick" and "hop R3" or f.hop=="flick" and "hop flick "..flight_number(f.hop_strength,"%.2f") or "no hop"
+    -- Slice 2: a hop sent from R3 pressed just before the touch (input.lua hop_early_seconds), and the landing manuals
+    -- Input made live on the touchdown; neither is printed when absent, so a slice 1 record prints as before.
+    local early=f.hop=="quick" and finite(f.hop_early) and f.hop_early>0
+    if early then hop=hop.." early" end
+    -- Slice 3: what an early or landing R3 hop got back of the speed the landing had not yet taken out (forces.lua
+    -- hop_give_back), and the bike's pitch on the take-off sample when it is 5 degrees or more either way (a hop
+    -- astride a step). Neither is printed when absent, under 0.005 m/s or under 5 degrees, so an older record
+    -- prints as before.
+    local back=f.hop=="quick" and finite(f.hop_give_back) and f.hop_give_back>.005
+        and string.format(", back %.2f m/s",f.hop_give_back) or ""
+    hop..=back
+    local pitched=finite(f.takeoff_pitch) and math.abs(f.takeoff_pitch)>=5
+        and string.format("; took off pitched %d deg",math.round(f.takeoff_pitch)) or ""
+    local manual=(finite(f.land_manual) and f.land_manual>0 and "; landing manual "..flight_count(f.land_manual) or "")..pitched
+    if f.hop=="quick" and finite(f.across) then
+        manual..=string.format("; travel %.3f m %s",math.abs(f.across),f.across<0 and "left" or "right")
+    end
+    if finite(f.spin_degrees) and f.spin_degrees~=0 then
+        manual..=string.format("; spin %.1f deg %s",math.abs(f.spin_degrees),f.spin_degrees<0 and "left" or "right")
+    end
+    if f.flip=="Frontflip" or f.flip=="Backflip" then manual..="; "..f.flip end
+    local head=string.format("[BMX] Air %s s, rise %s m, up %s m/s, %s: ",flight_number(f.air,"%.2f"),
+        flight_number(f.rise,"%.2f"),flight_number(f.up,"%.2f"),hop)
+    local tail="; refused: too_late "..flight_count(f.too_late)..", no_modifier "..flight_count(f.no_modifier)
+        ..", unbuilt "..flight_count(f.unbuilt)..", same "..flight_count(f.same)..", busy "..flight_count(f.busy)
+        ..", unprimed "..flight_count(f.unprimed)..", invalidated "..flight_count(f.invalidated)
+        .."; not started "..flight_count(f.not_started).."; mid-turn touch "..flight_count(f.mid_turn)..manual
+    local tricks=type(f.tricks)=="table" and f.tricks or {}
+    -- In the adapter's bounded flight list, leave room for the actual
+    -- second trick and its catch instead of printing seven empty counters.
+    if #tricks>=2 and #tricks<=8 and f.too_late==0 and f.no_modifier==0 and f.unbuilt==0
+        and f.same==0 and f.busy==0 and f.unprimed==0 and f.invalidated==0 then
+        tail="; refused: none; not started "..flight_count(f.not_started).."; mid-turn touch "..flight_count(f.mid_turn)..manual
+    end
+    -- Slice 2's words take no room from the tricks: with both, a Barspin caught late after an early hop did not fit
+    -- in 220 characters and printed as "+1 more". A slice 1 record keeps its 220.
+    local limit=FLIGHT_LINE_LIMIT+(early and #" early" or 0)+#back+#manual
+    local room=limit-#head-#tail
+    local parts,used={},0
+    for i,e in ipairs(tricks) do
+        local name=type(e)=="table" and type(e.name)=="string" and e.name or "?"
+        -- "late": caught, its re-grip not ended when the wheels touched (trick_adapter.lua).
+        local outcome=type(e)=="table" and (e.outcome=="caught" or e.outcome=="done" or e.outcome=="cut") and e.outcome
+            or type(e)=="table" and e.outcome=="late" and "caught late" or "?"
+        local part=name.." at "..flight_number(type(e)=="table" and e.at,"%.2f").." s "..outcome
+        local more=i<#tricks and #(", +"..(#tricks-i).." more") or 0
+        if used+(#parts>0 and 2 or 0)+#part+more>room then
+            parts[#parts+1]="+"..(#tricks-i+1).." more";break
+        end
+        parts[#parts+1]=part;used+=(#parts>1 and 2 or 0)+#part
+    end
+    return (head..(#parts>0 and table.concat(parts,", ") or "no trick")..tail):sub(1,limit)
+end
+-- Round eighteen: a second line beside the flight line, which keeps its text, for the time to touch from the bike's
+-- own path. Ride's landing_rays: the flight's air steps by what the landing rays had (a fresh cast, one carried a
+-- serial, refused, unread, or skipped where the serial had no room). The adapter's landing_decided: the air steps each
+-- source decided the time left on (trick_adapter.lua touch_left), the air steps on which the path estimate came
+-- from a hit that is not a floor, a face met falling or near the top of the arc (face: its own count, the source
+-- stays what decided; since amendment 3 a face met rising gives nothing and is not counted) and the step of the first
+-- path hit.
+-- Nil when the record has neither, as a record from a ride without the rays; a side the record lacks reads 0.
+local NO_LANDING=table.freeze({})
+-- Round nineteen (R1-S2): a third line beside them, for the rider's body through the flight (rider_body.lua
+-- RB.body_line): the peak charge crouch, the tuck, the reach's step against the touch's, the absorb, the largest hip
+-- move a tick and the full composes. The body is stepped first with the status's cue (once a serial, so the pose
+-- step after it does nothing more), so the record the touch closes is there; none without a body, a cue or a record
+-- closed on that very step.
+local function body_line(cue,pose)
+    if not rider_body or type(cue)~="table" then return nil end
+    rider_body:step(cue,type(pose)=="table" and pose.trick_roll or nil,type(pose)=="table" and body_feet(pose) or nil)
+    local f=rider_body:flight()
+    if type(f)~="table" or f.serial~=cue.serial then return nil end
+    return RB.body_line(f)
+end
+local function landing_line(f)
+    local rays,decided=f.landing_rays,f.landing_decided
+    if type(rays)~="table" and type(decided)~="table" then return nil end
+    rays=type(rays)=="table" and rays or NO_LANDING
+    decided=type(decided)=="table" and decided or NO_LANDING
+    local function n(t,name) return flight_count(t[name]==nil and 0 or t[name]) end
+    local first=decided.first_path_step
+    return "[BMX] Landing rays: fresh "..n(rays,"fresh")..", carried "..n(rays,"carried")..", refused "..n(rays,"refused")
+        ..", unread "..n(rays,"unread")..", skipped "..n(rays,"skipped").."; decided by flat "..n(decided,"flat")
+        ..", path "..n(decided,"path")..", bound "..n(decided,"bound")..", wheel "..n(decided,"wheel")
+        .."; face "..n(decided,"face").."; first path hit on step "..(first==nil and "-" or flight_count(first))
+end
+local function log_flight(view,cue,pose)
+    local f=type(view)=="table" and rawget(view,"last_flight") or nil
+    if type(f)~="table" or rawequal(f,logged_flight) then return end
+    logged_flight=f
+    if type(R.log)~="function" then return end
+    local ok,line=pcall(flight_line,f)
+    if ok and type(line)=="string" then pcall(R.log,line) end
+    local done,landing=pcall(landing_line,f)
+    if done and type(landing)=="string" then pcall(R.log,landing) end
+    local fine,body=pcall(body_line,cue,pose)
+    if fine and type(body)=="string" then pcall(R.log,body) end
+end
 local function remember_ride(row)
     if type(row)~="table" or type(row.force_pending)~="boolean" or type(row.unknown)~="boolean"
         or type(row.stop_requested)~="boolean" or not finite(row.submitted) or row.submitted<0 or row.submitted%1~=0
@@ -1454,6 +1708,7 @@ local function remember_ride(row)
     if not ok then T.ride_unknown=true;return false end
     T.ride_status=detached
     if row.unknown then T.ride_unknown=true end
+    pcall(log_flight,rawget(row,"air_tricks"),rawget(row,"presentation_body"),rawget(row,"presentation_pose"))
     return true
 end
 stop_ride=function(why)
@@ -1564,12 +1819,25 @@ local function create_ride(frame)
         after_call,stop_all,
         function() T.ride_unknown=true end)
     api.submit=transport.submit;api.receipt=transport.receipt;api.acknowledge=transport.acknowledge
+    -- What the SDK's command inbox holds, for Ride to read once (ride_runtime.lua inbox_depth). Only a runtime
+    -- with the two-deep inbox has reskate.world.physics.limits; on one without, Ride gets no limits and keeps to
+    -- one pending command. It is not among the calls a mount requires.
+    local limits=lookup("world.physics.limits")
+    if limits then
+        api.limits=function()
+            local r=call("ride.limits",limits)
+            if not r[1] then error("force limits unavailable",0) end
+            return table.unpack(r,2,r.n)
+        end
+    end
     table.freeze(api)
     -- Ride and its models were bound by prepare_backend from staged modules, so
-    -- this first following tick resolves no module. No trick adapter: it refuses
-    -- support that is not measured_support, which Contact never reports.
+    -- this first following tick resolves no module.
     local built=call("ride.new",function()
-        return RideRuntime.new(api,ride_models,{body_handle=owner.body,incarnation=owner.incarnation})
+        local settings=type(options)=="table" and options.ride_settings
+        return RideRuntime.new(api,ride_models,{body_handle=owner.body,incarnation=owner.incarnation,
+            input=RideRuntime.controller_input,
+            manual_unassisted=type(settings)=="table" and settings.manual_unassisted==true})
     end)
     if built[1] and built.n==2 and type(built[2])=="table" then ride=built[2] end
     if not ride or not remember_ride(status_of(ride)) then
@@ -1641,7 +1909,13 @@ local function handoff_and_follow()
         stop_all("follow reserve refused or unknown");release_once();return
     end
     if not after or not current(generation) or not T.lease_until or after>=T.lease_until then stop_all("reserve callback cancelled or exceeded native lease");return end
-    if reserved.n~=3 or reserved[3]~=nil then stop_all("partial or malformed follow reserve; never publish");return end
+    if reserved.n~=3 or reserved[3]~=nil then
+        -- A refused reservation can still return the handle needed for cleanup.
+        local why=reserved.n==3 and type(reserved[3])=="string" and reserved[3]~="none" and reasons[reserved[3]]==true
+            and ("follow reserve refused: "..reserved[3].."; cleanup still required")
+            or "partial or malformed follow reserve; never publish"
+        stop_all(why);return
+    end
     read_follow(true)
     if not current(generation) or not T.receipt or T.receipt.phase~="reserved" then stop_all("reservation receipt did not qualify publication");return end
     after=clock()
@@ -1782,6 +2056,21 @@ function object:prepare_backend()
     local ForceStage=require("./force_stage")
     -- S2 declared change: the facade staged bones and mounted_pose; the Poser calls nothing when made.
     MP=require("./mounted_pose");poser=MP.new(pose_api)
+    -- Round nineteen: the rider's body. Required here under pcall, not staged by the facade, as board_drop is below:
+    -- staged, it took a startup tick of its own and every ride started one tick later (y_button_tests counted it). A
+    -- rider_body.lua that does not load leaves rider_body nil, so the rider is today's. The Body calls nothing.
+    do
+        local loaded,mod,made=pcall(function() local m=require("./rider_body");return m,m.new() end)
+        if loaded and type(made)=="table" then RB,rider_body=mod,made else RB,rider_body=nil,nil end
+    end
+    if session_renewable and type(options.ride_settings)=="table" and options.ride_settings.chase_camera==true
+        and type(R.camera)=="table" and type(R.camera.look)=="function" and type(R.camera.held)=="function"
+        and type(R.camera.release)=="function" then
+        local ok,view=pcall(function() return require("./ride_camera").new(R) end)
+        if ok then ride_camera=view
+        elseif type(R.log)=="function" then pcall(R.log,"[BMX] Follow camera unavailable "..short(view)) end
+    end
+    TrickVisual=require("./bike_visual")
     -- S2c declared change: the board drop. Required here under pcall, not staged by the facade: its first
     -- require compiles it in this startup tick (the startup keeps S2b's ticks), and a board_drop.lua that does
     -- not load leaves the ride without the drop (board stays nil; Core's board status says why) rather than
@@ -1805,7 +2094,8 @@ function object:prepare_backend()
         -- Core's call ledger and cancellation boundary, with one attempt only.
         local floor_query_count=0
         spawn_api.world.raycast=function(...)
-            local limit=T.spawn_grade and 3 or 1 -- Center plus two wheels only in the closed grade path.
+            local limit=T.spawn_grade and ((T.spawn_grade.surface=="wheel_support_v2"
+                or T.spawn_grade.surface=="long_platform_support_v3") and 7 or 3) or 1
             if T.stop_latched or T.unloaded or floor_query_count>=limit then
                 error("spawn floor ray cancelled or already consumed",0)
             end
@@ -1817,9 +2107,21 @@ function object:prepare_backend()
             return table.unpack(r,2,r.n)
         end
     end
+    -- The SDK's limits, for Spawn to read once a create whether the runtime offers the "camera" collision preset
+    -- (bike_spawn.lua camera_preset). As for Ride, only a runtime that has reskate.world.physics.limits gives Spawn
+    -- one, it is not among the calls a mount requires, and a call that raises raises to Spawn, which then asks for
+    -- no preset.
+    local limits=lookup("world.physics.limits")
+    if limits then
+        spawn_api.world.physics.limits=function()
+            local r=call("spawn.body.limits",limits)
+            if not r[1] then error("body limits unavailable",0) end
+            return table.unpack(r,2,r.n)
+        end
+    end
     spawn_api.time={now=function() return T.now end} -- Existing guarded clock cache; no new SDK call.
     create_refusal=BikeSpawn.create_refusal
-    spawn=BikeSpawn.new(spawn_api,{session_renewable=session_renewable})
+    spawn=BikeSpawn.new(spawn_api,{session_renewable=session_renewable,parked_bike=parked_bike,tick_cost=tick_cost})
     T.spawn_instances=(T.spawn_instances or 0)+1
     return true
 end
@@ -2062,17 +2364,24 @@ local function tick(dt)
             -- Equipment owns its report transaction. No selected source yet.
         elseif not T.source_armed then
             if now-T.arm_at>=60000 then stop_all("mount intent expired before acquisition")
-            elseif closed_ready(f,true) then
-                if not T.ready_since then T.ready_since=now;T.ready_last=now;T.ready_ticks=0
-                elseif now>T.ready_last then T.ready_ticks+=1;T.ready_last=now end
-                if now-T.ready_since>=600 and T.ready_ticks>=10 then
-                    T.source_armed=true;T.effect_at=now
-                    local generation=T.generation
-                    local r=call("source.arm",source.arm,source,T.slot,now)
-                    if not yes(r) or not current(generation) then stop_all("source Arm refused, cancelled or unknown")
-                    else T.phase="capturing" end
-                end
-            else T.ready_since=nil;T.ready_ticks=0;T.ready_last=nil end
+            else
+                local ready=closed_ready(f,true)
+                local level=f.vertical~=nil and math.abs(f.vertical)<=ARM_LEVEL_MPS
+                local nonlevel=ready and f.vertical~=nil and not level
+                if nonlevel or ready and T.ready_level_wait_ms then T.ready_level_wait_ms=(T.ready_level_wait_ms or 0)+dt end
+                if ready and (not nonlevel or T.ready_level_wait_ms>=ARM_LEVEL_WAIT_MS) then
+                    local unread=f.vertical==nil or nonlevel
+                    if not T.ready_since then T.ready_since=now;T.ready_last=now;T.ready_ticks=0;T.ready_unread=unread
+                    elseif now>T.ready_last then T.ready_ticks+=1;T.ready_last=now;T.ready_unread=T.ready_unread or unread end
+                    if now-T.ready_since>=(T.ready_unread and ARM_UNREAD_MS or ARM_READY_MS) and T.ready_ticks>=10 then
+                        T.source_armed=true;T.effect_at=now
+                        local generation=T.generation
+                        local r=call("source.arm",source.arm,source,T.slot,now)
+                        if not yes(r) or not current(generation) then stop_all("source Arm refused, cancelled or unknown")
+                        else T.phase="capturing" end
+                    end
+                else T.ready_since=nil;T.ready_ticks=0;T.ready_last=nil end
+            end
         elseif not closed_ready(f,T.phase~="following") then stop_all(T.phase=="following" and "ride menu/input gate lost"
             or "fresh menu/input/grounded acquisition gate lost") end
         -- S2 declared change: the 60 s window needs the effect watchdog past it (65 s from source Arm).
@@ -2114,7 +2423,9 @@ local function tick(dt)
         local b=status_of(spawn)
         if not current(generation) then stop_all("cancelled during spawn callback")
         elseif not b or b.cleanup_unknown or b.phase=="closed" or b.phase=="cleanup_unknown" or b.phase=="clock_prepared" then
-            stop_all("spawn stopped; no retry")
+            -- Spawn's own reason goes with it: the user's session of 2026-11-16 (22:20:32.507) logged only this
+            -- prefix, and which of Spawn's stops it was could not be read.
+            stop_all("spawn stopped; no retry: "..short(b and b.detail or "status unavailable"))
         elseif b.phase=="spawned" then handoff_and_follow();published_now=true end
     end
     -- The publish tick has already read the reservation receipt; its first
@@ -2149,9 +2460,12 @@ local function tick(dt)
                             stop_all(BikeRuntime.follow_visual_stop("follow visual",v))
                         elseif not lease_live(now) then stop_all("ride window or Follow lease ended during visual update")
                         -- S2 declared change: the rider posed on the bike just drawn, in the same pose.
-                        elseif poser then pose_tick(r[2],pose,now) end
-                        -- The rider's own collision can catch on what the bike rolls through, a parked car say.
-                        -- A rider left behind has come off: the same stop as a fall, so the ride recovers.
+                        elseif poser then pose_tick(r[2],pose,now,BikeRuntime.follow_body(ride and T.ride_status)) end
+                        -- With the camera collision preset the bike stops at traffic too (a parked sedan, trial t37),
+                        -- but the rider's own collision can still catch on what the bike does not collide with, and
+                        -- where limits does not list the preset the bike rolls through cars the rider stops at (t29;
+                        -- a runtime that does not know world.physics.collide refuses the manifest). A rider left
+                        -- behind has come off: the same stop as a fall, so the ride recovers.
                         if current(generation) then
                             local a=call("skater.get",lookup("skater.get"))
                             local at=a[1] and type(a[2])=="table" and a[2].position or nil
@@ -2160,6 +2474,17 @@ local function tick(dt)
                                 T.rider_off_steps=(T.rider_off_steps or 0)+1
                                 if T.rider_off_steps>=RIDER_OFF_STEPS then stop_all("rider came off the bike") end
                             else T.rider_off_steps=0 end
+                        end
+                        if ride_camera and current(generation) then
+                            local view=ride_camera
+                            local ok,why=pcall(view.step,view,measured_body,r[2],
+                                BikeRuntime.follow_body(ride and T.ride_status),now,
+                                function() return current(generation) and T.body==measured_body end,
+                                pose and pose.rider_standing)
+                            if not ok and ride_camera==view then
+                                ride_camera=nil
+                                pcall(view.stop,view,"unavailable "..short(why))
+                            end
                         end
                         if mounted_evidence and current(generation) then pcall(emit_mounted_evidence,r[2],observed_ms) end
                     end
@@ -2198,33 +2523,80 @@ function object:unload()
 end
 -- These hooks stay inside one facade-owned experimental factory. They never
 -- expose or recycle native handles, and default Core.new has no such handoff.
-local function cycle_ready(expected,after_attempt)
+local function cycle_ready(expected,after_attempt,observed_onfoot)
     -- A mount refused before it reserved anything has no Follow, visual, pose or board to account for. That includes
     -- one whose captures the SDK only refused, as a refusal reserves nothing: in loop10 (2026-11-05 00:55) an
     -- authority_lost refusal at the fourth Mount stopped the ride, and every Mount after it said the bike was stuck.
     local untouched=T.reserve_attempted~=true and T.handoff_attempted~=true and T.capture_attempted~=true
+    -- Nor has one stopped while its admitted capture still waited for the controller to be at rest, whatever stopped
+    -- it: the Source's capture watchdog, a menu, the controller unplugged, readiness or the level lost, a release
+    -- inside the capture callback, or a capture cleanup read late. In t24 (2026-11-14) the pad read held from the
+    -- 23:58:20.117 status line on, the first capture=waiting_neutral line is 23:58:20.136, and the Mount stopped at 23:58:24.136,
+    -- exactly the capture watchdog's 4000 ms with the 15 s setup watchdog not elapsed; the log names no reason, so
+    -- the watchdog is inferred from that timing. Its cleanup was complete (capture=complete/cancelled,
+    -- lease=revoked/cancelled), and every later Mount in that launch said the bike was stuck. Core asks for
+    -- the bike only once the Source permits input, so: no input was ever permitted, no bike was asked for and Spawn
+    -- made no create and holds no body, nothing was reserved, handed off or published, the pose never mounted and the
+    -- board was never dropped. The Source's own receipts must also show both handed back: the capture complete, out of
+    -- debt, not quarantined or orphaned, with no unknown callbacks, no poll in flight and nothing published, and the
+    -- lease ended, not orphaned, with its source released, no capture reserved and no poll in flight. A Ride made, or
+    -- Spawn's creation or cleanup unknown, is refused above as before (force_clear, stock_blocked). Anything else, or a
+    -- cleanup not seen through, stays stuck.
+    local capture_only=T.capture_admitted==true and T.input_seen~=true and T.spawn_requested~=true
+        and T.reserve_attempted~=true and T.handoff_attempted~=true and T.publish_attempted~=true
+        and T.pose_mount_ms==nil and T.board_drop_tried~=true
+        and capture_handed_back()
     -- Nor has one whose create the SDK refused with a retry (bike_spawn.lua create_refusal), so the next Mount can ask
     -- again. Its capture is the Source's to clean up and Spawn's visuals must be removed, but no body was made, handed
     -- off or reserved, and the pose never mounted, so the board was never hidden. A restart or level-change refusal
     -- stays final for the chain, as the SDK will refuse the next create the same way.
     local retry=T.creation_retry==true and T.creation_refused==true and T.reserve_attempted~=true
         and T.handoff_attempted~=true and T.pose_mount_ms==nil and T.board_drop_tried~=true
+    -- Nor has one whose capture went live and whose bike was asked for, and whose Spawn then closed by itself before
+    -- any create: in the user's session of 2026-11-16 (22:20:32.507) the third Mount's Spawn stopped on its first
+    -- update, in the tick that asked for the bike ("spawn stopped; no retry", origin=nil, no core=spawning line), the
+    -- cleanup finished (capture=complete/cancelled lease=revoked/cancelled), and every later Mount said the bike was
+    -- stuck, from this test: capture_only stops at no bike asked for, and retry needs a refused create. What is owed then
+    -- is the Source's and Spawn's, and both must show it given back: Spawn asked for once, closed, no create, no body,
+    -- nothing unknown, handed off or released, and every visual it asked for removed (spawn_closed_clean); the capture
+    -- handed back by the Source's own rule and the lease ended (capture_ended_clean). Nothing was reserved, handed off,
+    -- published or transferred, the pose never mounted and the board was never dropped. A create made, unknown or
+    -- refused, a removal deferred, refused or unknown, or a Ride made (force_clear, stock_blocked above) keeps the
+    -- rules as before, and stays stuck.
+    local uncreated=T.capture_admitted==true and T.input_seen==true and T.spawn_requested==true
+        and T.reserve_attempted~=true and T.handoff_attempted~=true and T.publish_attempted~=true and T.transferred~=true
+        and T.pose_mount_ms==nil and T.board_drop_tried~=true and T.creation_refused~=true
+        and T.visual_cleanup_deferred~=true and T.removal_unknown~=true
+        and spawn_closed_clean() and capture_ended_clean()
     if not session or not mount_attempt_used or T.session_retired or T.unloaded or T.busy or T.saving
         or T.gear_requested or T.intent_inflight or T.storage_fault or T.clock_unknown
         or not T.ledger_owned or T.reload_blocked or T.marker_unknown or T.phase~="done"
         or T.bike_cleanup_complete~=true or stock_blocked() or not source_clean() or not force_clear()
-        or T.follow~=nil or T.body~=nil or not untouched and (not retry and (T.completed_ack~=true or T.acknowledged~=true
+        or T.follow~=nil or T.body~=nil or not untouched and not capture_only and not uncreated and (not retry and (T.completed_ack~=true or T.acknowledged~=true
         or T.ack_attempted~=true) or not visuals_accepted()) then return false,"Prior lifecycle is not fully clean" end
     local terminal=T.terminal
-    if not untouched and not retry and (type(terminal)~="table" or terminal.phase~="completed" or terminal.terminal~=true
+    if not untouched and not retry and not capture_only and not uncreated and (type(terminal)~="table" or terminal.phase~="completed" or terminal.terminal~=true
         or terminal.park_observed~=true or terminal.in_flight~=0 or type(terminal.pending)~="table" or next(terminal.pending)~=nil
         or terminal.final_revision=="0" or terminal.final_revision~=terminal.returned_revision
         or terminal.sequence~=T.sequence or terminal.orphaned~=false) then return false,"Matched park/Follow ACK required" end
     local pose,board=T.pose_status,T.board_status
-    if not untouched and not retry and (type(pose)~="table" or pose.stopped~=true or pose.state~="off" or pose.nil_accepted~=true
+    if not untouched and not retry and not capture_only and not uncreated and (type(pose)~="table" or pose.stopped~=true or pose.state~="off" or pose.nil_accepted~=true
         or pose.issue~=nil or type(board)~="table" or board.state~="restored" or board.clear_result~="cleared"
         or board.issue~=nil) then return false,"Pose and board cleanup must be confirmed" end
     local e=status_of(equipment)
+    if observed_onfoot then
+        if not qualification_only or not session_renewable or expected~=504 or after_attempt~=nil
+            or not e or (e.phase~="idle" and e.phase~="done") or e.retained~=false or e.unloaded
+            or e.storage_fault or T.gear_unknown or T.gear_cancelled or not finite(e.attempt)
+            or e.attempt%1~=0 or e.attempt<0 then return false,"Clean observed-on-foot preparation required" end
+        -- This lane requests no equipment switch. Any earlier real request still
+        -- owes its own terminal debt and ACK; observing 504 cannot erase that.
+        local receipt=e.terminal_receipt
+        if receipt~=nil and (type(receipt)~="table" or receipt.terminal~=true or receipt.report_debt~=false
+            or receipt.claim_released~=true or receipt.quarantined~=false or receipt.orphaned~=false
+            or e.acknowledged~=true) then return false,"Prior equipment terminal debt remains" end
+        return true,"observed_onfoot"
+    end
     -- A rider who got back on the board themselves after a Return that could not finish has no target to wait
     -- for: the state read in cycle_checkpoint says they are on it. A first ride starts on foot, so a rider who boards
     -- before the mod's switch has made no equipment attempt at all.
@@ -2242,8 +2614,34 @@ local function cycle_ready(expected,after_attempt)
     end
     return true,e.attempt
 end
-local function cycle_checkpoint(expected,after_attempt,key,retire)
-    local ok,attempt=cycle_ready(expected,after_attempt)
+-- What cycle_checkpoint answers when the old ride is proven and the game's answers were read, in the old ride's
+-- level, and only the rider is not standing ready: down, in the air, being placed, in the other stock state, not
+-- there to read, or with the game not in front or not in play. It is over in a moment, where every other refusal
+-- here is not. Entry tells the two apart by this text (mount_gate in bmx_playable_entry.lua), so it changes there too
+-- or not at all. In t12 (2026-11-14) a rider run over after a stopped mount pressed Mount lying on the road: the
+-- on-foot gate (can_onfoot) read them ragdolled, answered as for a cleanup it could not prove, and the HUD said the
+-- bike was stuck and to restart the game.
+local RIDER_NOT_READY="Rider is not standing ready"
+-- Whether a failed read of the rider is that case. It only names a refusal: what a checkpoint needs is unchanged.
+-- Another level stays with the other refusals, as rides do not carry on past a level change in this launch. So does
+-- an answer the game did not give, or gave in another shape, with one exception: every answer in its shape and
+-- skater.get nil, which is what the SDK answers while the game has no live skater (plugin_api.cpp skater_get), as
+-- between one skater and the next. Only nil is that answer: false, a number or a string from skater.get is an answer
+-- in another shape. The exception holds in the old ride's level alone, as the rest does. The level's name is read
+-- even with no skater, and until the tests pinned this the exception did not look at it: with no skater in another
+-- level a Mount was told to stand still, and that the bike was stuck only once the skater was back. read is what
+-- facts() noted of that read.
+local function rider_not_ready(f,read,expected,version)
+    local no_skater=f==nil and read.stage=="shape_contract" and read.skater_nil==true and read.focus_table==true
+        and read.allowed_boolean==true and read.menu_open_boolean==true and read.telemetry_table==true
+        and read.watch_table==true and read.level_name_valid==true and (not T.level or read.level_name==T.level)
+    return (no_skater or type(f)=="table" and (not T.level or f.level==T.level)
+            and not (base_ready(f,true) and f.grounded and f.state==expected))
+        and T.cancel_version==version and not T.unloaded and not T.session_retired
+        and not T.storage_fault and not T.clock_unknown
+end
+local function cycle_checkpoint(expected,after_attempt,key,retire,observed_onfoot)
+    local ok,attempt=cycle_ready(expected,after_attempt,observed_onfoot)
     if not ok then return false,attempt end
     -- Capture the already-clean detached record before the callback-exclusion
     -- latch: stock_blocked truthfully treats busy as blocked during callbacks.
@@ -2252,9 +2650,19 @@ local function cycle_checkpoint(expected,after_attempt,key,retire)
     T.busy=true
     local version=T.cancel_version
     local now=clock()
-    local f=now and facts() or nil
+    local read={}
+    local f=now and facts(read) or nil
     local valid=now and f and base_ready(f,true) and f.grounded and f.state==expected
         and T.cancel_version==version and not T.unloaded and not T.session_retired
+    -- At this first read nothing has been stored yet, and a rider who is not standing ready ends the checkpoint
+    -- before anything is, so here this is the whole of that refusal. That does not hold for the second read below:
+    -- when a record was asked for (archive_onfoot) it is stored between the two, so a rider refused there leaves
+    -- that record in storage, with the old ride not retired, and the next archive writes over it.
+    local waiting=not valid and now~=nil and rider_not_ready(f,read,expected,version)
+    if valid and observed_onfoot then
+        row.successor_admission={kind="observed_onfoot",state=504,level=f.level,observed_ms=now,
+            equipment_transition_claimed=false}
+    end
     if valid and key then
         local fits=BikeRuntime.ledger_bound(row)
         if not fits or fits>LEDGER_LIMIT then
@@ -2270,9 +2678,26 @@ local function cycle_checkpoint(expected,after_attempt,key,retire)
     valid=valid and T.cancel_version==version and not T.unloaded and not T.session_retired
         and not T.storage_fault and not T.clock_unknown
     T.busy=false
-    if not valid then return false,"Cycle archive/readiness changed or storage failed" end
-    local still,why=cycle_ready(expected,after_attempt)
+    if not valid then return false,waiting and RIDER_NOT_READY or "Cycle archive/readiness changed or storage failed" end
+    local still,why=cycle_ready(expected,after_attempt,observed_onfoot)
     if not still then return false,why end
+    if observed_onfoot then
+        -- Storage callbacks can change the rider. Re-read after them before an
+        -- old owner becomes inert; a cached on-foot sample admits nothing.
+        T.busy=true
+        local reread={}
+        local again=clock() and facts(reread) or nil
+        local fresh=again and base_ready(again,true) and again.grounded and again.state==504
+            and T.cancel_version==version and not T.unloaded and not T.session_retired
+        -- A rider who went down or left the ground between the two reads is the same passing refusal. A clock
+        -- that gave no answer, a cancel, an unload or a storage failure by then is not, and keeps this read's own
+        -- reason (Test/two_cycle_handoff_tests.lua changes each inside the read).
+        local left=not fresh and rider_not_ready(again,reread,504,version)
+        T.busy=false
+        if not fresh then return false,left and RIDER_NOT_READY or "Observed on-foot context changed during checkpoint" end
+        local clean,issue=cycle_ready(expected,after_attempt,true)
+        if not clean then return false,issue end
+    end
     if retire then
         -- No callback follows until this owner is irreversibly inert. Old
         -- step/stop/unload and all its SDK closures can no longer write.
@@ -2283,6 +2708,8 @@ end
 local hooks={
     checkpoint=cycle_checkpoint,
     can_return=function() return cycle_ready(100,nil) end,
+    can_onfoot=function() return cycle_checkpoint(504,nil,nil,false,true) end,
+    observed_onfoot=function(key,retire) return cycle_checkpoint(504,nil,key,retire,true) end,
     ready=function(after_attempt)
         if T.session_retired or T.unloaded or T.gear_unknown or T.gear_cancelled or T.storage_fault
             or T.clock_unknown or T.startup_closed then return false,"On-foot preparation failed or became uncertain" end
@@ -2314,12 +2741,24 @@ function BikeRuntime.experimental_two_cycle_owner()
     end
     function owner:can_archive_return()
         if failed or made<1 then return false,"Next intent unavailable" end
-        if return_attempt then return true end -- A retried step-off: that Return is already archived.
+        if type(return_attempt)=="number" then return true end -- A retried step-off is already archived.
         return hooks.can_return()
+    end
+    function owner:can_archive_onfoot()
+        if failed or made<1 then return false,"Next intent unavailable" end
+        return hooks.can_onfoot()
+    end
+    function owner:archive_onfoot()
+        if failed or made<1 then return false,"Next intent unavailable" end
+        local version=epoch
+        local ok,why=hooks.observed_onfoot("bmx_bike_cycle_observed_onfoot_v1",false)
+        if not ok or epoch~=version then return false,epoch~=version and "Preparation cancelled" or why end
+        return_attempt="observed_onfoot"
+        return true
     end
     function owner:archive_return()
         if failed or made<1 then return false,"Next intent already consumed or unavailable" end
-        if return_attempt then return true end -- A retried step-off: that Return is already archived.
+        if type(return_attempt)=="number" then return true end -- A retried step-off is already archived.
         -- A refused archive wrote nothing and started nothing; a refused write sets T.storage_fault, which stays refused.
         local version=epoch
         local ok,attempt=hooks.checkpoint(100,nil,"bmx_bike_cycle_1_stock100_v1",false)
@@ -2330,14 +2769,18 @@ function BikeRuntime.experimental_two_cycle_owner()
     function owner:ready()
         if failed or made<1 or not return_attempt then return false,"Next preparation is unavailable" end
         local version=epoch
-        local ok,why=hooks.ready(return_attempt)
+        local ok,why
+        if return_attempt=="observed_onfoot" then ok,why=hooks.observed_onfoot(nil,false)
+        else ok,why=hooks.ready(return_attempt) end
         if failed or epoch~=version then return false,"Preparation cancelled" end
         return ok,why
     end
     function owner:successor(services,options,state)
         if failed or made<1 or not return_attempt then return nil,"No private successor available" end
         local version=epoch
-        local ok,why=hooks.checkpoint(504,return_attempt,"bmx_bike_cycle_1_onfoot504_v1",true)
+        local ok,why
+        if return_attempt=="observed_onfoot" then ok,why=hooks.observed_onfoot("bmx_bike_cycle_observed_onfoot_v1",true)
+        else ok,why=hooks.checkpoint(504,return_attempt,"bmx_bike_cycle_1_onfoot504_v1",true) end
         if not ok then return nil,why end -- Refused before retiring: this owner is still clean and can ask again.
         failed=true;made+=1
         state.ledger_owned=true

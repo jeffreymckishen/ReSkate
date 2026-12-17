@@ -127,9 +127,17 @@ function Controller:preview(h,body,wheels,samples,controls)
     if issue then return invalid(issue) end
     -- The raw pad and Mapping's action record stay unchanged. All force
     -- channels are neutral except each stage's finite, bounded authored inputs:
-    -- air inputs and tricks stay neutral in every stage, and the driving stages
-    -- pass the nose manual with the manual.
+    -- the driving stages pass the nose manual with the manual, and the air turn
+    -- with whether a trick holds the bike's rotation. Air pitch stays neutral.
     local selected=Forces.controls()
+    -- Only a measured contact response can exclude this stage's passive landing damping.
+    -- Raw stick and trick intent retain the established recovery policy.
+    local reserved=controls and controls.contact_rotation_reserved
+    if reserved~=nil and type(reserved)~="boolean" then return invalid("invalid_contact_rotation_reservation") end
+    selected.rotation_reserved=reserved==true
+    -- Pegs carrying the bike have its rotation: the air turn lets go for the rest of that flight, as it does
+    -- in a crash, and neither turns the bike on the rail nor stops a turn there (forces.lua air_turn_released).
+    selected.air_turn_released=reserved==true
     if STAGE=="pedal" or STAGE=="ride" or hop_stage then
         local pedal=controls and controls.pedal
         if pedal==nil then pedal=0 end
@@ -147,7 +155,15 @@ function Controller:preview(h,body,wheels,samples,controls)
         if nose==nil then nose=0 end
         if nose_held==nil then nose_held=false end
         if not M.finite(nose) or nose<0 or nose>1 or type(nose_held)~="boolean" then return invalid("invalid_manual") end
+        local retained=controls and controls.nose_manual_held_amount
+        if retained==nil then retained=0 end
+        if not M.finite(retained) or retained<0 or retained>1 then return invalid("invalid_held_nose_amount") end
         selected.nose_manual,selected.nose_manual_held=nose,nose_held
+        selected.nose_manual_held_amount=retained
+        local manual_retained=controls and controls.manual_held_amount
+        if manual_retained==nil then manual_retained=0 end
+        if not M.finite(manual_retained) or manual_retained<0 or manual_retained>1 then return invalid("invalid_held_manual_amount") end
+        selected.manual_held_amount=manual_retained
         if steer==nil then steer=0 end
         if brake==nil then brake=0 end
         if manual==nil then manual=0 end
@@ -156,6 +172,25 @@ function Controller:preview(h,body,wheels,samples,controls)
         if not M.finite(brake) or brake<0 or brake>1 then return invalid("invalid_brake") end
         if not M.finite(manual) or manual<0 or manual>1 or type(held)~="boolean" then return invalid("invalid_manual") end
         selected.steer,selected.brake,selected.manual,selected.manual_held=steer,brake,manual,held
+        local unassisted=controls and controls.manual_unassisted
+        if unassisted~=nil and type(unassisted)~="boolean" then return invalid("invalid_manual") end
+        if unassisted then selected.manual_unassisted=true end
+        -- Only a body rotation reservation blocks yaw here. A barspin or
+        -- tailwhip can accompany the turn. A crash still releases it.
+        local air_yaw,trick,crash=controls and controls.air_yaw,controls and controls.trick_rotation,controls and controls.crash
+        if air_yaw==nil then air_yaw=0 end
+        if trick==nil then trick=false end
+        if crash==nil then crash=false end
+        if not M.finite(air_yaw) or air_yaw<-1 or air_yaw>1 then return invalid("invalid_air_yaw") end
+        if type(trick)~="boolean" then return invalid("invalid_trick_reservation") end
+        if type(crash)~="boolean" then return invalid("invalid_crash") end
+        selected.air_yaw,selected.trick_rotation,selected.crash=air_yaw,trick,crash
+        -- The steps the command stands for (forces.lua command_steps): 1, or 2 after a step with no command, as
+        -- Ride counts them. A command that does not say stands for one, and any other count is refused.
+        local steps=controls and controls.command_steps
+        if steps==nil then steps=1 end
+        if steps~=1 and steps~=2 then return invalid("invalid_command_steps") end
+        selected.command_steps=steps
         -- Far past riding speed, use the existing bounded brake law before
         -- the hard measured-speed stop.
         local tuning=state.kernel.tuning
@@ -174,7 +209,26 @@ function Controller:preview(h,body,wheels,samples,controls)
         if strength==nil then strength=0 end
         if not M.finite(id) or id%1~=0 or id<0 or id>4294967295 or not M.finite(strength)
             or strength<0 or strength>1 or (id==0)~=(strength==0) then return invalid("invalid_hop") end
+        local kind=controls and controls.hop_kind
+        if kind~=nil then
+            if kind~="legacy" and kind~="none" and kind~="quick" and kind~="flick" then return invalid("invalid_hop_kind") end
+            if kind=="none" and id>0 then return invalid("invalid_hop_kind") end
+            selected.hop_kind=kind
+        end
         selected.hop_event_id,selected.hop_strength=id,strength
+        -- Whether the hop gets back the landing's unfinished speed into the ground (forces.lua, the hop block). Only
+        -- with a hop: a true left on a command whose hop Ride took away (the pegs, a reserved rotation) is refused
+        -- rather than read as nothing.
+        local give=controls and controls.hop_give_back
+        if give==nil then give=false end
+        if type(give)~="boolean" or (give and id==0) then return invalid("invalid_hop_give_back") end
+        selected.hop_give_back=give
+        local side=controls and controls.hop_side
+        if side==nil then side=0 end
+        if not M.finite(side) or math.abs(side)>1 or side~=0 and (kind~="quick" or id==0 or give) then
+            return invalid("invalid_hop_side")
+        end
+        selected.hop_side=side
         selected.contact_compliance_available=true
         selected.landing_contact_compliance_selected=true
     end

@@ -27,9 +27,28 @@ local function pad_zero(p)
     for _,k in ipairs(button_names) do if p.buttons[k] then return false end end
     return true
 end
+local function terminal(row) return row.status=="released" or row.status=="revoked" or row.status=="expired" end
+local function raw_pad(pad)
+    local out={buttons=0}
+    local button_bits={1,2,4,8,16,32,64,128,256,512,4096,8192,16384,32768}
+    for i,name in ipairs(button_names) do
+        if pad.buttons[name] then out.buttons=bit32.bor(out.buttons,button_bits[i]) end
+    end
+    for _,name in {"left_x","left_y","right_x","right_y"} do
+        out[name]=math.round(pad[name]*(pad[name]<0 and 32768 or 32767))
+    end
+    out.left_trigger=math.round(pad.left_trigger*255);out.right_trigger=math.round(pad.right_trigger*255)
+    return out
+end
+-- This fake publishes the SDK's raw rest fact; the plugin does not choose its thresholds.
+local function raw_rest(pad)
+    return pad.buttons==0 and pad.left_trigger<=30 and pad.right_trigger<=30 and
+        pad.left_x*pad.left_x+pad.left_y*pad.left_y<=7849*7849 and
+        pad.right_x*pad.right_x+pad.right_y*pad.right_y<=8689*8689
+end
 local function metadata(row,mode)
     row.transport,row.source_identity,row.physical_device_identity="xinput","observed_stream","unobserved"
-    row.mode,row.capturing,row.report_debt=mode or "observe",false,false
+    row.mode,row.native_consumption=mode or "observe","unobserved"
     return row
 end
 
@@ -37,7 +56,7 @@ function M.new(options)
     options=options or {}
     local w={now=1000,stock=504,ragdoll=false,ragdoll_known=true,wipeouts=0,airborne=false,level="constructed",
         focused=true,gameplay=true,interface_open=false,game_menu=false,pad=neutral_pad(),records={},saves=0,
-        context="13",serial=100,body_serial=0,lease_n=0,pulse_n=0,pulses={},events={},renewed={},issued={},
+        context="13",source_epoch=15,serial=100,body_serial=0,lease_n=0,pulse_n=0,pulses={},events={},renewed={},issued={},
         pulse_mode=options.pulse_mode or "neutral",press_ms=options.press_ms or 330,flip_ms=options.flip_ms or 30,
         release_ms=options.release_ms or 50,park=options.park~=false,tick_n=0}
     local function log(s) w.events[#w.events+1]=string.format("%8d %s",w.now-(w.stop_seen_at or w.now),s) end
@@ -52,8 +71,8 @@ function M.new(options)
     function R.menu.game() return {open=w.game_menu} end
     function R.skater.get() return {airborne=w.airborne,position=vector.create(0,.5,0),heading=0} end
     function R.skater.telemetry()
-        return {skater=true,airborne=w.airborne,teleport_pending=false,
-            watch={valid=true,state=w.stock,ragdoll_known=w.ragdoll_known,ragdoll=w.ragdoll,wipeouts=w.wipeouts}}
+        return {skater=true,airborne=w.airborne,vertical=w.vertical or 0,teleport_pending=false,
+            watch={valid=true,state=w.stock,ragdoll_known=w.ragdoll_known,ragdoll=w.ragdoll,wipeouts=w.wipeouts},speed=w.speed or 0}
     end
     function R.skater.pose() return true end
     function R.skater.teleport() return true end
@@ -78,45 +97,100 @@ function M.new(options)
     local api=R.input
     local function owns(h) return h~=nil and h==w.handle end
     local function sync()
+        -- What the SDK does once a game poll of the slot has seen the captured stream end (capture_sync and
+        -- Capture::source_ended): no later report can be that stream's handback, so the release closes with none
+        -- claimed. It stays quarantined, reads source_changed and counts no neutral release.
+        local ended=w.capture
+        if ended and w.stream_lost and ended.phase=="releasing" and not w.source_in_flight and not ended.callbacks_unknown then
+            ended.phase,ended.debt,ended.quarantined,ended.reason="complete",false,true,"source_changed"
+            ended.generation=str(tonumber(ended.generation)+1);ended.revision=str(tonumber(ended.revision)+1)
+            w.stream_ended=true
+        end
         if not w.passive then return end
-        local retained=w.capture and not w.capture.terminal
+        local retained=w.capture and (w.capture.phase~="complete" or w.source_in_flight or w.capture.callbacks_unknown)
         w.passive.capture_reserved=retained==true
-        if w.passive.terminal then w.passive.source_released=not retained end
+        w.passive.polls_in_flight=w.source_in_flight and 1 or 0
+        if terminal(w.passive) then w.passive.source_released=not retained and not w.source_in_flight end
+        if w.capture then w.capture.polls_in_flight=w.source_in_flight and 1 or 0 end
     end
     function w.publish()
         w.serial+=1
-        w.sample=metadata({sequence=w.seq,source_epoch="15",context_generation=w.context,observation_serial=str(w.serial),
-            observed_ms=str(w.now),user=0,packet=23,pad=copy(w.pad),neutral=pad_zero(w.pad)})
+        local raw=raw_pad(w.pad)
+        w.sample=metadata({sequence=w.seq,source_epoch=str(w.source_epoch),context_generation=w.context,observation_serial=str(w.serial),
+            observed_ms=str(w.now),user=0,packet=23,pad=raw,neutral=raw_rest(raw)})
         if w.passive then w.passive.status,w.passive.observed_ms,w.passive.last_observation="active",str(w.now),str(w.serial) end
     end
     local function complete_capture()
         local c=w.capture
-        c.phase,c.terminal,c.capturing,c.report_debt="complete",true,false,false
+        w.capture_handbacks=w.capture_handbacks or {}
+        w.capture_handbacks[#w.capture_handbacks+1]={sequence=c.sequence,at=w.now,
+            controls_rest=raw_rest(raw_pad(w.pad)),polls_in_flight=w.source_in_flight and 1 or 0}
+        c.phase,c.debt="complete",false
         c.quarantined=false
         c.publications=str(tonumber(c.publications)+1);c.neutral_releases=str(tonumber(c.neutral_releases)+1)
         c.generation=str(tonumber(c.generation)+1);c.revision=str(tonumber(c.revision)+1)
         sync()
     end
+    -- The controller is pulled out, with nothing held. seen (the default): a game poll of the emptied slot fails, so
+    -- the SDK sees the stream end. It gives the slot another stream identity, ends a live lease as
+    -- source_unavailable and revokes the capture, whose release then closes without a handback (sync above). With
+    -- seen false the game does not poll the slot while it is empty: the reports only stop, the lease goes stale and
+    -- the capture keeps its debt for the same stream's handback, which the pad can give once it is back.
+    -- Until w.replug() the slot refuses every lease and pulse as source_unavailable.
+    function w.unplug(seen)
+        w.unplugged=true;w.pad=neutral_pad()
+        local lost=seen~=false
+        w.loss_seen=lost
+        if lost then w.source_epoch+=1 end
+        if w.passive and not terminal(w.passive) then
+            w.passive.status,w.passive.reason=lost and "revoked" or "expired",lost and "source_unavailable" or "source_stale"
+        end
+        local c=w.capture
+        if c and c.phase~="complete" then
+            if c.phase~="releasing" then
+                c.generation=str(tonumber(c.generation)+1);c.revision=str(tonumber(c.revision)+1)
+                c.reason="authority_lost";w.capture_release_at=w.now
+            end
+            c.phase=c.debt and "releasing" or "complete"
+            c.quarantined=c.debt
+            w.stream_lost=lost and c.debt
+        end
+        log(lost and "controller unplugged; the SDK saw the stream end" or "controller unplugged; the slot is not polled")
+    end
+    -- A controller is in the slot again: another stream if the SDK saw the old one end, the same one if it did not.
+    function w.replug()
+        if w.unplugged and w.loss_seen then w.source_epoch+=1 end
+        w.unplugged=false;log("controller plugged back in")
+    end
     function api.lease(user)
+        if w.game_menu or w.interface_open or not w.focused then return nil,"menu_open" end
         if w.handle then return nil,"busy" end
+        if w.unplugged then return nil,"source_unavailable" end
         w.lease_n+=1;w.seq=str(10+w.lease_n)
         w.handle,w.sample=newproxy(),nil
-        w.passive=metadata({sequence=w.seq,source_epoch="15",context_generation=w.context,user=user,status="warming",
-            reason="none",terminal=false,requested_ms=str(w.now),expires_ms=str(w.now+250),observed_ms="0",last_observation="0",
+        w.passive=metadata({sequence=w.seq,source_epoch=str(w.source_epoch),context_generation=w.context,user=user,status="warming",
+            reason="none",polls_in_flight=0,requested_ms=str(w.now),expires_ms=str(w.now+250),observed_ms="0",last_observation="0",
             renewals="0",source_released=false,capture_reserved=false,orphaned=false})
         return w.handle
     end
     function api.lease_read(h)
-        if not owns(h) or not w.sample or w.passive.terminal then return nil,"unavailable" end
+        -- As the SDK's Broker::read answers a lease it has ended (input_lease_policy.h read): with the receipt's reason.
+        if owns(h) and w.passive and terminal(w.passive) then return nil,w.passive.reason end
+        if not owns(h) or not w.sample or terminal(w.passive) then return nil,"unavailable" end
         local row,epoch=copy(w.sample),newproxy()
-        row.epoch=epoch;w.issued[epoch]=row.observation_serial
+        row.epoch=epoch;w.issued[epoch]=row.observation_serial;w.last_issued=epoch
         return row
     end
-    function api.lease_renew(h,epoch)
-        local serial=w.issued[epoch]
+    function api.lease_renew(h,issued)
+        if w.game_menu or w.interface_open or not w.focused then return false,"menu_open" end
+        local serial=type(issued)=="table" and getmetatable(issued)==nil and
+            issued.epoch==w.last_issued and w.issued[issued.epoch] or nil
         if not owns(h) or serial~=w.sample.observation_serial or w.renewed[serial] then return false,"stale_epoch" end
         w.renewed[serial]=true
         w.passive.renewals=str(tonumber(w.passive.renewals)+1);w.passive.expires_ms=str(w.now+250)
+        if w.capture and (w.capture.phase=="waiting_neutral" or w.capture.phase=="capturing") then
+            w.capture.expires_ms=w.passive.expires_ms
+        end
         return true
     end
     function api.lease_state(h)
@@ -124,67 +198,88 @@ function M.new(options)
         sync();return copy(w.passive)
     end
     function api.lease_release(h)
-        if not owns(h) or not w.passive or w.passive.terminal then return false,"unavailable" end
-        w.passive.status,w.passive.reason,w.passive.terminal="released","cancelled",true
-        if w.capture and not w.capture.terminal then
+        if not owns(h) or not w.passive or terminal(w.passive) then return false,"unavailable" end
+        w.passive.status,w.passive.reason="released","cancelled"
+        if w.capture and w.capture.phase~="complete" then
             if w.capture.phase~="releasing" then
                 w.capture.generation=str(tonumber(w.capture.generation)+1);w.capture.revision=str(tonumber(w.capture.revision)+1)
                 w.capture_release_at=w.now
             end
-            w.capture.phase,w.capture.capturing,w.capture.reason="releasing",false,"cancelled"
-            if not w.capture.report_debt then w.capture.phase,w.capture.terminal="complete",true end
+            w.capture.phase,w.capture.reason="releasing","cancelled"
+            if not w.capture.debt then w.capture.phase="complete" end
         end
         sync();return true
     end
     function api.lease_acknowledge(h)
         sync()
-        if not owns(h) or not w.passive or not w.passive.terminal or not w.passive.source_released
+        if not owns(h) or not w.passive or not terminal(w.passive) or not w.passive.source_released
             or w.passive.capture_reserved then return false,"busy" end
         w.passive,w.handle,w.sample=nil,nil,nil
         return true
     end
-    local function admit(h,epoch)
-        if not owns(h) or w.issued[epoch]~=w.sample.observation_serial then return false,"authority_lost" end
+    local function admit(h,issued)
+        if w.game_menu or w.interface_open or not w.focused then return false,"menu_open" end
+        if not owns(h) or type(issued)~="table" or getmetatable(issued)~=nil or
+            issued.epoch~=w.last_issued or w.issued[issued.epoch]~=w.sample.observation_serial then return false,"authority_lost" end
         if w.capture then return false,"busy" end
         w.captures_admitted+=1
-        w.capture=metadata({sequence=w.seq,source_epoch="15",context_generation=w.context,user=0,phase="waiting_neutral",
-            reason="none",terminal=false,quarantined=false,generation="20",revision="22",expires_ms=str(w.now+60000),
+        w.capture=metadata({sequence=w.seq,source_epoch=str(w.source_epoch),context_generation=w.context,user=0,phase="waiting_neutral",
+            reason="none",debt=false,quarantined=false,polls_in_flight=0,callbacks_unknown=false,orphaned=false,generation="20",revision="22",expires_ms=w.passive.expires_ms,
             publications="0",neutral_releases="0"},"capture")
-        w.capture.capture_scope,w.capture.publication_scope="selected_observed_xinput_stream","process_outer_xinput_buffer"
-        w.capture.consumption,w.capture.semantic_completion="unobserved","unobserved"
         sync();return true
     end
-    -- w.on_capture(n,h,epoch) answers the n-th capture request in place of the SDK when it returns a packed result.
+    -- w.on_capture(n,h,issued) answers the n-th capture request in place of the SDK when it returns a packed result.
     -- It may also raise, admit first (w.admit_capture) and then answer, or call Core's input proxy (w.source_api)
     -- again, as an SDK callback could.
     w.capture_calls,w.captures_admitted,w.admit_capture=0,0,admit
-    function api.lease_capture(h,epoch)
+    function api.lease_capture(h,issued)
         w.capture_calls+=1
         if w.on_capture then
-            local out=w.on_capture(w.capture_calls,h,epoch)
+            local out=w.on_capture(w.capture_calls,h,issued)
             if out then return table.unpack(out,1,out.n) end
         end
-        return admit(h,epoch)
+        return admit(h,issued)
     end
     function api.lease_capture_state(h)
         if not owns(h) or not w.capture then return nil,"unavailable" end
-        return copy(w.capture)
+        sync();return copy(w.capture)
     end
     function api.lease_release_capture(h)
-        if not owns(h) or not w.capture or w.capture.terminal then return false,"unavailable" end
+        if not owns(h) or not w.capture or w.capture.phase=="complete" then return false,"unavailable" end
         if w.capture.phase~="releasing" then
             w.capture.generation=str(tonumber(w.capture.generation)+1);w.capture.revision=str(tonumber(w.capture.revision)+1)
             w.capture_release_at=w.now
+            w.capture.reason="cancelled"
         end
-        w.capture.reason,w.capture.capturing="cancelled",false
-        if w.capture.report_debt then w.capture.phase="releasing" else w.capture.phase,w.capture.terminal="complete",true end
+        if w.capture.debt then w.capture.phase="releasing" else w.capture.phase="complete" end
+        -- The SDK's capture_release (native_input_pulse.cpp) also ends a live lease, through the broker's
+        -- invalidate(cancelled), which finishes it as revoked. The Source releases the capture before the lease, so
+        -- a lease still live then ends revoked/cancelled, not released, and its own lease_release is refused. t24
+        -- logged exactly that after its stopped capture (23:58:24.152: capture=complete/cancelled lease=revoked/cancelled).
+        if w.passive and not terminal(w.passive) then w.passive.status,w.passive.reason="revoked","cancelled" end
         sync();return true
     end
+    -- The SDK ends a waiting or capturing capture on its own while the lease stays live, as Capture::plan does for
+    -- another filter's report (interference) or a stale report (input_lease_capture_policy.h revoke). The Source then
+    -- stops, its lease_release_capture is refused for a complete capture, and its lease_release ends the lease as
+    -- released/cancelled. Constructed: not seen in the game.
+    function w.revoke_capture(reason)
+        local c=w.capture
+        if not c or (c.phase~="waiting_neutral" and c.phase~="capturing") then return false end
+        c.generation=str(tonumber(c.generation)+1);c.revision=str(tonumber(c.revision)+1)
+        c.phase,c.reason=c.debt and "releasing" or "complete",reason or "interference"
+        w.capture_release_at=w.now
+        sync();log("the SDK ended the capture: "..c.reason)
+        return true
+    end
     function api.lease_acknowledge_capture(h)
-        if not owns(h) or not w.capture or not w.capture.terminal or w.capture.report_debt or w.capture.quarantined then
+        -- A quarantined receipt passes only when its stream ended: that, like a handback, ends the slot's packet
+        -- translator, which the SDK's ACK requires.
+        if not owns(h) or not w.capture or w.capture.phase~="complete" or w.capture.debt
+            or w.capture.quarantined and not w.stream_ended or w.capture.callbacks_unknown or w.source_in_flight then
             return false,"busy"
         end
-        w.capture=nil;sync();return true
+        w.capture,w.stream_lost,w.stream_ended=nil,false,false;sync();return true
     end
 
     ---------------- Pulses: a receipt timeline taken from the measured ledgers ----------------
@@ -192,14 +287,27 @@ function M.new(options)
     -- held: a non-neutral pad keeps warming to the 1000 ms expiry with no press (c22 shape).
     -- refuse: the SDK refuses the pulse outright, the shape of a disconnected virtual pad.
     -- never: the receipt stays warming for ever (constructed worst case, no real pulse does this).
+    -- revoked: warms, then the SDK revokes it before any press for its clock (t905 22:38:22.170: revoked,
+    -- clock_unavailable, press 0, mask 256), w.revoke_ms (120) after the request. revoked_touch: the same, but for the
+    -- pad touched in the warmup (interference, mask 131072). revoked_after: presses, then is revoked with press 37,
+    -- neutral 0 and mask 1280 (unavailable), as 19 of 21 revokes in t611 to t917 came after a press; constructed with
+    -- no state change, so only the receipt tells it apart; w.revoke_reason, when set, is its reason instead.
+    -- w.pulse_modes[n], when set, is pulse n's mode.
     local function receipt(p)
         local age=w.now-p.at
         local status,reason,terminal,press,neutral,debt,claim="warming","none",false,"0","0",false,false
-        local mask=0
+        local mask,stage=0,"none"
         if p.cancelled_at and not p.pressed then
             status,reason,terminal,claim="cancelled","cancelled",true,true
         elseif p.mode=="held" then
             if age>=1000 then status,reason,terminal,claim,mask="expired","deadline",true,true,65536 end
+        elseif p.mode=="revoked" or p.mode=="revoked_touch" then
+            if age>=(w.revoke_ms or 120) then
+                status,terminal,claim,stage="revoked",true,true,"tick_ready"
+                if p.mode=="revoked" then reason,mask="clock_unavailable",256 else reason,mask="interference",131072 end
+            end
+        elseif p.mode=="revoked_after" then
+            if p.pressed then status,reason,terminal,press,claim,mask,stage="revoked",w.revoke_reason or "unavailable",true,"37",true,1280,"tick_ready" end
         elseif p.mode=="never" then
             status="warming"
         elseif p.pressed then
@@ -214,14 +322,17 @@ function M.new(options)
             source_identity="observed_stream",publication_scope="process_outer_xinput_buffer",consumption="unobserved",
             semantic_completion="unobserved",terminal=terminal,report_debt=debt,claim_released=claim,actor_retired=p.retired==true,
             orphaned=false,quarantined=false,original_result_known=true,original_result=0,first_rejection_mask=mask,
-            first_rejection_stage="none",press_candidates=press,press_publications=press,neutral_publications=neutral,
+            first_rejection_stage=stage,press_candidates=press,press_publications=press,neutral_publications=neutral,
             original_failures="0",contentions="0",warmup_deferrals="0"}
     end
     function api.pulse(slot,button)
         assert(slot==0 and button=="y","same selected pulse")
-        if w.pulse_mode=="refuse" then log("pulse refused by constructed SDK");return nil,"source_unavailable" end
+        if w.pulse_mode=="refuse" or w.unplugged then
+            w.pulses_refused=(w.pulses_refused or 0)+1
+            log("pulse refused by constructed SDK");return nil,"source_unavailable"
+        end
         w.pulse_n+=1
-        local p={h=newproxy(),n=w.pulse_n,at=w.now,mode=w.pulse_mode,reads=0}
+        local p={h=newproxy(),n=w.pulse_n,at=w.now,mode=w.pulse_modes and w.pulse_modes[w.pulse_n] or w.pulse_mode,reads=0}
         w.pulses[w.pulse_n]=p;w.pulse=p
         log("pulse "..p.n.." requested mode="..p.mode)
         if w.on_pulse then w.on_pulse(p) end
@@ -480,6 +591,8 @@ function M.new(options)
                     function owner:first(s,o,t) w.T=t;return real:first(s,o,t) end
                     function owner:can_archive_return() return real:can_archive_return() end
                     function owner:archive_return() return real:archive_return() end
+                    function owner:can_archive_onfoot() return real:can_archive_onfoot() end
+                    function owner:archive_onfoot() return real:archive_onfoot() end
                     function owner:ready() return real:ready() end
                     function owner:successor(s,o,t)
                         local object,why2=real:successor(s,o,t)
@@ -498,6 +611,13 @@ function M.new(options)
     function Runtime.new_experimental_two_cycle(s,o)
         local m,why=Facade.new_experimental_two_cycle(s,o)
         w.manager=m
+        -- Older Entry callers see no direct-on-foot capability. Keep those
+        -- guarded board/ACK paths available to the compatibility suites.
+        if m and options.observed_onfoot==false then
+            m=setmetatable({observed_onfoot_policy=false},{__index=m})
+        end
+        -- options.wrap_owner(m,w) may hand the Entry a wrapper over the facade, so a case can change one answer.
+        if m and options.wrap_owner then m=options.wrap_owner(m,w) end
         if m then return m end -- Entry requires exactly one return value here.
         return nil,why
     end
@@ -506,28 +626,71 @@ function M.new(options)
         local o={admitted=true,slot=0,experimental_two_cycle=true,session_renewable=true,auto_return=true}
         -- A case may add Entry options, as main.lua adds its settings_key.
         for k,v in pairs(options.entry or {}) do o[k]=v end
-        return Entry.new(R,Runtime,Survey,o)
+        -- options.survey: the survey main.lua passes (mount_surface.lua) in place of the older one this chain was built on.
+        return Entry.new(R,Runtime,options.survey or Survey,o)
     end
     if options.storage then w.records=options.storage end
-    w.entry=w.make_entry()
+    if options.main then
+        -- options.main: the real main.lua (Test/playable_main_fixture.lua wraps it) is loaded on this SDK and makes the
+        -- Entry, the parked bike, the tick cost, the Y button and the score line itself, as the game loads the plugin.
+        -- The Entry it makes is given admitted and session_renewable true: the two lines of main.lua the beta's copy
+        -- ships changed (claude-chop/beta/20261118-c10/BMX/plugin/main.lua). w.tick then runs main's tick in place of
+        -- the Entry's step and w.after_entry; w.callbacks holds the events main subscribed to, w.parked its parked bike.
+        w.callbacks={}
+        function R.on(event,fn) assert(w.callbacks[event]==nil,"one callback per event");w.callbacks[event]=fn end
+        function R.input.bind() return true end
+        function R.menu.page(_,fn) w.menu=fn end
+        R.hud=R.hud or {}
+        function R.hud.score_line() return true end
+        if R.input.game_buttons==nil then function R.input.game_buttons() end end
+        if R.log==nil then R.log=function() end end
+        local BetaEntry={new=function(r,run,survey,o)
+            local beta=table.clone(o);beta.admitted=true;beta.session_renewable=true
+            w.parked=o.parked_bike
+            local made=table.pack(Entry.new(r,run,survey,beta))
+            w.entry=made[1]
+            return table.unpack(made,1,made.n)
+        end}
+        local modules={["./bike_runtime"]=Runtime,["./bmx_playable_entry"]=BetaEntry}
+        require("./playable_main_fixture")(R,function(name) return modules[name] or require(name) end)
+        assert(w.entry and w.parked and type(w.callbacks.tick)=="function","main made the Entry and the parked bike")
+    else
+        w.entry=w.make_entry()
+    end
 
     ---------------- One game tick ----------------
     local last_entry,last_core,last_eq
     function w.world_tick()
         if w.on_tick then w.on_tick() end
-        if w.handle and w.passive and not w.passive.terminal then w.publish() end
+        if w.handle and w.passive and not terminal(w.passive) then
+            if w.game_menu or w.interface_open or not w.focused then
+                w.passive.status,w.passive.reason="revoked",w.focused and "menu_open" or "focus_lost"
+                local current=w.capture
+                if current and current.phase~="complete" and current.phase~="releasing" then
+                    current.phase,current.reason=current.debt and "releasing" or "complete",w.passive.reason
+                    current.generation=str(tonumber(current.generation)+1);current.revision=str(tonumber(current.revision)+1)
+                    w.capture_release_at=w.now
+                end
+                sync()
+            else w.publish() end
+        end
+        sync()
         local c=w.capture
-        if c and c.phase=="waiting_neutral" and pad_zero(w.pad) then
-            c.phase,c.capturing,c.report_debt="capturing",true,true
+        -- w.capture_waits keeps an admitted capture waiting although the pad reads at rest: constructed, for a stop
+        -- by the capture watchdog with the controls at rest, which no game trial has shown.
+        if c and c.phase=="waiting_neutral" and w.sample and w.sample.neutral and not w.capture_waits then
+            c.phase,c.debt="capturing",true
             c.publications="1"
         elseif c and c.phase=="releasing" and w.now-(w.capture_release_at or w.now)>=w.release_ms
-            and not w.capture_hold then
+            and not w.capture_hold and not w.game_menu and not w.interface_open and w.focused and not w.unplugged
+            and raw_rest(raw_pad(w.pad)) and not w.source_in_flight and not c.callbacks_unknown then
             complete_capture()
         end
         local p=w.pulse
-        if p and p.mode~="held" and p.mode~="never" and not p.pressed and not p.cancelled_at and w.now-p.at>=w.press_ms then
+        if p and p.mode~="held" and p.mode~="never" and p.mode~="revoked" and p.mode~="revoked_touch" and not p.pressed
+            and not p.cancelled_at and w.now-p.at>=w.press_ms then
             p.pressed=true;log("pulse "..p.n.." pressed")
-            p.flip_at=w.now+w.flip_ms
+            if p.mode~="revoked_after" then p.flip_at=w.now+w.flip_ms end
         end
         if p and p.flip_at and w.now>=p.flip_at then
             p.flip_at=nil
@@ -539,9 +702,12 @@ function M.new(options)
         for _=1,n or 1 do
             w.now+=16;w.tick_n+=1
             w.world_tick()
-            w.entry:step(16)
-            -- What main.lua's tick runs after the Entry's step (y_button.lua), in the same order.
-            if w.after_entry then w.after_entry() end
+            if w.callbacks then w.callbacks.tick(16)
+            else
+                w.entry:step(16)
+                -- What main.lua's tick runs after the Entry's step (y_button.lua), in the same order.
+                if w.after_entry then w.after_entry() end
+            end
             local s=w.entry:status()
             local core=w.manager and w.manager:status()
             local e=core and core.equipment

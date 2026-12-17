@@ -1,8 +1,9 @@
 -- The rider's mounted posture: each tick, the reskate.skater.pose table that sets the rider's own
 -- joints (the joint places of ReSkate PR #365, upstream 8fe5d019) so that both hands hold the grips,
 -- both feet stand on the pedals as the cranks turn, and the pelvis rides over the saddle, leaning
--- toward the bars and turning a little with them. Pure maths and one call, skater.pose: nothing else
--- of the reskate API is touched, and nothing runs on require.
+-- toward the bars and turning a little with them, the torso, shoulders, neck and head held on it in
+-- one fixed shape. Pure maths and one call, skater.pose: nothing else of the reskate API is touched,
+-- and nothing runs on require.
 --
 -- Coordinates: authored bike +Y up, +Z forward, +X rider-left (bike_geometry.lua, bike_visual.lua);
 -- Hamilton quaternions {x, y, z, w}; metres and radians.
@@ -12,7 +13,8 @@
 -- skater.joint while the default skater stood still on MPR): every arm and leg joint points at its
 -- child along its own +X, an elbow or knee bends about the +Z it shares with the joint above it
 -- (positive angles fold it), and the hips have +X up the spine, +Y forward and +Z to the rider's
--- left. mounted_pose_tests.lua checks each of these against those rows. A pose is a request: it
+-- left. contrib/bmx-lab/bmx-plugin's mounted_pose_tests.lua checks each of these against those rows;
+-- this mod's Test/mounted_pose_tests.lua checks the torso (MP.TORSO_RIG). A pose is a request: it
 -- proves nothing about how the game draws it (DESIGN.md says what only the game can show).
 --
 -- skater.pose blends every joint's value in its parent's frame by the weight (pose_place.cpp
@@ -20,7 +22,14 @@
 -- part blended, so no hand, foot, elbow or knee is ever given a position here: each limb is a chain
 -- of turns from a shoulder or hip socket, and at weight 1 the chain itself ends on the grip or pedal.
 -- The one position below the hips, a pinned shoulder, is set in the hips' own frame, so during a
--- blend it moves only by the stance's difference from the animation's shoulder (about 3 cm).
+-- blend it moves only by the stance's difference from where the clavicle, itself still blending
+-- from the animation's, ends (about 3 cm from the animation's in the r3 capture); at weight 1 the
+-- posed clavicle ends on the pin.
+-- The torso is held on the hips as well: the spine, both clavicles, the neck and the head are each
+-- turned by a constant in its parent's frame (MP.TORSO_RIG), so the game's on-foot animation no
+-- longer moves the chest under the pinned shoulders, and each pinned shoulder sits on the end of its
+-- clavicle at the clavicle's rest length. They are given no position either: the game only ever turns
+-- them (trial t49's capture), so their translations stay the skeleton's own.
 --
 -- MOUNTED_POSE_QUALIFIED stays false until the pose has been seen in the game. Until then a Poser
 -- refuses and calls nothing; MP.compose (pure) works either way.
@@ -190,6 +199,19 @@ MP.JOINT_ISSUE = JOINT_ISSUE
 local KNOWN_IDS = {}
 for name, id in MP.JOINTS do KNOWN_IDS[id] = name end
 
+-- Leave the metacarpals' spread alone. The middle finger starts one
+-- joint past left_middle (284) or right_middle (54) in skater_skeleton.h.
+local FINGERS = freeze({{280, 285, 289, 293}, {59, 55, 63, 67}})
+local THUMBS = freeze({296, 51})
+for _, first in THUMBS do
+    for id = first, first + 2 do KNOWN_IDS[id] = "finger" end
+end
+for _, hand in FINGERS do
+    for _, first in hand do
+        for id = first, first + 2 do KNOWN_IDS[id] = "finger" end
+    end
+end
+
 -- side: +1 the rider's left (+X), -1 the right. The order is the order of every per-limb list below.
 local LIMBS = freeze({
     {name = "left_arm", side = 1, arm = true, upper = "left_arm", middle = "left_fore_arm", tip = "left_hand"},
@@ -213,6 +235,127 @@ MP.DEFAULT_RIG = freeze({
         left_arm = {.521470, .018800, .172796}, right_arm = {.521470, .018800, -.172796}},
     foot_slope = .515999,
 })
+-- The torso the pose holds: the spine (42 to 45), both clavicles (46 right, 275 left), the neck (101,
+-- 102) and the head (103). While these were the game's own on-foot animation, the clavicle to pinned
+-- upper arm link (16.8 cm at rest) read 0.79 to 1.19 of its rest length over trial t48's ride and with
+-- the bike standing in t49, and 1.39 to 1.61 for about half a second at each of t49's three hops, the
+-- chest turning up to 21 degrees against the hips at up to 2.7 degrees a tick (TRIAL_BODY): the arms
+-- and body stretched.
+--
+-- What was measured: trial t49's capture (BmxBeta_20261115_t49 collect-134725, TRIAL_JOINTS, 337
+-- samples of the joints' world places at 2 Hz, on foot standing and walking, then on the bike standing,
+-- hopping, rolling, braking and turning). In every sample each of these nine joints keeps its local
+-- translation under its parent to within 0.19 mm, what the log's rounding of places to 0.1 mm gives,
+-- while the game turns it: the game only ever turns them. So only turns are posed, and `rest` (the mean
+-- translations) is for the checks below and the tests. Read as Hamilton {x, y, z, w}, as this module
+-- reads every joint, the pinned upper arms land within 0.17 mm of DEFAULT_RIG.roots in the hips' frame;
+-- read the other way they land 30 cm or more off, so the convention is the module's. The axes, from
+-- the same samples: each spine and neck joint points at its child along its own +X, and its +Z lies
+-- along the hips' +Z, the rider's left (the walking velocity crossed with it points up in all 39
+-- walking samples): on the bike the spine's +Z stays within 9 degrees of the hips'. So +Y is forward,
+-- and the game bends these joints mostly about +Z, positive folding forward. The head's +Y is the face:
+-- walking, its level part lies along the velocity (mean cosine .99). A clavicle's +X runs to its upper arm,
+-- which sits 168.45 mm along it on both sides, and the two sides are near mirrors across the hips'
+-- midplane: as a quaternion the mirror is {-x, -y, z, w}, and the standing clavicles agree with it to
+-- 5.7 degrees. These rest lengths are one rider body in one outfit.
+--
+-- Why each turn is what it is (degrees about the joint's own +Z, from the standing means on foot):
+-- * The spine is the standing curve made symmetric, with no twist and no side bend. 42, 43 and 44 (21,
+--   -18, -8; standing 19.1, -17.4, -7.0) are the best on a half-degree grid over the ranges the capture
+--   showed, by each bend's distance from its standing mean as a share of its range; 45 (23.9323;
+--   standing 28.7) is then solved, to four places, so that the right clavicle's end lands on its pin at
+--   the rest length. That leaves the lower back 1.9 degrees further forward and the chest 4.8
+--   straighter than standing, and the chest 18.9 degrees forward of the hips (16.0 to 46.3 in the
+--   capture).
+-- * The clavicles are the standing ones, the right averaged with the mirrored left, then swung 2.0
+--   degrees by the least turn that aims the clavicle's +X at the pin. The left is the right mirrored.
+--   Both ends sit 0.003 mm from their pins (DEFAULT_RIG.roots).
+-- * The neck holds the head level at the seated lean (.55 rad): its +Y, the face, horizontal and along
+--   the bike's forward. 101, 102 and 103 (-2.924, -30.772, -16.749; standing 15.8, -18.2, -0.2) each go
+--   the same share, .954, of the way from their standing angles to the most extended the capture shows.
+--   Each is inside its own captured range, but the neck as a whole bends 50.4 degrees back against the
+--   chest, more than the 37 the capture ever showed: the idle head looks about 16 degrees down and the
+--   seated hips lean 31.5 degrees forward, so a level head needs it.
+--
+-- What the game showed (trial t50, the same numbers, TRIAL_BODY): over 345 logged rows at full weight,
+-- one every sixth tick, about 2,070 ticks (standing, three hops, rolling, a brake, a full-lock turn, a
+-- brake; the per-tick 5 s summaries agree) the clavicle links read 0.998 to
+-- 1.000 on the left and 1.000 to 1.002 on the right, the chest stayed at one angle to the hips (7.3
+-- degrees from its first reads, 0.00 a tick), the hands stayed within 0.1 cm of their grips (0.7 at full
+-- lock, as before) and the feet within 0.1 cm of the pedals. While the mount blends in (0.25 s) the links
+-- still stray: 0.978 to 1.021 in the lines logged.
+MP.TORSO_RIG = freeze({
+    source = "BmxBeta_20261115_t49 collect-134725 TRIAL_JOINTS (state 504 on foot, then the BMX pose)",
+    order = {42, 43, 44, 45, 46, 275, 101, 102, 103},
+    parents = {[42] = 7, [43] = 42, [44] = 43, [45] = 44, [46] = 45, [275] = 45, [101] = 45, [102] = 101, [103] = 102},
+    rest = {[42] = {.091166, -.023884, 0}, [43] = {.069736, 0, 0}, [44] = {.093536, 0, 0}, [45] = {.187548, 0, 0},
+        [46] = {.128878, .072658, -.025930}, [275] = {.128878, .072658, .025930},
+        [101] = {.139631, 0, 0}, [102] = {.078083, 0, 0}, [103] = {.063738, 0, 0}},
+    -- About each joint's own +Z, in degrees.
+    bend_degrees = {[42] = 21, [43] = -18, [44] = -8, [45] = 23.9323, [101] = -2.924, [102] = -30.772, [103] = -16.749},
+    -- In the chest's (45's) frame; the left is its mirror across the hips' midplane, {-x, -y, z, w}
+    -- (the capture's two standing clavicles are mirrored so to within 5.7 degrees).
+    right_clavicle = {-.113137, .755160, -.213723, .609307},
+    -- The upper arm's place under its clavicle, along the clavicle's +X (168.45 mm both sides).
+    upper_arm_rest = .168449,
+    -- What the same 337 samples showed, for the tests: each spine and neck bend's range, 2 atan2(z, w) of
+    -- its local rotation; each clavicle's mean local rotation standing on foot (the 194 samples before the
+    -- mount with the root under 0.3 m/s) and the furthest any sample turned from it; the head's +X
+    -- against the chest's and the chest's against the hips', signed about their +Z.
+    captured = {
+        bend_degrees = {[42] = {15.0, 38.4}, [43] = {-22.1, -8.7}, [44] = {-11.1, -.3}, [45] = {17.1, 33.7},
+            [101] = {-3.8, 30.0}, [102] = {-31.5, -9.9}, [103] = {-17.7, 10.4}},
+        clavicle_standing = {[46] = {-.0831, .7568, -.1883, .6204}, [275] = {-.1174, .7583, .2190, -.6027}},
+        clavicle_departure_degrees = {[46] = 12.3, [275] = 40.5},
+        head_against_chest_degrees = {-37.0, 19.3},
+        chest_against_hips_degrees = {16.0, 46.3},
+    },
+})
+local TORSO_TURNS = {}
+for id, deg in MP.TORSO_RIG.bend_degrees do TORSO_TURNS[id] = axis_angle({0, 0, 1}, deg * PI / 180) end
+do
+    local c = normalized(MP.TORSO_RIG.right_clavicle)
+    TORSO_TURNS[46], TORSO_TURNS[275] = c, {-c[1], -c[2], c[3], c[4]}
+end
+-- Each torso joint's place in the hips' own frame, and where each clavicle puts its upper arm.
+local TORSO_FRAMES = {[7] = {p = {0, 0, 0}, q = {0, 0, 0, 1}}}
+for _, id in MP.TORSO_RIG.order do
+    local up = TORSO_FRAMES[MP.TORSO_RIG.parents[id]]
+    TORSO_FRAMES[id] = {p = add(up.p, turn(up.q, MP.TORSO_RIG.rest[id])), q = normalized(multiply(up.q, TORSO_TURNS[id]))}
+end
+local function clavicle_end(id) return add(TORSO_FRAMES[id].p, turn(TORSO_FRAMES[id].q, {MP.TORSO_RIG.upper_arm_rest, 0, 0})) end
+local TORSO_ENDS = {left_arm = clavicle_end(275), right_arm = clavicle_end(46)}
+MP.TORSO_TURNS = freeze(table.clone(TORSO_TURNS))
+MP.TORSO_ENDS = freeze(table.clone(TORSO_ENDS))
+do
+    local frames = {}
+    for id, f in TORSO_FRAMES do frames[id] = {p = table.clone(f.p), q = table.clone(f.q)} end
+    MP.TORSO_FRAMES = freeze(frames)
+end
+-- Round nineteen (R1-S0): the torso bent for one compose. extra[id], for the spine (42 to 45) and the neck (101 to
+-- 103), is a turn in that joint's own frame after its constant one, nil for none; the clavicles ride on 45 as they
+-- are. Returns each joint's turn as sent, its frame in the hips' frame, and where each clavicle now ends (the pinned
+-- shoulders follow it). compose calls this only when some extra turn is not nil, so a default compose sends the
+-- load-time constants above; with no extra turn it rebuilds those constants (the tests compare them to 1e-9).
+local TORSO_BENDABLE = {[42] = true, [43] = true, [44] = true, [45] = true, [101] = true, [102] = true, [103] = true}
+local function torso_bent(extra)
+    local turns, frames = {}, {[7] = {p = {0, 0, 0}, q = {0, 0, 0, 1}}}
+    for _, id in MP.TORSO_RIG.order do
+        local t = TORSO_TURNS[id]
+        local e = TORSO_BENDABLE[id] and extra[id] or nil
+        if e then t = normalized(multiply(t, e)) end
+        turns[id] = t
+        local up = frames[MP.TORSO_RIG.parents[id]]
+        frames[id] = {p = add(up.p, turn(up.q, MP.TORSO_RIG.rest[id])), q = normalized(multiply(up.q, t))}
+    end
+    local function ends(id) return add(frames[id].p, turn(frames[id].q, {MP.TORSO_RIG.upper_arm_rest, 0, 0})) end
+    return turns, frames, {left_arm = ends(275), right_arm = ends(46)}
+end
+function MP.torso_frames(extra)
+    if extra ~= nil and type(extra) ~= "table" then return nil, "the torso's extra turns are a table by joint" end
+    return torso_bent(extra or {})
+end
+for _, id in MP.TORSO_RIG.order do KNOWN_IDS[id] = "torso" end
 -- The hips' rest frame in bike space: their +X up, +Y forward, +Z left (bmx_rider_pose.h uses the
 -- same {.5, .5, .5, .5}; the capture's hips are within 7 degrees of it).
 local HIPS_REST = {.5, .5, .5, .5}
@@ -227,7 +370,12 @@ local S = G0.scale
 MP.STANCE = freeze({
     hip_height = .9578988338, hip_z = -.2877711058,
     lean = .55, follow_bars = .35, crouch = 0,
-    elbow_pole = {.12, -1.70, -.05}, -- left arm; mirrored for the right: down, a little out and back
+    -- Elbows down and slightly back leave the near wrist more room to follow the grip in a tight turn.
+    elbow_pole = {.08, -1.70, -.20}, -- left arm; mirrored for the right
+    -- Round nineteen's riding stance (rider_body.lua): the elbows bent out to the sides, the elbow pole blended toward
+    -- this by the rider's stance field (0 seated, as above, to 1 standing on the pedals). Settled by the stance sweep
+    -- (Test/rider_body_tests.lua). A shift up and over the bars adds its own adjustment below.
+    stance_elbow_pole = {.50, -1.30, -.25},
     knee_pole = {0, 0, 1}, wrist_slope = .30, forearm_twist_share = .5,
     seat_clearance = .03, max_fit = .15, foot_fore_aft = 0,
     -- bmx_rider_pose.h rejects a knee at or under 50 degrees (and from 176 straight).
@@ -237,6 +385,26 @@ MP.STANCE = freeze({
     -- A hand holds a spinning bar, and a foot a whipping pedal, only this far from where they were;
     -- over the next hold_ramp it lets go (see contacts).
     barspin_hold = .3, tailwhip_hold = .1, hold_ramp = .3,
+    -- Round nineteen (R1-S1): the Invert's body inside the lay-over, by p = |trick_roll| / (pi/2), 0 to 1, the share of
+    -- the lay-over drawn (bike_visual.lua rolls the whole drawn bike and rider by trick_roll about the hips). Followed
+    -- directly, with no spring, so the body is the plain pose again on the step the roll clears. invert_counter is the
+    -- counter-roll C of the torso against the lay-over, radians at p = 1, about the bike's forward axis and shared over
+    -- the spine 42 to 45 by invert_body.spine; the neck rolls a further neck_roll of C (on 101), pitches the head down
+    -- by head_pitch shared over 101 to 103 by neck, and yaws it head_yaw toward the low side (on 103), all three by
+    -- smoothstep(p); the high arm's elbow pole goes pole out and up and the low arm's pole down and out by p. Ours, from
+    -- how a rider holds a lay-out: chest and head nearer upright than the bike, eyes on the landing, both hands on.
+    -- The judge's starting numbers (C 20 degrees, up to 35); C is the sweeps': the largest up to 35 degrees that keeps
+    -- every hand and foot on its grip or pedal with no fit, no limb clamped and the wrist within max_wrist_bend at
+    -- lay-overs 0, 45 and 90 degrees, steer -0.3, 0 and 0.3, 72 crank phases, seated and in the riding stance
+    -- (Test/rider_body_tests.lua, 31 degrees), and that keeps the fit suite's Invert (the drawn steer to 0.56, the
+    -- bars swept lock to lock through a tapped Invert) within 1 mm out and back a tick and its hips on the pivot: 16
+    -- degrees (0.95 mm; 17 gave 1.00, 20 gave 1.16, 25 gave 1.4 and 31 a fit of 1.5 mm at steer 0.56). The judge's
+    -- knee tuck (the hips down .05 and forward .02 by p) is not drawn: any of it, down to 1 cm, took the thighs and
+    -- shins nearer the bars, the saddle or the frame than at rest by more than the fit suite's 1 mm (1 cm down and
+    -- forward: the knees 1.04 cm nearer the bars), so the sweep holds it at none.
+    invert_counter = 16 * PI / 180,
+    invert_body = {spine = {[42] = .15, [43] = .25, [44] = .30, [45] = .30}, neck_roll = .3,
+        head_pitch = 20 * PI / 180, neck = {[101] = .3, [102] = .3, [103] = .4}, head_yaw = 15 * PI / 180, pole = .4},
 })
 MP.CONTACTS = freeze({
     grip_outward = {left = {.9426919343452176, .11310901153299041, -.31390805728828},
@@ -258,6 +426,45 @@ MP.CONTACTS = freeze({
     hand_free = {.08, .12, -.08},
     foot_free = {x = .2792422, above_bottom_bracket = .43, behind_bottom_bracket = .08},
 })
+-- Where a released hand or foot goes instead of hand_free or foot_free when a trick names a target: the
+-- articulation's left_hand_target, right_hand_target, left_foot_target and right_foot_target are nil or a
+-- name here, never a point, and that limb's release blends it in as it blends hand_free and foot_free:
+-- 0 the grip or pedal, 1 the target (a hand target eased by the release, see contacts). Our own numbers,
+-- from the round seventeen design prototype (codex-reports round17-20261128 design-b,
+-- mounted_pose_proto.lua and pose_proto_out.txt), in the bike's own frame, x for the left limb and
+-- mirrored for the right.
+-- hover, the Crankflip's feet, counted as foot_free is (the sole's height): the ankle 0.24 m out, 0.29
+-- above (the sole 0.20) and 0.02 behind the bottom bracket, so the cranks turn between the feet; the
+-- 0.24 m out is what keeps sole and pedal apart (7.3 cm at the least once a foot is off, 2.7 from half
+-- off). The design had the ankle at 0.25: there, with the cranks started 60 degrees off level, a knee
+-- turned 2.2 degrees back on one tick as the foot came off a pedal turning back under it (the suite's
+-- limit is 2); 0.29 gave 1.41 at the most over 72 start phases and re-grips of 2 to 4 steps (coder-m's
+-- probe, round seventeen).
+-- behind, the Suicide No Hander's hands: the palm goes from the grip out round the side through
+-- waypoint to the point, a quadratic curve in the release, so it never passes through the rider; in the
+-- prototype, straight there, the forearm went 8.5 cm into the torso and the elbow flipped 168 degrees
+-- (without the pole and the turn below, at the design's point). The elbow pole goes
+-- by the release to elbow_pole, out and back, and the hand turns to knuckles_down with its palm toward
+-- the midline (+Z across the rider to the right, for both hands): without the pole and the turn the
+-- elbow flipped 165 degrees in a tick as the hand went behind the shoulder. Behind the hips (0.62 m from
+-- the shoulder) is past the arm's 0.57, and so was the design's point (0.14, 1.00, -0.50), by 1.4 cm:
+-- the fit moved the hips up to 1.2 cm a tick as the hands went. 2 cm higher and 4 cm further forward,
+-- at the small of the back and still 4 cm behind it, the arms reach with the hips still (fit 0, the
+-- forearms 4.6 cm off the torso line against 2.5; coder-m's probe, round seventeen).
+MP.POSE_TARGETS = freeze({
+    -- The One Footer lifts one sole 30 cm above the bottom bracket. At the
+    -- 43 cm whip height its knee folded across the planted leg on high cranks.
+    foot = {hover = {x = .24, above_bottom_bracket = .20, behind_bottom_bracket = .02},
+        one_footer = {x = .2792422, above_bottom_bracket = .30, behind_bottom_bracket = .08}},
+    hand = {behind = {waypoint = {.50, 1.12, -.10}, point = {.14, 1.02, -.46}, elbow_pole = {.7, -.2, -.7},
+        knuckles_down = {0, -.7, -.7}, palm_across = {-1, 0, 0}}},
+})
+-- Each hand target's turn of the hand in the bike's frame, made once from its two authored axes.
+local HAND_TARGET_TURNS = {}
+for name, t in MP.POSE_TARGETS.hand do
+    local x = unit(t.knuckles_down)
+    HAND_TARGET_TURNS[name] = from_axes(x, cross(t.palm_across, x), t.palm_across)
+end
 
 ------------------------------------------------------------------- inputs
 local function geometry_of(g)
@@ -332,13 +539,13 @@ local function rig_of(o)
 end
 
 local OPTION_FIELDS = {lean = true, crouch = true, follow_bars = true, forearm_twist_share = true, wrist_slope = true,
-    foot_fore_aft = true, pin_shoulders = true, elbow_pole = true, knee_pole = true, seat_clearance = true,
+    foot_fore_aft = true, pin_shoulders = true, elbow_pole = true, stance_elbow_pole = true, knee_pole = true, seat_clearance = true,
     max_fit = true, min_knee = true, max_wrist_bend = true, barspin_hold = true, tailwhip_hold = true, hold_ramp = true,
-    rig = true, geometry = true, head = true, shown = true, blend_in = true, blend_out = true}
+    rig = true, geometry = true, head = true, shown = true, blend_in = true, blend_out = true, invert_counter = true}
 local NUMBER_OPTIONS = {lean = {0, 1.2}, crouch = {0, .3}, follow_bars = {0, 1}, forearm_twist_share = {0, 1},
     wrist_slope = {0, .8}, foot_fore_aft = {-.15, .15}, seat_clearance = {0, .2}, max_fit = {0, .3},
     min_knee = {.35, 1.6}, max_wrist_bend = {.2, PI}, barspin_hold = {0, PI}, tailwhip_hold = {0, PI},
-    hold_ramp = {.05, 1}, blend_in = {.01, 5}, blend_out = {.01, 5}}
+    hold_ramp = {.05, 1}, blend_in = {.01, 5}, blend_out = {.01, 5}, invert_counter = {0, PI / 4}}
 local SHOWN = {everyone = true, others = true, me = true}
 -- The tables MP.options made. They are frozen, so a validated table cannot change after its checks
 -- and passes through again as it is; anything else is checked.
@@ -364,7 +571,9 @@ function MP.options(o)
     out.pin_shoulders = o.pin_shoulders ~= false
     out.elbow_pole = o.elbow_pole == nil and table.clone(St.elbow_pole) or vec3(o.elbow_pole, 10)
     out.knee_pole = o.knee_pole == nil and table.clone(St.knee_pole) or vec3(o.knee_pole, 10)
+    out.stance_elbow_pole = o.stance_elbow_pole == nil and table.clone(St.stance_elbow_pole) or vec3(o.stance_elbow_pole, 10)
     if not out.elbow_pole or not unit(out.elbow_pole) then return nil, "option elbow_pole is a direction" end
+    if not out.stance_elbow_pole or not unit(out.stance_elbow_pole) then return nil, "option stance_elbow_pole is a direction" end
     if not out.knee_pole or not unit(out.knee_pole) then return nil, "option knee_pole is a direction" end
     local why
     out.rig, why = rig_of(o.rig)
@@ -377,7 +586,7 @@ function MP.options(o)
         local h = o.head
         if type(h) ~= "table" then return nil, "option head is {rotation, follow}" end
         for k in h do if k ~= "rotation" and k ~= "follow" then return nil, "unknown head field " .. tostring(k) end end
-        -- The head's own axes were not in the capture, so only a rotation calibrated in the rider's
+        -- The head's own axes were not in the r3 capture, so only a rotation calibrated in the rider's
         -- frame (MP.rider_rotation from a standing read) can aim it.
         local q = quat(h.rotation)
         if not q then return nil, "the head needs its calibrated rotation in the rider's frame {x, y, z, w}" end
@@ -390,8 +599,17 @@ function MP.options(o)
     return out
 end
 
+-- crankflip is a Crankflip's turn of the drawn cranks on top of crank_phase (trick_adapter's crank channel,
+-- -pi to pi); the physics crank_phase never carries it. Its bound is the spins' own.
+-- trick_roll is the Invert's drawn roll (Ride's pose.trick_roll, 0 to pi/2): Core already poses the rider on the frame
+-- bike_visual turns by it; round nineteen passes it here as well, so the rider's own body can bend inside the lay-over
+-- (R1-S1: STANCE.invert_counter and invert_body, read in compose through invert_of); a pose with a roll composes in
+-- full (MEMO_ZERO below). Its bound is half a turn.
 local ARTICULATION = {steer = .9, crank_phase = 1e6, barspin = 8 * PI, tailwhip = 8 * PI,
-    movement_bike_pitch = 4 * PI, movement_bike_roll = 4 * PI}
+    movement_bike_pitch = 4 * PI, movement_bike_roll = 4 * PI, crankflip = 8 * PI, trick_roll = PI}
+-- The limb target fields and the MP.POSE_TARGETS kind each names.
+local TARGET_FIELDS = {left_hand_target = "hand", right_hand_target = "hand", left_foot_target = "foot",
+    right_foot_target = "foot"}
 -- How far the whole bike is drawn lifted along its own up and shifted along its own forward, in
 -- metres, as bike_visual.lua's movement_bike_lift and movement_bike_shift: Ride lifts it while a
 -- wheel's ray reads it down in the ground, and shifts it so the other wheel stays where it is.
@@ -404,6 +622,7 @@ local function articulation_of(a)
     if type(a) ~= "table" then return nil, "no articulation: crank_phase is needed" end
     local known = {movement_bike_lift = true, movement_bike_shift = true}
     for _, k in RELEASES do known[k] = true end
+    for k in TARGET_FIELDS do known[k] = true end
     for k in a do if ARTICULATION[k] == nil and not known[k] then return nil, "unknown articulation field " .. tostring(k) end end
     if a.crank_phase == nil then return nil, "the articulation has no crank_phase" end
     local out = {}
@@ -431,13 +650,22 @@ local function articulation_of(a)
         if not finite(x) or x < 0 or x > 1 then return nil, "articulation " .. k .. " is 0 to 1" end
         out[k] = x
     end
+    for k, kind in TARGET_FIELDS do
+        local name = a[k]
+        if name ~= nil and (type(name) ~= "string" or MP.POSE_TARGETS[kind][name] == nil) then
+            return nil, "articulation " .. k .. " is nil or a " .. kind .. " target's name"
+        end
+        out[k] = name
+    end
     return out
 end
 
 -- standing, 0 to 1, is how far the rider is up off the saddle: standing, the hips may go as far as
 -- STANDING_REACH behind its back edge, as a rider's do with arms straight in a manual.
 local STANDING_REACH = .40
-local RIDER_FIELDS = {crouch = true, lean = true, hip_offset = true, standing = true}
+-- stance, 0 to 1 (round nineteen, rider_body.lua), is how far the rider is in the riding stance: only the elbow pole
+-- reads it, blended from elbow_pole toward stance_elbow_pole; the hips, lean and standing come in the other fields.
+local RIDER_FIELDS = {crouch = true, lean = true, hip_offset = true, standing = true, stance = true, manual_pitch = true}
 local function rider_of(r, o)
     if r == nil then r = {} end
     if type(r) ~= "table" then return nil, "rider is not a table" end
@@ -452,7 +680,11 @@ local function rider_of(r, o)
     if not hip then return nil, "the rider's hip_offset is a finite offset within 0.5 m on each axis" end
     local standing = r.standing == nil and 0 or r.standing
     if not finite(standing) or standing < 0 or standing > 1 then return nil, "the rider's standing is 0 to 1" end
-    return {crouch = crouch, lean = lean, hip_offset = hip, standing = standing}
+    local stance = r.stance == nil and 0 or r.stance
+    if not finite(stance) or stance < 0 or stance > 1 then return nil, "the rider's stance is 0 to 1" end
+    local pitch = r.manual_pitch == nil and 0 or r.manual_pitch
+    if not finite(pitch) or pitch < 0 or pitch > PI / 6 then return nil, "manual pitch must be between 0 and 30 degrees" end
+    return {crouch = crouch, lean = lean, hip_offset = hip, standing = standing, stance = stance, manual_pitch = pitch}
 end
 
 -- How far the resting hips stand in front of the default saddle's back edge, along the bike: the most a
@@ -534,14 +766,18 @@ MP.hold_release = hold_release
 -- only with a tailwhip, and then the whole bike pitches and rolls about the steering pivot, lifts
 -- along its own up and shifts along its own forward. Each hand and foot then goes `release` of the
 -- way from its part to where bmx_rider_pose.h puts a released one (MP.CONTACTS hand_free and
--- foot_free), in place and in turn.
+-- foot_free), or to the target the articulation names (MP.POSE_TARGETS), in place and in turn.
 local function contacts(frame, a, g, o)
     local q, root = frame.rotation, frame.root
     local whole = multiply(axis_angle({0, 0, 1}, a.movement_bike_roll), axis_angle({1, 0, 0}, a.movement_bike_pitch))
     local steered = axis_angle(g.steering_axis, a.steer)
     local bars = axis_angle(g.steering_axis, a.steer + a.barspin)
     local tail = axis_angle(g.steering_axis, a.tailwhip)
-    local cranks = axis_angle({1, 0, 0}, a.crank_phase)
+    -- A Crankflip turns the drawn cranks on, as bike_visual draws them: taken in whole turns from 0, so a
+    -- whole turn draws exactly as none and 0 leaves crank_phase's own numbers.
+    local crank = a.crank_phase
+    if a.crankflip ~= 0 then crank += a.crankflip % (2 * PI) end
+    local cranks = axis_angle({1, 0, 0}, crank)
     local carried = {0, a.movement_bike_lift, a.movement_bike_shift}
     local function about(r, p, pivot) return add(pivot, turn(r, sub(p, pivot))) end
     -- A point of the bike where bike_visual draws it once the whole bike has moved.
@@ -549,7 +785,8 @@ local function contacts(frame, a, g, o)
     local function world(p) return add(root, turn(q, p)) end
     local out = {grips = {}, palms = {}, hands = {}, wrists = {}, spindles = {}, ankles = {}, feet = {},
         platforms = {}, grips_neutral = {}, local_grips = {}, releases = {}, holds = {}, free_palms = {},
-        free_hands = {}, free_ankles = {}, free_feet = {}, held_hands = {}, held_feet = {}, palm_offsets = {}, whole = whole}
+        free_hands = {}, free_ankles = {}, free_feet = {}, held_hands = {}, held_feet = {}, held_ankles = {}, palm_offsets = {}, whole = whole,
+        toward = {}}
     local C = MP.CONTACTS
     local bar_hold = hold_release(a.barspin, o.barspin_hold, o.hold_ramp)
     local tail_hold = hold_release(a.tailwhip, o.tailwhip_hold, o.hold_ramp)
@@ -576,10 +813,29 @@ local function contacts(frame, a, g, o)
         local free_hand = normalized(multiply(multiply(q, steered), hand_local))
         local given = math.max(a.barspin_release, side > 0 and a.release_left_hand or a.release_right_hand)
         local r = math.max(given, bar_hold)
-        out.releases[i], out.holds[i] = r, bar_hold
+        -- How far the hand goes to its free place: the release itself, or eased by it for a named target.
+        local toward = r
+        local hand_target = side > 0 and a.left_hand_target or a.right_hand_target
+        if hand_target then
+            -- The named target's curve: from the grip at 0, near the waypoint half way, at the point at 1, and
+            -- the hand taken that far along it, turned and its elbow pole moved (compose) as far. Eased out by
+            -- the release (r(2 - r): no speed left at 1), so the hand comes to rest at the point however the
+            -- release arrives: a tapped pose reaches 1 on its entry's last step and starts back on the next.
+            -- With the release taken as it is (as hand_free is) a forearm turned 18 degrees back on that tick
+            -- (the suite's limit is 2); eased out, 1.2 degrees, the wrist going at most 18 cm a tick (a
+            -- smoothstep ease, flat at both ends, gave 3.4 degrees and 22 cm; coder-m's probe, the release the
+            -- smoothstep of the entry's and the recovery's time).
+            toward = r * (2 - r)
+            local T = MP.POSE_TARGETS.hand[hand_target]
+            local w, p = T.waypoint, T.point
+            free_palm = world(add(add(mul(grip, (1 - toward) * (1 - toward)), mul({side * w[1], w[2], w[3]},
+                2 * toward * (1 - toward))), mul({side * p[1], p[2], p[3]}, toward * toward)))
+            free_hand = normalized(multiply(q, HAND_TARGET_TURNS[hand_target]))
+        end
+        out.releases[i], out.holds[i], out.toward[i] = r, bar_hold, toward
         out.held_hands[i], out.free_palms[i], out.free_hands[i] = held_hand, free_palm, free_hand
-        out.palms[i] = lerp(out.grips[i], free_palm, r)
-        out.hands[i] = slerp(held_hand, free_hand, r)
+        out.palms[i] = lerp(out.grips[i], free_palm, toward)
+        out.hands[i] = slerp(held_hand, free_hand, toward)
         out.palm_offsets[i] = {C.palm_reach, 0, side * (C.grip_radius + C.palm_gap)}
         out.wrists[i] = sub(out.palms[i], turn(out.hands[i], out.palm_offsets[i]))
         -- Pedal and foot: the spindle turns with the cranks; the ankle stands ankle_from_sole above
@@ -599,12 +855,21 @@ local function contacts(frame, a, g, o)
         -- not cycling with the cranks or chasing the frame through a whip, the sole level with the bike.
         local bb = g.bottom_bracket
         local Fr = C.foot_free
-        local free_ankle = world({side * Fr.x, bb[2] + C.ankle_from_sole + Fr.above_bottom_bracket, bb[3] - Fr.behind_bottom_bracket})
+        local foot_target = a[side > 0 and "left_foot_target" or "right_foot_target"]
+        if foot_target then Fr = MP.POSE_TARGETS.foot[foot_target] end
+        -- Tuck the heels behind the passing saddle even when the rider is still
+        -- rising out of the seat. The ankle lerp below scales the outward arc by
+        -- release again, so it peaks at 3.75 cm and vanishes at both ends.
+        local whip = a.tailwhip_release > 0
+        local arc = whip and .15 * (1 - a.tailwhip_release) or 0
+        local free_ankle = world({side * (Fr.x + arc), bb[2] + C.ankle_from_sole + Fr.above_bottom_bracket,
+            bb[3] - Fr.behind_bottom_bracket - (whip and .20 or 0)})
         local free_foot = normalized(multiply(q, foot_local))
         local given_foot = math.max(a.tailwhip_release, side > 0 and a.release_left_foot or a.release_right_foot)
         local rf = math.max(given_foot, tail_hold)
         out.releases[i + 2], out.holds[i + 2] = rf, tail_hold
         out.held_feet[i], out.free_ankles[i], out.free_feet[i] = held_foot, free_ankle, free_foot
+        out.held_ankles[i] = held_ankle
         out.ankles[i] = lerp(held_ankle, free_ankle, rf)
         out.feet[i] = slerp(held_foot, free_foot, rf)
         out.platforms[i] = platform
@@ -664,14 +929,120 @@ local function place(pose, id, position, rotation, relative_to)
     if rotation then p.rotation = {rotation[1], rotation[2], rotation[3], rotation[4]} end
     p.relative_to = relative_to
     -- keep_children is false on every joint: each placed joint's children must ride with it (the
-    -- spine and head with the hips, the fingers with a hand, the toes with a foot).
+    -- spine and head with the hips, knuckles with a hand, toes with a foot).
     pose[id] = {place = p, keep_children = false}
 end
 
+-- Local Y runs across the palm. Curl toward the palm on opposite sides
+-- of that axis. The longer middle finger bends farther round the tube.
+-- Follow the same release as the palm, including the automatic release
+-- when the bars turn, so a catch closes each hand independently.
+local CLOSED = freeze({82, 90, 50})
+local MIDDLE = freeze({88, 95, 55})
+local OPEN = freeze({12, 15, 8})
+local function curl(pose, hand, release)
+    local sign = hand == 1 and -1 or 1
+    -- Unhook the tip before the hand rises. Opening the base first
+    -- took the thumb through the grip in the hand model.
+    local thumb = THUMBS[hand]
+    local early = 1 - (1 - release) ^ 7
+    local late = smooth(math.max(0, (release - .25) / .75))
+    local opposition = multiply(axis_angle({0, 1, 0}, sign * math.rad(96 - 58 * late)),
+        multiply(axis_angle({0, 0, 1}, math.rad(48 - 14 * late)), axis_angle({1, 0, 0}, -sign * math.rad(75))))
+    place(pose, thumb, nil, opposition, nil)
+    place(pose, thumb + 1, nil, axis_angle({0, 0, 1}, math.rad(-60 + 44 * early)), nil)
+    place(pose, thumb + 2, nil, axis_angle({0, 0, 1}, math.rad(-32 + 20 * early)), nil)
+    for index, first in FINGERS[hand] do
+        local bends = index == 2 and MIDDLE or CLOSED
+        for link, held in bends do
+            local angle = math.rad(held + release * (OPEN[link] - held)) * sign * .5
+            local q = {0, math.sin(angle), 0, math.cos(angle)}
+            pose[first + link - 1] = {place = {rotation = q}, keep_children = false}
+        end
+    end
+end
+
+-- Both ends of the motion are fixed in each finger's parent frame.
+-- Reuse these immutable places even when the wrists move in the world.
+local function hand_shape(hand, release)
+    local out = {}
+    curl(out, hand, release)
+    return freeze(out)
+end
+local HELD = {hand_shape(1, 0), hand_shape(2, 0)}
+local RELAXED = {hand_shape(1, 1), hand_shape(2, 1)}
+local function fingers(pose, hand, release)
+    local shape = release == 0 and HELD[hand] or release == 1 and RELAXED[hand]
+    if shape then
+        for id, joint in shape do pose[id] = joint end
+    else
+        curl(pose, hand, release)
+    end
+end
+
 -- input = {bike = {root | center_of_mass, rotation}, articulation = {crank_phase, steer, barspin,
--- tailwhip, movement_bike_pitch, movement_bike_roll, movement_bike_lift, movement_bike_shift, and the
--- releases}, rider = {crouch, lean, hip_offset}, skater_root = point?}. Returns the plan {pose,
--- count, planned, targets, diagnostics} or nil and why. Pure.
+-- tailwhip, movement_bike_pitch, movement_bike_roll, movement_bike_lift, movement_bike_shift, the
+-- releases, crankflip and the four limb target names}, rider = {crouch, lean, hip_offset}, skater_root =
+-- point?}. Returns the plan {pose, count, planned, targets, diagnostics} or nil and why. Pure.
+--
+-- The torso's extra turns for one compose (round nineteen, R1-S0): nil, the one fixed shape, or a table of turns by
+-- joint for torso_bent (the spine 42 to 45 and the neck 101 to 103, each in its own frame after its constant turn).
+-- A motion that bends it returns its table here only while it is not zero, so every other compose keeps the
+-- constants; whatever it reads must be in the memo's key or in MEMO_ZERO.
+--
+-- The Invert's body (R1-S1): the share p of the lay-over drawn, 0 to 1, and the side the bike lays to (1 when
+-- trick_roll is positive: the bike's +Y toward its -X, the rider's right, so his left side is up). 0 and 1 with no
+-- roll, so nothing below runs.
+local function invert_of(a)
+    local roll = a.trick_roll
+    if roll == 0 then return 0, 1 end
+    return clamp(math.abs(roll) / (PI / 2), 0, 1), roll > 0 and 1 or -1
+end
+-- The Invert's torso: the spine turned back against the lay-over about the bike's forward axis by o.invert_counter
+-- times p, shared over 42 to 45; the neck a further neck_roll of it on 101; the head pitched down over 101 to 103 and
+-- yawed toward the low side on 103 by smoothstep(p). Each turn is in its joint's own frame after its constant one
+-- (torso_bent): the bike's forward axis there is the one in the unbent frames, since a turn about that axis leaves it
+-- where it was for every joint above, and only 42 to 45 and 101 turn about it, before any pitch.
+local function torso_extra_of(a, rider, o, hips_local)
+    local p, side = invert_of(a)
+    local B = MP.STANCE.invert_body
+    -- Follow the road as the front wheel rises. Only the neck bends, so the
+    -- shoulders and wrists still follow the bars. An invert takes over as it rolls in.
+    if p == 0 then
+        if rider.manual_pitch == 0 then return nil end
+        local neck = {}
+        for id, share in B.neck do neck[id] = axis_angle({0, 0, 1}, rider.manual_pitch * share) end
+        return neck
+    end
+    local counter = -side * o.invert_counter * p
+    local eased = smooth(p)
+    -- The bike's forward in the hips' own frame.
+    local forward = turn(conjugate(hips_local), {0, 0, 1})
+    local extra = {}
+    local function about_forward(id, angle)
+        return axis_angle(turn(conjugate(TORSO_FRAMES[id].q), forward), angle)
+    end
+    for id, share in B.spine do extra[id] = about_forward(id, counter * share) end
+    for id, share in B.neck do
+        local pitch = axis_angle({0, 0, 1}, B.head_pitch * share * eased + rider.manual_pitch * share * (1 - eased))
+        if id == 101 then pitch = multiply(about_forward(101, counter * B.neck_roll * eased / p), pitch) end
+        if id == 103 then pitch = multiply(pitch, axis_angle({1, 0, 0}, -side * B.head_yaw * eased)) end
+        extra[id] = pitch
+    end
+    return extra
+end
+-- The Invert's elbow poles: the high arm's out and up, the low arm's down and out, by p (side is the limb's). The
+-- low arm's went down and in, which took its forearm 1.71 cm into the torso and 1.81 into a leg by the fit suite's
+-- capsules (clear by 5.17 and 0.70 at rest; the fixer's review): down and out it keeps 5.18 and 0.31, with the
+-- counter-roll and the pole's size unchanged (in their sweep C 12 and 16 with the pole at .2 or .4, in or none, all
+-- left a forearm in a leg).
+local function invert_pole(a, side, pole_local)
+    local p, high = invert_of(a)
+    if p == 0 then return pole_local end
+    local k = MP.STANCE.invert_body.pole * p * math.sqrt(.5)
+    local up = side == high and 1 or -1
+    return add(pole_local, {side * k, up * k, 0})
+end
 function MP.compose(input, options)
     if JOINT_ISSUE then return nil, JOINT_ISSUE end
     local o, why = MP.options(options)
@@ -729,6 +1100,15 @@ function MP.compose(input, options)
         hips_local = normalized(multiply(standing_turn, hips_local))
     end
     local hips_rotation = normalized(multiply(q, hips_local))
+    -- The torso bent for this compose (torso_extra_of, nil for the one fixed shape): its turns, frames and clavicle
+    -- ends, and the shoulder pins moved with those ends. Unbent, these are the load-time constants themselves.
+    local torso_extra = torso_extra_of(a, rider, o, hips_local)
+    local torso_turns, torso_frames, torso_ends, roots = TORSO_TURNS, TORSO_FRAMES, TORSO_ENDS, rig.roots
+    if torso_extra then
+        torso_turns, torso_frames, torso_ends = torso_bent(torso_extra)
+        roots = table.clone(rig.roots)
+        for _, name in {"left_arm", "right_arm"} do roots[name] = add(rig.roots[name], sub(torso_ends[name], TORSO_ENDS[name])) end
+    end
 
     -- The pelvis: over the saddle's midline, the authored standing height less the crouch, then the
     -- rider's offset. Hands kept on the bars through a whole-bike pitch, roll or lift carry the
@@ -784,7 +1164,19 @@ function MP.compose(input, options)
     -- The knee floor (bmx_rider_pose.h proposed_hip_band): a held foot's knee folds no tighter than
     -- min_knee, so the pelvis rises along the seat's up until each hip socket is at least that far
     -- from its ankle. A released foot may tuck (its share of the rise goes with its release).
-    local ankles_local = {bike_local(c.ankles[1]), bike_local(c.ankles[2])}
+    -- The held share is measured at the pedal, where that share of the foot is. Measured at the ankle on its
+    -- way to the tuck, the further the ankle went the more its knee folded while less of it was held: the
+    -- raise rose from nothing at release .5 to 3.9 cm near .55 and fell back to nothing at 1 (crank .38, right
+    -- foot), and a trick's release ramp landed one tick on it. In t52 the hips went 2.1 cm up for one tick as a
+    -- tailwhip was caught and 3.0 cm as a One Footer started; offline, the tailwhip's catch tick (release .722)
+    -- rose 2.08 cm. At the pedals, with the bike drawn level and not lifted, the 50 degree floor never binds
+    -- seated (every crank phase, steer -.6 to .6). With the bike drawn pitched it still binds there and the hips
+    -- move with a release, with no one-tick reversal in a review sweep; not lifted and with no rider pose they
+    -- rose by up to 1.58 cm at a drawn pitch of .10 rad, 4.41 at .15, 7.27 at .20 and 10.16 at .30, lifted .05
+    -- by up to 2.87, 5.70, 8.57 and 10.26, and at most .18 cm in one release step at those pitches, except seated
+    -- back at .30 (1.82 cm). In t57 (level ground, all eight air
+    -- tricks) the hips held 95.8 cm on every logged row at full weight; a pitched bike is untried in the game.
+    local ankles_local = {bike_local(c.held_ankles[1]), bike_local(c.held_ankles[2])}
     local function knee_floor(p)
         local raise = 0
         for i = 3, 4 do
@@ -813,15 +1205,22 @@ function MP.compose(input, options)
     -- saddle and above the knee floor; what is still out of reach is bent straight toward its
     -- target, never stretched.
     local hip_world = world(hip)
+    local function within_reach(p, last, margin)
+        for i = 1, last do
+            local limb = LIMBS[i]
+            local reach = rig.lengths[limb.upper] + rig.lengths[limb.middle] - margin
+            local center = sub(targets[i], turn(hips_rotation, roots[limb.upper]))
+            local d = sub(p, center)
+            local n = length(d)
+            if n > reach then p = add(center, mul(d, reach / n)) end
+        end
+        return p
+    end
     local fitted = hip_world
     for _ = 1, 24 do
-        for i, limb in LIMBS do
-            local reach = rig.lengths[limb.upper] + rig.lengths[limb.middle] - .001
-            local center = sub(targets[i], turn(hips_rotation, rig.roots[limb.upper]))
-            local d = sub(fitted, center)
-            local n = length(d)
-            if n > reach then fitted = add(center, mul(d, reach / n)) end
-        end
+        local next_fit = within_reach(fitted, 4, .001)
+        if next_fit == fitted then break end -- No limb moved the hips.
+        fitted = next_fit
     end
     local fit = length(sub(fitted, hip_world))
     local fit_limited = fit > o.max_fit
@@ -832,6 +1231,26 @@ function MP.compose(input, options)
         local seat2, saddle2, raise2
         hip, seat2, saddle2 = seated(bike_local(fitted))
         hip, raise2 = knee_floor(hip)
+        -- When the high pedal raises a rider pulling back through a turn,
+        -- the far shoulder can end up beyond the grip again. Alternate the
+        -- arm and knee constraints, respecting the same fit budget.
+        if raise2 > 0 and rider.standing > 0 and rider.hip_offset[3] < 0 and hands_held == 1 and not fit_limited then
+            for _ = 1, 8 do
+                local before = world(hip)
+                local next_fit = within_reach(before, 2, .0005)
+                if next_fit == before then break end
+                local step = length(sub(next_fit, before))
+                local room = o.max_fit - fit
+                if room <= 0 or step < 1e-9 then break end
+                if step > room then next_fit = lerp(before, next_fit, room / step) end
+                local candidate, seat3, saddle3 = seated(bike_local(next_fit))
+                candidate = knee_floor(candidate)
+                local distance = length(sub(world(candidate), hip_world))
+                if distance > o.max_fit then break end
+                hip, fit = candidate, math.max(fit, distance)
+                seat2, saddle2 = seat2 or seat3, saddle2 or saddle3
+            end
+        end
         seat_limited, saddle_limited, knee_raise = seat_limited or seat2, saddle_limited or saddle2, math.max(knee_raise, raise2)
         hip_world = world(hip)
     end
@@ -847,10 +1266,56 @@ function MP.compose(input, options)
         seat_rotation = seat_q, hip_above_seat = hip_seat[2] - saddle.top, knee_limited = knee_raise > 0,
         knee_raise = knee_raise, hands_held = hands_held}
     local planned = {hips = {position = hip_world, rotation = hips_rotation}}
+    -- The spine, clavicles, neck and head, each turned in its parent's frame (relative_to nil). The SDK
+    -- rules this leans on, in Extension/Skater/pose_place.cpp (unchanged since PR #365, 8fe5d019):
+    -- skater.pose applies each joint after every posed joint it hangs from (order, :56 and :58; ties go
+    -- to the lowest id, :61-68), on one live skeleton; a parent-frame place replaces the joint's local
+    -- turn and keeps its local translation (apply, :86-88); and a place in another frame, such as a
+    -- pinned upper arm's in the hips' frame, is solved under its parent's place as already posed (:90 and
+    -- :95-98). So at weight 1 the torso is this one shape on the placed hips, and each pinned upper arm,
+    -- which hangs from its clavicle, is posed after it with its pin on the clavicle's end. The weight is
+    -- every joint's: it is the same call, and below 1 each turn blends from the animation's (:101-104).
+    -- A head option (below) places 103 itself, in the world, over this one.
+    for _, id in MP.TORSO_RIG.order do place(pose, id, nil, torso_turns[id], nil) end
+    planned.torso = {}
+    for _, id in MP.TORSO_RIG.order do
+        local f = torso_frames[id]
+        planned.torso[id] = {position = add(hip_world, turn(hips_rotation, f.p)), rotation = normalized(multiply(hips_rotation, f.q))}
+    end
+    -- How far each clavicle's end is from the shoulder this rig pins there (0.003 mm with the default rig).
+    diagnostics.torso_gap = {left_arm = length(sub(torso_ends.left_arm, roots.left_arm)),
+        right_arm = length(sub(torso_ends.right_arm, roots.right_arm))}
+    -- Only when bent, so an unbent compose's diagnostics are the fields they were.
+    if torso_extra then diagnostics.torso_bent = true end
     for i, limb in LIMBS do
         local side = limb.side
-        local root_point = add(hip_world, turn(hips_rotation, rig.roots[limb.upper]))
+        local root_point = add(hip_world, turn(hips_rotation, roots[limb.upper]))
         local pole_local = limb.arm and {side * o.elbow_pole[1], o.elbow_pole[2], o.elbow_pole[3]} or o.knee_pole
+        if limb.arm and rider.stance > 0 then
+            -- The riding stance's elbows, out to the sides, as far as the rider is in it (rider_body.lua).
+            local e = o.stance_elbow_pole
+            pole_local = lerp(pole_local, {side * e[1], e[2], e[3]}, rider.stance)
+        end
+        -- Keep the tucked knees inside the forearms as the bars steer across them.
+        if not limb.arm and a.tailwhip_release > 0 then
+            pole_local = add(pole_local, {-side * .15 * a.tailwhip_release, 0, 0})
+        end
+        -- Over the bars the hands can pass directly under the shoulders. The usual downward pole
+        -- then lines up with the reach and the elbow can flip across the chest in one step. Guide
+        -- both elbows out and back as the hips rise and advance, fully at a .20 m nose shift.
+        if limb.arm and rider.hip_offset[2] > 0 and rider.hip_offset[3] > 0 then
+            local over = smooth(math.min(rider.hip_offset[2] / .12, rider.hip_offset[3] / .16, 1))
+            pole_local[1] += side * .48 * over
+            pole_local[3] -= .45 * over
+        end
+        -- The Invert's arms: the high one pulls out and up, the low one pushes down, its elbow out (invert_pole).
+        if limb.arm then pole_local = invert_pole(a, side, pole_local) end
+        local hand_target = limb.arm and a[side > 0 and "left_hand_target" or "right_hand_target"]
+        if hand_target then
+            -- A named hand target's elbow pole, moved as far as its palm is.
+            local e = MP.POSE_TARGETS.hand[hand_target].elbow_pole
+            pole_local = lerp(pole_local, {side * e[1], e[2], e[3]}, c.toward[i])
+        end
         local pole = turn(standing_turn and multiply(q, standing_turn) or q, pole_local)
         local la, lb = rig.lengths[limb.upper], rig.lengths[limb.middle]
         local ik = two_bone(root_point, targets[i], pole, la, lb)
@@ -881,9 +1346,10 @@ function MP.compose(input, options)
         local lower_local = normalized(multiply(conjugate(upper), lower_world))
         if limb.arm then
             -- The upper arm in the hips' own frame. A pinned shoulder (the stance's) is set there, so
-            -- part way through a blend it is off the animation's shoulder only by the stance's
-            -- difference from it, never by how far the hips themselves still have to go.
-            local pin = o.pin_shoulders and rig.roots[limb.upper] or nil
+            -- part way through a blend it is off its clavicle's end only by the stance's difference
+            -- from it, never by how far the hips themselves still have to go; at weight 1 the torso's
+            -- clavicle ends on it (MP.TORSO_RIG).
+            local pin = o.pin_shoulders and roots[limb.upper] or nil
             place(pose, J[limb.upper], pin, normalized(multiply(conjugate(hips_rotation), upper)), J.hips)
         else
             -- A thigh turned in the world from its hip socket, the skeleton's own under the placed hips.
@@ -899,6 +1365,9 @@ function MP.compose(input, options)
             reaches = not ik.clamped, flex = flex, interior_degrees = 180 - degrees(flex), release = releases[i],
             hold_release = c.holds[i]}
         if limb.arm then
+            -- Follow the eased palm on a tapped No Hander. The raw release
+            -- reverses the middle knuckle by 2.75 degrees on its last step.
+            fingers(pose, i, c.toward[i])
             d.twist, d.tip_twist, d.wrist_limited = twist, (1 - share) * twist, wrist_limited
             d.swing_degrees = degrees(angle_between(sub(ik.tip, ik.middle), turn(tip_rotation, {1, 0, 0})))
         end
@@ -947,6 +1416,9 @@ function MP.validate_pose(pose)
         for k in entry do if k ~= "place" and k ~= "keep_children" then return false, "joint " .. id .. " has field " .. tostring(k) end end
         if entry.keep_children ~= nil and type(entry.keep_children) ~= "boolean" then return false, "joint " .. id .. "'s keep_children is not a boolean" end
         local p = entry.place
+        if KNOWN_IDS[id] == "finger" and (p.position ~= nil or p.relative_to ~= nil or entry.keep_children) then
+            return false, "finger joint " .. id .. " needs only a rotation in its parent's frame"
+        end
         for k in p do
             if k ~= "position" and k ~= "rotation" and k ~= "relative_to" then return false, "joint " .. id .. "'s place has field " .. tostring(k) end
         end
@@ -1005,12 +1477,22 @@ end
 local MEMO_STEER, MEMO_CRANK = .001, .01
 local MEMO_ZERO = {"barspin", "tailwhip", "movement_bike_pitch", "movement_bike_roll", "movement_bike_lift",
     "movement_bike_shift", "barspin_release", "tailwhip_release", "release_left_hand", "release_right_hand",
-    "release_left_foot", "release_right_foot"}
+    "release_left_foot", "release_right_foot",
+    -- The memo's key holds neither a Crankflip's turn nor a limb's target name, so a pose with either composes
+    -- in full (a name is not 0): mapped, a crankflip alone drew the cranks unturned under the feet.
+    "crankflip", "left_hand_target", "right_hand_target", "left_foot_target", "right_foot_target",
+    -- The Invert's roll: the rider's body bends by it (R1-S1), which the key does not hold.
+    "trick_roll"}
 local MEMO_ORIGIN = table.freeze({root = table.freeze({0, 0, 0}), rotation = table.freeze({0, 0, 0, 1})})
 local function memo_world(lp, root, q)
     local function at(p) return add(root, turn(q, p)) end
     local pose = {}
     for id, entry in lp.pose do
+        if KNOWN_IDS[id] == "finger" then
+            -- Any release bypasses the memo. Only frozen grips reach here.
+            pose[id] = entry
+            continue
+        end
         local p = entry.place
         local out = {relative_to = p.relative_to}
         if p.relative_to == "world" then
@@ -1030,7 +1512,9 @@ local function memo_world(lp, root, q)
 end
 -- A rider of only these fields (MP.manual_rider's) is part of the memo's key, field for field: it is
 -- the same rigid map of the bike's frame, so a steady manual is composed once like ordinary riding.
-local MEMO_RIDER = {lean = true, hip_offset = true, standing = true}
+-- Round nineteen: and the riding stance's (rider_body.lua), which rider_body holds still to the thousandth once it has
+-- settled, so a steady coast in the stance is mapped too.
+local MEMO_RIDER = {lean = true, hip_offset = true, standing = true, stance = true, manual_pitch = true}
 local function memo_rider(r)
     if r == nil then return true end
     if type(r) ~= "table" then return false end
@@ -1040,17 +1524,26 @@ local function memo_rider(r)
 end
 local function same_rider(a, b)
     if a == nil or b == nil then return a == b end
-    if a.lean ~= b.lean or a.standing ~= b.standing or (a.hip_offset == nil) ~= (b.hip_offset == nil) then return false end
+    if a.lean ~= b.lean or a.standing ~= b.standing or a.stance ~= b.stance or a.manual_pitch ~= b.manual_pitch
+        or (a.hip_offset == nil) ~= (b.hip_offset == nil) then
+        return false
+    end
     if a.hip_offset then for i = 1, 3 do if a.hip_offset[i] ~= b.hip_offset[i] then return false end end end
     return true
 end
+-- Round nineteen: memo_skips counts the composes made in full outside the memo (a crouch, a roll, a release), so
+-- memo_misses plus memo_skips are every full compose (rider_body.lua's Body line counts them per flight).
+local function outside_memo(poser, input, o)
+    poser.memo_skips = (poser.memo_skips or 0) + 1
+    return MP.compose(input, o)
+end
 local function compose_memo(poser, input, o)
-    if type(input) ~= "table" then return MP.compose(input, o) end
-    for k in input do if k ~= "bike" and k ~= "articulation" and k ~= "rider" then return MP.compose(input, o) end end
-    if not memo_rider(input.rider) then return MP.compose(input, o) end
+    if type(input) ~= "table" then return outside_memo(poser, input, o) end
+    for k in input do if k ~= "bike" and k ~= "articulation" and k ~= "rider" then return outside_memo(poser, input, o) end end
+    if not memo_rider(input.rider) then return outside_memo(poser, input, o) end
     local a = input.articulation
-    if type(a) ~= "table" then return MP.compose(input, o) end
-    for _, k in MEMO_ZERO do if a[k] ~= nil and a[k] ~= 0 then return MP.compose(input, o) end end
+    if type(a) ~= "table" then return outside_memo(poser, input, o) end
+    for _, k in MEMO_ZERO do if a[k] ~= nil and a[k] ~= 0 then return outside_memo(poser, input, o) end end
     local frame, why = bike_of(input.bike, o.geometry)
     if not frame then return nil, why end
     local valid
@@ -1064,7 +1557,7 @@ local function compose_memo(poser, input, o)
         poser.memo_hits = (poser.memo_hits or 0) + 1
     else
         valid.steer, valid.crank_phase = steer, crank
-        local key = rider and {lean = rider.lean, standing = rider.standing,
+        local key = rider and {lean = rider.lean, standing = rider.standing, stance = rider.stance, manual_pitch = rider.manual_pitch,
             hip_offset = rider.hip_offset and {rider.hip_offset[1], rider.hip_offset[2], rider.hip_offset[3]}} or nil
         local lp, issue = MP.compose({bike = MEMO_ORIGIN, articulation = valid, rider = key}, o)
         if not lp then return nil, issue end

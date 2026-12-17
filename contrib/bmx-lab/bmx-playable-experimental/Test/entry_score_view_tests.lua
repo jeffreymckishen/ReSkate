@@ -40,6 +40,22 @@ function Tests.run()
         check(view==nil and issue=="ride_unavailable" and phase=="unavailable","unknown step never reuses old score")
         check(f.reads==0 and f.steps==2,"no diagnostic owner.status call")
     end)
+    case("the held-trick view is the fourth value, shared as Ride's status gives it",function()
+        local f=fixture()
+        local view,issue,phase,held=f.entry:score_view()
+        check(view==nil and issue=="ride_unavailable" and phase=="unavailable" and held==nil,"no ride: no held view")
+        local score=table.freeze({scope="authored_mod_score_only",total=0,native_score=false,calibration="C0_UNRUN"})
+        local constructed=table.freeze({scope="authored_mod_held_score_only",native_score=false,started=0})
+        f.row={ride={mod_score=score,mod_score_issue="none",mod_landing_phase="grounded",held_score=constructed}}
+        f.entry:step(16)
+        view,issue,phase,held=f.entry:score_view()
+        check(rawequal(view,score) and rawequal(held,constructed),"the same held view, not a copy")
+        f.row={ride={mod_score=score,mod_score_issue="none",mod_landing_phase="grounded"}}
+        f.entry:step(16)
+        check(select(4,f.entry:score_view())==nil,"a ride with no held ledger gives nil")
+        f.failed=true;f.entry:step(16)
+        check(select(4,f.entry:score_view())==nil and f.reads==0,"an unknown step gives no held view either")
+    end)
     return {cases=cases,assertions=assertions}
 end
 return Tests

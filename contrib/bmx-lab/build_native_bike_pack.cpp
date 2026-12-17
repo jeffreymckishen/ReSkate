@@ -21,11 +21,14 @@
 #include "Engine/Resource/shader_lookup.h"
 #include "Engine/Resource/toc.h"
 #include "Engine/Resource/texture.h"
+#include "Engine/Game/Build/image_identity.h"
+#include "Engine/Game/Build/supported_build.h"
 #include <Windows.h>
 #include <bcrypt.h>
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -454,6 +457,67 @@ struct MeshLayout {
     }
     [[nodiscard]] std::size_t section(std::size_t index) const { return sections + index*section_stride; }
 };
+
+// A release ships model measurements and our geometry, never a copied native mesh header.
+// Rebuild that header from the player's local donor only when assembling their native pack.
+Bytes part_mesh_resource(const fs::path& parts, std::string_view part, const Bytes& native_template) {
+    const auto recipe_path = parts/(std::string(part)+".meshrecipe");
+    const auto legacy_path = parts/(std::string(part)+".mesh");
+    if (!fs::exists(recipe_path)) return read(legacy_path);
+    require(!fs::exists(legacy_path), "Prepared part contains both a recipe and a copied mesh header");
+    const auto recipe = read(recipe_path);
+    require(recipe.size() == 44 && get<std::uint32_t>(recipe, 0) == 0x52584d42 &&
+        get<std::uint32_t>(recipe, 4) == 1, "Unsupported authored mesh recipe");
+    const auto vertices = get<std::uint32_t>(recipe, 8), faces = get<std::uint32_t>(recipe, 12);
+    const auto geometry_size = get<std::uint32_t>(recipe, 16);
+    require(vertices > 0 && vertices <= 65535 && faces > 0 && faces <= 50000 &&
+        std::uint64_t{vertices}*32 + std::uint64_t{faces}*12 == geometry_size &&
+        fs::file_size(parts/(std::string(part)+".geom")) == geometry_size, "Authored mesh recipe geometry bound");
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        float low{}, high{};
+        std::memcpy(&low, recipe.data()+20+axis*4, 4);
+        std::memcpy(&high, recipe.data()+32+axis*4, 4);
+        require(std::isfinite(low) && std::isfinite(high) && low <= high && low >= -10 && high <= 10,
+            "Authored mesh recipe bounds are invalid");
+    }
+    Bytes resource = native_template;
+    require(get<std::uint32_t>(resource, 0) == 192 && get<std::uint32_t>(resource, 4) == 176 &&
+        get<std::uint32_t>(resource, 8) == 384 && get<std::uint32_t>(resource, 12) == 0,
+        "Unsupported local native mesh layout");
+    const MeshLayout layout(resource);
+    require(get<std::uint32_t>(resource, layout.lod+84) == 33, "Expected local 16-bit native indices");
+    std::memcpy(resource.data()+16, recipe.data()+20, 12);
+    std::memcpy(resource.data()+32, recipe.data()+32, 12);
+    put(resource, layout.lod+88, faces*12);
+    put(resource, layout.lod+92, vertices*32);
+    put_guid(resource, layout.lod+116, guid(std::string(part)+"/chunk"));
+    const auto indices = faces*3;
+    for (unsigned section = 0; section < 6; ++section) {
+        const auto at = layout.section(section);
+        const bool active = section == 2 || section == 5, depth = section == 5;
+        const auto start = depth ? vertices*20 : 0;
+        put(resource, at+32, active ? faces : 0);
+        put(resource, at+36, depth ? indices : 0);
+        put(resource, at+40, start);
+        put(resource, at+44, active ? vertices : 0);
+        put(resource, at+84, start);
+    }
+    for (unsigned category = 0; category < 5; ++category) {
+        const auto at = layout.lod+20+category*12;
+        const auto count = get<std::uint32_t>(resource, at);
+        const auto offset = pointer_at(resource, at+4);
+        require(count <= 6 && offset <= resource.size() && count <= resource.size()-offset,
+            "Local native category list exceeds its bounds");
+        std::uint32_t selected{};
+        for (std::uint32_t index = 0; index < count; ++index) {
+            const auto value = std::to_integer<unsigned>(resource[offset+index]);
+            require(value < 6, "Local native category has an invalid section");
+            if (value == 2 || value == 5) resource[offset+selected++] = std::byte(value);
+        }
+        put(resource, at, selected);
+    }
+    return resource;
+}
 std::string after_last_slash(std::string_view name) {
     const auto at = name.rfind('/'); return std::string(at == std::string_view::npos ? name : name.substr(at+1));
 }
@@ -594,8 +658,41 @@ bool end_of_toc_chunk(const fb::BundleFileInfo& file, const fb::Guid& chunk, con
     });
 }
 
+void check_supported_game(const fs::path& game) {
+    namespace supported = dingosdk::supported_build;
+    const auto check = [&](const wchar_t* name, std::uint64_t size, const std::array<unsigned char, 32>& expected) {
+        const auto path = game/name;
+        require(fs::file_size(path) == size, "The local game is not the supported 20260929 build");
+        const auto file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        require(file != INVALID_HANDLE_VALUE, "Cannot read the supported local game file");
+        const bool matches = supported::file_sha256_matches(file, expected);
+        CloseHandle(file);
+        require(matches, "The local game is not the supported 20260929 build");
+    };
+    check(L"Skate.exe", supported::game_file_size, supported::game_sha256_bytes);
+    check(L"steam_api64.dll", supported::steam_api_file_size, supported::sha256_bytes(supported::steam_api_sha256));
+    const auto layout = vfs::read_layout(game/"Data/layout.toc");
+    unsigned found{};
+    const auto visit = [&](const auto& self, const db::Node& node) -> void {
+        if (node.named && node.name == "pipelineCodeChangelists") {
+            ++found;
+            if (node.type == 7) require(node.text == supported::game_data_changelist, "Unsupported local game data");
+            else {
+                require(node.type == 1 && !node.children.empty(), "Unsupported local game data changelists");
+                for (const auto& value : node.children)
+                    require(value.type == 7 && value.text == supported::game_data_changelist, "Unsupported local game data");
+            }
+        }
+        for (const auto& child : node.children) self(self, child);
+    };
+    visit(visit, layout.root);
+    require(found == 1, "The local game has no single supported data changelist");
+}
+
 int build(const fs::path& root, const fs::path& parts, const fs::path& output, const fs::path& game,
           const std::optional<fs::path>& textures, const KeepNames& keep) {
+    check_supported_game(game);
     require(root != output && !fs::exists(output), "Output must be a new separate directory");
     std::vector<std::string> part_names{"frame","fork","rear_wheel","front_wheel","cranks","handlebars"};
     if(fs::exists(parts/"part-list.txt")) {
@@ -1056,7 +1153,7 @@ int build(const fs::path& root, const fs::path& parts, const fs::path& output, c
         // not known (the bisect keeps the template's).
         if (!keep.partition_guid) partition = own.mesh_file;
 
-        auto mesh_resource = read(parts/(std::string(part)+".mesh"));
+        auto mesh_resource = part_mesh_resource(parts, part, drone.mesh_resource_bytes);
         require(mesh_resource.size() == drone.mesh_resource_bytes.size(), "Part mesh is not the template mesh's layout");
         const MeshLayout layout(mesh_resource);
         std::memcpy(mesh_resource.data()+mesh_name_hash, &hash, sizeof(hash));
@@ -1286,6 +1383,7 @@ std::vector<Needle> drone_identities(const Pack& tpl, const DroneTemplate& drone
 }
 
 int check_own_names(const fs::path& pack_root, const fs::path& template_root, const fs::path& game) {
+    check_supported_game(game);
     const Pack pack(pack_root, game), tpl(template_root, game);
     const auto drone = read_drone_template(tpl);
     const GameRoot stock(game);
@@ -1764,10 +1862,32 @@ int main(int argc, char** argv) { try {
         if (!arg.starts_with(keep_flag)) return false;
         keep = keep_names(std::string_view(arg).substr(keep_flag.size())); return true;
     });
+    if (args.size() == 2 && args[0] == "--check-game") {
+        check_supported_game(fs::absolute(args[1]));
+        std::cout << "Supported local game and data verified.\n";
+        return 0;
+    }
+    if (args.size() == 5 && args[0] == "--check-prepared-parts") {
+        const fs::path parts = fs::absolute(args[1]), expected = fs::absolute(args[2]),
+            template_root = fs::absolute(args[3]), game = fs::absolute(args[4]);
+        check_supported_game(game);
+        const Pack tpl(template_root, game);
+        const auto drone = read_drone_template(tpl);
+        for (const auto name : {"frame", "fork", "rear_wheel", "front_wheel", "cranks", "handlebars", "left_pedal", "right_pedal"}) {
+            require(part_mesh_resource(parts, name, drone.mesh_resource_bytes) == read(expected/(std::string(name)+".mesh")),
+                "Prepared recipe differs from the existing native mesh writer");
+            for (const auto suffix : {".geom", ".tri"})
+                require(read(parts/(std::string(name)+suffix)) == read(expected/(std::string(name)+suffix)),
+                    "Prepared geometry differs from the authored writer");
+        }
+        std::cout << "All eight prepared recipes reproduce the existing authored mesh inputs.\n";
+        return 0;
+    }
     if (args.size() == 4 && args[0] == "--check-own-names")
         return check_own_names(fs::absolute(args[1]), fs::absolute(args[2]), fs::absolute(args[3]));
     if (args.size() == 4 && args[0] == "--extract-template") {
         const fs::path root = fs::absolute(args[1]), output = fs::absolute(args[2]), game = fs::absolute(args[3]);
+        check_supported_game(game);
         require(root != output && !fs::exists(output), "Template inspection needs a new separate output directory");
         auto layout = vfs::read_layout(root / "layout.toc"); vfs::GameArchives archives(root, layout.root);
         const auto toc = fb::read_toc(read(root / toc_path));
@@ -1796,6 +1916,8 @@ int main(int argc, char** argv) { try {
     require(args.size() == 4 || args.size() == 5,
         "Usage: builder [--keep-template-names=LIST] TEMPLATE PARTS OUTPUT SUPPORTED_GAME [TEXTURES]\n"
         "       builder --check-own-names PACK TEMPLATE SUPPORTED_GAME\n"
+        "       builder --check-game SUPPORTED_GAME\n"
+        "       builder --check-prepared-parts PARTS ORIGINAL_PARTS TEMPLATE SUPPORTED_GAME\n"
         "       builder --extract-template TEMPLATE OUTPUT SUPPORTED_GAME");
     std::optional<fs::path> textures;
     if (args.size() == 5) textures = fs::absolute(args[4]);

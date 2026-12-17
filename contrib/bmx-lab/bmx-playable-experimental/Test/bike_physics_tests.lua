@@ -122,6 +122,13 @@ local function run(ride)
         local axle=M.turn(body.orientation,M.sub(ride.pitch>=0 and G.rear_axle or G.front_axle,G.com))
         body.center_of_mass={0,R-axle[2]-.005,0}
     end
+    if ride.roll then
+        local a=math.rad(ride.roll)
+        body.orientation={0,0,math.sin(a/2),math.cos(a/2)}
+        local axle=M.turn(body.orientation,M.sub(G.rear_axle,G.com))
+        body.center_of_mass={0,R-axle[2]-.005,0}
+    end
+    if ride.roll_rate then body.angular_velocity={0,0,ride.roll_rate} end
     if ride.lift then body.center_of_mass={body.center_of_mass[1],body.center_of_mass[2]+ride.lift,body.center_of_mass[3]} end
     local previous
     local angle,hop_id=0,0
@@ -139,7 +146,12 @@ local function run(ride)
         end
         local want=ride.controls and ride.controls(step,body,folded,forecast) or {}
         local input={pedal=want.pedal or 0,steer=want.steer or 0,brake=want.brake or 0}
+        input.manual_unassisted=want.manual_unassisted
+        if want.hop_kind then input.hop_kind=want.hop_kind end
+        if want.hop and want.hop_side then input.hop_side=want.hop_side end
         if want.hop then hop_id+=1;input.hop_event_id=hop_id;input.hop_strength=type(want.hop)=="number" and want.hop or 1 end
+        -- Mapping's flag for an early or landing hop (forces.lua, the hop block's give-back), sent with a hop only.
+        if want.hop and want.give_back then input.hop_give_back=true end
         if want.manual or want.nose then
             -- As Mapping sends them: only while a wheel is on the ground, and whether the stick holds one either way.
             local grounded=false
@@ -159,7 +171,7 @@ local function run(ride)
         if out.valid then
             stage:_adopt(candidate)
             wheels=out.wheels;angle=out.front_steer_angle;command=out
-        else peak.refused+=1;stage:invalidate_continuity() end
+        else peak.refused+=1;peak.first_issue=peak.first_issue or out.issue;stage:invalidate_continuity() end
         -- A command shows in the sample two steps after the one it was made from.
         if ride.immediate and command then body=World.integrate(body,command,gravity,h)
         elseif previous then body=World.integrate(body,previous,gravity,h)
@@ -429,11 +441,83 @@ function T.run()
         check(out.valid and out.landing_recovery_mask~=0 and math.abs(M.dot(out.contact_torque,forward))<600,
             "nor does the first hard step of a touchdown: "..M.dot(out.contact_torque,forward))
     end)
+    case(function() -- Acquiring load on a bank cannot discard an impact while the tyres are still compressed.
+        local ground=Ground.plane(math.tan(math.rad(31.45)),0)
+        local normal=M.unit({-math.tan(math.rad(31.45)),1,0})
+        local body,wheels=place(ground,0)
+        body.center_of_mass=M.sub(body.center_of_mass,M.mul(normal,.02))
+        body.linear_velocity=M.mul(normal,-.6)
+        local landing=Forces.controls({contact_compliance_available=true,landing_contact_compliance_selected=true})
+        local kernel=Forces.new()
+        local samples=contacts(ground,body,0)
+        check(samples[1].contact.status=="hit" and samples[2].contact.status=="hit"
+            and M.dot(samples[1].contact.normal,samples[2].contact.normal)>1-1e-10,"two current measurements agree on the bank")
+        local first=kernel:step(h,body,wheels,samples,landing)
+        check(first.valid and first.landing_recovery_mask==3 and first.compliant_normal_mask==3
+            and first.normal_load[1]>0 and first.normal_load[2]>0,"the first bank impact admits compliance and loads both tyres")
+        body.linear_velocity=M.mul(normal,-.2)
+        local second=kernel:step(h,body,wheels,contacts(ground,body,0),landing)
+        check(second.valid and second.landing_recovery_mask==3 and second.compliant_normal_mask==3,
+            "the newly loaded bank keeps its impact law while still compressed")
+        -- Once the existing compression envelope is recovered, the ordinary steep-bank law resumes.
+        body.center_of_mass=M.add(body.center_of_mass,M.mul(normal,.015))
+        body.linear_velocity={0,0,0}
+        local releasing=kernel:step(h,body,wheels,contacts(ground,body,0),landing)
+        local released=kernel:step(h,body,wheels,contacts(ground,body,0),landing)
+        check(releasing.valid and releasing.landing_recovery_mask==0 and released.valid
+            and released.landing_recovery_mask==0 and released.compliant_normal_mask==0,"settled compression ends bank impact retention")
+        for _,reset in ipairs({"clear","reset","moving","manual","nose"}) do
+            local fresh=Forces.new()
+            body.center_of_mass=M.sub(body.center_of_mass,M.mul(normal,.015))
+            body.linear_velocity=M.mul(normal,-.6)
+            local impact=fresh:step(h,body,wheels,contacts(ground,body,0),landing)
+            check(impact.valid and impact.landing_recovery_mask==3,reset..": impact history is first admitted")
+            if reset=="clear" then
+                local cleared=fresh:step(h,body,wheels,{{contact={status="clear"}},{contact={status="clear"}}},landing)
+                check(cleared.valid and cleared.landing_recovery_mask==0,"clear measurements end the prior impact")
+            elseif reset=="moving" then
+                local moving=contacts(ground,body,0)
+                for _,s in ipairs(moving) do s.contact.surface_velocity={0,0,.01} end
+                local changed=fresh:step(h,body,wheels,moving,landing)
+                check(changed.valid and changed.landing_recovery_mask==0 and changed.compliant_normal_mask==0,
+                    "current moving-surface evidence ends the stationary impact law")
+            elseif reset=="manual" or reset=="nose" then
+                local controls=M.copy(landing)
+                controls[reset=="manual" and "manual" or "nose_manual"]=.75
+                local changed=fresh:step(h,body,wheels,contacts(ground,body,0),controls)
+                check(changed.valid and changed.landing_recovery_mask==0 and changed.compliant_normal_mask==0,
+                    reset..": wheel balance keeps its own contact law")
+            else fresh:reset() end
+            body.linear_velocity=M.mul(normal,-.2)
+            local initial=fresh:step(h,body,wheels,contacts(ground,body,0),landing)
+            local ordinary=fresh:step(h,body,wheels,contacts(ground,body,0),landing)
+            check(initial.valid and initial.landing_recovery_mask==0 and ordinary.valid
+                and ordinary.landing_recovery_mask==0 and ordinary.compliant_normal_mask==0,reset..": old impact history cannot return")
+            body.center_of_mass=M.add(body.center_of_mass,M.mul(normal,.015))
+        end
+    end)
+    case(function() -- Established rolling retains the existing ramp boundary without an impact in progress.
+        local landing=Forces.controls({contact_compliance_available=true,landing_contact_compliance_selected=true})
+        for _,angle in ipairs({17,19,31.45}) do
+            local ground=Ground.plane(math.tan(math.rad(angle)),0)
+            local body,wheels=place(ground,0)
+            local kernel=Forces.new()
+            local first=kernel:step(h,body,wheels,contacts(ground,body,0),landing)
+            check(first.valid and first.landing_recovery_mask==0 and first.normal_load[1]>0 and first.normal_load[2]>0,
+                angle.." degrees: ordinary support first carries both tyres")
+            local loaded=kernel:step(h,body,wheels,contacts(ground,body,0),landing)
+            local expected=angle==17 and 3 or 0
+            check(loaded.valid and loaded.landing_recovery_mask==0 and loaded.compliant_normal_mask==expected,
+                angle.." degrees: ordinary loaded rolling keeps its original contact law")
+        end
+    end)
     -- A full hop on the flat, R3 on step 40: the step its command is made (pop), the first step neither wheel is on the
     -- ground and the first one either is again, as Ride reads support for the tricks, and how far the centre of mass
     -- rises. strength is a flick's, or nil for R3.
     local function full_hop(speed,strength)
         local measured,pop,start,top,grounded=nil,nil,nil,-math.huge,{}
+        -- The measured centre of mass's height and upward speed on each step, as the trick adapter reads its frame.
+        local heights,rising={},{}
         local ride=run({steps=160,speed=speed,controls=function(step,body)
             measured=body
             return step==40 and {hop=strength or true} or {}
@@ -441,6 +525,7 @@ function T.run()
             local on=false
             for i=1,2 do on=on or samples[i].contact.status=="hit" and Forces.eligible_support(measured,samples[i],.005,.10) end
             grounded[step]=on
+            heights[step],rising[step]=measured.center_of_mass[2],measured.linear_velocity[2]
             if out.valid and out.hop_applied then pop=step;start=measured.center_of_mass[2] end
             if pop then top=math.max(top,body.center_of_mass[2]) end
         end})
@@ -450,7 +535,8 @@ function T.run()
                 if not grounded[step] then off=step end
             elseif not touch and grounded[step] then touch=step end
         end
-        return {refused=ride.refused,pop=pop,off=off,touch=touch,rise=pop and top-start or 0,grounded=grounded}
+        return {refused=ride.refused,pop=pop,off=off,touch=touch,rise=pop and top-start or 0,grounded=grounded,
+            heights=heights,rising=rising}
     end
     case(function() -- A full hop rises about .6 m on the flat from a stop to 7 m/s, a street bunny hop, and a flick its share.
         -- With 4.5 m/s of pop every hop rose .99 m with 58 steps in the air, here and in the game (trial f9): a contest
@@ -479,6 +565,247 @@ function T.run()
             check(not valid(bad),"a step is refused on "..name.."="..value)
         end
     end)
+    local function preview_hop(ground,speed,strength,change,kernel)
+        local body,wheels=place(ground,speed)
+        local samples=contacts(ground,body,0)
+        if change then change(body,wheels,samples) end
+        local out=(kernel or Forces.new()):preview(h,body,wheels,samples,Forces.controls({hop_event_id=1,hop_strength=strength or 1,
+            contact_compliance_available=true,landing_contact_compliance_selected=true}))
+        return out,body,wheels,samples
+    end
+    case(function() -- A pop from a plane clears that plane without adding a kick along an uphill, downhill or bank.
+        for _,rise in ipairs({{0,.3},{0,-.3},{.4,0},{-.4,0}}) do
+            local ground=Ground.plane(rise[1],rise[2])
+            local normal=M.unit({-rise[1],1,-rise[2]})
+            for _,strength in ipairs({1,.5,.25}) do
+                local out,body=preview_hop(ground,5,strength)
+                local magnitude=body.mass*Forces.tuning().hop_delta_speed*strength
+                local what=string.format("grade %.1f, bank %.1f, charge %.2f",rise[2],rise[1],strength)
+                check(out.valid and out.hop_applied,what..": the supported pop is admitted")
+                check(math.abs(M.length(out.hop_impulse)-magnitude)<1e-8,what..": the pop keeps its delta-speed")
+                check(M.length(M.sub(out.hop_impulse,M.mul(normal,magnitude)))<1e-8,what..": the impulse leaves the plane")
+                local tangent=M.sub(out.hop_impulse,M.mul(normal,M.dot(out.hop_impulse,normal)))
+                check(M.length(tangent)<1e-8,what..": the pop adds no speed along the plane")
+                local energy=M.dot(out.hop_impulse,out.hop_impulse)/(2*body.mass)
+                check(math.abs(energy-magnitude*magnitude/(2*body.mass))<1e-8,what..": the pop keeps its energy from rest")
+            end
+        end
+        local flat,body=preview_hop(Ground.plane(0,0),5)
+        check(flat.valid and flat.hop_impulse[1]==0 and flat.hop_impulse[3]==0
+            and flat.hop_impulse[2]==body.mass*Forces.tuning().hop_delta_speed,"flat ground keeps the exact vertical pop")
+    end)
+    case(function() -- Only an explicit quick-hop request selects world up, independent of full flick strength.
+        for _,rise in ipairs({{.4,0},{-.4,0},{0,.3},{0,-.3}}) do
+            local ground=Ground.plane(rise[1],rise[2])
+            local normal=M.unit({-rise[1],1,-rise[2]})
+            for _,kind in ipairs({"quick","flick","legacy"}) do
+                local body,wheels=place(ground,3)
+                local samples=contacts(ground,body,0)
+                local stage=Stage.new()
+                local controls={hop_event_id=1,hop_strength=1}
+                if kind~="legacy" then controls.hop_kind=kind end
+                local out,candidate=stage:preview(h,body,wheels,samples,controls)
+                local magnitude=body.mass*Forces.tuning().hop_delta_speed
+                local direction=kind=="quick" and {0,1,0} or normal
+                check(out.valid and out.hop_applied and out.hop_kind==kind,"the accepted stage carries "..kind.." without inferring from strength")
+                check(M.length(M.sub(out.hop_impulse,M.mul(direction,magnitude)))<1e-8,
+                    "both bank and grade signs keep the explicit "..kind.." direction")
+                check(math.abs(M.length(out.hop_impulse)-magnitude)<1e-8,"kind does not change hop magnitude")
+                stage:_adopt(candidate)
+                local replay=stage:preview(h,body,wheels,samples,controls)
+                check(replay.valid and not replay.hop_applied and replay.hop_kind=="none","the accepted ID cannot replay or relabel its kind")
+            end
+        end
+        local ground=Ground.plane(.4,0)
+        local body,wheels=place(ground,3)
+        local samples=contacts(ground,body,0)
+        local stage=Stage.new()
+        local bad=stage:preview(h,body,wheels,samples,{hop_event_id=1,hop_strength=1,hop_kind="guessed"})
+        check(not bad.valid and bad.issue=="invalid_hop_kind","unrecognized kinds are refused before application")
+        local unaccepted=stage:preview(h,body,wheels,samples,{hop_event_id=1,hop_strength=1,hop_kind="quick"})
+        local flick=stage:preview(h,body,wheels,samples,{hop_event_id=1,hop_strength=1,hop_kind="flick"})
+        check(unaccepted.valid and unaccepted.hop_kind=="quick" and flick.valid and flick.hop_kind=="flick",
+            "a refused or unadopted preview cannot consume another request's event")
+        check(M.length(M.sub(flick.hop_impulse,M.mul(samples[1].contact.normal,body.mass*Forces.tuning().hop_delta_speed)))<1e-8,
+            "a strength-one flick remains surface-directed after a quick preview")
+    end)
+    case(function() -- Lateral quick hops split the same impulse between height and sideways travel.
+        for _,yaw in ipairs({0,math.pi*.5,-math.pi*.5}) do
+            for _,side in ipairs({-1,-.5,.5,1}) do
+                local right=M.turn(turned(yaw),{-1,0,0})
+                local ground=Ground.plane(0,0)
+                local body,wheels=place(ground,3,yaw)
+                local stage=Stage.new()
+                local input={hop_event_id=1,hop_strength=1,hop_kind="quick",hop_side=side}
+                local samples=contacts(ground,body,0)
+                local out,candidate=stage:preview(h,body,wheels,samples,input)
+                local magnitude=body.mass*Forces.tuning().hop_delta_speed
+                check(out.valid and out.hop_applied and out.hop_side==side,"a directed hop can pop on a flat street")
+                check(math.abs(M.length(out.hop_impulse)-magnitude)<1e-8,"unchanged total impulse")
+                check(math.abs(M.dot(out.hop_impulse,right)/magnitude-side*math.sin(math.rad(10.5)))<1e-8,
+                    "the right trigger goes toward the right grip at every heading")
+                stage:_adopt(candidate)
+                local again=stage:preview(h,body,wheels,samples,input)
+                check(again.valid and not again.hop_applied and again.hop_side==nil,"one pop per event")
+            end
+        end
+        for _,speed in ipairs({0,3,7}) do
+            for _,side in ipairs({-1,1}) do
+                local drift
+                local peak=run({speed=speed,steps=140,controls=function(step)
+                    return {hop=step==40,hop_kind="quick",hop_side=side}
+                end,each=function(step,body,out)
+                    if step==40 then check(out.hop_side==side,"the hop survives the forecast") end
+                    if step>50 and not drift and out.grounded then drift=-body.center_of_mass[1]*side end
+                end})
+                print("SIDE_HOP",speed,side,drift,peak.height,peak.tilt,peak.refused)
+                check(drift and drift>.35 and drift<.55 and peak.height>.5 and peak.height<.65,
+                    "a short hop across at "..speed.." m/s: "..tostring(drift))
+                check(peak.refused==0 and peak.tilt<25,"the landing stays upright and inside the force budget")
+            end
+        end
+    end)
+    case(function() -- Direction needs two steady tyres and an ordinary quick hop.
+        local ground=Ground.plane(0,0)
+        local function preview(controls,modify,slope)
+            local g=slope or ground
+            local body,wheels=place(g,3)
+            local samples=contacts(g,body,0)
+            if modify then modify(body,samples) end
+            local input={hop_event_id=1,hop_strength=1,hop_kind="quick",hop_side=1}
+            for k,v in controls do input[k]=v end
+            return Stage.new():preview(h,body,wheels,samples,input)
+        end
+        local function vertical(out)
+            check(out.valid and out.hop_applied and not out.hop_side and out.hop_impulse[1]==0 and out.hop_impulse[3]==0,
+                "fallback to the original vertical pop: "..tostring(out.issue))
+        end
+        vertical(preview({manual_held=true}))
+        vertical(preview({nose_manual_held=true}))
+        vertical(preview({trick_rotation=true}))
+        vertical(preview({},function(_,samples) samples[1]={contact={status="clear"}} end))
+        vertical(preview({},function(_,samples) samples[2].contact.surface_velocity={.1,0,0} end))
+        vertical(preview({},function(body) body.linear_velocity[1]=-1 end))
+        vertical(preview({},nil,Ground.plane(0,.3)))
+        for _,bad in ipairs({{hop_kind="flick"},{hop_give_back=true},{hop_event_id=0,hop_strength=0},
+            {hop_side=1.1},{hop_side=-1.1},{hop_side=0/0},{hop_side=true}}) do
+            local out=preview(bad)
+            check(not out.valid and out.issue=="invalid_hop_side","invalid direction refused")
+        end
+    end)
+    case(function() -- Quick hops clear and reacquire real model support before a distinct second request.
+        for _,rise in ipairs({{.4,0},{-.4,0},{0,.3},{0,-.3}}) do
+            local ground=Ground.plane(rise[1],rise[2])
+            local normal=M.unit({-rise[1],1,-rise[2]})
+            local hops,stable,air,second=0,0,false,false
+            local peak=run({steps=400,speed=3,ground=ground,controls=function(step)
+                local hop=step==30 or hops==1 and stable>=20 and not second
+                if hops==1 and hop then second=true end
+                return {hop=hop,hop_kind="quick"}
+            end,each=function(step,body,out)
+                if out.hop_applied then
+                    hops+=1;stable=0;air=false
+                    check(out.hop_kind=="quick" and math.abs(out.hop_impulse[1])+math.abs(out.hop_impulse[3])<1e-8,
+                        "each accepted quick hop keeps the vertical request")
+                end
+                if hops>0 then
+                    local samples=contacts(ground,body,0)
+                    local front=Forces.eligible_support(body,samples[1],.005,.10)
+                    local rear=Forces.eligible_support(body,samples[2],.005,.10)
+                    if not front and not rear then air=true end
+                    stable=air and front and rear and math.abs(M.dot(body.linear_velocity,normal))<=.4 and stable+1 or 0
+                end
+            end})
+            check(peak.refused==0,"explicit quick-hop bank/grade ride retains its command budgets")
+            check(hops==2 and second,"only two separate supported quick hops are applied")
+            check(air and stable>=10,"the second quick hop lands and remains supported")
+        end
+    end)
+    case(function() -- One wheel, a distant floor and a sharp join do not establish a takeoff plane.
+        local ground=Ground.plane(.3,0)
+        local function vertical(change,why)
+            local out,body=preview_hop(ground,0,1,change)
+            check(out.valid and out.hop_applied,why..": the existing supported hop remains available")
+            check(M.length(M.sub(out.hop_impulse,{0,body.mass*Forces.tuning().hop_delta_speed,0}))<1e-8,why..": vertical fallback")
+            return out
+        end
+        vertical(function(body,wheels,samples) samples[2]={contact={status="clear"}} end,"one actual tyre")
+        local approach=vertical(function(body,wheels,samples)
+            local s=samples[2]
+            s.separation=.03
+            s.contact.point=M.sub(s.contact.point,M.mul(s.contact.normal,.03))
+        end,"one actual tyre and a landing ray")
+        check(bit32.band(approach.landing_approach_mask,2)~=0,"the distant rear ray really uses approach policy")
+        vertical(function(body,wheels,samples)
+            local s=samples[2]
+            local basis=M.basis(M.unit({.3,1,0}),s.contact.forward)
+            s.contact.normal=basis.normal s.contact.forward=basis.forward
+            s.contact.point=M.sub(s.wheel_center,M.mul(basis.normal,R)) s.separation=0
+        end,"opposing banks")
+        local trusted,body=preview_hop(ground,0,1,function(body,wheels,samples)
+            for _,s in ipairs(samples) do s.balance_normal_available=true s.balance_normal={0,1,0} end
+        end)
+        local normal=M.unit({-.3,1,0})
+        check(trusted.valid and M.length(M.sub(trusted.hop_impulse,M.mul(normal,body.mass*Forces.tuning().hop_delta_speed)))<1e-8,
+            "balance normals cannot substitute for the actual plane")
+        local unavailable=preview_hop(ground,0,1,function(body,wheels,samples) samples[2]={contact={status="unavailable"}} end)
+        check(not unavailable.valid and not unavailable.hop_applied,"unavailable contact still refuses the whole command")
+        local steep,steep_body=preview_hop(Ground.plane(math.tan(math.rad(65)),0),0)
+        check(steep.valid and steep.hop_applied,"a steep pair still admits its existing hop")
+        check(M.length(M.sub(steep.hop_impulse,{0,steep_body.mass*Forces.tuning().hop_delta_speed,0}))<1e-8,
+            "an agreed steep pair cannot turn the pop toward a wall")
+    end)
+    case(function() -- A wheel's short continuation can carry balance, but cannot aim a pop away from vertical.
+        local ground=Ground.plane(.3,0)
+        local body,wheels=place(ground,0)
+        local samples=contacts(ground,body,0)
+        local kernel=Forces.new()
+        local supported=kernel:step(h,body,wheels,samples,Forces.controls())
+        check(supported.valid and supported.normal_load[1]>0 and supported.normal_load[2]>0,"both tyres first carry load")
+        local normal=samples[1].contact.normal
+        body.angular_velocity=M.mul(M.turn(body.orientation,{1,0,0}),.1/Forces.tuning().wheelbase)
+        local front_velocity=M.cross(body.angular_velocity,M.sub(samples[1].contact.point,body.center_of_mass))
+        body.linear_velocity=M.mul(normal,-M.dot(front_velocity,normal))
+        check(Forces.eligible_support(body,samples[1],.005,.10) and not Forces.eligible_support(body,samples[2],.005,.10),
+            "the front is current support while the rear is opening")
+        local out=kernel:preview(h,body,wheels,samples,Forces.controls({hop_event_id=1,hop_strength=1}))
+        check(out.valid and out.hop_applied and out.balance_support_mask==3 and bit32.band(out.balance_continuation_mask,2)~=0,
+            "the rear continues balance without current support")
+        check(M.length(M.sub(out.hop_impulse,{0,body.mass*Forces.tuning().hop_delta_speed,0}))<1e-8,"continuation cannot aim the hop")
+    end)
+    case(function() -- The delayed physics path clears a bank or grade and settles on both tyres on the same force budgets.
+        local bank=math.tan(math.rad(31.45))
+        for _,rise in ipairs({{0,.3},{0,-.3},{.4,0},{-.4,0},{bank,0},{-bank,0}}) do
+            local ground=Ground.plane(rise[1],rise[2])
+            local normal=M.unit({-rise[1],1,-rise[2]})
+            local measured,pop,start,highest=nil,nil,nil,-math.huge
+            local settled,best_settled,settled_at=0,0,nil
+            local ride=run({ground=ground,steps=180,speed=3,controls=function(step,body)
+                measured=body
+                return step==40 and {hop=true} or {}
+            end,each=function(step,body,out,wheels,samples)
+                if out.valid and out.hop_applied then pop=step start=M.dot(measured.center_of_mass,normal) end
+                if pop then
+                    highest=math.max(highest,M.dot(body.center_of_mass,normal))
+                    if step>pop+15 then
+                        local both=true
+                        for i=1,2 do
+                            both=both and samples[i].contact.status=="hit" and Forces.eligible_support(measured,samples[i],.005,.10)
+                        end
+                        settled=both and math.abs(M.dot(measured.linear_velocity,normal))<=.4 and settled+1 or 0
+                        best_settled=math.max(best_settled,settled)
+                        if settled>=10 and not settled_at then settled_at=step end
+                    end
+                end
+            end})
+            local what=string.format("grade %.1f, bank %.1f",rise[2],rise[1])
+            check(ride.refused==0 and pop==40,what..": the pop stays inside the delayed force budgets")
+            check(start~=nil and highest-start>=.55 and highest-start<=.8,what..": finite clearance above the plane")
+            check(best_settled>=10 and settled_at~=nil and 180-settled_at>=30,
+                string.format("%s: ten consecutive settled two-wheel samples, then at least30 more observed steps (%d at %s)",what,best_settled,tostring(settled_at)))
+            check(settled>=10,what..": both tyres remain settled at the end: "..settled)
+        end
+    end)
     case(function() -- Each air trick picked as the chop-tricks pad picks it finishes in a full hop, 2 or more steps clear.
         -- The pad picks 320 ms after R3, the 19th or 20th step depending on where the frames fall, with the stick over for
         -- 180 ms (11 steps) and then back in the middle. The channels are trick_adapter's own, stepped as its preview
@@ -486,22 +813,33 @@ function T.run()
         -- back, as their authored events count them. With the 1 m hop's .55 s tail and .45 s bar both landed mid-turn.
         local C=require("./trick_adapter").channels
         local twelfth=math.rad(30)
+        -- Slice 2: the turn's re-grip and a held pose's let-go read the flight as the preview does, from the take-off
+        -- sample (the first step off the ground) and each step's measured height (trick_adapter.lua regrip, let_go).
         local function trick(r,kind,pick)
             local bar,tail,hand,foot=C.Model.new(),C.Model.new(),C.OneHand.new(),C.OneFoot.new()
             local stepped,started,finished,steepest,turned=true,false,nil,0,0
+            local y0,vy0=r.off and r.heights[r.off],r.off and r.rising[r.off]
             for step=1,#r.grounded do
                 local grounded=r.grounded[step]
                 local picked=step==pick
                 local neutral=not (step>=pick and step<pick+11)
                 local free=not hand.active and not foot.active
-                local next_bar=C.Model.advance(bar,h,grounded,picked and kind=="barspin" and "left" or "none",neutral,C.bar_seconds,free)
-                local next_tail=C.Model.advance(tail,h,grounded,picked and kind=="tailwhip" and "right" or "none",neutral,C.tail_seconds,free)
+                local air=bar.airborne and not grounded and r.off~=nil
+                local elapsed=air and (step-r.off)*h or nil
+                local regrip=air and (bar.rotating or tail.rotating) and C.regrip(y0,vy0,r.heights[step],elapsed) or nil
+                local let_go=air and (hand.active or foot.active) and C.too_late(C.need.let_go,y0,vy0,r.heights[step],elapsed)
+                local next_bar=C.Model.advance(bar,h,grounded,picked and kind=="barspin" and "left" or "none",neutral,C.bar_seconds,free,
+                    regrip)
+                local next_tail=C.Model.advance(tail,h,grounded,picked and kind=="tailwhip" and "right" or "none",neutral,C.tail_seconds,
+                    free,regrip)
                 if not next_bar or not next_tail then stepped=false;break end
                 local can_pose=not next_bar.rotating and not next_bar.waiting and next_bar.release==0
                     and not next_tail.rotating and not next_tail.waiting and next_tail.release==0
                 local takeoff=not bar.airborne and next_bar.airborne
-                local next_hand=C.OneHand.advance(hand,h,grounded,takeoff,picked and kind=="one hander",neutral,can_pose and not foot.active,"left")
-                local next_foot=C.OneFoot.advance(foot,h,grounded,takeoff,picked and kind=="one footer",neutral,can_pose and not hand.active,"left")
+                local next_hand=C.OneHand.advance(hand,h,grounded,takeoff,picked and kind=="one hander",neutral,
+                    can_pose and not foot.active,"left",let_go)
+                local next_foot=C.OneFoot.advance(foot,h,grounded,takeoff,picked and kind=="one footer",neutral,
+                    can_pose and not hand.active,"left",let_go)
                 if kind=="barspin" or kind=="tailwhip" then
                     local before,after=kind=="barspin" and bar or tail,kind=="barspin" and next_bar or next_tail
                     started=started or after.rotating
@@ -536,10 +874,45 @@ function T.run()
                 end
             end
         end
+        -- The late refusal (trick_adapter.lua time_left and its needs), against these same stepped flights: a pick is
+        -- allowed if and only if the trick finishes in the air, or it is refused at most two steps before the last
+        -- pick that does, and a pick 19 or 20 steps after R3 is never refused. The adapter reads the take-off sample
+        -- (the first step off the ground) and each pick step's measured centre of mass and frame time. Slice 2 made
+        -- that one step two: the margin went from half a step to 2 for the game's 44-step flights, which these
+        -- flights (45 steps at 3.39 m/s, as predicted) do not have.
+        local function gate(r,kind,pick)
+            local need=kind=="barspin" and C.need.bar or kind=="tailwhip" and C.need.tail or C.need.pose
+            local left=C.time_left(r.heights[r.off],r.rising[r.off],r.heights[pick],(pick-r.off)*h)
+            return left==nil or left>=need
+        end
+        local function finishes(r,kind,pick)
+            local started,finished=trick(r,kind,pick)
+            return started and finished~=nil
+        end
+        local function check_gate(r,what,first,last,full)
+            check(r.rising[r.off]>=C.takeoff_speed,what..": the take-off is a measured hop the gate acts on")
+            for _,kind in ipairs({"barspin","tailwhip","one hander","one footer"}) do
+                for late=first,last do
+                    local pick=r.pop+late
+                    local allowed,fits=gate(r,kind,pick),finishes(r,kind,pick)
+                    local where=string.format("%s: a %s picked %d steps after R3",what,kind,late)
+                    check(not allowed or fits,where.." is allowed but does not finish in the air")
+                    check(allowed or not fits or not finishes(r,kind,pick+1) or not finishes(r,kind,pick+2),
+                        where.." finishes but is refused")
+                    if full and (late==19 or late==20) then check(allowed,where.." is refused") end
+                end
+            end
+        end
+        for _,speed in ipairs({0,3,5,7}) do check_gate(full_hop(speed),string.format("R3 at %d m/s",speed),17,26,true) end
+        -- The flick hops the floor now gives, on the same rule from the first air step to the last.
+        for _,ride in ipairs({{0,.6},{7,.6},{3,.8},{5,.8}}) do
+            local r=full_hop(ride[1],ride[2])
+            check_gate(r,string.format("a flick of %.1f at %d m/s",ride[2],ride[1]),r.off-r.pop+1,r.touch-r.pop-1)
+        end
         -- And from a manual or a nose manual, ridden as their hop cases ride them: the stick held, then R3 with it let
         -- go (rear) or still held (nose). Those hops are 45 or 46 steps in the air, against 43 to 47 from two wheels.
         local function hop_from(speed,m,front)
-            local measured,pop,grounded=nil,nil,{}
+            local measured,pop,grounded,heights,rising=nil,nil,{},{},{}
             run({steps=200,speed=speed,controls=function(step,body)
                 measured=body
                 if step<=15 then return {} end
@@ -550,6 +923,7 @@ function T.run()
                 local on=false
                 for i=1,2 do on=on or samples[i].contact.status=="hit" and Forces.eligible_support(measured,samples[i],.005,.10) end
                 grounded[step]=on
+                heights[step],rising[step]=measured.center_of_mass[2],measured.linear_velocity[2]
                 if out.valid and out.hop_applied then pop=step end
             end})
             local off,touch
@@ -558,7 +932,7 @@ function T.run()
                     if not grounded[step] then off=step end
                 elseif not touch and grounded[step] then touch=step end
             end
-            return {pop=pop,off=off,touch=touch,grounded=grounded}
+            return {pop=pop,off=off,touch=touch,grounded=grounded,heights=heights,rising=rising}
         end
         for _,ride in ipairs({{2.5,.3},{2.5,1},{4,.3},{4,1},{7,.3},{7,1},{4,.5,true},{4,1,true},{7,1,true}}) do
             local r=hop_from(ride[1],ride[2],ride[3])
@@ -571,11 +945,21 @@ function T.run()
                         kind,late,from,tostring(finished),r.touch))
                 end
             end
+            check_gate(r,from,17,26,true)
         end
     end)
     case(function() -- A bank does not add to the lean: gravity sets the roll, not the ground.
-        local peak=run({steps=360,speed=5,ground=Ground.twist(math.rad(33),2,6)})
-        check(peak.tilt<30 and peak.refused==0,"across a 33 degree bank, wheels straight: "..peak.tilt)
+        for _,side in ipairs({-1,1}) do
+            local torque=0
+            local peak=run({steps=360,speed=5,ground=Ground.twist(side*math.rad(33),2,6),each=function(step,body,out)
+                if out.valid then
+                    local forward=M.turn(M.normalized(body.orientation),{0,0,1})
+                    torque=math.max(torque,math.abs(M.dot(out.balance_torque,forward)))
+                end
+            end})
+            check(peak.tilt<5 and peak.refused==0,"crossing a 33 degree bank stays near plumb: "..peak.tilt)
+            check(torque<100,"the bank does not add a competing roll-rate command: "..torque)
+        end
         local falling=run({steps=240,speed=7,ground=Ground.plane(math.tan(math.rad(30)),0),controls=function() return {steer=-1} end})
         check(falling.tilt<=31,"full left down a 30 degree plane: "..falling.tilt)
         local clamped=false
@@ -587,6 +971,51 @@ function T.run()
             end
         end})
         check(clamped,"the surface is steep enough for that to bind")
+    end)
+    case(function() -- A camber-clamped bank keeps its roll transport, and pitch still follows a rising road.
+        for _,kind in ipairs({"camber","pitch"}) do
+            local first=kind=="camber" and Ground.plane(math.tan(math.rad(50)),0) or Ground.plane(0,math.tan(math.rad(20)))
+            local second=kind=="camber" and Ground.plane(math.tan(math.rad(50.1)),0) or Ground.plane(0,math.tan(math.rad(20.1)))
+            local body,wheels=place(first,3)
+            local controller=Forces.new()
+            local prime=controller:step(h,body,wheels,contacts(first,body,0),Forces.controls())
+            local out=controller:step(h,body,wheels,contacts(second,body,0),Forces.controls())
+            check(prime.valid and out.valid and out.balance_support_mask==3,kind..": two measured tyres support transport")
+            local up=out.balance_reference_up
+            local body_up=M.turn(M.normalized(body.orientation),{0,1,0})
+            local forward=M.turn(M.normalized(body.orientation),{0,0,1})
+            forward=M.unit(M.sub(forward,M.mul(up,M.dot(forward,up))))
+            local axis=kind=="camber" and forward or M.cross(up,forward)
+            local desired_omega=M.sub(out.desired_support_angular_velocity,M.mul(up,M.dot(out.desired_support_angular_velocity,up)))
+            check(math.abs(M.dot(desired_omega,axis))>.01,kind..": the road supplies a nonzero transport rate")
+            local expected=M.limited(M.add(M.mul(M.cross(body_up,out.desired_balance_up),Forces.tuning().balance_stiffness),
+                M.mul(desired_omega,Forces.tuning().balance_damping)),Forces.tuning().balance_torque_limit)
+            check(math.abs(M.dot(M.sub(out.balance_torque,expected),axis))<1e-7,kind..": the physical target retains its transport")
+        end
+    end)
+    case(function() -- Small roll disturbances settle through the actual two-step command path.
+        for _,row in ipairs({{speed=0,roll=5},{speed=5,roll=5},{speed=5,roll=-5},
+            {speed=5,roll_rate=.5},{speed=5,roll_rate=-.5},{speed=5,roll=5,lift=.6},{speed=5,roll=-5,lift=.6}}) do
+            local after_three,tail,last,flips=0,0,0,0
+            row.steps=600
+            row.each=function(step,body,out)
+                local up=M.turn(M.normalized(body.orientation),{0,1,0})
+                local roll=math.deg(math.atan2(-up[1],up[2]))
+                if step>180 then
+                    after_three=math.max(after_three,math.abs(roll))
+                    if math.abs(roll)>.01 then
+                        if last*roll<0 then flips+=1 end
+                        last=roll
+                    end
+                end
+                if step>480 then tail=math.max(tail,math.abs(roll)) end
+            end
+            local peak=run(row)
+            check(peak.refused==0,"roll recovery retains its command budget")
+            check(after_three<.1,"roll settles within three seconds: "..after_three)
+            check(tail<.005,"the final two seconds remain settled: "..tail)
+            check(flips==0,"the settled bike does not rock from side to side: "..flips)
+        end
     end)
     case(function() -- A wheel pushing back up out of a step is still on the ground.
         local body=Forces.proposed_body()
@@ -802,14 +1231,95 @@ function T.run()
         check(reached[7.4] and reached[7.4]<4,"and to 7.4 m/s inside 4 s: "..tostring(reached[7.4]))
         check(reached[7.69]~=nil,"the flat still reaches the top of the band, where the rider coasts")
     end)
-    case(function() -- Ordinary riding with no manual sends exactly what it did before the manual was added.
+    case(function() -- A turn leans in, reverses and settles again when the stick comes back.
+        for _,side in ipairs({-1,1}) do
+            for _,stick in ipairs({.5,1}) do
+                local lean={}
+                local ride=run({steps=330,speed=7,controls=function(j)
+                    return {steer=side*stick*(j<=30 and 0 or j<=150 and 1 or j<=240 and -1 or 0)}
+                end,each=function(j,b)
+                    local q=M.normalized(b.orientation)
+                    lean[j]=side*math.deg(math.atan2(M.turn(q,{1,0,0})[2],M.turn(q,{0,1,0})[2]))
+                end})
+                check(ride.refused==0 and lean[45]>3 and lean[150]>15,"a quarter second into a corner it leans in")
+                check(lean[180]<0 and lean[225]<-10,"half a second after reversing the bike leans the other way")
+                check(math.abs(lean[300])<3 and math.abs(lean[330])<2,"let go and the bike comes back upright")
+            end
+        end
+    end)
+    case(function() -- Lean into an uphill turn even at a modest roll-in speed.
+        for _,side in ipairs({-1,1}) do
+            for _,speed in ipairs({4,5}) do
+                for _,stick in ipairs({.5,1}) do
+                    local early,returned,missed=0,0,0
+                    local ride=run({steps=180,speed=speed,ground=Ground.plane(-side*math.tan(math.rad(15)),0),controls=function(j)
+                        return {steer=j>60 and j<=120 and side*stick or 0}
+                    end,each=function(j,b,out)
+                        if j<=60 then return end
+                        if out.balance_support_mask~=3 then missed+=1 end
+                        local lean=side*math.deg(math.asin(M.turn(b.orientation,{1,0,0})[2]))
+                        if j==75 then early=lean end
+                        if j==180 then returned=lean end
+                    end})
+                    check(early>0,"a quarter second into uphill steer the bike leans uphill")
+                    check(ride.refused==0 and missed==0 and math.abs(returned)<3,"both tyres stay down through the return to plumb")
+                end
+            end
+        end
+    end)
+    case(function() -- Reverse a carve on a steep bank and let the bike run out for two seconds.
+        for _,side in ipairs({-1,1}) do
+            for _,test in ipairs({{4,25},{8,20},{8,-20},{12,-25}}) do
+                local speed,bank=test[1],test[2]
+                local peak,missed,entry,returned=0,0,0,0
+                local ride=run({steps=300,speed=speed,ground=Ground.plane(side*math.tan(math.rad(bank)),0),controls=function(j)
+                    return {steer=j>60 and j<=120 and side or j>120 and j<=180 and -side or 0}
+                end,each=function(j,b,out)
+                    if j<=60 then return end
+                    if out.balance_support_mask~=3 then missed+=1 end
+                    local lean=side*math.deg(math.asin(M.turn(b.orientation,{1,0,0})[2]))
+                    if j==75 then entry=lean end
+                    if j==240 then returned=lean end
+                    peak=math.max(peak,math.abs(lean))
+                end})
+                check(ride.refused==0 and missed==0,"the bars reverse without losing a tyre on the bank")
+                check(entry>0 and math.abs(returned)<4 and peak<26,"lean into the turn and recover without a delayed roll")
+            end
+        end
+    end)
+    case(function() -- Watch for alternate steps fighting the tyre across a bank.
+        for _,side in ipairs({-1,1}) do
+            for _,ground in ipairs({Ground.plane(side*math.tan(math.rad(15)),0),Ground.twist(side*math.rad(30),14,2)}) do
+                local changes,last,peak,lean=0,0,0,0
+                local ride=run({steps=180,speed=7,ground=ground,controls=function(j)
+                    return {steer=j>120 and -side or 0}
+                end,each=function(j,b)
+                    if j<=120 then return end
+                    local rate=M.dot(M.turn(b.orientation,{0,0,1}),b.angular_velocity)
+                    if math.abs(rate)>.02 then
+                        if last*rate<0 then changes+=1 end
+                        last=rate
+                    end
+                    peak=math.max(peak,math.abs(rate))
+                    lean=-side*M.turn(b.orientation,{1,0,0})[2]
+                end})
+                check(ride.refused==0 and lean>.15,"the turn up the bank leans uphill")
+                check(changes<=3 and peak<1,string.format("bank roll settles: %d reversals, %.2f rad/s peak",changes,peak))
+            end
+        end
+    end)
+    case(function() -- Ordinary riding still produces a repeatable sequence of forces.
         -- The digest was taken on the kernel before the manual law went in: every force and torque of a 900 step ride
         -- with pedal, steering, brake and two hops, and where the bike ends. It was taken again when the walk's wider
         -- lock and brake_lateral_cut .25 went in, which this ride meets: it starts at 2 m/s and brakes while it steers,
         -- and again when the full hop came down from 1 m to .61 m (hop_delta_speed 4.5 to 3.55), which changes both
         -- hops and all that follows them, and again when the balance couple's work on the lean came to be paid
         -- from the speed, which this ride's weave does on two wheels, and again when brake_lateral_cut came to .2, and
-        -- again when the lean came to give back only what the couple put into it while it still moves.
+        -- again when the lean came to give back only what the couple put into it while it still moves. For a while the
+        -- bars came back straight in every flight the rider hopped, which this ride's two hops do while it steers, and
+        -- the digest was a144f63d. Now they come back only while the air turn has the bike (forces.lua
+        -- requested_front_steer_angle), and this ride sends no air turn, so its bars steer through the hops as before
+        -- The new roll spring and steering lead affect the weave. Re-pin that ride including both hops.
         local hash=2166136261
         local function mix(x)
             local text=string.format("%.17g",x)
@@ -826,7 +1336,7 @@ function T.run()
         end})
         for i=1,3 do mix(ride.body.center_of_mass[i]) end
         check(sent==900 and ride.refused==0,"every step of the ordinary ride is sent: "..sent)
-        check(hash==0x57ebaccb,string.format("ordinary riding is unchanged: digest %08x",hash))
+        check(hash==0x90aeeca4,string.format("ordinary riding is unchanged: digest %08x",hash))
     end)
     -- Manuals. The pitch is the body's own, nose up positive, from the surface under the bike when one is given.
     local function pitch_of(body,ground)
@@ -883,6 +1393,104 @@ function T.run()
             "a stick that holds a manual sends none by itself")
         local refused=Stage.new():preview(h,body,wheels,samples,{manual=.5,manual_held=1})
         check(not refused.valid and refused.issue=="invalid_manual","the stage refuses a manual_held that is not true or false")
+    end)
+    case(function() -- Without the assist, moving the pivot cannot make the bike correct its own pitch.
+        for _,nose in ipairs({false,true}) do
+            local function lever(pitch,free)
+                local shift
+                run({steps=1,speed=4,pitch=nose and -pitch or pitch,
+                    controls=function() return {manual_unassisted=free,manual=not nose and .565 or 0,nose=nose and .565 or 0} end,
+                    each=function(_,_,out) shift=out.manual_shift end})
+                return shift
+            end
+            local at20,at30=lever(20,true),lever(30,true)
+            check(math.abs(at20-at30)<1e-8 and (nose and -at20 or at20)>.04,"the same stick gives the same weight shift")
+            check(math.abs(lever(20,false)-lever(30,false))>.3 and lever(20,nil)==lever(20,false),
+                "the default assist still corrects toward the angle the stick asks for")
+        end
+        local flat=Ground.plane(0,0)
+        local b,w=place(flat,4)
+        local refused=Stage.new():preview(h,b,w,contacts(flat,b,0),{manual=.7,manual_unassisted=1})
+        check(not refused.valid and refused.issue=="invalid_manual","only a boolean can turn off the assist")
+    end)
+    case(function() -- The rider can balance either wheel with small corrections and then drop or hop out.
+        for _,nose in ipairs({false,true}) do
+            local sign=nose and -1 or 1
+            local function trial(amount,hold,exit)
+                local pitch,hop,started,up={},false,0,false
+                local ride=run({steps=15+hold+(exit and 95 or 0),speed=4,controls=function(step)
+                    local i=step-15
+                    local m=i>0 and i<=hold and amount(i) or 0
+                    return {manual_unassisted=true,manual=not nose and m or 0,nose=nose and m or 0,
+                        hop=exit=="pop" and i==hold+1}
+                end,each=function(step,b,out)
+                    pitch[step-15]=sign*pitch_of(b)
+                    local active=out.nose_manual_active or out.manual_active
+                    if active and not up then started+=1 end
+                    up=active
+                    if out.hop_applied then hop=true end
+                end})
+                check(ride.refused==0,"all free manual steps are accepted")
+                return pitch,hop,started
+            end
+            local function hold(i) return .565 end
+            local flat,_,lifts=trial(hold,135,"release")
+            check(lifts==1 and flat[60]>28 and flat[135]>25 and flat[135]<36 and math.abs(flat[210])<1,
+                "one lift, time to respond near the balance point, then both wheels down")
+            local eased,pop=trial(function(i) return math.min(.565,.025*i) end,90,"pop")
+            check(eased[10]<1 and eased[90]>28 and pop and math.abs(eased[180])<1,"a gradual push can still lift and hop")
+            local low,_,tries=trial(function() return .5 end,180)
+            local high=trial(function() return .75 end,78)
+            check(tries==1 and low[45]>25 and low[180]<1 and high[78]>40,
+                "too little drops the wheel once and too much keeps tipping")
+            for _,way in ipairs({-1,1}) do
+                local function push(i) return i>=42 and i<=49 and .565+way*.185 or .565 end
+                local missed=trial(push,135)
+                local saved=trial(function(i) return i>=55 and i<=62 and .565-way*.255 or push(i) end,135)
+                check((missed[135]-flat[135])*way>8 and math.abs(saved[135]-flat[135])<1,
+                    "counter-pressure arrests the drift before it runs away")
+            end
+        end
+    end)
+    case(function() -- R3 on the rising wheel should land like a pop from a steady manual.
+        for _,nose in {false,true} do
+            for _,free in {false,true} do
+                for _,grade in {-.08,0,.08} do
+                    local ground=Ground.plane(0,grade)
+                    local held=nose and 24 or 18
+                    local sign=nose and -1 or 1
+                    local function launch(kind,duration)
+                        local pop,touch,air,peak,rising=false,nil,0,0,0
+                        local ride=run({ground=ground,steps=15+duration+95,speed=4,controls=function(step)
+                            local i=step-15
+                            local m=i>0 and i<=duration and (free and .565 or 1) or 0
+                            return {manual_unassisted=free,manual=not nose and m or 0,nose=nose and m or 0,
+                                hop=i==duration+1,hop_kind=kind}
+                        end,each=function(_,body,out)
+                            if out.hop_applied then pop=true;rising=-sign*body.angular_velocity[1]
+                            elseif pop and not touch and not out.grounded then
+                                air+=1
+                                if air<=17 then peak=math.max(peak,math.abs(out.torque[1])) end
+                            elseif pop and not touch and air>0 then touch=sign*pitch_of(body,ground) end
+                        end})
+                        check(ride.refused==0 and air>=41 and touch and math.abs(pitch_of(ride.body,ground))<1,
+                            "full hop followed by both tyres settling")
+                        return touch,rising,peak
+                    end
+                    local touch,rising,peak=launch("quick",held)
+                    check(rising>.5 and touch>0 and touch<9,
+                        string.format("a rising manual lands on its supporting wheel at %.1f degrees",touch))
+                    check(peak<=Forces.tuning().air_pitch_torque+1e-6,"the follow-through shares the air pitch cap: "..peak)
+                    if grade==0 and free then
+                        local flick=launch("flick",held)
+                        check(flick>25,"a flick preserves the pitch the rider put into it")
+                        local quick=launch("quick",60)
+                        local steady=launch("flick",60)
+                        check(math.abs(quick-steady)<1e-6,"popping from a steady manual needs no follow-through")
+                    end
+                end
+            end
+        end
     end)
     case(function() -- A held manual: the front lifts at once, holds where the stick puts it on the rear wheel alone, coasts, and touches down again.
         -- The low end of the band, the middle and the top: 20 degrees, 28.2, and 36.4 just past the balance at 33.1.
@@ -958,7 +1566,8 @@ function T.run()
                         most=math.max(most,p)
                         if step==215 then last={pitch=p,active=out.manual_active} end
                     end})
-                check(over.refused==0 and most<65,string.format("a %d cm bump at m=%.2f: no fall, at most %.1f degrees",bump*100,row.m,most))
+                check(over.refused==0 and most<65,string.format("a %d cm bump at m=%.2f: %.1f degrees, %d refused packets (first %s)",
+                    bump*100,row.m,most,over.refused,tostring(over.first_issue)))
                 check(last.active==true and math.abs(last.pitch-row.pitch)<=1.5,
                     string.format("and the manual is still held a second after it: %.1f degrees",last.pitch))
             end
@@ -1953,6 +2562,406 @@ function T.run()
                 end})
                 for _,r in flight do hopped=hopped or r.out.valid and r.out.nose_air_couple~=0 end
                 check(not hopped,string.format("R3 at %d m/s, m=%.2f: no hold in the hop's flight",speed,m))
+            end
+        end
+    end)
+    -- A command that stands for two steps (command_steps). In a ride whose commands go every other step each
+    -- command's force acts for one step in two, and Ride marks the command so; see ride_fall_tests for the ride.
+    case(function() -- The stage passes the steps a command stands for, one unless it says two, and refuses anything else.
+        local flat=Ground.plane(0,0)
+        local body,wheels=place(flat,3)
+        -- Leaned 5 degrees on both tyres, so the rider's couple is there to be counted.
+        local a=math.rad(5)
+        body.orientation={0,0,math.sin(a/2),math.cos(a/2)}
+        local axle=M.turn(body.orientation,M.sub(G.rear_axle,G.com))
+        body.center_of_mass={0,R-axle[2]-.005,0}
+        local samples=contacts(flat,body,0)
+        local function staged(controls) return Stage.new():preview(h,body,wheels,samples,controls) end
+        local function same(a,b)
+            if type(a)~="table" or type(b)~="table" then return a==b end
+            for k,v in a do if not same(v,b[k]) then return false end end
+            for k in b do if a[k]==nil then return false end end
+            return true
+        end
+        local one,two=staged({command_steps=1}),staged({command_steps=2})
+        check(one.valid and two.valid and one.balance_support_mask==3 and M.length(one.balance_torque)>100,
+            "a leaned bike on both tyres has the rider's couple: "..tostring(one.issue).." "..tostring(two.issue))
+        check(same(staged({}),one) and same(staged(nil),one),"a command that does not say stands for one step")
+        local more=M.sub(two.pre_contact_prediction.angular_velocity,one.pre_contact_prediction.angular_velocity)
+        check(M.length(M.sub(more,M.tensor(body,M.mul(one.balance_torque,h),true)))<1e-9,
+            string.format("the stage passes two on, and the couple is taken once more: %.6f rad/s",M.length(more)))
+        for _,bad in ipairs({0,3,1.5,-1,0/0,math.huge,"2",true}) do
+            local refused=staged({command_steps=bad})
+            check(not refused.valid and refused.issue=="invalid_command_steps",
+                "the stage refuses a command that stands for "..tostring(bad).." steps: "..tostring(refused.issue))
+        end
+    end)
+    case(function() -- Standing for two steps, the rider's couple counts twice on the ground and once in the air, A and B twice anywhere.
+        -- One kernel is asked for the same step both ways. A preview adopts nothing.
+        local flat=Ground.plane(0,0)
+        local clear={{contact={status="clear"}},{contact={status="clear"}}}
+        local function both(kernel,body,wheels,samples,controls)
+            local out={}
+            for steps=1,2 do
+                local c=table.clone(controls);c.command_steps=steps
+                out[steps]=kernel:preview(h,body,wheels,samples,Forces.controls(c))
+                check(out[steps].valid,"a step that stands for "..steps..": "..tostring(out[steps].issue))
+            end
+            return out[1],out[2]
+        end
+        -- A kernel that has had `count` steps on the flat at this speed on these controls, the body left as placed.
+        local function ridden(speed,controls,count)
+            local body,wheels=place(flat,speed)
+            local kernel=Forces.new()
+            for _=1,count do
+                local out=kernel:step(h,body,wheels,contacts(flat,body,0),Forces.controls(controls))
+                check(out.valid,"the kernel rides in: "..tostring(out.issue))
+                wheels=out.wheels
+            end
+            return kernel,body,wheels
+        end
+        -- What the second step adds to the body's turning before the tyres answer.
+        local function more(one,two) return M.sub(two.pre_contact_prediction.angular_velocity,one.pre_contact_prediction.angular_velocity) end
+        -- On the ground, hands off and leaned 5 degrees: the balance couple once more, and the work it does on the
+        -- lean, charged from the speed, for both steps. A steady couple from no lean rate does four times the work
+        -- in twice the time. What is left for the motor when the couple is taken off does not change.
+        do
+            local kernel,body,wheels=ridden(3,{},2)
+            local a=math.rad(5)
+            body.orientation={0,0,math.sin(a/2),math.cos(a/2)}
+            local axle=M.turn(body.orientation,M.sub(G.rear_axle,G.com))
+            body.center_of_mass={0,R-axle[2]-.005,0}
+            local one,two=both(kernel,body,wheels,contacts(flat,body,0),{})
+            local couple=one.balance_torque
+            check(one.balance_support_mask==3 and two.balance_support_mask==3 and M.length(couple)>100
+                and M.length(M.sub(two.balance_torque,couple))==0,string.format("the couple itself is the same: %.1f N*m",M.length(couple)))
+            check(M.length(M.sub(more(one,two),M.tensor(body,M.mul(couple,h),true)))<1e-9,
+                string.format("on the ground the couple is taken twice: %.6f rad/s more",M.length(more(one,two))))
+            check(one.balance_work>0 and math.abs(two.balance_work-4*one.balance_work)<1e-9,
+                string.format("its work on the lean is both steps': %.6f J against %.6f",two.balance_work,one.balance_work))
+            check(M.length(M.sub(two.motor_torque,one.motor_torque))<1e-9,"the motor's share is what it was")
+            local plain=kernel:preview(h,body,wheels,contacts(flat,body,0),Forces.controls())
+            check(Forces.controls().command_steps==1 and plain.valid and M.length(more(one,plain))==0
+                and M.length(M.sub(plain.torque,one.torque))==0,"a kernel command that does not say stands for one step")
+        end
+        -- In the air, in a hop's flight: the stick turning the bike, and then let go with the bike still turning,
+        -- which the rider stops in one step. Taken twice that would turn the bike back.
+        do
+            local kernel,body,wheels=ridden(0,{},2)
+            local pop=kernel:step(h,body,wheels,contacts(flat,body,0),Forces.controls({hop_event_id=1,hop_strength=1}))
+            local rising=M.copy(body);rising.linear_velocity={0,4.5,0}
+            local first=kernel:step(h,rising,wheels,clear,Forces.controls({air_yaw=1}))
+            check(pop.valid and pop.hop_applied and first.valid and first.air_turn_active,"a hop pops and the stick turns it: "..tostring(first.issue))
+            local turning=M.copy(rising);turning.angular_velocity={0,-5,0}
+            for _,row in ipairs({{"held",{air_yaw=1},rising},{"let go",{},turning}}) do
+                local one,two=both(kernel,row[3],wheels,clear,row[2])
+                check(one.balance_support_mask==0 and one.air_turn_active and math.abs(one.air_turn_couple)>100
+                    and M.length(M.sub(two.torque,one.torque))==0 and M.length(more(one,two))==0,
+                    string.format("in the air, the stick %s, the turn's %.0f N*m is taken once: %.6f rad/s more",
+                        row[1],one.air_turn_couple,M.length(more(one,two))))
+            end
+        end
+        -- A's torque on the back wheel counts for both steps, in the air too. Rolling resistance does not: it reads
+        -- the last load, and in a ride whose commands go every other step the load the kernel solves is already
+        -- both steps' (2079 N for the 1039 N bike and rider, in ride_fall_tests' harness).
+        do
+            local kernel,body,wheels=ridden(3,{pedal=1},30)
+            local up=M.copy(body);up.center_of_mass=M.add(body.center_of_mass,{0,2,0})
+            local coast=kernel:preview(h,up,wheels,clear,Forces.controls({}))
+            local one,two=both(kernel,up,wheels,clear,{pedal=1})
+            local push=one.wheels[2].angular_speed-coast.wheels[2].angular_speed
+            check(coast.valid and one.pedaling and push>1 and coast.wheels[2].angular_speed<wheels[2].angular_speed
+                and math.abs(two.wheels[2].angular_speed-coast.wheels[2].angular_speed-2*push)<1e-9,
+                string.format("A spins the back wheel up %.3f rad/s for one step and %.3f for two",push,two.wheels[2].angular_speed-coast.wheels[2].angular_speed))
+            check(two.wheels[1].angular_speed==coast.wheels[1].angular_speed and one.wheels[1].angular_speed==coast.wheels[1].angular_speed,
+                "the front wheel rolls on the same either way")
+        end
+        -- B's pull counts for both steps on both wheels in the air. On the ground the back tyre's grip limit, which
+        -- reads the last load as well, holds the back brake where it was.
+        do
+            local kernel,body,wheels=ridden(5,{brake=1},30)
+            local one,two=both(kernel,body,wheels,contacts(flat,body,0),{brake=1})
+            local whole=Forces.tuning().rear_brake_torque*h
+            check(one.brake_impulse[1]<-.5 and math.abs(two.brake_impulse[1]-2*one.brake_impulse[1])<1e-9,
+                string.format("on the ground B pulls the front wheel %.4f N*m*s for one step and %.4f for two",one.brake_impulse[1],two.brake_impulse[1]))
+            check(one.brake_impulse[2]<-.1 and -one.brake_impulse[2]<whole-.01 and math.abs(two.brake_impulse[2]-one.brake_impulse[2])<1e-9,
+                string.format("and the back wheel as far as its tyre grips either way: %.4f and %.4f",one.brake_impulse[2],two.brake_impulse[2]))
+            local up=M.copy(body);up.center_of_mass=M.add(body.center_of_mass,{0,2,0})
+            one,two=both(kernel,up,wheels,clear,{brake=1})
+            for i=1,2 do
+                check(one.brake_impulse[i]<-.5 and math.abs(two.brake_impulse[i]-2*one.brake_impulse[i])<1e-9,
+                    string.format("in the air B pulls wheel %d %.4f N*m*s for one step and %.4f for two",i,one.brake_impulse[i],two.brake_impulse[i]))
+            end
+        end
+        -- On its front wheel near the balance the rider holds the front brake off (nose_brake_fade). That hold is
+        -- for each step, so it counts twice as well.
+        do
+            local body,wheels=place(flat,4)
+            local a=math.rad(36)
+            body.orientation={math.sin(a/2),0,0,math.cos(a/2)}
+            local axle=M.turn(body.orientation,M.sub(G.front_axle,G.com))
+            body.center_of_mass={0,R-axle[2]-.005,0}
+            local held={nose_manual=1,nose_manual_held=true,brake=1,contact_compliance_available=true,landing_contact_compliance_selected=true}
+            local kernel=Forces.new()
+            for _=1,12 do check(kernel:step(h,body,wheels,contacts(flat,body,0),Forces.controls(held)).valid,"the nose manual holds B") end
+            local one,two=both(kernel,body,wheels,contacts(flat,body,0),held)
+            local t=Forces.tuning()
+            local hold=t.front_brake_torque*one.nose_manual_offset/t.nose_brake_fade
+            check(one.nose_manual_active and one.balance_support_mask==1 and hold>0 and hold<t.front_brake_torque
+                and math.abs(one.brake_impulse[1]+hold*h)<1e-9,
+                string.format("near the balance the front brake is held to %.1f N*m: %.4f N*m*s",hold,one.brake_impulse[1]))
+            check(math.abs(two.brake_impulse[1]-2*one.brake_impulse[1])<1e-9,
+                string.format("and to that for both steps: %.4f N*m*s",two.brake_impulse[1]))
+            -- One tyre on the ground is on the ground: the couple that holds the nose manual counts twice too.
+            check(M.length(one.balance_torque)>100 and M.length(M.sub(more(one,two),M.tensor(body,M.mul(one.balance_torque,h),true)))<1e-9,
+                string.format("on one wheel the rider's %.0f N*m is taken twice: %.6f rad/s more",M.length(one.balance_torque),M.length(more(one,two))))
+        end
+        -- The rear wheel alone, in a manual held below where the stick wants it: the couple that lifts the nose
+        -- counts twice as well. Taken once there, a manual in a ride whose commands go every other step stops
+        -- short of its angle (ride_fall_tests has the ride).
+        do
+            local body,wheels=place(flat,4)
+            local a=-math.rad(15)
+            body.orientation={math.sin(a/2),0,0,math.cos(a/2)}
+            local axle=M.turn(body.orientation,M.sub(G.rear_axle,G.com))
+            body.center_of_mass={0,R-axle[2]-.005,0}
+            local held={manual=.53,manual_held=true,contact_compliance_available=true,landing_contact_compliance_selected=true}
+            local kernel=Forces.new()
+            for _=1,12 do check(kernel:step(h,body,wheels,contacts(flat,body,0),Forces.controls(held)).valid,"the manual holds") end
+            local one,two=both(kernel,body,wheels,contacts(flat,body,0),held)
+            check(one.manual_active and not one.nose_manual_active and one.balance_support_mask==2 and two.balance_support_mask==2
+                and M.length(one.balance_torque)>100 and M.length(M.sub(two.balance_torque,one.balance_torque))==0,
+                string.format("a manual on the rear wheel alone has the rider's couple: mask %d, %.0f N*m",one.balance_support_mask,M.length(one.balance_torque)))
+            check(M.length(M.sub(more(one,two),M.tensor(body,M.mul(one.balance_torque,h),true)))<1e-9,
+                string.format("on the rear wheel alone the rider's %.0f N*m is taken twice: %.6f rad/s more",M.length(one.balance_torque),M.length(more(one,two))))
+        end
+    end)
+    -- Slice 2, item c, step 1: after a full hop from 4 m/s (R3 on step 40), a second hop made on the k-th step either
+    -- wheel is on the ground again, through this file's delayed command path (a command acts on the step after it
+    -- is made, as in the game) and through its immediate one. Returns the second flight's rise, from the measured
+    -- centre of mass on the step its command was made, as full_hop measures it, or nil when it was not applied.
+    local function second_hop(k,immediate)
+        local flat=Ground.plane(0,0)
+        local measured,pops,ground,air,start,top=nil,{},0,false,nil,-math.huge
+        run({steps=200,speed=4,immediate=immediate,controls=function(step,body)
+            measured=body
+            if step==40 then return {hop=true} end
+            if #pops~=1 then return {} end
+            local samples=contacts(flat,body,0)
+            local on=false
+            for i=1,2 do on=on or samples[i].contact.status=="hit" and Forces.eligible_support(body,samples[i],.005,.10) end
+            if not on then air=true elseif air then ground+=1 end
+            return air and ground==k and {hop=true} or {}
+        end,each=function(step,body,out)
+            if out.valid and out.hop_applied then
+                pops[#pops+1]=step
+                if #pops==2 then start=measured.center_of_mass[2] end
+            end
+            if #pops==2 then top=math.max(top,body.center_of_mass[2]) end
+        end})
+        return start and top-start or nil
+    end
+    case(function() -- A second hop made on the first grounded step after a landing rises fully on the delayed path.
+        -- Measured for slice 2's decision (input.lua hop_early_seconds sends on the first grounded update): this file's
+        -- delayed path and two_hop_landing_tests' pipeline both integrate a command a step after it is made, and there
+        -- the first grounded step rises fully. The brief's 3.5 cm on the first step came from sim_world's immediate
+        -- integration, where the landing's downward speed cancels the pop before the contact solver adds anything.
+        -- Here: delayed 0.521, 0.582 and 0.600 m on steps 1, 2 and 3; immediate 0.445, 0.525 and 0.583 m.
+        local delayed,immediate={},{}
+        for k=1,3 do delayed[k],immediate[k]=second_hop(k),second_hop(k,true) end
+        local function show(t) return string.format("%s, %s, %s",tostring(t[1]),tostring(t[2]),tostring(t[3])) end
+        check(delayed[1] and delayed[2] and delayed[3] and immediate[1] and immediate[2] and immediate[3],
+            "every second hop is applied: "..show(delayed).."; "..show(immediate))
+        check(delayed[1]>=.5 and delayed[2]>=delayed[1] and delayed[3]>=delayed[2] and delayed[3]<=.65,
+            "on the delayed path the first grounded step's hop rises fully: "..show(delayed))
+        check(immediate[1]<delayed[1],"integrated at once it rises less: "..show(immediate))
+    end)
+    -- Round 17, part P: an early or landing hop (Mapping's hop_give_back) gets back the speed the bike still has into
+    -- the ground (forces.lua, the hop block). land_hop flies a quick hop on step 40 (unless first is false: then the
+    -- bike falls from lift), and on the k-th step either wheel is on the ground after it makes a quick hop with give
+    -- (true for the flag). Returns that hop's kernel output facts and the body's velocity three steps after it.
+    local function land_hop(o)
+        local ground=o.ground or Ground.plane(0,0)
+        local measured,air,ground_steps,got,after,pops=nil,false,0,nil,nil,0
+        run({steps=220,speed=o.speed or 3,lift=o.lift,ground=ground,controls=function(step,body)
+            measured=body
+            if o.first~=false and step==40 then return {hop=true,hop_kind="quick"} end
+            if got then return {} end
+            local samples=contacts(ground,body,0)
+            local on=false
+            for i=1,2 do on=on or samples[i].contact.status=="hit" and Forces.eligible_support(body,samples[i],.005,.10) end
+            if not on and (o.first==false and step>2 or pops>=1) then air=true elseif air and on then ground_steps+=1 end
+            return air and ground_steps==o.k and {hop=true,hop_kind="quick",give_back=o.give} or {}
+        end,each=function(step,body,out)
+            if out.valid and out.hop_applied then
+                pops+=1
+                if o.first==false and pops==1 or pops==2 then
+                    got={back=out.hop_give_back,impulse=M.copy(out.hop_impulse),step=step,
+                        packet=M.length(M.add(out.force,M.mul(out.hop_impulse,1/h)))}
+                end
+            end
+            if got and step==got.step+3 then after=M.copy(body.linear_velocity) end
+        end})
+        return got,after
+    end
+    -- One kernel preview of a quick hop from a body with this velocity on the ground (both tyres touching), the
+    -- samples' surface velocity set to surface when given.
+    local function give_preview(ground,velocity,give,surface)
+        local body,wheels=place(ground,0)
+        body.linear_velocity=M.copy(velocity)
+        local samples=contacts(ground,body,0)
+        if surface then for i=1,2 do samples[i].contact.surface_velocity=M.copy(surface) end end
+        local out=Forces.new():preview(h,body,wheels,samples,Forces.controls({hop_event_id=1,hop_strength=1,hop_kind="quick",
+            hop_give_back=give,contact_compliance_available=true,landing_contact_compliance_selected=true}))
+        return out,body
+    end
+    local pop=Forces.tuning().hop_delta_speed
+    case(function() -- An early or landing hop gets back the speed into the ground: only with the flag, capped, gated.
+        local flat=Ground.plane(0,0)
+        local out,body=give_preview(flat,{0,0,0},true)
+        check(out.valid and out.hop_applied and out.hop_give_back==0 and M.length(M.sub(out.hop_impulse,{0,body.mass*pop,0}))==0,
+            "from rest, flagged, the pop is today's exactly: "..out.hop_give_back)
+        out=give_preview(flat,{0,-.5,0},false)
+        check(out.valid and out.hop_applied and out.hop_give_back==0 and M.length(M.sub(out.hop_impulse,{0,body.mass*pop,0}))==0,
+            "falling at 0.5 m/s without the flag: nothing back")
+        local none=Forces.new():preview(h,body,Forces.proposed_wheels(),contacts(flat,body,0),Forces.controls())
+        check(none.valid and not none.hop_applied and none.hop_give_back==0,"a step with no hop reports 0 back")
+        out=give_preview(flat,{0,-.3,2},true)
+        check(out.valid and math.abs(out.hop_give_back-.3)<1e-9 and M.length(M.sub(out.hop_impulse,{0,body.mass*(pop+.3),0}))<1e-9,
+            string.format("falling at 0.3 m/s, rolling at 2: 0.3 back, along the normal: %.6f",out.hop_give_back))
+        -- The cap (forces.lua HOP_GIVE_BACK_LIMIT): never more than 1.0 m/s back, however fast the fall.
+        for _,fall in ipairs({1.2,2.5,4}) do
+            out=give_preview(flat,{0,-fall,0},true)
+            check(out.valid and out.hop_give_back==1 and math.abs(M.length(out.hop_impulse)-body.mass*(pop+1))<1e-9,
+                string.format("falling at %.1f m/s: 1.0 back, not %.4f",fall,out.hop_give_back))
+        end
+        -- The gate (forces.lua landing.floor_cosine, 0.95, about 18 degrees): a 20 degree bank gives nothing back,
+        -- the quick pop keeping world up; a 15 degree one gives it back along its normal.
+        for _,row in ipairs({{20,false},{15,true}}) do
+            local ground=Ground.plane(math.tan(math.rad(row[1])),0)
+            local normal=M.unit({-math.tan(math.rad(row[1])),1,0})
+            local banked,b=give_preview(ground,M.mul(normal,-.5),true)
+            local want=row[2] and M.add({0,b.mass*pop,0},M.mul(normal,b.mass*.5)) or {0,b.mass*pop,0}
+            check(banked.valid and banked.hop_applied and math.abs(banked.hop_give_back-(row[2] and .5 or 0))<1e-9
+                and M.length(M.sub(banked.hop_impulse,want))<1e-8,
+                string.format("into a %d degree bank at 0.5 m/s: %.4f back",row[1],banked.hop_give_back))
+        end
+        -- Under the gate the give-back's sideways part is at most the cap times the gate's sine, 0.312 m/s: 0.309 on
+        -- an 18 degree bank at the cap.
+        local ground=Ground.plane(math.tan(math.rad(18)),0)
+        local normal=M.unit({-math.tan(math.rad(18)),1,0})
+        local side,b=give_preview(ground,M.mul(normal,-3),true)
+        local sideways=math.abs(side.hop_impulse[1])/b.mass
+        check(side.valid and side.hop_give_back==1 and sideways<=math.sqrt(1-.95^2)+1e-9,
+            string.format("an 18 degree bank at the cap: %.4f m/s sideways",sideways))
+        -- Each tyre is gated: the rear on flat, the front tyre's normal turned back by a kerb face's angle, the bike
+        -- rolling at 4 m/s with no fall. With only the two tyres' mean gated, 20 degrees gave 0.69 back and 30 and 35
+        -- the cap (round 17's physics review, probe_bp3).
+        for _,face in ipairs({20,30,35}) do
+            local body,wheels=place(flat,0)
+            body.linear_velocity={0,0,4}
+            local samples=contacts(flat,body,0)
+            local s,a=samples[1],math.rad(face)
+            local n={0,math.cos(a),-math.sin(a)}
+            s.contact.point=M.sub(s.wheel_center,M.mul(n,s.separation+R))
+            local basis=M.basis(n,{0,0,1})
+            s.contact.normal,s.contact.forward=basis.normal,basis.forward
+            local kerb=Forces.new():preview(h,body,wheels,samples,Forces.controls({hop_event_id=1,hop_strength=1,hop_kind="quick",
+                hop_give_back=true,contact_compliance_available=true,landing_contact_compliance_selected=true}))
+            check(kerb.valid and kerb.hop_applied and kerb.hop_give_back==0 and M.length(M.sub(kerb.hop_impulse,{0,body.mass*pop,0}))<1e-9,
+                string.format("the front tyre on a %d degree face, no fall: %.4f back",face,kerb.hop_give_back))
+        end
+        -- Never negative: a flagged hop while the bike rises off the ground pops as today, it is not slowed. 0.04 m/s,
+        -- because a tyre rising faster than 0.05 is no longer support (forces.lua eligible_support) and no hop is made.
+        out=give_preview(flat,{0,.04,0},true)
+        check(out.valid and out.hop_applied and out.hop_give_back==0 and M.length(M.sub(out.hop_impulse,{0,body.mass*pop,0}))<1e-9,
+            string.format("rising at 0.04 m/s, flagged: nothing back, %.4f",out.hop_give_back))
+        -- The kernel checks the flag's type itself (forces.lua CONTROL_FLAGS), not only Stage.
+        local typed=Forces.new():preview(h,body,Forces.proposed_wheels(),contacts(flat,body,0),Forces.controls({hop_event_id=1,
+            hop_strength=1,hop_kind="quick",hop_give_back=1,contact_compliance_available=true,landing_contact_compliance_selected=true}))
+        check(not typed.valid and not typed.hop_applied,"the kernel refuses hop_give_back=1")
+    end)
+    case(function() -- Stage passes the give-back flag only as a boolean and only with a hop, and carries the m/s back.
+        local flat=Ground.plane(0,0)
+        local body,wheels=place(flat,0)
+        body.linear_velocity={0,-.4,0}
+        local samples=contacts(flat,body,0)
+        local function staged(controls) return Stage.new():preview(h,body,wheels,samples,controls) end
+        for _,bad in ipairs({{hop_event_id=1,hop_strength=1,hop_kind="quick",hop_give_back=1},
+            {hop_event_id=1,hop_strength=1,hop_kind="quick",hop_give_back="yes"},{hop_give_back=true},
+            {hop_event_id=0,hop_strength=0,hop_kind="none",hop_give_back=true}}) do
+            local out=staged(bad)
+            check(not out.valid and out.issue=="invalid_hop_give_back",
+                string.format("refused: %s with hop %d, %s",tostring(bad.hop_give_back),bad.hop_event_id or 0,tostring(out.issue)))
+        end
+        for _,fine in ipairs({{},{hop_give_back=false},{hop_event_id=1,hop_strength=1,hop_kind="quick",hop_give_back=false}}) do
+            local out=staged(fine)
+            check(out.valid and out.hop_give_back==0,"admitted with nothing back: "..tostring(out.issue))
+        end
+        local out=staged({hop_event_id=1,hop_strength=1,hop_kind="quick",hop_give_back=true})
+        check(out.valid and out.hop_applied and math.abs(out.hop_give_back-.4)<1e-9,
+            "a flagged hop through Stage carries what it got back: "..tostring(out.hop_give_back))
+    end)
+    case(function() -- Ground moving under the bike is not a fall: the speed into it is taken against its own motion.
+        local flat=Ground.plane(0,0)
+        for _,v in ipairs({.4,-.4}) do
+            local out=give_preview(flat,{0,v,0},true,{0,v,0})
+            check(out.valid and out.hop_applied and out.hop_give_back==0,
+                string.format("riding ground that moves at %.1f m/s: nothing back, not %.4f",v,out.hop_give_back))
+        end
+        local out=give_preview(flat,{0,-.7,0},true,{0,-.4,0})
+        check(out.valid and math.abs(out.hop_give_back-.3)<1e-9,
+            string.format("falling at 0.7 onto ground going down at 0.4: 0.3 back, %.4f",out.hop_give_back))
+        -- Ground sliding along under the bike changes nothing.
+        out=give_preview(flat,{0,-.3,0},true,{0,0,1.5})
+        check(out.valid and math.abs(out.hop_give_back-.3)<1e-9,"ground sliding along: 0.3 back, "..out.hop_give_back)
+        -- The two tyres' grounds are averaged: the front's going down at 0.4, the rear's still, falling at 0.5 gives
+        -- 0.3 back (0.1 with the front's alone, 0.5 with the rear's).
+        local body,wheels=place(flat,0)
+        body.linear_velocity={0,-.5,0}
+        local samples=contacts(flat,body,0)
+        samples[1].contact.surface_velocity,samples[2].contact.surface_velocity={0,-.4,0},{0,0,0}
+        out=Forces.new():preview(h,body,wheels,samples,Forces.controls({hop_event_id=1,hop_strength=1,hop_kind="quick",
+            hop_give_back=true,contact_compliance_available=true,landing_contact_compliance_selected=true}))
+        check(out.valid and math.abs(out.hop_give_back-.3)<1e-9,
+            string.format("the front's ground going down at 0.4, the rear's still: 0.3 back, %.4f",out.hop_give_back))
+    end)
+    case(function() -- On the delayed path the give-back is what the landing owes, sideways bounded, the packet in limits.
+        -- Numbers on this file's harness at 3 m/s: a second hop on grounded steps 1 to 4 gets 0.258, 0.083, 0.034 and
+        -- 0.019 back; from a 1 m drop 0.131 on the first. Ride's packet (ride_runtime.lua packet) refuses a force with
+        -- its hop impulse over h above 40000 N; Ride's car stop may add its push, AHEAD_FORCE (ride_runtime.lua) 5400
+        -- N at most, and the impulse may be 600 N s at most.
+        local AHEAD_FORCE=5400
+        local last=math.huge
+        for k=1,4 do
+            local got=land_hop({k=k,give=true})
+            check(got and got.back>0 and got.back<last and got.back<=.3,
+                string.format("a second hop on grounded step %d gets back %s",k,got and string.format("%.4f",got.back) or "none"))
+            last=got.back
+            check(got.packet+AHEAD_FORCE<=40000 and M.length(got.impulse)<=600,string.format("step %d: the packet %.0f N",k,got.packet))
+        end
+        local without=land_hop({k=1,give=false})
+        check(without.back==0,"without the flag nothing comes back on the delayed path")
+        for _,lift in ipairs({1,2}) do
+            local got=land_hop({first=false,lift=lift,k=1,give=true})
+            check(got and got.back>0 and got.packet+AHEAD_FORCE<=40000 and M.length(got.impulse)<=600,
+                string.format("off a %d m drop: %.4f back, the packet %.0f N",lift,got and got.back or -1,got and got.packet or -1))
+        end
+        -- The most there can be: the full pop and the cap, 482 N s.
+        check(Forces.proposed_body().mass*(pop+1)<=600,"the largest give-back hop impulse is under Ride's 600 N s")
+        -- On side slopes under the gate (17 and 18 degrees, rolling 3 m/s, and off a 1 m drop onto them): three steps
+        -- after the pop the bike goes sideways no more than 0.11 m/s faster than the same hop without the give-back.
+        for _,deg in ipairs({17,18}) do
+            local ground=Ground.plane(math.tan(math.rad(deg)),0)
+            for _,row in ipairs({{k=1},{first=false,lift=1,k=1}}) do
+                row.ground=row.ground or ground
+                row.give=true
+                local got,after=land_hop(row)
+                row.give=false
+                local _,plain=land_hop(row)
+                check(got and got.back>0 and after and plain and math.abs(after[1])-math.abs(plain[1])<=.11,
+                    string.format("%d degrees%s: sideways %.3f against %.3f",deg,row.lift and " off a drop" or "",
+                        after and after[1] or 0,plain and plain[1] or 0))
             end
         end
     end)

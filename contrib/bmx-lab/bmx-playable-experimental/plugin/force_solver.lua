@@ -142,7 +142,7 @@ local function tangent(state,p,wi,h,j,brake,friction,solved)
     if not valid(state) then return nil end
     solved.longitudinal_impulse=fj solved.lateral_impulse=lj return bj
 end
-function S.solve(h,body,wheels,contacts,t,brake,free_axes,rear_limit,front_limit)
+function S.solve(h,body,wheels,contacts,t,brake,free_axes,rear_limit,front_limit,rear_friction)
     local state={body.linear_velocity[1],body.linear_velocity[2],body.linear_velocity[3],body.angular_velocity[1],body.angular_velocity[2],body.angular_velocity[3],wheels[1].angular_speed,wheels[2].angular_speed}
     local prepared={prepare(body,wheels[1],contacts[1],free_axes and free_axes[1]),prepare(body,wheels[2],contacts[2],free_axes and free_axes[2])}
     if not prepared[1] or not prepared[2] then return nil end
@@ -170,7 +170,7 @@ function S.solve(h,body,wheels,contacts,t,brake,free_axes,rear_limit,front_limit
         if braking then
             effect.brake=tangent(state,p,wi,h,j,wheel_brake[i],friction,effect.solved)
             if effect.brake==nil then return nil end
-        elseif not tire(state,p,wi,h,friction,effect.solved,separated_normal and j or nil) then return nil end
+        elseif not tire(state,p,wi,h,i==2 and rear_friction or friction,effect.solved,separated_normal and j or nil) then return nil end
         el[1]=state[1]-b1 ea[1]=state[4]-b4 el[2]=state[2]-b2 ea[2]=state[5]-b5 el[3]=state[3]-b3 ea[3]=state[6]-b6 effect.spin=state[wi]-before_spin
     end end
     local prediction=M.copy(body) prediction.linear_velocity={state[1],state[2],state[3]} prediction.angular_velocity={state[4],state[5],state[6]}

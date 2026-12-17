@@ -1,0 +1,52 @@
+--- a/assets/models/bmx/build_bike_pack.py
++++ b/assets/models/bmx/build_bike_pack.py
+@@ -112,6 +112,27 @@
+         raise SystemExit(f'{Path(command[0]).name} failed ({result.returncode})')
+ 
+ 
++def subdivide_pedal(positions, normals, uv, triangles):
++    """Split each platform face into four coplanar faces without changing its outline."""
++    # On the supported build, the small meshes drew bare pins and a thin
++    # spike on the right. Increasing buffer size alone didn't restore the
++    # platforms. Share midpoints by vertex index so UV seams stay split.
++    edges = np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]])
++    edges, indices = np.unique(np.sort(edges, axis=1), axis=0, return_inverse=True)
++    ab, bc, ca = np.split(indices.reshape(-1) + len(positions), 3)
++    a, b, c = triangles.T
++    faces = np.stack([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], axis=1).reshape(-1, 3)
++
++    def extend(values):
++        return np.concatenate([values, values[edges].mean(axis=1)])
++
++    directions = extend(normals)
++    lengths = np.linalg.norm(directions, axis=1)
++    if not np.all(lengths > 1e-8):
++        raise ValueError('Degenerate pedal normal')
++    return extend(positions), directions / lengths[:, None], extend(uv), faces
++
++
+ def write_parts(objects, inspection, target):
+     """The eight native parts, as prepare_free_native_parts.py writes them, from the lightened objects."""
+     parts = module('prepare_free_native_parts')
+@@ -124,7 +145,10 @@
+             if o['part'] != part:
+                 continue
+             uv = parts.atlas_uv(o['uv'], o['tile'])
+-            p, n, uv, t, hand, faces, _ = parts.tangents(o['position'], o['normal'], uv, o['triangles'])
++            mesh = o['position'], o['normal'], uv, o['triangles']
++            if part in ('left_pedal', 'right_pedal'):
++                mesh = subdivide_pedal(*mesh)
++            p, n, uv, t, hand, faces, _ = parts.tangents(*mesh)
+             chunks.append((p, n, uv, t, hand, faces+offset))
+             offset += len(p)
+         joined = [np.concatenate([c[k] for c in chunks]) for k in range(6)]
+@@ -149,7 +173,8 @@
+         f'Changed: lightened from {report["triangles_before"]:,} to {report["triangles_after"]:,} triangles, every '
+         'corner and face centre of the original surface within 0.5 mm of the lightened one (1 mm on the tyres, 0.7 mm '
+         'on the spokes), with the hidden overlapping layers of the grip tape removed; its 185 objects grouped into 8 '
+-        'parts (frame, fork, rear wheel, front wheel, cranks, handlebars, two pedals); scaled to a 0.2630808 m wheel '
++        'parts (frame, fork, rear wheel, front wheel, cranks, handlebars, two pedals); each pedal face subdivided '
++        'into four coplanar triangles for rendering; scaled to a 0.2630808 m wheel '
+         'radius and re-centred; the wheels and cranks given their origins at their hubs; two of its three base-colour '
+         'maps packed into one 2048x1024 atlas, the grips\' and bars\' map ("rul"), which its "base" parts are drawn '
+         'with too, and the "extra" map; the "base" parts\' own colour map and its normal, roughness and metallic maps '

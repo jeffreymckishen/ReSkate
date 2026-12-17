@@ -107,6 +107,17 @@ local function raw_input(s)
         pedal = b.a and 1 or 0, brake = b.b and 1 or 0, quick_hop = b.right_stick })
 end
 
+-- Press R3 with one trigger past half travel. Read the direction once, with
+-- the press. A trigger picked up in the air can still be for a trick.
+local function hop_side(raw, actions, context, settings)
+    if actions.hop_kind ~= "quick" or actions.hop_early > 0 or actions.hop_landing > 0
+        or not context.grounded or context.front_only or context.rotation_reserved
+        or raw.left_shoulder or raw.right_shoulder
+        or raw.right_x^2 + raw.right_y^2 > settings.deadzone^2
+        or math.min(raw.left_trigger, raw.right_trigger) > settings.trigger_neutral then return 0 end
+    return math.max(0, 2 * raw.right_trigger - 1) - math.max(0, 2 * raw.left_trigger - 1)
+end
+
 function Mapping.new(settings)
     local input = Input.new(settings)
     return setmetatable({ _mapper = input, _settings = input:settings(), _hop_counter = 0,
@@ -131,13 +142,13 @@ end
 -- A body ground transition is not another source observation. Re-project the
 -- last admitted held state at zero input time; keep source/time high-water
 -- marks and the receipt-owned pending hop unchanged.
-function Mapper:_held_ground(grounded)
+function Mapper:_held_ground(grounded, peg, front_only)
     if not self._valid or not self._active or not self._raw or not self._source or self._needs_prime
         or self._blocked or self._uncertain or self._exhausted then return false end
-    local actions = self._mapper:update_observation(self._raw, { grounded = grounded }, 0)
+    local actions = self._mapper:update_observation(self._raw, { grounded = grounded, peg = peg, front_only = front_only }, 0)
     -- A held projection cannot deliver a new gesture edge, even if the input
     -- policy changes in future. Only observe() may mint a lifetime hop ID.
-    actions.hop_pressed, actions.hop_strength = false, 0
+    actions.hop_pressed, actions.hop_strength, actions.hop_kind, actions.hop_early, actions.hop_landing = false, 0, "none", 0, 0
     self._grounded, self._actions, self._active = grounded, actions, actions.active
     self._issue = actions.active and "none" or "neutral_required"
     return actions.active
@@ -156,8 +167,15 @@ function Mapper:observe(frame, context)
     -- The native source adapter supplies input_ok only after its fresh checks.
     if not plain(frame) or frame.input_ok ~= true then return self:_refuse("input_unavailable") end
     if not plain(context) or type(context.grounded) ~= "boolean"
+        or (context.hop_supported ~= nil and type(context.hop_supported) ~= "boolean")
         or type(context.focused) ~= "boolean" or type(context.menu_open) ~= "boolean"
         or type(context.rotation_reserved) ~= "boolean" then return self:_refuse("context_unavailable") end
+    -- Measured peg support can start a hop gesture without claiming that a
+    -- tyre landed. Wheel support still decides manuals and landing scores.
+    local supported = context.grounded or context.hop_supported == true
+    -- A held early hop on a front-first landing needs a fresh observation
+    -- with both wheels settled. A projection cannot confirm this.
+    local peg, front_only = supported and not context.grounded, context.grounded and context.front_only == true
     if not context.focused then return self:_refuse("focus_lost") end
     if context.menu_open then return self:_refuse("menu_open") end
     if type(frame.lease_handle) ~= "userdata" or not integer(frame.generation, 0, 9007199254740991)
@@ -180,8 +198,8 @@ function Mapper:observe(frame, context)
             return self:_refuse("inconsistent_observation")
         end
         self._rotation_reserved = context.rotation_reserved
-        if self._grounded ~= context.grounded and not self:_held_ground(context.grounded) then
-            self._grounded = context.grounded
+        if self._grounded ~= supported and not self:_held_ground(supported, peg, front_only) then
+            self._grounded = supported
             return self:_refuse("ground_context_changed")
         end
         return self:_observation(true, self._active and "duplicate_observation" or "awaiting_fresh_observation", false)
@@ -204,25 +222,31 @@ function Mapper:observe(frame, context)
     end
     self._serial_floor, self._time_floor = current.observation_serial, current.observed_ms
     self._source, self._last_sample = current, copy(current)
-    local ground_changed = self._grounded ~= nil and self._grounded ~= context.grounded
+    local ground_changed = self._grounded ~= nil and self._grounded ~= supported
     -- Fresh input may cancel local intent, but an accepted command keeps its
     -- original hop identity until its owner supplies a receipt disposition.
     if ground_changed and self._pending and self._receipt_hop ~= self._pending.id then
         self._last_retired = { event = copy(self._pending), disposition = "ground_context_changed" }
         self._pending, self._receipt_hop = nil, nil
     end
-    self._grounded, self._rotation_reserved = context.grounded, context.rotation_reserved
+    self._grounded, self._rotation_reserved = supported, context.rotation_reserved
     local raw = raw_input(current)
-    local actions = self._mapper:update_observation(raw, { grounded = context.grounded }, self._needs_prime and 0 or elapsed)
+    local actions = self._mapper:update_observation(raw, { grounded = supported, peg = peg, front_only = front_only,
+        kerb = not context.rotation_reserved and context.kerb,
+        paired_hop = context.paired_hop == true and not context.rotation_reserved },
+        self._needs_prime and 0 or elapsed)
     self._needs_prime, self._raw, self._actions = false, raw, actions
     self._valid, self._active, self._issue = true, actions.active, actions.active and "none" or "neutral_required"
     if actions.hop_pressed then
         if self._pending then
-            if self._receipt_hop == self._pending.id then
+            -- An early hop (input.lua hop_early_seconds) is sent on the touchdown, where a rider re-hopping presses
+            -- R3 again before its command is owned. That press is the same hop's: dropped as an owned one's is,
+            -- not a conflict that stops the ride.
+            if self._receipt_hop == self._pending.id or (self._pending.early or 0) > 0 then
                 -- The accepted command still owns its original event. Drop
                 -- only this new press; its held state remains consumed, so an
                 -- ACK cannot turn the same physical press into another hop.
-                actions.hop_pressed, actions.hop_strength = false, 0
+                actions.hop_pressed, actions.hop_strength, actions.hop_kind, actions.hop_early, actions.hop_landing = false, 0, "none", 0, 0
                 self._issue = "hop_press_suppressed"
                 return self:_observation(true, self._issue, true)
             end
@@ -234,9 +258,12 @@ function Mapper:observe(frame, context)
             return self:_refuse("hop_event_counter_exhausted")
         end
         self._hop_counter = self._hop_counter + 1
-        self._pending = { id = self._hop_counter, strength = actions.hop_strength,
-            source = copy(current), observation_serial = current.observation_serial,
-            observed_ms = current.observed_ms }
+        -- early: how long before this update R3 was pressed in the air for an early hop, 0 for any other. landing:
+        -- the grounded update after a landing an R3 hop was made on (input.lua LANDING_GIVE_BACK_UPDATES), 0 for any other.
+        self._pending = { id = self._hop_counter, strength = actions.hop_strength, kind = actions.hop_kind,
+            side = hop_side(raw, actions, context, self._settings),
+            early = actions.hop_early, landing = actions.hop_landing, source = copy(current),
+            observation_serial = current.observation_serial, observed_ms = current.observed_ms }
     end
     return self:_observation(true, self._issue, true)
 end
@@ -244,13 +271,16 @@ function Mapper:controls(context)
     local out = { valid = false, issue = self._issue, submission_allowed = false }
     if not plain(context) or type(context.physics_epoch) ~= "userdata"
         or not finite(context.h) or context.h <= 0 or context.h > self._settings.max_sample_seconds
+        or (context.hop_supported ~= nil and type(context.hop_supported) ~= "boolean")
         or type(context.grounded) ~= "boolean" or type(context.rotation_reserved) ~= "boolean" then
         self:_invalidate("invalid_step_context")
         out.issue = self._issue
         return out
     end
-    if self._grounded ~= context.grounded and not self:_held_ground(context.grounded) then
-        self._grounded = context.grounded
+    local supported = context.grounded or context.hop_supported == true
+    if self._grounded ~= supported and not self:_held_ground(supported, supported and not context.grounded,
+        context.grounded and context.front_only == true) then
+        self._grounded = supported
         self:_invalidate("ground_context_changed")
         out.issue = self._issue
         return out
@@ -273,6 +303,19 @@ function Mapper:controls(context)
     local manual, nose = a.manual, a.nose_manual
     if not context.grounded then manual, nose = 0, 0 end
     local hop = self._pending
+    local manual_held_amount=0
+    local held_amount=0
+    if not context.grounded and context.hop_supported~=true and a.manual_held==true
+        and not hop and not a.hop_pressed and not raw.quick_hop and a.preload==0
+        and finite(a.manual_held_amount) and a.manual_held_amount>0 and a.manual_held_amount<=1 then
+        manual_held_amount=a.manual_held_amount
+    end
+    -- Forward only the producer's established analog intent during wheel-support suppression.
+    if not context.grounded and context.hop_supported~=true and a.nose_manual_held==true
+        and not hop and not a.hop_pressed and not raw.quick_hop and a.preload==0
+        and finite(a.nose_manual_held_amount) and a.nose_manual_held_amount>0 and a.nose_manual_held_amount<=1 then
+        held_amount=a.nose_manual_held_amount
+    end
     out.valid, out.issue, out.submission_allowed = true, "none", true
     out.physics_epoch, out.h, out.source, out.hop = context.physics_epoch, context.h, copy(self._source), copy(hop)
     -- Both authored bar and rear selections use the right stick. Neutral is a
@@ -280,17 +323,30 @@ function Mapper:controls(context)
     local actions = copy(a)
     actions.physics_epoch, actions.h, actions.source = context.physics_epoch, context.h, {}
     for _, name in ipairs(action_source_names) do actions.source[name] = self._source[name] end
-    actions.bar_neutral, actions.rear_neutral = rear_magnitude <= neutral, rear_magnitude <= neutral
+    -- A return far enough to rearm the next trick also releases a held pose.
+    -- Keep the stricter rest gate on the ground and for attachment.
+    local rearm = self._settings.deadzone + (1 - self._settings.deadzone) * self._settings.trick_rearm
+    local released = rear_magnitude <= neutral or not supported and rear_magnitude < rearm
+    actions.bar_neutral, actions.rear_neutral = released, released
     out.actions = actions
+    -- The air turn is the left stick in the air once Input has armed it (input.lua air_turn_wind_seconds), and
+    -- none on the ground or before it is armed. Ride takes it away while a trick has the bike's rotation.
     out.force_controls = { enabled = true, pedal = a.pedal, brake = a.brake, steer = a.steer,
         manual = manual, nose_manual = nose, manual_held = a.manual_held == true, nose_manual_held = a.nose_manual_held == true,
-        air_yaw = a.steer, ground_pump = a.front_weight,
+        manual_held_amount = manual_held_amount,
+        nose_manual_held_amount = held_amount,
+        air_yaw = a.air_yaw or 0, ground_pump = a.front_weight,
         pump_operator_available = true,
         pump_inhibited = hop ~= nil or a.hop_pressed or raw.quick_hop or a.preload > 0,
         rotation_reserved = raw_rotation or self._rotation_reserved or context.rotation_reserved,
         recovery_step_verified = false, contact_compliance_available = false,
         landing_contact_compliance_selected = false,
-        hop_event_id = hop and hop.id or 0, hop_strength = hop and hop.strength or 0 }
+        hop_event_id = hop and hop.id or 0, hop_strength = hop and hop.strength or 0,
+        hop_kind = hop and hop.kind or "none",
+        hop_side = hop and hop.side or 0,
+        -- An early hop or a landing hop gets back the speed the landing has not yet taken out (forces.lua, the hop
+        -- block); false with no hop, as Stage requires.
+        hop_give_back = hop ~= nil and ((hop.early or 0) > 0 or (hop.landing or 0) > 0) }
     return out
 end
 -- This is an ownership handoff, not evidence of application. Ride calls it
@@ -317,7 +373,8 @@ function Mapper:retire_hop(id, disposition)
     -- Suppression consumes local intent under a fixed model policy. It neither
     -- claims native application nor resets continuous input or source clocks.
     if disposition == "accepted" or disposition == "suppressed" then
-        self._actions.hop_pressed, self._actions.hop_strength = false, 0
+        self._actions.hop_pressed, self._actions.hop_strength, self._actions.hop_kind = false, 0, "none"
+        self._actions.hop_early, self._actions.hop_landing = 0, 0
         if self._blocked then self._blocked = nil; self:_invalidate("awaiting_fresh_observation") end
     elseif disposition == "cancelled" then
         self:_invalidate("hop_cancelled")
@@ -328,10 +385,12 @@ function Mapper:retire_hop(id, disposition)
     end
     return true, "none"
 end
+-- trick_counts is Input's own frozen table (input.lua Mapper:trick_counts), counted over this mapping's life.
 function Mapper:status()
     return { valid = self._valid, active = self._active, issue = self._issue,
         source = copy(self._source), actions = copy(self._actions), pending_hop = copy(self._pending),
         hop_counter = self._hop_counter, exhausted = self._exhausted == true,
-        uncertain = copy(self._uncertain), last_retired = copy(self._last_retired) }
+        uncertain = copy(self._uncertain), last_retired = copy(self._last_retired),
+        trick_counts = self._mapper:trick_counts() }
 end
 return Mapping

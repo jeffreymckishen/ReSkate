@@ -3,6 +3,7 @@
 -- coherent applied successor and a separate measured landing is qualified.
 local Frame=require("./frame_identity")
 local Identity=require("./lease_identity")
+local M=require("./force_math")
 local Score={}
 local MAX_SCORE,MAX_EVENTS=999999999,16
 local channels=table.freeze({
@@ -11,6 +12,11 @@ local channels=table.freeze({
     -- Legacy mod difficulty1; an authored local value, C0 still uncalibrated.
     one_hander=table.freeze({name="One Hander",base=100}),
     one_footer=table.freeze({name="One Footer",base=100}),
+    -- Round 17's two tricks, at the barspin's base: an authored local value, set by the round's contract.
+    crankflip=table.freeze({name="Crankflip",base=200}),
+    no_hander=table.freeze({name="Suicide No Hander",base=200}),
+    -- Part I's Invert, at the barspin's base: an authored local value, set by part I's contract.
+    invert=table.freeze({name="Invert",base=200}),
 })
 -- These are the legacy mod's authored difficulty2/3 bases and local repeat,
 -- combination and category defaults. C0 has not calibrated them to Skate.
@@ -18,6 +24,21 @@ local function finite(v) return type(v)=="number" and v==v and math.abs(v)<math.
 local function plain(v) return type(v)=="table" and getmetatable(v)==nil end
 local function bounded(v,lo,hi) return finite(v) and v>=lo and v<=hi end
 local function count(v,hi) return bounded(v,0,hi) and v%1==0 end
+local function measured_heading(quality,frame)
+    local speed,peak=quality.tangent_speed,quality.settled_peak_angular_speed
+    local angular=M.length(frame.body.angular_velocity)
+    if not finite(speed) or speed<0 or not finite(peak) or peak<0
+        or not finite(angular) or angular>peak then return false end
+    if quality.heading_available==true then
+        return quality.heading_source=="measured_support_relative_tangent" and speed>.1
+            and bounded(quality.heading_cos,-1,1) and math.abs(quality.heading_cos)>=math.cos(math.rad(35))
+    elseif quality.heading_available==false then
+        -- Explicit near-rest policy, never a fabricated measured direction.
+        return quality.heading_source=="not_applicable_low_tangent_speed" and speed<=.1
+            and rawget(quality,"heading_cos")==nil and peak<=.25
+    end
+    return false
+end
 local function sat(v) return math.floor(math.clamp(v,0,MAX_SCORE)) end
 local function dense(v,limit)
     if not plain(v) then return nil end
@@ -111,16 +132,23 @@ function Score.new()
         for i=1,n do
             local e=presentation.authored_events[i]
             local c=plain(e) and channels[e.channel] or nil
-            local pose=c and (e.channel=="one_hander" or e.channel=="one_footer")
+            local pose=c and (e.channel=="one_hander" or e.channel=="one_footer" or e.channel=="no_hander"
+                or e.channel=="invert")
             local footer_name=c and e.channel=="one_footer"
                 and (e.movement_id==66 and e.side=="left" and "One Footer Left"
                     or e.movement_id==72 and e.side=="right" and "One Footer Right") or nil
+            -- The No Hander lets go with both hands (side 'both'); the Crankflip's cranks turn once backward only. The
+            -- Invert rolls bike and rider together with nothing let go, so it has no side of its own ('both').
             local shape=c and (pose and e.kind=="authored_pose_recovery"
                 and (e.channel=="one_hander"
                     and (e.movement_id==36 and e.side=="left" or e.movement_id==42 and e.side=="right")
+                    or e.channel=="no_hander" and e.movement_id==24 and e.side=="both"
+                    or e.channel=="invert" and e.movement_id==22 and e.side=="both"
                     or footer_name~=nil and (e.name==nil or e.name==footer_name))
                 and e.direction==nil
-                or not pose and e.kind=="authored_channel_catch" and (e.direction==-1 or e.direction==1))
+                or not pose and e.kind=="authored_channel_catch"
+                and (e.channel=="crankflip" and e.movement_id==54 and e.direction==-1
+                    or e.channel~="crankflip" and (e.direction==-1 or e.direction==1)))
             if not c or not shape or seen[e.channel]
                 or e.scope~="mod_authored_accepted_step" or e.catch_phase~="regrip_complete" or e.authored_completion~=true
                 or e.body_serial~=f.serial or e.accepted_sequence~=presentation.accepted_sequence
@@ -202,9 +230,10 @@ function Score.new()
             last_landing=f.serial
             return lose("landing_quality_unavailable",false)
         end
-        -- This record must come from an actual current measured landing producer.
-        -- The current ray adapter declares quality unavailable and cannot supply it.
-        if quality.scope~="measured_mod_landing_v1" or quality.serial~=f.serial
+        -- The producer supplies all measured support/settle facts. Near rest
+        -- its v2 record makes travel alignment explicitly inapplicable and
+        -- records the whole quiet stable window; missing v2 facts refuse.
+        if quality.scope~="measured_mod_landing_v2" or quality.serial~=f.serial
             or not rawequal(quality.physics_epoch,f.physics_epoch)
             or quality.source_observation_serial~=f.source.observation_serial
             or quality.grounded~=true or quality.support_known~=true
@@ -212,7 +241,7 @@ function Score.new()
             or quality.native_landing~=false
             or not bounded(quality.body_up_alignment,.5,1)
             or not bounded(quality.support_up_alignment,.15,1)
-            or not bounded(quality.heading_cos,-1,1) or math.abs(quality.heading_cos)<math.cos(math.rad(35))
+            or not measured_heading(quality,f)
             or not bounded(quality.closing_normal_speed,0,7)
             or not bounded(quality.settled_seconds,.06,.5)
             or not count(quality.settled_samples,31) or quality.settled_samples<4 then

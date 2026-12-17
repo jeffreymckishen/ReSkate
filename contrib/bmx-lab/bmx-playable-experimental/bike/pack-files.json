@@ -8,15 +8,15 @@
   "sha256": "ca1a8c1a8f0d58be15fd82787231783d071b744f77e9cb84e6abcc5201bc22f0"
  },
  "BMX-NATIVE.txt": {
-  "bytes": 1780,
-  "sha256": "b148ff04db98a7d6bc14e6578a15851662696464c5349b4f0cbfcf3f3fb2aabc"
+  "bytes": 1851,
+  "sha256": "e532b8329ae1a1f4517f7d6ee34dd1a756a0f729585b7e333aca464077da30a3"
  },
  "Win32/configurations/layout/initialinstallpackage/cas_01.cas": {
-  "bytes": 7815570,
-  "sha256": "cbbe70b3374c80d4f81776dd686ad90369f5acb04ab2ea3611e364b4fa32ce39"
+  "bytes": 7853305,
+  "sha256": "2db0187a014f244b1314543d5e73110f78e1f41959d45112115043f18f4d35fd"
  },
  "Win32/levels/game/dingolevel_root/dingolevel_root.toc": {
   "bytes": 421416,
-  "sha256": "ff08a7e1287b695c54b4b6eccdf8ef608e4687930657bcea67307a7d941bf8f3"
+  "sha256": "1805f3c93cfc171d8edae36283965033a04bd62a43aa5d9642f25192f9ef0d07"
  }
 }

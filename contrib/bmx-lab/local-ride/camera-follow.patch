@@ -1,0 +1,509 @@
+diff --git a/Extension/Plugins/Test/plugin_tests.cpp b/Extension/Plugins/Test/plugin_tests.cpp
+index 42f5c22..3122dc3 100644
+--- a/Extension/Plugins/Test/plugin_tests.cpp
++++ b/Extension/Plugins/Test/plugin_tests.cpp
+@@ -3,6 +3,7 @@
+ #include "Extension/Plugins/plugin_approval.h"
+ #include "Extension/Plugins/plugin_content.h"
+ #include "Extension/Plugins/plugin_discovery.h"
++#include "Extension/Plugins/plugin_game_runtime.h"
+ #include "Extension/Plugins/plugin_host.h"
+ #include "Extension/Plugins/plugin_listing.h"
+ #include "Extension/Objects/placement_geometry.h"
+@@ -1622,7 +1623,9 @@ struct FakeGame final : Game {
+     std::vector<PollNews> poll_news;
+     std::vector<PollNews> take_poll_news() override { return std::exchange(poll_news, {}); }
+     std::optional<CameraView> camera_view() override { return CameraView{{1, 2, 3}, {0, 0, 1}, 60}; }
+-    std::string set_camera(std::string_view plugin, const std::array<float, 16>& pose, float fov) override {
++    std::vector<std::uint64_t> camera_instances;
++    std::string set_camera(std::string_view plugin, std::uint64_t instance, const std::array<float, 16>& pose, float fov) override {
++        camera_instances.push_back(instance);
+         calls.push_back(std::format("camera {} {:.1f} {:.1f} {:.1f} back {:.2f} {:.2f} {:.2f} fov {:.0f}", plugin, pose[12], pose[13], pose[14],
+                                     pose[8], pose[9], pose[10], fov));
+         return {};
+@@ -9299,6 +9302,57 @@ void game_menu_distinguishes_unknown_from_closed() {
+           "The old button limit and call count remain unchanged\n" + environment.all());
+ }
+ 
++void a_shown_camera_belongs_to_the_requesting_vm() {
++    TestEnvironment environment;
++    auto& game = environment.fake;
++    Host host(environment, Side::client);
++    host.apply({script("no-camera", R"(
++        local v = vector.create
++        assert(not pcall(reskate.camera.look, v(1,2,3), v(0,0,0)))
++        assert(not pcall(reskate.camera.set, v(1,2,3), v(0,0,-1), v(0,1,0)))
++    )", R"("world.physics")")});
++    running(host, "no-camera", environment);
++    check(game.camera_instances.empty(), "Physics alone cannot submit a camera");
++    const auto candidate = script("camera-vm", R"(
++        local v = vector.create
++        assert(reskate.world.physics.create({mass=12, inertia=v(2,3,4), position=v(1,2,3), rotation={0,0,0,1},
++            capsules={{a=v(0,0,0), b=v(0,.5,0), radius=.1}}}))
++        assert(reskate.camera.look(v(1,2,3), v(0,0,0), 70))
++        assert(reskate.camera.set(v(1,2,3), v(0,0,-1), v(0,1,0), 70))
++    )", R"("world.physics", "camera")");
++    host.apply({candidate});
++    running(host, "camera-vm", environment);
++    const auto first = game.owned.at(1).owner;
++    check(first && game.camera_instances == std::vector<std::uint64_t>{first, first},
++          "Both ways of setting a camera carry the same VM instance as its body");
++    host.apply({});
++    host.apply({candidate});
++    running(host, "camera-vm", environment);
++    const auto second = game.owned.at(2).owner;
++    check(second && second != first && game.camera_instances == std::vector<std::uint64_t>{first, first, second, second},
++          "Reloading the same name gives the camera a new owner");
++
++    CameraPresentation view;
++    view.request(first, 100);
++    check(!view.owner(100), "A queued pose has not reached the game");
++    view.applied(true);
++    view.request(first, 101);
++    check(view.owner(101) == first, "The previous view remains shown while the next pose waits");
++    const auto stale = 100 + dingosdk::body_follow_lease::guard_age_ms;
++    check(!view.owner(stale), "A queued request cannot refresh an old observation");
++    view.applied(true);
++    check(view.owner(stale) == first && !view.owner(stale + 1), "Only a fresh applied request names the owner");
++    view.request(second, 500);
++    check(!view.owner(500), "A replacement VM does not inherit a confirmed view");
++    view.applied(true);
++    check(!view.owner(499) && view.owner(500) == second, "An observation cannot come from the future");
++    view.applied(false);
++    check(!view.owner(501), "A failed camera application invalidates the previous view");
++    view.applied(true);
++    view = {};
++    check(!view.owner(501), "Release clears the view");
++}
++
+ void the_wider_set_reaches_the_game() {
+     TestEnvironment environment;
+     auto& game = environment.fake;
+@@ -10361,6 +10415,7 @@ int main() {
+         run(plugins_call_and_hear_each_other);
+         run(web_requests_go_only_to_listed_domains);
+         run(game_menu_distinguishes_unknown_from_closed);
++        run(a_shown_camera_belongs_to_the_requesting_vm);
+         run(the_wider_set_reaches_the_game);
+         run(preview_board_material_scope);
+         run(declared_board_colours_through_the_api);
+diff --git a/Extension/Plugins/plugin_api_world.cpp b/Extension/Plugins/plugin_api_world.cpp
+index b691388..6696883 100644
+--- a/Extension/Plugins/plugin_api_world.cpp
++++ b/Extension/Plugins/plugin_api_world.cpp
+@@ -239,7 +239,7 @@ struct WorldApi {
+         const Vec3 up{back[1] * right[2] - back[2] * right[1], back[2] * right[0] - back[0] * right[2], back[0] * right[1] - back[1] * right[0]};
+         const std::array<float, 16> pose{right[0], right[1], right[2], 0, up[0], up[1], up[2], 0,
+                                          back[0], back[1], back[2], 0, eye[0], eye[1], eye[2], 1};
+-        return result(L, game_of(plugin).set_camera(plugin.id(), pose, fov));
++        return result(L, game_of(plugin).set_camera(plugin.id(), plugin.instance(), pose, fov));
+     }
+     // set(position, forward, up, fov): the view from position along forward, `up` giving its roll.
+     static int camera_set(lua_State* L) {
+@@ -264,7 +264,7 @@ struct WorldApi {
+         const auto up = cross(back, right);
+         const std::array<float, 16> pose{right[0], right[1], right[2], 0, up[0], up[1], up[2], 0,
+                                          back[0], back[1], back[2], 0, eye[0], eye[1], eye[2], 1};
+-        return result(L, game_of(plugin).set_camera(plugin.id(), pose, fov));
++        return result(L, game_of(plugin).set_camera(plugin.id(), plugin.instance(), pose, fov));
+     }
+     static int camera_follow(lua_State* L) {
+         auto& plugin = plugin_of(L);
+diff --git a/Extension/Plugins/plugin_game.h b/Extension/Plugins/plugin_game.h
+index f6292cd..2dcaeef 100644
+--- a/Extension/Plugins/plugin_game.h
++++ b/Extension/Plugins/plugin_game.h
+@@ -916,7 +916,7 @@ public:
+     // a vertical field of view in degrees (0 the camera's own). One plugin holds it at a time, and
+     // Spectate takes it back while it runs; the game's own camera returns on release.
+     virtual std::optional<CameraView> camera_view() { return std::nullopt; }
+-    virtual std::string set_camera(std::string_view /*plugin*/, const std::array<float, 16>&, float) { return unavailable; }
++    virtual std::string set_camera(std::string_view /*plugin*/, std::uint64_t /*instance*/, const std::array<float, 16>&, float) { return unavailable; }
+     // Spectate's camera on a session player (0 stops the one this plugin started).
+     virtual std::string follow_player(std::string_view /*plugin*/, std::uint64_t) { return unavailable; }
+     virtual void release_camera(std::string_view /*plugin*/) {}
+diff --git a/Extension/Plugins/plugin_game_runtime.cpp b/Extension/Plugins/plugin_game_runtime.cpp
+index 58a8ab7..4a5a7c8 100644
+--- a/Extension/Plugins/plugin_game_runtime.cpp
++++ b/Extension/Plugins/plugin_game_runtime.cpp
+@@ -1440,7 +1440,7 @@ public:
+     void stop_sound(std::string_view plugin, std::uint64_t id) override { plugin_sound::stop(id, plugin); }
+     bool sound_playing(std::string_view plugin, std::uint64_t id) override { return plugin_sound::find(id, plugin) != nullptr; }
+     // ---- input -------------------------------------------------------------------------------------
+-    bool camera_mine(std::string_view plugin) const { return !camera_holder_.empty() && camera_holder_ == plugin && camera_shown_; }
++    bool camera_mine(std::string_view plugin) const { return !camera_holder_.empty() && camera_holder_ == plugin && camera_.shown; }
+     std::optional<FlightInput> flight_input(std::string_view plugin) override {
+         if (!camera_mine(plugin)) return std::nullopt;
+         // Read once a tick: the mouse's movement is used up as it is read.
+@@ -2401,10 +2401,12 @@ public:
+         return CameraView{{m[12], m[13], m[14]}, {-m[8], -m[9], -m[10]}, view->vertical_fov, {m[0], m[1], m[2]}, {m[4], m[5], m[6]},
+                           free != 0 && view->camera == free};
+     }
+-    std::string set_camera(std::string_view plugin, const std::array<float, 16>& pose, float fov) override {
++    std::string set_camera(std::string_view plugin, std::uint64_t instance, const std::array<float, 16>& pose, float fov) override {
++        if (plugin.empty() || !instance) return unavailable;
+         if (!camera_holder_.empty() && camera_holder_ != plugin) return camera_holder_ + " has the camera";
+         if (!follower_.empty() && follower_ != plugin) return follower_ + " is following a player with it";
+         camera_holder_ = plugin;
++        camera_.request(instance, GetTickCount64());
+         camera_pose_ = pose;
+         camera_fov_ = fov;
+         camera_releasing_ = false;
+@@ -2428,6 +2430,7 @@ public:
+     void release_camera(std::string_view plugin) override {
+         if (follower_ == plugin) follow_player(plugin, 0);
+         if (camera_holder_ != plugin) return;
++        camera_ = {};
+         camera_holder_.clear();
+         camera_releasing_ = true;
+         camera_status_.clear();
+@@ -2435,9 +2438,15 @@ public:
+     std::string camera_status(std::string_view plugin) override {
+         if (follower_ == plugin) return multiplayer::party_spectating() ? std::string{} : "Spectate is starting";
+         if (camera_holder_ != plugin) return "it does not hold the camera";
+-        return camera_shown_ ? std::string{} : camera_status_.empty() ? "waiting for the game's camera" : camera_status_;
++        return camera_.shown ? std::string{} : camera_status_.empty() ? "waiting for the game's camera" : camera_status_;
++    }
++    CameraPresentation camera_presentation() const noexcept {
++        if (camera_holder_.empty() || !follower_.empty() || multiplayer::party_spectating()) return {};
++        return camera_;
+     }
+     void apply_camera(std::uintptr_t base, std::uintptr_t client, bool ready, bool phase) {
++        // An exception or a skipped update must not carry a previous observation forward.
++        camera_.applied(false);
+         // A plugin's world shader only over a level in play, with no game menu open (world_shader.h); and in the
+         // replay editor, whose picture is the world, though the game counts it a menu.
+         const bool replay = base && multiplayer::replay_editor_open(base);
+@@ -2445,14 +2454,14 @@ public:
+         world_shader::allow(base && ((ready && !in_menu) || replay), in_menu && !replay);
+         if (multiplayer::party_spectating()) {
+             // Spectate has the lease now, and gives the game's camera back itself.
+-            camera_shown_ = camera_releasing_ = false;
++            camera_releasing_ = false;
+             if (!camera_holder_.empty()) camera_status_ = "Spectate has the camera";
+             return;
+         }
+         std::string detail;
+         if (!camera_holder_.empty()) {
+-            camera_shown_ = update_party_camera(base, client, ready, phase, &camera_pose_, detail, camera_fov_);
+-            if (!camera_shown_ && !detail.empty()) camera_status_ = detail;
++            camera_.applied(update_party_camera(base, client, ready, phase, &camera_pose_, detail, camera_fov_));
++            if (!camera_.shown && !detail.empty()) camera_status_ = detail;
+         } else if (camera_releasing_ && update_party_camera(base, client, ready, phase, nullptr, detail)) {
+             camera_releasing_ = false;
+         }
+@@ -2828,7 +2837,8 @@ private:
+     std::string camera_holder_, follower_, camera_status_;
+     std::array<float, 16> camera_pose_{};
+     float camera_fov_{};
+-    bool camera_shown_{}, camera_releasing_{};
++    CameraPresentation camera_;
++    bool camera_releasing_{};
+     std::set<std::string, std::less<>> freezers_;
+     ULONGLONG hold_asked_{}; // when noclip was last asked for, for a hold (keep_hold)
+     std::set<std::string, std::less<>> hud_hiders_;
+@@ -2853,6 +2863,9 @@ void apply_plugin_camera(std::uintptr_t image_base, std::uintptr_t client, bool
+         if (the_game) the_game->apply_camera(image_base, client, ready, phase);
+     } catch (...) {}
+ }
++CameraPresentation plugin_camera_presentation() noexcept {
++    return the_game ? the_game->camera_presentation() : CameraPresentation{};
++}
+ bool plugin_freeze_active() noexcept { return the_game && the_game->frozen(); }
+ bool plugin_input_capture() noexcept { return the_game && the_game->capturing(); }
+ void tick_plugin_sounds(std::uintptr_t image_base, std::uintptr_t client, bool ready) noexcept {
+diff --git a/Extension/Plugins/plugin_game_runtime.h b/Extension/Plugins/plugin_game_runtime.h
+index 90bce66..2d695cc 100644
+--- a/Extension/Plugins/plugin_game_runtime.h
++++ b/Extension/Plugins/plugin_game_runtime.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "plugin_game.h"
++#include "Engine/Game/Skater/body_follow_lease.h"
+ #include <cstdint>
+ #include <filesystem>
+ 
+@@ -10,6 +11,26 @@ namespace dingosdk::plugins {
+ Game& real_game(std::uintptr_t image_base, const std::filesystem::path& storage);
+ // The client tick's camera phase, after Spectate's: shows the plugin camera, or gives it back.
+ void apply_plugin_camera(std::uintptr_t image_base, std::uintptr_t client, bool ready, bool phase) noexcept;
++// Only a view confirmed in the native camera phase belongs to a particular VM.
++// Reapplying a static pose keeps it visible, but does not refresh its request.
++struct CameraPresentation {
++    std::uint64_t instance{}, requested_ms{}, shown_request_ms{};
++    bool shown{};
++    void request(std::uint64_t vm, std::uint64_t now) noexcept {
++        if (instance != vm) applied(false);
++        instance = vm;
++        requested_ms = now;
++    }
++    void applied(bool ok) noexcept {
++        shown = ok;
++        shown_request_ms = ok ? requested_ms : 0;
++    }
++    std::uint64_t owner(std::uint64_t now) const noexcept {
++        return shown && shown_request_ms && now >= shown_request_ms && now - shown_request_ms < body_follow_lease::guard_age_ms
++            ? instance : 0;
++    }
++};
++CameraPresentation plugin_camera_presentation() noexcept;
+ // Whether a plugin holds the skater still: noclip's input is then none.
+ bool plugin_freeze_active() noexcept;
+ // Whether a plugin's flight holds the controller (reskate.input.capture): the game gets none of it.
+diff --git a/Extension/Skater/Test/body_follow_service_tests.cpp b/Extension/Skater/Test/body_follow_service_tests.cpp
+index 3c2fa5d..31b9997 100644
+--- a/Extension/Skater/Test/body_follow_service_tests.cpp
++++ b/Extension/Skater/Test/body_follow_service_tests.cpp
+@@ -1417,10 +1417,62 @@ void session_renewable_continuation() {
+     complete_and_acknowledge(handle);
+ }
+ 
++void scripted_camera_guard() {
++    using body_follow_lease::Refusal;
++    using body_follow_lease::Revocation;
++    reset("scripted_camera_guard");
++    auto view = clear_guard(); view.debug_control_clear = false;
++    Reason reason{};
++    Handle handle;
++    tick(view, owner);
++    check(!try_reserve(true, handle, reason) && reason == Reason::focus_changed && !leaf.reserve_bindings,
++        "a scripted camera cannot admit its own renewable reserve");
++    handle = reserve_one(true);
++    { HeldLock held; tick(view, owner); }
++    check(!publish(owner, handle, reason) && reason == Reason::focus_changed && !leaf.publish_bindings,
++        "even a missed tick lock publishes the camera fact for a pending reserve");
++    tick(clear_guard());
++    check(acknowledge_abandoned(owner, handle), "the refused publish can be abandoned");
++
++    handle = follow_one(true);
++    tick(view, owner);
++    check(lease_one(handle).active && dispatch_one(), "a published Follow keeps dispatching under its own camera");
++    at(start_ms + 2800);
++    view.sampled_ms = clock_ms();
++    { HeldLock held; tick(view, owner); }
++    std::uint64_t remaining{};
++    Refusal refusal{};
++    check(renew_one(handle, 41, remaining, refusal) && remaining == 500 && dispatch_one(),
++        "a missed tick lock still refreshes the same instance's camera for renewal and dispatch");
++    leaf.during_proof = [view] { HeldLock held; tick(view, owner + 1); };
++    check(!renew_one(handle, 42, remaining, refusal) && refusal == Refusal::debug_control && !remaining &&
++        lease_one(handle).revocation == Revocation::debug_control,
++        "a replacement VM's camera at the same timestamp revokes between the two renewal checks");
++    tick(view, owner);
++    check(!dispatch_one() && acknowledge_completed(owner, handle), "the old camera cannot revive a stopped Follow");
++    check(!try_reserve(true, handle, reason) && reason == Reason::focus_changed,
++        "the retained camera sample after ACK cannot admit another Follow");
++
++    handle = follow_one(true);
++    tick(view, owner);
++    { HeldLock held; tick(view); }
++    check(!dispatch_one() && first_stop().state.revocation == Revocation::debug_control,
++        "ordinary free camera immediately replaces a matching scripted camera despite a missed tick lock");
++    complete_and_acknowledge(handle);
++    handle = follow_one(true);
++    tick(view, owner);
++    at(clock_ms() + body_follow_lease::guard_age_ms);
++    check(!dispatch_one() && first_stop().state.revocation == Revocation::client_not_ready,
++        "an own-camera observation expires on the same guard deadline");
++    complete_and_acknowledge(handle);
++}
++
+ void session_renewable_guard_stops() {
+     using body_follow_lease::Revocation;
++    scripted_camera_guard();
+     struct Case { bool LeaseGuard::*fact; Revocation cause; Reason reason; };
+-    for (const auto& item : {Case{&LeaseGuard::focused, Revocation::focus_lost, Reason::focus_changed},
++    for (const bool camera : {false, true}) for (const auto& item : {
++        Case{&LeaseGuard::focused, Revocation::focus_lost, Reason::focus_changed},
+         Case{&LeaseGuard::menu_closed, Revocation::menu_open, Reason::focus_changed},
+         Case{&LeaseGuard::pause_menu_closed, Revocation::pause_menu_open, Reason::focus_changed},
+         Case{&LeaseGuard::actor_upright, Revocation::actor_state, Reason::unsupported_state}}) {
+@@ -1432,8 +1484,14 @@ void session_renewable_guard_stops() {
+         Reason reason{};
+         check(publish(owner, handle, reason), "the session publishes");
+         at(start_ms + 100);
+-        auto guard = clear_guard(); guard.*item.fact = false;
+-        tick(guard);
++        auto guard = clear_guard();
++        if (camera) {
++            guard.debug_control_clear = false;
++            tick(guard, owner);
++            check(lease_one(handle).active, "the session may continue under its own camera");
++        }
++        guard.*item.fact = false;
++        tick(guard, camera ? owner : 0);
+         const auto stopped = first_stop();
+         const auto receipt = read_one(handle);
+         check(stopped.origin == StopOrigin::lease_guard && stopped.state.revocation == item.cause &&
+diff --git a/Extension/Skater/native_body_follow_service.cpp b/Extension/Skater/native_body_follow_service.cpp
+index bf611e6..68b8156 100644
+--- a/Extension/Skater/native_body_follow_service.cpp
++++ b/Extension/Skater/native_body_follow_service.cpp
+@@ -94,6 +94,9 @@ struct Service {
+     // Identity remains fixed while occupied. Stop revalidates it under the
+     // lock before changing edge, so a stale stop cannot affect a reused slot.
+     std::atomic<std::uint64_t> owner{}, sequence{};
++    // A pending reservation cannot qualify for its camera, even if a tick
++    // misses the lock just before publish commits.
++    std::atomic<std::uint64_t> published_owner{};
+     body_follow_native::Binding binding;
+     body_follow_native::Attachment attachment;
+     body_follow_native::ParkFence park_fence;
+@@ -136,6 +139,23 @@ bool matches(const Service& s, std::uint64_t owner, Handle handle) noexcept {
+     return s.occupied && owner && owner == s.binding.owner && handle.sequence &&
+         handle.sequence == s.binding.sequence;
+ }
++// The client thread owns tick, reserve, publish and ACK. The sole slot's
++// instance cannot change between comparing its owner and storing this
++// sample. Keep the match in the same atomic word as the camera observation
++// so a callback cannot pair an old match with a new free camera.
++constexpr std::uint64_t own_view_bit = std::uint64_t{1} << 63;
++static_assert(!(body_follow_lease::pack({body_follow_lease::guard_time_mask, true, true, true, true, true, true, true}) &
++    own_view_bit));
++// Under the service lock. Reserve and publish always read the ordinary
++// packed facts, including debug_control_clear=false. Even immediately
++// after ACK, the same view can never admit the next renewable Follow.
++std::uint64_t active_guard(const Service& s) noexcept {
++    const auto word = s.guard.load(std::memory_order_acquire);
++    if (!(word & own_view_bit) || !s.binding.published || s.binding.stopped || s.stop_cause_recorded) return word;
++    auto facts = body_follow_lease::unpack(word);
++    facts.debug_control_clear = true;
++    return body_follow_lease::pack(facts);
++}
+ DiagnosticState diagnostic_state(const Service& s) noexcept {
+     return {s.binding.sequence, s.final.revision, s.returned_revision.load(std::memory_order_acquire),
+         s.binding.published, s.binding.stopped, s.release_hold.available(), s.body_release_requested,
+@@ -220,6 +240,7 @@ void acknowledge_locked(Service& s) noexcept {
+     if (s.dependency.available()) (void)owned_bodies::end_body_dependency(s.dependency);
+     s.dependency = {};
+     s.owner.store(0, std::memory_order_release);
++    s.published_owner.store(0, std::memory_order_release);
+     s.sequence.store(0, std::memory_order_release);
+     s.binding = {}; s.attachment = {}; s.park_fence = {}; s.park_receipt = {};
+     s.release_hold = {}; s.body = {}; s.final = {};
+@@ -377,6 +398,7 @@ bool publish(std::uint64_t owner, Handle handle, actor_control_native::Reason& r
+         }
+         return false;
+     }
++    if (s.lease.renewable) s.published_owner.store(owner, std::memory_order_release);
+     s.reason = reason = actor_control_native::Reason::none;
+     return true;
+ }
+@@ -426,7 +448,7 @@ bool renewal_target(const Service& s, std::uint64_t owner, Handle handle, const
+ // renewed away. Then the checks that need no body.
+ bool renewal_window(Service& s, std::uint64_t proof_serial, std::uint64_t& now, std::uint64_t& word,
+     Refusal& refusal) noexcept {
+-    word = s.guard.load(std::memory_order_acquire);
++    word = active_guard(s);
+     now = GetTickCount64();
+     const auto cause = body_follow_lease::check(s.lease, now, word);
+     if (cause != Revocation::none) {
+@@ -551,10 +573,12 @@ void tick(bool ready) noexcept {
+     guard.ready = ready;
+     tick(guard);
+ }
+-void tick(const LeaseGuard& guard) noexcept {
++void tick(const LeaseGuard& guard, std::uint64_t scripted_camera_owner) noexcept {
+     LastError error; auto& s = service();
+     // Publish first: a missed Try below must not hide a revoking fact.
+-    const auto word = body_follow_lease::pack(guard);
++    auto word = body_follow_lease::pack(guard);
++    if (word && !guard.debug_control_clear && scripted_camera_owner &&
++        s.published_owner.load(std::memory_order_acquire) == scripted_camera_owner) word |= own_view_bit;
+     s.guard.store(word, std::memory_order_release);
+     const bool ready = guard.ready;
+     if (!TryAcquireSRWLockExclusive(&s.lock)) return;
+@@ -579,7 +603,7 @@ void tick(const LeaseGuard& guard) noexcept {
+     // here reaches today's cleanup in this same tick.
+     const auto now = GetTickCount64();
+     if (s.lease.renewable) {
+-        const auto cause = body_follow_lease::check(s.lease, now, word);
++        const auto cause = body_follow_lease::check(s.lease, now, active_guard(s));
+         if (cause != Revocation::none)
+             lease_stop(s, cause, body_follow_lease::lapse(cause) ? StopOrigin::tick_expired : StopOrigin::lease_guard);
+     }
+@@ -695,7 +719,7 @@ bool dispatch_impl(Original original, std::uintptr_t rig, std::uintptr_t context
+         }
+         // One atomic load under the lock this callback already holds; no allocation.
+         if (s.lease.renewable) {
+-            const auto cause = body_follow_lease::guard_cause(s.guard.load(std::memory_order_acquire), now);
++            const auto cause = body_follow_lease::guard_cause(active_guard(s), now);
+             if (cause != Revocation::none) { lease_stop(s, cause, StopOrigin::dispatch_guard); return false; }
+         }
+         body_follow_native::Diagnostic diagnostic;
+diff --git a/Extension/Skater/native_body_follow_service.h b/Extension/Skater/native_body_follow_service.h
+index 0b8cf92..1e24fd8 100644
+--- a/Extension/Skater/native_body_follow_service.h
++++ b/Extension/Skater/native_body_follow_service.h
+@@ -103,7 +103,10 @@ void release_all(std::uint64_t owner) noexcept;
+ // Try still publishes the facts to the renewal, publish or callback that follows.
+ // A fixed lease ignores every fact but ready.
+ using LeaseGuard = body_follow_lease::Guard;
+-void tick(const LeaseGuard&) noexcept;
++// Pass an instance only when its verified, currently displayed scripted
++// camera is the sole reason debug_control_clear is false. An already
++// published Follow by the same instance can continue under that view.
++void tick(const LeaseGuard&, std::uint64_t scripted_camera_owner = 0) noexcept;
+ // The same tick with only readiness known; every other guard fact reads false.
+ void tick(bool ready) noexcept;
+ 
+diff --git a/Runtime/client_tick.cpp b/Runtime/client_tick.cpp
+index 788fe8b..cc7b1ed 100644
+--- a/Runtime/client_tick.cpp
++++ b/Runtime/client_tick.cpp
+@@ -917,7 +917,8 @@ void update_model(std::uintptr_t client, TickState& frame) {
+             record("{\"event\":\"controller_binding_triggered\",\"action\":\"poll_answer\"}");
+     }
+     
+-    if (r.freecam_controller_bind_latch.update(freecam_controller_combo, controller, r.observer_failed || controller_busy || !r.debug_model.free_camera)) {
++    const bool plugin_view = dingosdk::plugins::plugin_camera_presentation().shown;
++    if (r.freecam_controller_bind_latch.update(freecam_controller_combo, controller, r.observer_failed || controller_busy || !r.debug_model.free_camera || plugin_view)) {
+         if (dingosdk::set_local_freecam_controller(!freecam_controller))
+             freecam_controller = !freecam_controller;
+         DingoSDKOverlaySetFreecamInputCapture((dingosdk::client_free_camera_active() && freecam_controller) ||
+@@ -925,7 +926,7 @@ void update_model(std::uintptr_t client, TickState& frame) {
+         record("{\"event\":\"controller_binding_triggered\",\"action\":\"freecam_controller\"}");
+     }
+     
+-    if (r.tp_to_freecam_bind_latch.update(tp_to_freecam_combo, controller, r.observer_failed || controller_busy || !r.debug_model.free_camera || !r.debug_model.camera_position_valid || debug_request.has_value())) {
++    if (r.tp_to_freecam_bind_latch.update(tp_to_freecam_combo, controller, r.observer_failed || controller_busy || !r.debug_model.free_camera || plugin_view || !r.debug_model.camera_position_valid || debug_request.has_value())) {
+         if (dingosdk::teleport_local_skater(r.debug_model.camera_position)) {
+             std::lock_guard lock(r.mutex);
+             const dingosdk::overlay::DebugRequest request{dingosdk::overlay::DebugAction::set_free_camera, false};
+@@ -1001,7 +1002,7 @@ void update_model(std::uintptr_t client, TickState& frame) {
+             record("{\"event\":\"controller_binding_triggered\",\"action\":\"offboard_up_velocity\"}");
+         }
+     }
+-    if (debug_request || r.debug_model.free_camera || r.debug_model.first_person || r.debug_model.noclip ||
++    if (debug_request || plugin_view || r.debug_model.free_camera || r.debug_model.first_person || r.debug_model.noclip ||
+         now >= r.next_debug) {
+         ScheduledWorkScope work{r, debug_request.has_value()};
+         r.next_debug = now + 100;
+@@ -1256,11 +1257,25 @@ void update_model(std::uintptr_t client, TickState& frame) {
+         follow_guard.menu_closed = !dingosdk::overlay::interface_open();
+         follow_guard.pause_menu_known = game_ui.available;
+         follow_guard.pause_menu_closed = game_ui.available && !game_ui.in_menu;
+-        follow_guard.debug_control_clear = !r.debug_model.noclip && !r.debug_model.free_camera;
++        const auto presentation = dingosdk::plugins::plugin_camera_presentation();
++        const bool spectating = dingosdk::multiplayer::party_spectating();
++        follow_guard.debug_control_clear = !r.debug_model.noclip && !r.debug_model.free_camera &&
++            !presentation.shown && !spectating;
+         follow_guard.actor_upright = dingosdk::body_follow_lease::actor_upright(
+             actor_watch.valid, actor_watch.state, actor_watch.ragdoll_known, actor_watch.ragdoll);
+         follow_guard.sampled_ms = GetTickCount64();
+-        dingosdk::body_follow_service::tick(follow_guard);
++        // A scripted view uses the same native mode as Freecam. Only pass
++        // along the verified viewer when no debug tool controls the view.
++        // The service still checks its own published attachment's owner.
++        // free_camera already excludes active first person. A paused board-only
++        // preference can still set the first_person menu flag while on foot.
++        const auto viewer = r.debug_model.free_camera && r.debug_model.camera_available &&
++            !r.debug_model.noclip && !r.debug_model.park_editor &&
++            !debug_request && !dingosdk::client_free_camera_active() && !spectating
++            ? presentation.owner(follow_guard.sampled_ms) : 0;
++        // Repeated native presentation of a static pose cannot extend the guard.
++        if (viewer) follow_guard.sampled_ms = presentation.shown_request_ms;
++        dingosdk::body_follow_service::tick(follow_guard, viewer);
+         dingosdk::plugins::on_client_tick();
+         dingosdk::plugins::tick_plugin_settings();
+         // A teleport a plugin asked for this tick starts this tick (the features' update, every 500 ms,

@@ -1,0 +1,7 @@
+grind.patch -text
+ride.patch -text
+controller-clock.patch -text
+camera-follow.patch -text
+pedals.patch -text
+# Preserve context markers and mixed line endings inside historical diffs.
+*.patch whitespace=-blank-at-eol,-space-before-tab,cr-at-eol

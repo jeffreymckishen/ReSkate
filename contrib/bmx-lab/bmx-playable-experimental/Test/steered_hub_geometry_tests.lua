@@ -459,6 +459,237 @@ function Tests.run()
             end
         end
     end)
+    case(function() -- A Crankflip turns the drawn cranks and pedals on from crank_phase, where the rider's pose puts the pedal spindles.
+        local root,q={14,3,-21},{0,.6,0,.8}
+        local function drawn(m,part,p)
+            local o=G.part_origins[part] or {0,0,0}
+            return apply(m[part],M.sub(p,o))
+        end
+        local worst=0
+        -- Round the crank circle from twelve start phases and the level the air holds, through the turn the adapter
+        -- draws (-2 pi smoothstep over its 18 steps, wrapped to -pi .. pi) and every angle between.
+        for k=0,12 do
+            local phase=k<12 and k*math.pi/6 or -.908
+            for i=0,72 do
+                local flip=-math.pi+i*math.pi/36
+                local pose=Visual.neutral();pose.crank_phase=phase;pose.crankflip=flip;pose.steer=.2
+                check(Visual.valid_pose(pose),"a crankflip is part of a pose the visual draws")
+                local m=Visual.matrices(root,q,pose)
+                local plan=MP.compose({bike={root=root,rotation=q},articulation={crank_phase=phase,crankflip=flip,steer=.2}})
+                for s=1,2 do
+                    local spindle=plan.targets.spindles[s]
+                    -- The crank arm carries the spindle, and the pedal is drawn on it.
+                    local arm,pedal=drawn(m,5,G.pedals[s]),drawn(m,6+s,G.pedals[s])
+                    worst=math.max(worst,M.length(M.sub(arm,spindle)),M.length(M.sub(pedal,spindle)))
+                end
+            end
+        end
+        check(worst<.001,string.format("the drawn crank and pedals agree with the pose's spindles to a millimetre: %.2e m",worst))
+        -- Nothing, 0 and whole turns draw the same matrices, number for number; a part turn does not.
+        local rest=Visual.neutral();rest.crank_phase=.4
+        local base=Visual.matrices(root,q,rest)
+        for _,flip in ipairs({0,2*math.pi,-2*math.pi,4*math.pi}) do
+            local pose=table.clone(rest);pose.crankflip=flip
+            local m=Visual.matrices(root,q,pose)
+            local same=true
+            for part=1,8 do for j=1,16 do if m[part][j]~=base[part][j] then same=false end end end
+            check(same,"a crankflip of "..flip.." draws the bike as none does")
+        end
+        local half=table.clone(rest);half.crankflip=-math.pi/2
+        local m=Visual.matrices(root,q,half)
+        check(not near(drawn(m,7,G.pedals[1]),drawn(base,7,G.pedals[1]),.05),"a quarter turn moves the pedals")
+        for _,part in ipairs({1,2,3,4,6}) do
+            local same=true
+            for j=1,16 do if m[part][j]~=base[part][j] then same=false end end
+            check(same,"and nothing but the cranks and pedals: part "..part)
+        end
+        for _,bad in ipairs({0/0,math.huge,"1"}) do
+            local pose=table.clone(rest);pose.crankflip=bad
+            check(not Visual.valid_pose(pose) and Visual.matrices(root,q,pose)==nil,"a crankflip that is not a finite number is refused")
+        end
+    end)
+    case(function() -- The Invert's trick_roll turns the drawn frame alone, rigidly about the pivot's world line, and nothing else.
+        local seed=12345 -- the Invert study's nil_bits_tests.lua generator, so its 9000 comparisons are these
+        local function rnd() seed=(seed*1103515245+12345)%2147483648 return seed/2147483648 end
+        local function rr(a,b) return a+(b-a)*rnd() end
+        local function quat()
+            local x,y,z,w=rr(-1,1),rr(-1,1),rr(-1,1),rr(-1,1)
+            local n=math.sqrt(x*x+y*y+z*z+w*w)
+            return {x/n,y/n,z/n,w/n}
+        end
+        local function random_pose()
+            return {steer=rr(-.9,.9),front_wheel_phase=rr(-3.1,3.1),rear_wheel_phase=rr(-3.1,3.1),
+                crank_phase=rr(-3.1,3.1),barspin=rnd()<.3 and rr(-3,3) or 0,tailwhip=rnd()<.3 and rr(-3,3) or 0,
+                movement_bike_pitch=rnd()<.5 and rr(-.3,.3) or 0,movement_bike_roll=0,
+                movement_bike_lift=rnd()<.5 and rr(0,.2) or nil,movement_bike_shift=rnd()<.5 and rr(-.2,.2) or nil,
+                crankflip=rnd()<.3 and rr(-3,3) or nil}
+        end
+        local function same(a,b)
+            if a==nil or b==nil then return a==b end
+            for part=1,8 do for j=1,16 do if a[part][j]~=b[part][j] then return false end end end
+            return true
+        end
+        -- from_sample as it was before the roll: the measured rotation made unit, the root the centre of mass less
+        -- the turned G.com, and matrices.
+        local function untouched(sample,pose)
+            local q=M.normalized(sample.rotation)
+            local p=sample.position
+            return Visual.matrices(M.sub({p.x,p.y,p.z},M.turn(q,G.com)),q,pose)
+        end
+        check(Visual.neutral().trick_roll==nil,"the neutral pose has no trick_roll")
+        local differing,compared=0,0
+        for _=1,3000 do
+            local sample={rotation=quat(),position=vector.create(rr(-900,900),rr(-50,200),rr(-900,900))}
+            local pose=random_pose()
+            local want=untouched(sample,pose)
+            for _,roll in ipairs({"absent",0,-0.0}) do
+                local p2=table.clone(pose)
+                if roll~="absent" then p2.trick_roll=roll end
+                compared+=1
+                if not same(Visual.from_sample(sample,p2),want) then differing+=1 end
+            end
+            compared+=1
+            if not same(Visual.from_sample(sample,nil),untouched(sample,nil)) then differing+=1 end
+        end
+        check(differing==0,string.format("trick_roll absent, 0 and -0 draw as the untouched path, number for number: %d of %d differ",differing,compared))
+        -- trick_frame hands back the very objects for no roll, so Core passes the body's own position and rotation.
+        local com,q={412.5,3.25,-903.75},{0,.6,0,.8}
+        for _,pose in ipairs({{},{trick_roll=0},{trick_roll=-0.0},Visual.neutral()}) do
+            local c2,q2=Visual.trick_frame(com,q,pose)
+            check(rawequal(c2,com) and rawequal(q2,q),"no roll hands back the very com and q")
+        end
+        local c2,q2=Visual.trick_frame(com,q,nil)
+        check(rawequal(c2,com) and rawequal(q2,q),"and so does no pose")
+        check(table.isfrozen(Visual.TRICK_ROLL_PIVOT) and Visual.TRICK_ROLL_PIVOT[1]==0 and Visual.TRICK_ROLL_PIVOT[2]==.958
+            and Visual.TRICK_ROLL_PIVOT[3]==-.288,"the pivot is the module's frozen constant")
+        -- The pivot is the neutral rider's hips, which therefore do not move through the roll.
+        local plan=MP.compose({bike={root={0,0,0},rotation={0,0,0,1}},articulation={crank_phase=0}})
+        local hips=plan.targets.hips
+        if typeof(hips)=="vector" then hips={hips.x,hips.y,hips.z} end
+        check(near(hips,Visual.TRICK_ROLL_PIVOT,.001),
+            string.format("the pivot is the neutral hips to a millimetre: %.4f %.4f %.4f",hips[1],hips[2],hips[3]))
+        -- V.matrices ignores the roll: the pegs and the parked bike's rest frames stay on the physics body.
+        for _=1,200 do
+            local root,orientation,pose={rr(-900,900),rr(-50,200),rr(-900,900)},quat(),random_pose()
+            local base=Visual.matrices(root,orientation,pose)
+            for _,roll in ipairs({.2,math.pi/2,-math.pi/2,-3,math.pi}) do
+                local p2=table.clone(pose);p2.trick_roll=roll
+                check(same(Visual.matrices(root,orientation,p2),base),"matrices draws a rolled pose as the same pose unrolled")
+            end
+        end
+        -- Under a roll every part is the unrolled part turned by the roll about the bike's own forward through the
+        -- pivot's world place: com + q (P - C), with the right hand's sense about q's +Z.
+        local function turned_about(x,w,axis,angle)
+            local v=M.sub(x,w)
+            local co,si=math.cos(angle),math.sin(angle)
+            local k=M.dot(axis,v)*(1-co)
+            local c=M.cross(axis,v)
+            return {w[1]+v[1]*co+c[1]*si+axis[1]*k,w[2]+v[2]*co+c[2]*si+axis[2]*k,w[3]+v[3]*co+c[3]*si+axis[3]*k}
+        end
+        local worst=0
+        for _=1,400 do
+            local sample={rotation=quat(),position=vector.create(rr(-900,900),rr(-50,200),rr(-900,900))}
+            local pose=random_pose()
+            local flat=Visual.from_sample(sample,pose)
+            local qn=M.normalized(sample.rotation)
+            local p=sample.position
+            local pivot=M.add({p.x,p.y,p.z},M.turn(qn,M.sub(Visual.TRICK_ROLL_PIVOT,G.com)))
+            local axis=M.turn(qn,{0,0,1})
+            for _,roll in ipairs({.2,math.rad(77),math.pi/2,-math.pi/2,-3,math.pi,-math.pi,rr(-math.pi,math.pi)}) do
+                local p2=table.clone(pose);p2.trick_roll=roll
+                local m=Visual.from_sample(sample,p2)
+                check(m~=nil,"a roll within a half turn is drawn")
+                for part=1,8 do
+                    for _,at in ipairs({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}) do
+                        local want=turned_about(apply(flat[part],at),pivot,axis,roll)
+                        worst=math.max(worst,M.length(M.sub(apply(m[part],at),want)))
+                    end
+                end
+            end
+        end
+        check(worst<1e-9,string.format("every part is the rigid turn about the pivot's world line: %.2e m",worst))
+        print(string.format("Invert drawing: %d from_sample comparisons for no roll, 0 differing; parts %.2e m off the rigid turn",compared,worst))
+        -- A positive roll turns the bike's up toward its -X, the rider's right.
+        local right=Visual.from_sample({position=vector.create(0,1,0),rotation={0,0,0,1}},(function()
+            local pose=Visual.neutral();pose.trick_roll=math.pi/2;return pose end)())
+        check(near({right[1][5],right[1][6],right[1][7]},{-1,0,0},1e-12),"a positive roll lays the frame over to the rider's right")
+        -- Refusals: a roll that is not a finite number within a half turn either way.
+        local root,orientation={14,3,-21},{0,.6,0,.8}
+        local sample={position=vector.create(14,3,-21),rotation=orientation}
+        for _,bad in ipairs({0/0,math.huge,-math.huge,"1",true,math.pi+1e-9,-math.pi-1e-9,4,-7}) do
+            local pose=Visual.neutral();pose.trick_roll=bad
+            check(not Visual.valid_pose(pose) and Visual.matrices(root,orientation,pose)==nil and Visual.from_sample(sample,pose)==nil
+                and Visual.trick_frame({14,3,-21},orientation,pose)==nil,"a trick_roll of "..tostring(bad).." is refused")
+        end
+        local pose=Visual.neutral();pose.trick_roll=1
+        check(Visual.trick_frame({0/0,0,0},orientation,pose)==nil and Visual.trick_frame({0,0,0},{0,0/0,0,1},pose)==nil
+            and Visual.trick_frame(vector.create(0,0,0),orientation,pose)==nil,"and so is a frame that is not finite numbers")
+    end)
+    case(function() -- Pitch is local to the bike, outside an Invert and all the moving joints.
+        local com,q={142.5,4.75,-321.25},{0,.6,0,.8}
+        local sample={position=vector.create(unpack(com)),rotation=q}
+        for _,bad in ipairs({false,"1",0/0,math.huge,-math.huge,2*math.pi+1e-9,-2*math.pi-1e-9}) do
+            local p=Visual.neutral();p.trick_pitch=bad
+            check(not Visual.valid_pose(p) and Visual.from_sample(sample,p)==nil and Visual.trick_frame(com,q,p)==nil,
+                "a flip outside a single full turn or with invalid pitch is refused")
+        end
+        for _,pitch in ipairs({0,-2*math.pi,2*math.pi}) do
+            local p=Visual.neutral();p.trick_pitch=pitch
+            local c,r=Visual.trick_frame(com,q,p)
+            check(rawequal(c,com) and rawequal(r,q),"both flips end on the exact measured frame")
+        end
+        local worst=0
+        for _,roll in ipairs({0,-math.pi/2,math.pi/2}) do
+            local p=Visual.neutral()
+            p.trick_roll,p.steer,p.tailwhip,p.crank_phase=roll,.17,.84,-.9
+            local base=Visual.from_sample(sample,p)
+            local axis=M.turn(q,{1,0,0})
+            for k=-24,24 do
+                p.trick_pitch=k*(math.pi/12)
+                local turned=Visual.from_sample(sample,p)
+                for part=1,8 do
+                    for _,point in ipairs({{0,0,0},{1,0,0},{0,1,0},{0,0,1}}) do
+                        local want=M.add(com,M.around(M.sub(apply(base[part],point),com),axis,p.trick_pitch))
+                        worst=math.max(worst,M.length(M.sub(apply(turned[part],point),want)))
+                    end
+                end
+            end
+        end
+        check(worst<1e-9,string.format("all drawn parts turn rigidly about local X through the centre of mass: %.2e m",worst))
+    end)
+    case(function() -- Flat full hop, with an early flip around the bike and rider's shared centre of mass.
+        local head,tyres,held=math.huge,math.huge,0
+        for _,sign in ipairs({-1,1}) do
+            for _,steps in ipairs({32,41}) do
+                for i=0,steps do
+                    local u,t=i/steps,(i+3)/45
+                    local a=u*2*math.pi
+                    local sample={position=vector.create(14,G.com[2]+4*.61*t*(1-t),-21),rotation={0,.6,0,.8}}
+                    local p=Visual.neutral()
+                    p.trick_pitch,p.crank_phase=sign*(a-.55*math.sin(a)),-.908
+                    local pos=sample.position
+                    local com,q=Visual.trick_frame({pos.x,pos.y,pos.z},sample.rotation,p)
+                    local m=Visual.from_sample(sample,p)
+                    if steps==32 and i==8 then
+                        check((m[3][14]-m[4][14])*sign>.5,"positive pitch drops the nose and negative pitch lifts it")
+                    end
+                    local plan=MP.compose({bike={center_of_mass=com,rotation=q},articulation={crank_phase=p.crank_phase}})
+                    local h=plan.planned.torso[103]
+                    head=math.min(head,h.position[2]-.2)
+                    tyres=math.min(tyres,math.min(m[3][14],m[4][14])-G.wheel_radius)
+                    for s=1,2 do
+                        local grip=apply(m[6],s==1 and G.left_grip or G.right_grip)
+                        local pedal=apply(m[6+s],G.pedals[s])
+                        held=math.max(held,M.length(M.sub(grip,plan.targets.grips[s])),
+                            M.length(M.sub(pedal,plan.targets.spindles[s])))
+                    end
+                end
+            end
+        end
+        check(head>.05 and tyres>.02,string.format("through a full hop the head and tyres clear flat ground: %.3f and %.3f m",head,tyres))
+        check(held<1e-9,string.format("hands and feet track the frame through both flips: %.2e m",held))
+        print(string.format("Flips: head %.3f m and tyres %.3f m clear, grips and pedals %.2e m off",head,tyres,held))
+    end)
     return {cases=cases,assertions=assertions}
 end
 return Tests

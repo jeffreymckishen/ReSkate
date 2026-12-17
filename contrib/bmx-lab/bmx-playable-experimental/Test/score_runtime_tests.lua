@@ -44,10 +44,11 @@ local function fixture()
             cleanup_disposition="none",successor=self:at(n+2).sample}
     end
     function f:quality(frame)
-        return {available=true,qualified=true,scope="measured_mod_landing_v1",serial=frame.serial,
+        return {available=true,qualified=true,scope="measured_mod_landing_v2",serial=frame.serial,
             physics_epoch=frame.physics_epoch,source_observation_serial=frame.source.observation_serial,
             grounded=true,support_known=true,observations_complete=true,owned_bodies_excluded=true,
-            native_landing=false,body_up_alignment=1,support_up_alignment=1,heading_cos=1,
+            native_landing=false,body_up_alignment=1,support_up_alignment=1,
+            heading_available=false,heading_source="not_applicable_low_tangent_speed",tangent_speed=0,settled_peak_angular_speed=0,
             closing_normal_speed=1,settled_seconds=.06666666666666667,settled_samples=4}
     end
     return f
@@ -59,6 +60,70 @@ function Tests.run()
         cases+=1;local ok,why=pcall(body)
         if not ok then error(name..": "..tostring(why),0) end
     end
+    local function moving(quality,cosine,speed)
+        quality.heading_available=true;quality.heading_source="measured_support_relative_tangent"
+        quality.heading_cos=cosine;quality.tangent_speed=speed
+    end
+    for _,bad in ipairs({
+        {"legacy scope",function(q) q.scope="measured_mod_landing_v1" end},
+        {"missing scope",function(q) q.scope=nil end},
+        {"missing heading availability",function(q) q.heading_available=nil end},
+        {"nonboolean heading availability",function(q) q.heading_available="false" end},
+        {"missing heading source",function(q) q.heading_source=nil end},
+        {"contradictory stationary source",function(q) q.heading_source="measured_support_relative_tangent" end},
+        {"fabricated stationary cosine",function(q) q.heading_cos=1 end},
+        {"false stationary cosine",function(q) q.heading_cos=false end},
+        {"missing tangent speed",function(q) q.tangent_speed=nil end},
+        {"negative tangent speed",function(q) q.tangent_speed=-.01 end},
+        {"nonfinite tangent speed",function(q) q.tangent_speed=0/0 end},
+        {"infinite tangent speed",function(q) q.tangent_speed=math.huge end},
+        {"stationary source above speed boundary",function(q) q.tangent_speed=.100001 end},
+        {"missing stable angular peak",function(q) q.settled_peak_angular_speed=nil end},
+        {"negative stable angular peak",function(q) q.settled_peak_angular_speed=-.01 end},
+        {"nonfinite stable angular peak",function(q) q.settled_peak_angular_speed=0/0 end},
+        {"infinite stable angular peak",function(q) q.settled_peak_angular_speed=math.huge end},
+        {"fast stationary spin",function(q,f)
+            f.body.angular_velocity={0,.250001,0};f.sample.angular_velocity={x=0,y=.250001,z=0}
+            q.settled_peak_angular_speed=.250001
+        end},
+        {"peak below final measured spin",function(q,f)
+            f.body.angular_velocity={0,.1,0};f.sample.angular_velocity={x=0,y=.1,z=0}
+        end},
+        {"moving source below speed boundary",function(q) moving(q,1,.1) end},
+        {"contradictory moving source",function(q)
+            moving(q,1,2);q.heading_source="not_applicable_low_tangent_speed"
+        end},
+        {"missing moving cosine",function(q) moving(q,nil,2) end},
+        {"nonfinite moving cosine",function(q) moving(q,0/0,2) end},
+        {"moving cosine outside unit range",function(q) moving(q,1.01,2) end},
+        {"moving sideways",function(q) moving(q,0,.100001) end},
+    }) do
+        case("v2 landing rejects "..bad[1],function()
+            local f=fixture();local frame=f:at(0)
+            check(f.score:queue(frame,f:presentation(frame,"1"))
+                and f.score:observe(f:at(2),f:receipt(0,"1")),"negative schema case starts with a confirmed pending catch")
+            local land=f:at(6);local quality=f:quality(land)
+            bad[2](quality,land)
+            local ok,why=f.score:land(land,quality)
+            check(not ok and why=="landing_quality_invalid" and f.score:view().banked_total==0
+                and not f.score:view().active,"a missing or contradictory v2 fact loses the pending catch")
+        end)
+    end
+    case("v2 moving alignment keeps forward and backward landings",function()
+        for _,cosine in ipairs({-1,1}) do
+            local f=fixture();local frame=f:at(0)
+            check(f.score:queue(frame,f:presentation(frame,"1"))
+                and f.score:observe(f:at(2),f:receipt(0,"1")),"moving branch starts with exact confirmed work")
+            local land=f:at(6);local quality=f:quality(land)
+            moving(quality,cosine,2)
+            -- Moving landings retain their old angular policy, including a
+            -- turn above the new quiet threshold used only near rest.
+            land.body.angular_velocity={0,.5,0};land.sample.angular_velocity={x=0,y=.5,z=0}
+            quality.settled_peak_angular_speed=.5
+            check(f.score:land(land,quality) and f.score:view().banked_total==300,
+                "the original absolute moving-heading gate and moving turn remain accepted")
+        end
+    end)
     case("queued catch is pending, not applied, landed or banked",function()
         local f=fixture();local frame=f:at(0);local p=f:presentation(frame,"1")
         local quiet=f:presentation(frame,"1");quiet.authored_events=nil
@@ -423,6 +488,113 @@ function Tests.run()
         check(not f.score:observe(f:at(2),f:receipt(0,"1"))
             and f.score:view().last_closed.rows[1].state=="prediction_only",
             "late application cannot invent an observed completion after bail")
+    end)
+    -- Round 17: the Crankflip (a turn channel caught by itself, the cranks once backward) and the Suicide No Hander
+    -- (a both-hands pose), each at 200, as the round's contract names them.
+    local function crankflip(f,frame,sequence)
+        local p=f:presentation(frame,sequence,{"crankflip"})
+        p.authored_events[1].direction=-1;p.authored_events[1].movement_id=54
+        return p
+    end
+    case("the crankflip and the no hander each bank once under their own names",function()
+        for _,row in ipairs({{"crankflip","Crankflip",function(f,frame) return crankflip(f,frame,"1") end},
+            {"no_hander","Suicide No Hander",function(f,frame) return f:pose(frame,"1",24,"both","no_hander") end}}) do
+            local f=fixture();local frame=f:at(0)
+            check(f.score:queue(frame,row[3](f,frame)),row[1].." enters the ledger")
+            local pending=f.score:view()
+            check(pending.rows[1].name==row[2] and pending.rows[1].channel==row[1] and pending.pending_points==200
+                and pending.banked_total==0,row[1].." pends at 200 under its name: "..tostring(pending.rows[1].name))
+            check(f.score:observe(f:at(2),f:receipt(0,"1")),row[1].."'s command is applied")
+            local land=f:at(6);local ok,closed=f.score:land(land,f:quality(land))
+            check(ok and closed.points==200 and closed.score==300 and closed.tricks==1 and #closed.rows==1
+                and closed.rows[1].name==row[2] and closed.rows[1].channel==row[1]
+                and closed.rows[1].state=="force_applied_observed",row[1].." banks once: "..tostring(closed.score))
+            check(f.score:view().banked_total==300 and f.score:view().landed_combos==1,row[1].." is banked once")
+        end
+        -- With a barspin in one combo: two distinct channels, the unchanged combination formula.
+        local f=fixture();local first=f:at(0);local second=f:at(4)
+        check(f.score:queue(first,f:presentation(first,"1",{"barspin"})) and f.score:observe(f:at(2),f:receipt(0,"1")),
+            "a barspin first")
+        check(f.score:queue(second,crankflip(f,second,"2")) and f.score:observe(f:at(6),f:receipt(4,"2")),"then a crankflip")
+        local land=f:at(10);local ok,closed=f.score:land(land,f:quality(land))
+        check(ok and closed.points==400 and closed.combo_factor==1.2 and closed.multiplier==2 and closed.score==960,
+            "a barspin and a crankflip: "..tostring(closed.score))
+    end)
+    case("the crankflip and the no hander refuse any other shape, and an unknown channel still stops the ledger",function()
+        local bad={
+            {"crankflip turning forward",function(f,frame) local p=crankflip(f,frame,"1");p.authored_events[1].direction=1;return p end},
+            {"crankflip with another catalog id",function(f,frame) local p=crankflip(f,frame,"1");p.authored_events[1].movement_id=52;return p end},
+            {"crankflip without its catalog id",function(f,frame) local p=crankflip(f,frame,"1");p.authored_events[1].movement_id=nil;return p end},
+            {"crankflip as a pose",function(f,frame) return f:pose(frame,"1",54,"both","crankflip") end},
+            {"no hander on one side",function(f,frame) return f:pose(frame,"1",24,"left","no_hander") end},
+            {"no hander with another catalog id",function(f,frame) return f:pose(frame,"1",36,"both","no_hander") end},
+            {"no hander as a turn catch",function(f,frame) local p=f:presentation(frame,"1",{"no_hander"});p.authored_events[1].movement_id=24;p.authored_events[1].side="both";return p end},
+            {"no hander with a direction",function(f,frame) local p=f:pose(frame,"1",24,"both","no_hander");p.authored_events[1].direction=-1;return p end},
+            {"an unknown channel",function(f,frame) return f:presentation(frame,"1",{"whopper"}) end},
+            {"an unknown pose channel",function(f,frame) return f:pose(frame,"1",24,"both","suicide") end},
+        }
+        for _,row in ipairs(bad) do
+            local f=fixture();local frame=f:at(0)
+            local ok,why=f.score:queue(frame,row[2](f,frame));local view=f.score:view()
+            check(not ok and why=="invalid_catch_event" and view.stopped and not view.active and view.banked_total==0,
+                row[1].." is refused: "..tostring(why))
+        end
+    end)
+    -- Part I: the Invert (catalog 22), a pose that rolls bike and rider together with nothing let go, at 200 under
+    -- channel 'invert', side 'both', as part I's contract names it.
+    case("the invert banks once under its own name, after a pose of another channel too",function()
+        local f=fixture();local frame=f:at(0)
+        check(f.score:queue(frame,f:pose(frame,"1",22,"both","invert")),"the invert enters the ledger")
+        local pending=f.score:view()
+        check(pending.rows[1].name=="Invert" and pending.rows[1].channel=="invert" and pending.pending_points==200
+            and pending.banked_total==0,"the invert pends at 200 under its name: "..tostring(pending.rows[1].name))
+        check(f.score:observe(f:at(2),f:receipt(0,"1")),"its command is applied")
+        local land=f:at(6);local ok,closed=f.score:land(land,f:quality(land))
+        check(ok and closed.points==200 and closed.score==300 and closed.tricks==1 and #closed.rows==1
+            and closed.rows[1].name=="Invert" and closed.rows[1].channel=="invert"
+            and closed.rows[1].state=="force_applied_observed","the invert banks once: "..tostring(closed.score))
+        local view=f.score:view()
+        check(view.banked_total==300 and view.landed_combos==1 and not view.active,"banked once, nothing left pending")
+        -- The landing that banked it banks nothing more.
+        local again=f:at(8)
+        check(not f.score:land(again,f:quality(again)) and f.score:view().banked_total==300,"a second landing banks nothing")
+        -- With a no hander in one combo: two distinct channels, the unchanged combination formula.
+        f=fixture();local first=f:at(0);local second=f:at(4)
+        check(f.score:queue(first,f:pose(first,"1",24,"both","no_hander")) and f.score:observe(f:at(2),f:receipt(0,"1")),
+            "a no hander first")
+        check(f.score:queue(second,f:pose(second,"2",22,"both","invert")) and f.score:observe(f:at(6),f:receipt(4,"2")),
+            "then an invert")
+        land=f:at(10);ok,closed=f.score:land(land,f:quality(land))
+        check(ok and closed.points==400 and closed.combo_factor==1.2 and closed.multiplier==2 and closed.score==960
+            and closed.rows[2].name=="Invert","a no hander and an invert: "..tostring(closed.score))
+    end)
+    case("the invert refuses any other shape, and an unknown channel still stops the ledger",function()
+        local bad={
+            {"invert on the left",function(f,frame) return f:pose(frame,"1",22,"left","invert") end},
+            {"invert on the right",function(f,frame) return f:pose(frame,"1",22,"right","invert") end},
+            {"invert with no side",function(f,frame) return f:pose(frame,"1",22,nil,"invert") end},
+            {"invert with the no hander's id",function(f,frame) return f:pose(frame,"1",24,"both","invert") end},
+            {"invert without its catalog id",function(f,frame) return f:pose(frame,"1",nil,"both","invert") end},
+            {"invert as a turn catch",function(f,frame) local p=f:presentation(frame,"1",{"invert"});p.authored_events[1].movement_id=22;p.authored_events[1].side="both";return p end},
+            {"invert with a direction",function(f,frame) local p=f:pose(frame,"1",22,"both","invert");p.authored_events[1].direction=1;return p end},
+            {"invert's id on the no hander's channel",function(f,frame) return f:pose(frame,"1",22,"both","no_hander") end},
+            {"invert's id on the one hander's channel",function(f,frame) return f:pose(frame,"1",22,"both","one_hander") end},
+            {"invert's id as a crankflip",function(f,frame) local p=crankflip(f,frame,"1");p.authored_events[1].movement_id=22;return p end},
+            {"an unknown channel",function(f,frame) return f:presentation(frame,"1",{"lay_out"}) end},
+            {"an unknown pose channel with the invert's shape",function(f,frame) return f:pose(frame,"1",22,"both","Invert") end},
+        }
+        for _,row in ipairs(bad) do
+            local f=fixture();local frame=f:at(0)
+            local ok,why=f.score:queue(frame,row[2](f,frame));local view=f.score:view()
+            check(not ok and why=="invalid_catch_event" and view.stopped and not view.active and view.banked_total==0,
+                row[1].." is refused: "..tostring(why))
+        end
+        -- Two invert events on one accepted edge are one too many.
+        local f=fixture();local frame=f:at(0)
+        local p=f:pose(frame,"1",22,"both","invert")
+        p.authored_events[2]=table.clone(p.authored_events[1])
+        local ok,why=f.score:queue(frame,p)
+        check(not ok and why=="invalid_catch_event" and f.score:view().banked_total==0,"a second invert on one edge: "..tostring(why))
     end)
     return {cases=cases,assertions=assertions,constructed=true,native_authority=false,qualification="SOURCE_FIXTURE_ONLY"}
 end

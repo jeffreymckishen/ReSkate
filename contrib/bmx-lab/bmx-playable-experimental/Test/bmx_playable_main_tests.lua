@@ -1,6 +1,9 @@
 -- Test-only exact-main wrapper and constructor/event/menu wiring. No game APIs.
 local Main=require("./playable_main_fixture")
 local YButton=require("./y_button")
+local ScoreLine=require("./score_line")
+local ParkedBike=require("./parked_bike")
+local TickCost=require("./tick_cost")
 local Tests={}
 function Tests.run()
     local cases,assertions=0,0
@@ -14,7 +17,7 @@ function Tests.run()
     end
     local function setup(score_view,world)
         local f={new_calls=0,callbacks={},buttons={},mounts=0,returns=0,recovers=0,cancels=0,steps=0,unloads=0,status_reads=0,score_reads=0,help_reads=0,requires={},binds={},notes={},
-            toggles={},controls={},events={}}
+            toggles={},controls={},events={},score_lines={},warnings={},info={}}
         local Runtime,Survey={},{}
         local controller={}
         function controller:mount() f.mounts+=1;f.events[#f.events+1]="mount";return false,"closed" end
@@ -28,6 +31,8 @@ function Tests.run()
         end
         function controller:cancel() f.cancels+=1;return true end
         function controller:step(dt) f.steps+=1;f.last_dt=dt end
+        -- The Entry's frame clock (bmx_playable_entry.lua frame): how many ticks ended, and the help reads by then.
+        function controller:tick_done() f.tick_dones=(f.tick_dones or 0)+1;f.done_help_reads=f.help_reads end
         function controller:unload() f.unloads+=1;f.events[#f.events+1]="unload" end
         function controller:next_start_state() return f.start end
         function controller:set_controls(kind) f.controls[#f.controls+1]=kind;return true end
@@ -39,7 +44,7 @@ function Tests.run()
             if f.help_error then error(f.help_error) end
             return f.help
         end
-        -- Main no longer reads the score; this counts any read so the cases can show that.
+        -- Main draws no score. Only the score line reads it, once a tick, for skate.'s own HUD; this counts the reads.
         function controller:score_view()
             f.score_reads+=1
             if score_view==nil then return nil,"ride_unavailable","unavailable" end
@@ -50,9 +55,15 @@ function Tests.run()
             if f.report then return f.report end
             return {phase="idle",detail="closed",admitted=false,core_phase="idle",cleanup_pending=false,cleanup_unknown=false}
         end
-        local R={menu={},input={}}
+        local R={menu={},input={},hud={}}
+        -- skate.'s score HUD: each line the score line sends, "nil" for a clear.
+        function R.hud.score_line(line)
+            f.score_lines[#f.score_lines+1]=line==nil and "nil" or table.clone(line)
+            return true
+        end
         if world then
             R.storage,R.time,R.skater={},{},{}
+            R.camera=world.camera
             function R.storage.get(key) return world.records[key] end
             function R.storage.set(key,value) world.writes+=1;world.records[key]=value end
             function R.time.now() return world.now end
@@ -60,6 +71,13 @@ function Tests.run()
             function R.menu.game() return {open=false} end
             function R.input.gamepad() return world.pad end
             function R.input.game_buttons(hidden,held,pause)
+                -- Only y_button.lua calls it: the first frame below this fake outside this file.
+                local from=""
+                for _,line in string.split(debug.traceback(),"\n") do
+                    if line~="" and not line:find("bmx_playable_main_tests.lua",1,true) and not line:find("[C]",1,true) then from=line;break end
+                end
+                world.callers=world.callers or {}
+                world.callers[#world.callers+1]=from
                 world.masks[#world.masks+1]={hidden,held,pause};f.events[#f.events+1]="mask "..hidden
             end
             function R.skater.telemetry()
@@ -77,22 +95,37 @@ function Tests.run()
             f.options=options
             return controller
         end
-        local modules={["./bike_runtime"]=Runtime,["./ride_r1_record"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton}
+        local modules={["./bike_runtime"]=Runtime,["./mount_surface"]=Survey,["./bmx_playable_entry"]=E,["./y_button"]=YButton,["./score_line"]=ScoreLine,["./parked_bike"]=ParkedBike,["./tick_cost"]=TickCost}
         local function require_one(name) check(modules[name]~=nil,"no undeclared main dependency");f.requires[#f.requires+1]=name;return modules[name] end
         Main(R,require_one)
         local ui={}
-        function ui:warn(_) end;function ui:note(text) f.notes[#f.notes+1]=text end;function ui:info(_,_) end
+        function ui:warn(text) f.warnings[#f.warnings+1]=text end
+        function ui:note(text) f.notes[#f.notes+1]=text end
+        function ui:info(label,value) f.info[label]=value end
         function ui:button(id,_) return f.buttons[id]==true end
         function ui:toggle(id,text,on,help)
             f.toggles[#f.toggles+1]={id=id,text=text,on=on,help=help}
             if f.flip and f.flip[id]~=nil then local to=f.flip[id];f.flip[id]=nil;return to end
             return on
         end
-        f.ui=ui;return f
+        f.R=R;f.ui=ui;return f
     end
-    case("one inert controller and four declared Lua dependencies",function()
-        local f=setup();check(f.new_calls==1 and #f.requires==4 and f.requires[4]=="./y_button","main creates one owner coordinator once")
+    case("one inert controller and seven declared Lua dependencies",function()
+        local f=setup();check(f.new_calls==1 and #f.requires==7 and f.requires[7]=="./tick_cost" and f.requires[4]=="./y_button" and f.requires[5]=="./score_line",
+            "main creates one owner coordinator once")
+        check(f.options.auto_recover==false and type(f.options.parked_bike)=="table","fall leaves a parked bike and waits for explicit remount")
         check(type(f.callbacks.tick)=="function" and type(f.callbacks.draw)=="function" and type(f.callbacks.unload)=="function" and type(f.callbacks.action)=="function" and type(f.menu)=="function","entry binds normal events/menu")
+    end)
+    case("recovered riders see fall history without a current fall warning",function()
+        local f=setup()
+        f.report={phase="skateboard",detail="Back on the skateboard",fall_reason="rider was knocked down"}
+        f.menu(f.ui)
+        check(f.info["Last fall"]=="rider was knocked down" and f.info.State=="skateboard",
+            "the menu keeps the last fall alongside the current recovered state")
+        for _,warning in ipairs(f.warnings) do
+            check(not warning:find("Fallen:",1,true),"history never claims the recovered rider is still fallen")
+        end
+        check(f.mounts==0 and f.returns==0 and f.recovers==0,"displaying history does not change recovery or equipment")
     end)
     case("explicit Mount Return Cancel reach the same controller",function()
         local f=setup();f.menu(f.ui);check(f.mounts==0 and f.returns==0 and f.cancels==0,"draw alone dispatches no command")
@@ -103,6 +136,8 @@ function Tests.run()
     case("tick and unload delegate without constructing sessions",function()
         local f=setup();for _=1,20 do f.callbacks.tick(16) end;f.callbacks.unload()
         check(f.steps==20 and f.last_dt==16 and f.unloads==1 and f.new_calls==1,"same controller receives ordinary ticks/unload")
+        check(f.tick_dones==20 and f.help_reads==20 and f.done_help_reads==20,
+            "each tick ends with the Entry's tick_done, after the help is read: "..tostring(f.tick_dones))
     end)
     case("F8 action uses the guarded Return path without opening the menu",function()
         local f=setup()
@@ -244,6 +279,8 @@ function Tests.run()
         f.help="Getting the bike ready: stand still."
         f.callbacks.tick(16)
         check(f.steps==1 and f.last_dt==16 and f.help_reads==1,"only tick reads the help, once, after the step")
+        check(f.score_reads==1 and f.status_reads==0 and #f.score_lines==0,
+            "the tick reads the score view once for the score line, whose view here has no counters and shows nothing")
         f.callbacks.draw(draw)
         check(draw.sizes==1 and draw.measures==1 and #draw.calls==1 and #draw.panels==1 and #draw.order==2
             and draw.order[1]=="rect" and draw.order[2]=="text","one size read, one measurement, one backing, then one line")
@@ -257,7 +294,7 @@ function Tests.run()
             and panel.style.colour=="#10151DE6","the backing is a frozen, rounded, translucent dark fill")
         check(panel.a.x==32 and panel.a.y==32 and math.abs(panel.b.x-(64+measured))<.001 and math.abs(panel.b.y-88)<.001,
             "the backing fits the one measured line with scaled padding")
-        check(f.help_reads==1 and f.score_reads==0 and f.status_reads==0 and f.steps==1 and #f.notes==0
+        check(f.help_reads==1 and f.score_reads==1 and f.status_reads==0 and f.steps==1 and #f.notes==0
             and f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0,
             "drawing reads only the cached help: no score, status, menu or lifecycle action")
         f.callbacks.unload();f.callbacks.draw(draw)
@@ -273,7 +310,8 @@ function Tests.run()
             for _=1,30 do f.callbacks.tick(16);f.callbacks.draw(draw) end
             check(f.steps==30 and f.help_reads==30,"every tick still steps and asks for help")
             check(#draw.calls==0 and #draw.panels==0 and draw.sizes==0 and draw.measures==0,"no help, no line and no backing")
-            check(f.score_reads==0,"the score is never read for the screen")
+            check(f.score_reads==30 and #f.score_lines==0,
+                "the score is read once a tick for skate.'s HUD only, and no line is sent: Entry is not riding")
             f.help="";f.callbacks.tick(16);f.callbacks.draw(draw)
             check(#draw.calls==0 and #draw.panels==0,"an empty help is no help")
             f.help="Press A to get up.";f.callbacks.tick(16);f.callbacks.draw(draw)
@@ -307,8 +345,8 @@ function Tests.run()
             "a draw call that fails is contained in the draw's own pcall")
         f.callbacks.draw(draw)
         check(#draw.calls==2 and draw.calls[2].text==f.help,"and the next frame draws the help again")
-        check(f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0 and f.score_reads==0,
-            "no failure turns into a lifecycle action or a score read")
+        check(f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0 and f.score_reads==f.steps,
+            "no failure turns into a lifecycle action or a score read beyond the score line's one a tick")
     end)
     case("in bike mode a Y press's line is drawn in place of Entry's, and Entry's comes back once it has gone",function()
         -- On foot with the next ride starting on the board, the game keeps Y: it brings the board out, and the press
@@ -331,7 +369,7 @@ function Tests.run()
             "a press that ran out says the bike didn't come, in place of Entry's line")
         world.now+=4000;f.callbacks.tick(16);f.callbacks.draw(draw)
         check(#draw.calls==4 and draw.calls[4].text==f.help,"and Entry's line is back once that has gone")
-        check(f.mounts==0 and f.returns==0 and f.score_reads==0,"the press that ran out asked Entry for nothing")
+        check(f.mounts==0 and f.returns==0 and f.score_reads==f.steps,"the press that ran out asked Entry for nothing")
         -- Told again, then LB + A: the word asks for Y, and Entry's own line answers the Mount at once.
         f.callbacks.action("bmx_y");world.now+=6016;f.callbacks.tick(16);f.callbacks.draw(draw)
         check(#draw.calls==5 and draw.calls[5].text=="The bike didn't come. Stand still, then press Y again.","told again")
@@ -397,8 +435,8 @@ function Tests.run()
         local hopeless=target(1024,768,8,5000);f.callbacks.draw(hopeless)
         check(#hopeless.calls==0 and #hopeless.panels==0 and hopeless.measures==2,
             "a cut that would leave under 8 characters draws nothing")
-        check(f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0 and f.score_reads==0,
-            "fitting the line takes no lifecycle action and reads no score")
+        check(f.mounts==0 and f.returns==0 and f.recovers==0 and f.cancels==0 and f.score_reads==f.steps,
+            "fitting the line takes no lifecycle action and reads the score only for the score line's tick")
     end)
     case("the sixth bind is Y on its own, and does nothing until bike mode is switched on",function()
         local f=setup()
@@ -410,6 +448,59 @@ function Tests.run()
         local toggle=f.toggles[1]
         check(#f.toggles==1 and toggle.id=="bmx_bike_mode" and toggle.on==false and #toggle.text<=60 and #toggle.help<=300
             and toggle.text:find("Y",1,true)~=nil,"the page has the bike mode switch, off by default, within the SDK's text limits")
+    end)
+    case("the balance toggle shares the mount settings and survives a restart",function()
+        local world={records={},writes=0,now=0,pad=pad(),masks={},state=504}
+        local f=setup(nil,world)
+        f.report={admitted=true,phase="idle",detail="Ready"}
+        local live=f.options.ride_settings
+        f.menu(f.ui)
+        local toggle=f.toggles[2]
+        check(#f.toggles==2 and toggle.id=="bmx_manual_assist" and toggle.text=="Assisted manual balance"
+            and toggle.on==true and #toggle.help<=300,"the admitted menu offers assisted balance by default")
+        check(live.manual_unassisted==false and world.writes==0,"the first mount has assistance with no write")
+        local manual,flip=false,false
+        for _,note in f.notes do
+            manual=manual or note:find("nose manual",1,true)~=nil
+            flip=flip or note:find("frontflip",1,true)~=nil and note:find("backflip",1,true)~=nil
+        end
+        check(manual and flip,"the page lists both manuals and flips")
+        f.flip={bmx_manual_assist=false};f.menu(f.ui);f.menu(f.ui)
+        check(world.writes==1 and live.manual_unassisted and f.toggles[#f.toggles].on==false,"the existing mount options track the toggle")
+        local g=setup(nil,world)
+        g.report=f.report;g.menu(g.ui)
+        check(g.options.ride_settings.manual_unassisted and g.toggles[2].on==false and world.writes==1,"saved off reopens off")
+        g.flip={bmx_manual_assist=true};g.menu(g.ui)
+        check(g.options.ride_settings.manual_unassisted==false and world.writes==2,"the next mount is assisted")
+    end)
+    case("the optional follow camera requires admission and camera.look and reopens as saved",function()
+        local world={records={},writes=0,now=0,pad=pad(),masks={},state=504,camera={}}
+        local ready={admitted=true,phase="idle",detail="Ready"}
+        local missing=setup(nil,world)
+        missing.report=ready;missing.menu(missing.ui)
+        check(#missing.toggles==2 and not table.find(missing.requires,"./ride_camera"),
+            "a camera table without look offers no follow camera")
+        local looks=0
+        function world.camera.look() looks+=1 end
+        local f=setup(nil,world)
+        f.menu(f.ui)
+        check(#f.toggles==1,"inactive builds hide both ride options")
+        f.toggles={};f.report=ready;f.menu(f.ui)
+        local toggle=f.toggles[3]
+        check(#f.toggles==3 and toggle.id=="bmx_chase_camera" and toggle.text=="BMX follow camera"
+            and toggle.on==false and #toggle.help<=300 and toggle.help:find("low speed",1,true)
+            and toggle.help:find("next mount",1,true),"the follow camera is optional and starts off")
+        check(world.writes==0 and f.options.ride_settings.chase_camera==false,"no write for the default camera")
+        f.flip={bmx_chase_camera=true};f.menu(f.ui);f.menu(f.ui)
+        check(world.writes==1 and f.options.ride_settings.chase_camera and f.toggles[#f.toggles].on,
+            "the next mount gets the new choice once")
+        local g=setup(nil,world)
+        g.report=ready;g.menu(g.ui)
+        check(g.options.ride_settings.chase_camera and g.toggles[3].on and world.writes==1,
+            "the saved choice reopens on")
+        g.flip={bmx_chase_camera=false};g.menu(g.ui)
+        check(g.options.ride_settings.chase_camera==false and world.writes==2 and looks==0,
+            "the game camera returns on the next mount without moving it from the menu")
     end)
     case("the bike mode switch is kept in one storage key, written only when it changes",function()
         local world={records={},writes=0,now=0,pad=pad(),masks={},state=504}
@@ -448,6 +539,94 @@ function Tests.run()
         f.callbacks.unload()
         check(#world.masks==2 and world.masks[2][1]==0 and f.events[#f.events]=="unload" and f.events[#f.events-1]=="mask 0"
             and f.hold()==false,"unload gives Y back, then unloads Entry")
+        for _,from in world.callers do check(from:find("/y_button.lua:",1,true)~=nil,"only y_button.lua calls game_buttons: "..from) end
+    end)
+    case("bike mode off, on the board: main's tick keeps the chord's A from the game after LB, before the chord's action",function()
+        -- The SDK delivers a bind's press before the plugin's tick (plugin_host.cpp follow_game), and the game polls the
+        -- pad before either, so A must be hidden by a tick that saw LB alone.
+        local world={records={},writes=0,now=0,pad=pad(),masks={},state=100}
+        local f=setup(nil,world)
+        f.report={phase="skateboard",admitted=true,detail="",core_phase="idle",cleanup_pending=false,cleanup_unknown=false}
+        f.start=100
+        for _=1,5 do world.now+=16;f.callbacks.tick(16) end
+        check(#world.masks==0,"no LB: nothing hidden")
+        world.pad.buttons.lb=true;world.now+=16;f.callbacks.tick(16)
+        check(#world.masks==1 and world.masks[1][1]==0x1000 and world.masks[1][2]==0 and world.masks[1][3]==false
+            and f.hold()==true,"LB held: A is kept from the game, and the Entry's hold says so")
+        world.pad.buttons.a=true;f.callbacks.action("bmx_mount_pad")
+        check(f.mounts==1 and f.events[#f.events]=="mount" and #world.masks==1,"the chord asks the Entry for the Mount, with A kept")
+        world.pad.buttons.lb=false;world.pad.buttons.a=false;world.now+=16;f.callbacks.tick(16)
+        check(#world.masks==2 and world.masks[2][1]==0,"the refused Mount left the mod idle; let go, A is given back")
+        world.pad.buttons.lb=true;world.now+=16;f.callbacks.tick(16)
+        f.callbacks.unload()
+        check(#world.masks==4 and world.masks[4][1]==0 and f.events[#f.events]=="unload" and f.events[#f.events-1]=="mask 0",
+            "unload gives A back, then unloads Entry")
+        for _,from in world.callers do check(from:find("/y_button.lua:",1,true)~=nil,"only y_button.lua calls game_buttons: "..from) end
+    end)
+    case("while the bike rides its hop goes to skate.'s score HUD every tick, and unload clears the line once",function()
+        -- A hop in the air with a barspin and a tailwhip caught, as Entry's score view gives it.
+        local hop={scope="authored_mod_score_only",calibration="C0_UNRUN",native_score=false,active=true,stopped=false,
+            issue="pending_landing",pending_points=550,pending_score=1320,eligible_pending_score=1320,banked_total=0,
+            best_combo=0,landed_combos=0,tricks=2,observed_command_tricks=2,multiplier=2,combo_factor=1.2,
+            rows={{name="Barspin"},{name="Tailwhip"}}}
+        local f=setup(hop)
+        f.report={phase="idle",admitted=true,detail="",core_phase="idle",cleanup_pending=false,cleanup_unknown=false}
+        f.callbacks.tick(16)
+        check(#f.score_lines==0 and f.status_reads==1,"not riding: nothing is sent")
+        f.report.phase="riding"
+        local draw=target(1920,1080)
+        for _=1,3 do f.callbacks.tick(16);f.callbacks.draw(draw) end
+        check(#f.score_lines==3 and f.score_reads==4 and f.status_reads==4,"riding: one line a tick, read once a tick")
+        local line=f.score_lines[3]
+        check(type(line)=="table" and #line.tricks==2 and line.tricks[1]=="Barspin" and line.tricks[2]=="Tailwhip"
+            and line.points==55 and line.multiplier==1 and line.line==0 and line.timer==1 and line.closed==false,
+            "the pending hop's tricks and scaled base points, with no bank yet and the whole line's ring at x1")
+        check(#draw.calls==0 and #draw.panels==0 and draw.sizes==0,"and the mod draws none of it itself")
+        hop.active,hop.tricks,hop.banked_total,hop.landed_combos=false,0,1320,1
+        hop.last_closed={outcome="landed",points=550,tricks=2,rows=hop.rows,multiplier=2,combo_factor=1.2}
+        f.callbacks.tick(16)
+        line=f.score_lines[4]
+        check(line.line==55 and line.points==55 and line.multiplier==2.4 and not line.closed,
+            "the landing banks base 55 in LINE with the whole line's x2.4")
+        f.callbacks.unload()
+        check(#f.score_lines==5 and f.score_lines[5]=="nil" and f.unloads==1,"unload clears the line once")
+        f.callbacks.tick(16)
+        check(#f.score_lines==5,"and nothing is sent after it")
+    end)
+    case("level unloading removes parking and leaves it open, without changing the bike controller",function()
+        local empty=setup()
+        check(type(empty.callbacks.level_unloading)=="function" and empty.callbacks.level_loaded==nil,
+            "main binds unloading only, without a same-name loaded rearm")
+        empty.callbacks.level_unloading("same world");empty.callbacks.tick(16)
+        check(empty.unloads==0 and empty.steps==1,"missing level/entity services keep the protected parked event inert for the controller")
+        local f=setup();local owner=f.options.parked_bike
+        local sets,removes,queries,levels={},{},0,0
+        f.R.level={current=function()levels+=1;return {name="same world"}end}
+        f.R.time={now=function()return 0 end}
+        f.R.world={raycast=function()queries+=1;return nil end}
+        f.R.entities={set=function(id,_,transform,_,_,options)
+            check(id>=9 and id<=16 and options.solid==true,"main's parked object keeps its ID range, set solid=true")
+            sets[id]=transform;return true
+        end,remove=function(id)removes[#removes+1]=id;sets[id]=nil end}
+        owner:step()
+        local sample={position=vector.create(4,1,6),rotation={0,0,0,1}}
+        check(owner:leave(sample,nil,"same world") and owner:status().visible,"actual parked module can retain its measured model through main")
+        f.callbacks.level_unloading("same world")
+        check(next(sets)==nil and #removes==8 and not owner:status().visible,"explicit unloading removes the parked requests")
+        local before=levels
+        -- The SDK may next announce the same name. Main has no loaded handler; the owner stays open, and refuses the
+        -- old world's ride (its Mount suspended the owner before the unloading) and resumes nothing.
+        check(f.callbacks.level_loaded==nil and not owner:leave(sample,nil,"same world") and not owner:resume(),
+            "a late old leave/resume cannot revive parking after a same-named reload")
+        owner:step();f.callbacks.tick(16)
+        -- With nothing parked its step makes no SDK call, the level read among them; the next leave reads it.
+        check(next(sets)==nil and queries==0 and levels==before,"the open parked owner reads no level while nothing is parked, and publishes and queries nothing old")
+        -- A Mount in the reloaded level (Spawn's suspend, then clear) and its ride's end park the bike again.
+        owner:suspend();owner:clear()
+        check(owner:leave(sample,nil,"same world") and owner:status().visible and next(sets)~=nil,"a later ride parks its bike again")
+        check(f.unloads==0 and f.steps==1 and f.mounts==0 and f.returns==0 and f.recovers==0,
+            "level event changes parking only, leaving Entry authority and actions untouched")
+        f.callbacks.unload();check(f.unloads==1,"normal plugin unload still reaches the bike controller")
     end)
     return {cases=cases,assertions=assertions,game_evidence=false,native_actions=0}
 end

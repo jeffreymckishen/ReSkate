@@ -1,0 +1,238 @@
+diff --git a/contrib/bmx-lab/bmx-playable-experimental/Test/README.md b/contrib/bmx-lab/bmx-playable-experimental/Test/README.md
+index c03780e..545a1bc 100644
+--- a/contrib/bmx-lab/bmx-playable-experimental/Test/README.md
++++ b/contrib/bmx-lab/bmx-playable-experimental/Test/README.md
+@@ -1,5 +1,25 @@
+ # Closed experimental entry checkpoint
+ 
++## Landing on both pegs, 2026-12-12
++
++The rider used to hold the airborne tuck through a double-peg grind. The rider now absorbs the drop when both pegs
++carry the bike, rises during the slide and starts a new flight on leaving the rail. The pose needs measured support
++and an accepted response on the same step. A rail still approaching the pegs cannot end the tuck. Wheel contact and
++the score still wait for the tyres to land.
++
++The new case in `grind_ride_tests` runs the rider through a simulated rail approach at 3 m/s forward and 2 m/s down.
++After 42 supported steps the crouch is under 3 mm. The first step off the rail after R3 starts at air step 1, where
++it used to read 67. The full suite has 25 cases and 1,791 assertions. This is a Luau simulation. It does not check
++rail geometry or the appearance of the animation in the game.
++
++To prepare the full matrix from this package directory, choose a new name under the repository's build folder.
++The external E-drive location below also works.
++
++```powershell
++$testRoot = [IO.Path]::GetFullPath((Join-Path $PWD '..\..\..\build\bmx-playable-tests-grind'))
++& .\Test\prepare.ps1 -Matrix two-cycle -TestRoot $testRoot
++```
++
+ ## The rider's body on the bike, round nineteen, 2026-11-30 (fixer: the two reviews' findings)
+ 
+ Every fault and worth-fixing finding of the two reviews was reproduced with the reviewers' own probes, run on a flat copy
+diff --git a/contrib/bmx-lab/bmx-playable-experimental/Test/grind_ride_tests.lua b/contrib/bmx-lab/bmx-playable-experimental/Test/grind_ride_tests.lua
+index 55ec682..fa61d1b 100644
+--- a/contrib/bmx-lab/bmx-playable-experimental/Test/grind_ride_tests.lua
++++ b/contrib/bmx-lab/bmx-playable-experimental/Test/grind_ride_tests.lua
+@@ -753,6 +753,52 @@ function T.run()
+         end
+         check(approaches>0 and supports>0,"the ride approached and then touched: "..approaches.." "..supports)
+     end)
++    case(function()
++        -- The wheels stay in the air through a slide. Only the rider settles on the pegs.
++        local rider=require("./rider_body").new()
++        local w=harness(clear)
++        local falling=pose(G.com[2]+.2)
++        falling.velocity={0,-2,3}
++        for _=1,18 do
++            local out=w.step(falling);riding(out)
++            rider:step(out.presentation_body)
++        end
++        w.surface=rail()
++        local body=rail_body(3)
++        body.center_of_mass[2]+=.12
++        body.linear_velocity[2]=-2
++        local approach,touch=false,false
++        for _=1,47 do
++            local out
++            out,body=w.integrate(body);riding(out)
++            local cue=out.presentation_body
++            rider:step(cue)
++            check(not w.model.grounded and out.mod_score.banked_total==0,"no wheel landing on the rail")
++            if out.grind.reason=="measured_peg_approach" then
++                approach=true
++                check(cue.airborne and not rider:flight(),"an approaching rail cannot end a tuck")
++            elseif out.grind.reason=="measured_double_peg_support" then
++                check(not cue.airborne,"the rider lands when the pegs take the load")
++                if not touch then
++                    local flight=rider:flight()
++                    check(flight and flight.serial==cue.serial and flight.absorb>0 and cue.vy_touch<=-2,
++                        "the rider absorbs the drop onto the rail once")
++                    touch=true
++                else
++                    check(cue.air_steps==0 and cue.vy_touch==nil,"sliding adds no flight time or impact speed")
++                end
++            end
++        end
++        local drawn=rider:rider()
++        check(approach and touch and drawn and (drawn.crouch or 0)<.003,"the rider rises out of the tuck during the slide")
++        local popped
++        popped,body=w.integrate(body,true);riding(popped)
++        check(popped.grind.hop_applied and popped.presentation_body.popped and not popped.presentation_body.airborne,
++            "the peg pop starts from support")
++        local left=w.integrate(body);riding(left)
++        check(left.presentation_body.airborne and left.presentation_body.air_steps==1,
++            "leaving the pegs starts a fresh flight")
++    end)
+     return {cases=cases,assertions=n,native_authority=false,constructed=true}
+ end
+ return T
+diff --git a/contrib/bmx-lab/bmx-playable-experimental/Test/prepare.ps1 b/contrib/bmx-lab/bmx-playable-experimental/Test/prepare.ps1
+index 6a905e6..36c019c 100644
+--- a/contrib/bmx-lab/bmx-playable-experimental/Test/prepare.ps1
++++ b/contrib/bmx-lab/bmx-playable-experimental/Test/prepare.ps1
+@@ -5,10 +5,11 @@ param(
+ # File preparation only. Root separately owns the runner and execution grant.
+ $ErrorActionPreference='Stop'
+ $Package=Split-Path -Parent $PSScriptRoot
++$BuildRoot=[IO.Path]::GetFullPath((Join-Path $Package '..\..\..\build'))
+ if(-not [IO.Path]::IsPathFullyQualified($TestRoot) -or [IO.Path]::GetFullPath($TestRoot) -cne $TestRoot -or
+-    (Split-Path -Parent $TestRoot) -cne 'E:\RESKATE DEV' -or
++    (Split-Path -Parent $TestRoot) -cnotin @($BuildRoot,'E:\RESKATE DEV') -or
+     (Split-Path -Leaf $TestRoot) -notmatch '^bmx-playable-tests-[a-z0-9-]{1,64}$' -or
+-    (Test-Path -LiteralPath $TestRoot)){throw 'New direct E bmx-playable-tests-* directory required'}
++    (Test-Path -LiteralPath $TestRoot)){throw 'Use a new bmx-playable-tests-* directory directly in the repository build folder or E:\RESKATE DEV'}
+ function Assert-PlainPath([string]$Path){
+     $p=$Path
+     while($p){
+@@ -20,7 +21,7 @@ Assert-PlainPath $Package
+ Assert-PlainPath $TestRoot
+ $manifestPath=Join-Path $PSScriptRoot 'two_cycle_tests.json'
+ Assert-PlainPath $manifestPath
+-if((Get-FileHash -LiteralPath $manifestPath).Hash -cne '048F4932380AD0937DDE7A080E819CE2376B037CE4F9EE372B52E65C5F603FC5'){throw 'Exact matrix manifest changed'}
++if((Get-FileHash -LiteralPath $manifestPath).Hash -cne '3ECEC413353007EBCDDE662F04D1FF9311BD098C5D7326CABC0F6B0010054CAC'){throw 'Exact matrix manifest changed'}
+ $plan=Get-Content -LiteralPath $manifestPath -Raw|ConvertFrom-Json
+ if($plan.schema -ne 1 -or $plan.flat_file_count -ne 126 -or $plan.quota_file_count -ne 127 -or
+     @($plan.files).Count -ne 126 -or @($plan.runtime_files).Count -ne 46 -or @($plan.suites).Count -ne 67){throw 'Unexpected matrix shape'}
+diff --git a/contrib/bmx-lab/bmx-playable-experimental/Test/two_cycle_tests.json b/contrib/bmx-lab/bmx-playable-experimental/Test/two_cycle_tests.json
+index de5d1f8..5378a0f 100644
+--- a/contrib/bmx-lab/bmx-playable-experimental/Test/two_cycle_tests.json
++++ b/contrib/bmx-lab/bmx-playable-experimental/Test/two_cycle_tests.json
+@@ -4,8 +4,8 @@
+   "flat_file_count": 126,
+   "quota_file_count": 127,
+   "expected_processes": 67,
+-  "expected_cases": 1900,
+-  "expected_assertions": 1688447,
++  "expected_cases": 1901,
++  "expected_assertions": 1688653,
+   "source_admission": "UNCHANGED_FALSE",
+   "files": [
+     {
+@@ -227,14 +227,14 @@
+     {
+       "source": "plugin/ride_runtime.lua",
+       "destination": "ride_runtime.lua",
+-      "bytes": 219581,
+-      "sha256": "66C0FDA41D65888AB77BE0710F7DF95262C0BF8A2D13D9401FFC45F3740940BD",
++      "bytes": 219859,
++      "sha256": "77C355A4E559A50CE76037BFE18D4D158127F91335D0A5BA3D611F20F21C311D",
+       "test_transform": {
+         "kind": "inert_raw_ride_fixture",
+         "before": "local ACTIVATION_QUALIFIED = true",
+         "after": "local ACTIVATION_QUALIFIED = false",
+-        "bytes": 219582,
+-        "sha256": "094C30950BE94A87931A006A0BDD3FAFA2D93F73A2D2D939B1C202238EB45BDD"
++        "bytes": 219860,
++        "sha256": "0345D505ACD55B32BDC7FB854E42EE1C3F0E8B187073F18CD1BA6D01B4EA3BC2"
+       }
+     },
+     {
+@@ -396,8 +396,8 @@
+     {
+       "source": "plugin/ride_runtime.lua",
+       "destination": "ride_runtime_qualified_fixture.lua",
+-      "bytes": 219581,
+-      "sha256": "66C0FDA41D65888AB77BE0710F7DF95262C0BF8A2D13D9401FFC45F3740940BD"
++      "bytes": 219859,
++      "sha256": "77C355A4E559A50CE76037BFE18D4D158127F91335D0A5BA3D611F20F21C311D"
+     },
+     {
+       "source": "Test/barspin_rider_pose_integration_tests.lua",
+@@ -673,14 +673,14 @@
+     {
+       "source": "plugin/ride_runtime.lua",
+       "destination": "ride_runtime_presentation.lua",
+-      "bytes": 219581,
+-      "sha256": "66C0FDA41D65888AB77BE0710F7DF95262C0BF8A2D13D9401FFC45F3740940BD",
++      "bytes": 219859,
++      "sha256": "77C355A4E559A50CE76037BFE18D4D158127F91335D0A5BA3D611F20F21C311D",
+       "test_transform": {
+         "kind": "presentation_export",
+         "before": "return table.freeze(Ride)",
+         "after": "Ride.__presentation=presentation\nreturn table.freeze(Ride)",
+-        "bytes": 219614,
+-        "sha256": "E03850EE009E32A7A3A7D7F5A059D29C592EEA085E064CF07CF1095258B8764B"
++        "bytes": 219892,
++        "sha256": "3E6E70CA900F98C06D04ED2B9D7C00087B7546E3D435D3990ACA8B3D1C5F1D60"
+       }
+     },
+     {
+@@ -740,8 +740,8 @@
+     {
+       "source": "Test/grind_ride_tests.lua",
+       "destination": "grind_ride_tests.lua",
+-      "bytes": 43888,
+-      "sha256": "F463A0FC6B6CC8591499FBB817FABFAC4C0DDC6B0E0DC5428FF4CDE04A683DC8"
++      "bytes": 46148,
++      "sha256": "90BF4259D25A8CE8435B861136639210FF7EFFF839798571CA228C6FE1607820"
+     },
+     {
+       "source": "Test/grind_tests.lua",
+@@ -934,8 +934,8 @@
+     },
+     {
+       "source": "plugin/ride_runtime.lua",
+-      "bytes": 219581,
+-      "sha256": "66C0FDA41D65888AB77BE0710F7DF95262C0BF8A2D13D9401FFC45F3740940BD"
++      "bytes": 219859,
++      "sha256": "77C355A4E559A50CE76037BFE18D4D158127F91335D0A5BA3D611F20F21C311D"
+     },
+     {
+       "source": "plugin/tire.lua",
+@@ -1490,8 +1490,8 @@
+       "suite": "grind_ride_tests",
+       "context": "flat",
+       "invoked": "grind_ride_tests",
+-      "expected_cases": 24,
+-      "expected_assertions": 1585
++      "expected_cases": 25,
++      "expected_assertions": 1791
+     },
+     {
+       "suite": "grind_tests",
+diff --git a/contrib/bmx-lab/bmx-playable-experimental/plugin/ride_runtime.lua b/contrib/bmx-lab/bmx-playable-experimental/plugin/ride_runtime.lua
+index 2c9e54e..70f6c5c 100644
+--- a/contrib/bmx-lab/bmx-playable-experimental/plugin/ride_runtime.lua
++++ b/contrib/bmx-lab/bmx-playable-experimental/plugin/ride_runtime.lua
+@@ -2334,7 +2334,7 @@ end
+ -- presentation_body) and never in it: the walk tests' TRACE line hashes the pose's numeric fields, and nothing the
+ -- bike is drawn with, the physics or a decision reads the cue. Fields: serial and h, the accepted step's; charge, how
+ -- far the hop is charged (Input's preload, 0 to 1); popped, true on the step whose command pops a hop; airborne, the
+--- measured rays' (not contact.grounded); air_steps, the accepted air steps so far this flight, and on the first
++-- absence of wheel or load-bearing peg support; air_steps, the accepted air steps so far this flight, and on the first
+ -- grounded step after a flight that flight's count; touch_steps, the adapter's safe time left over the step, on an
+ -- adopted air step where it has one (nil otherwise: no candidate, the pegs, or no rule knew); vy_touch, on that first
+ -- grounded step, the body's least (fastest down) vertical speed over the flight's accepted air steps (R1-S2; it was
+@@ -3091,8 +3091,11 @@ local function observe(s,source_frame,raw,context)
+         -- The pose follows the accepted prediction, with the wheels it adopts;
+         -- model_history names that step.
+         s.pose=freeze(pose);s.drawn_ground=ground;s.drawn_motion=motion
+-        -- Round nineteen: the body cue of this accepted step, beside the pose and never in it (body_cue).
+-        s.body_cue=body_cue(s,sample,body,contact.grounded,model,controls,safe_left)
++        -- The rider absorbs a landing on the pegs even while both wheels are clear. Require measured
++        -- support and an accepted response, since an approach alone can miss the rail. A peg hop
++        -- starts from that same support. Wheel physics and scoring still use contact.grounded.
++        local rider_supported=contact.grounded or (peg_supported and peg_response)
++        s.body_cue=body_cue(s,sample,body,rider_supported,model,controls,safe_left)
+         s.model_history=freeze({kind="predictive_accepted",serial=p.serial,sequence=sequence,
+             reason="exact_force_admission",native_wheel_state_known=false})
+         if s.hop_policy=="grounded_once" then

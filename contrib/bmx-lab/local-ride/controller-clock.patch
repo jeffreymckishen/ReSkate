@@ -1,0 +1,260 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c6c9f00..01d095f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -579,7 +579,7 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS)
+         Engine/Game/Input/Test/input_capture_source_tests.cpp
+         Extension/Input/native_input_source.cpp)
+     target_include_directories(dingosdk_input_capture_source_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+-    foreach(mode denial cold_original publication late_drain interference replacement context_release staged_aba failed_write transport raw_final late_age renewal owner_close capacity
++    foreach(mode denial cold_original publication late_drain interference replacement context_release staged_aba failed_write transport raw_final late_age renewal clock_order clock_age owner_close capacity
+         held_tail handback_collision handback_partial handback_race post_ack replacement_no_write
+         held_live_stream lost_in_flight lost_unknown_callbacks lost_failed_service lost_owner_close
+         packet_only_failure handback_equal_pad menu_admission menu_revocation overlay_menu menu_button menu_replacement menu_staged_restore menu_unknown_callbacks)
+diff --git a/Engine/Game/Input/Test/game_input_pulse_tests.cpp b/Engine/Game/Input/Test/game_input_pulse_tests.cpp
+index dd58fdc..894cd72 100644
+--- a/Engine/Game/Input/Test/game_input_pulse_tests.cpp
++++ b/Engine/Game/Input/Test/game_input_pulse_tests.cpp
+@@ -158,6 +158,7 @@ Facts sample() noexcept {
+     return {fixture::env.wall, GetCurrentThreadId(), fixture::env.focus,
+         fixture::env.gameplay, fixture::env.menu, fixture::env.interference};
+ }
++std::uint64_t publication_ms() noexcept { return fixture::env.wall; }
+ bool trusted_capture() noexcept { return false; }
+ bool preview_report_valid(std::uint64_t, std::uint64_t) noexcept { return false; }
+ }
+diff --git a/Engine/Game/Input/Test/input_capture_source_tests.cpp b/Engine/Game/Input/Test/input_capture_source_tests.cpp
+index be17c2f..13de821 100644
+--- a/Engine/Game/Input/Test/input_capture_source_tests.cpp
++++ b/Engine/Game/Input/Test/input_capture_source_tests.cpp
+@@ -13,6 +13,7 @@ namespace lease = dingosdk::input_lease;
+ namespace capture = dingosdk::input_lease_capture;
+ namespace {
+ source::environment::Facts facts{1000, 1, true, true, true, true};
++std::uint64_t intervening_tick_ms{};
+ unsigned checks{}, writes{};
+ bool trusted_capture_active{};
+ lease::Pad offered_pad{};
+@@ -524,6 +525,44 @@ void renewal() {
+     check(!source::lease_renew(1, handle, issued, reason), "one observation cannot renew twice");
+     close(handle);
+ }
++void clock_order() {
++    const auto handle = start();
++    const auto key = state(handle).key;
++    source::Poll pending;
++    source::begin(true, 0, pending);
++    intervening_tick_ms = 16;
++    const auto observed = facts.now_ms + 1;
++    (void)finish(pending);
++    const auto receipt = state(handle);
++    check(receipt.key == key && receipt.phase == capture::Phase::capturing && receipt.publications == 2,
++        "a later tick reaching the gate before a poll returns does not revoke capture");
++    lease::Snapshot issued; lease::Reason why;
++    intervening_tick_ms = 1;
++    check(source::lease_read(1, handle, issued, why) && issued.observed_ms == observed,
++        "a reordered read keeps the original report timestamp");
++    check(source::lease_renew(1, handle, issued, why), "the fresh observation still renews");
++
++    // The clock went backwards before this read began. A tick that catches
++    // up during the read must not excuse that regression.
++    --facts.now_ms;
++    intervening_tick_ms = 2;
++    check(!source::lease_read(1, handle, issued, why) && why == lease::Reason::stale_epoch,
++        "an already regressed sample still revokes the lease");
++    check(state(handle).reason == capture::Reason::clock_regressed, "capture records the real regression");
++}
++void clock_age() {
++    const auto handle = start();
++    lease::Snapshot issued; lease::Reason why;
++    intervening_tick_ms = lease::maximum_age_ms;
++    check(source::lease_read(1, handle, issued, why) && issued.observed_ms == facts.now_ms,
++        "a fresh report can serve a caller at the environment age limit");
++    intervening_tick_ms = lease::maximum_age_ms + 1;
++    check(!source::lease_read(1, handle, issued, why) && why == lease::Reason::client_not_ready,
++        "a fresh report cannot rescue a caller whose environment aged out at the gate");
++    lease::Receipt passive;
++    check(source::lease_state(1, handle, passive, why) && passive.status == lease::Status::revoked &&
++        passive.observed_ms == facts.now_ms, "the guard closed despite a current controller report");
++}
+ void owner_close() {
+     const auto handle = start(); source::Poll old; source::begin(true, 0, old);
+     source::lease_release_all(1); source::lease_release_all(1);
+@@ -838,8 +877,26 @@ namespace dingosdk::native_input_source::environment {
+ Facts sample() noexcept {
+     auto result = facts;
+     result.interference_clear = result.interference_clear && !input::pad_outputs().active(result.now_ms);
++    // A client tick wins the gate after the caller samples the environment.
++    if (intervening_tick_ms) {
++        check(!publication_held(), "the environment is sampled outside the gate");
++        const auto delay = intervening_tick_ms;
++        intervening_tick_ms = 0;
++        // For a long wait keep the menu and controller current. Only the
++        // caller's own environment observation should age out.
++        if (delay >= input_lease::maximum_age_ms) {
++            facts.now_ms += delay / 2;
++            tick(1, 2, true, {true, false});
++            (void)report();
++            facts.now_ms = result.now_ms + delay - 1;
++            tick(1, 2, true, {true, false});
++            (void)report();
++        } else facts.now_ms += delay;
++        tick(1, 2, true, {true, false});
++    }
+     return result;
+ }
++std::uint64_t publication_ms() noexcept { return facts.now_ms; }
+ bool trusted_capture() noexcept { return trusted_capture_active; }
+ bool preview_report_valid(std::uint64_t, std::uint64_t) noexcept { return false; }
+ }
+@@ -852,6 +909,8 @@ int main(int argc, char** argv) {
+     else if (mode == "failed_write") failed_write(); else if (mode == "transport") transport();
+     else if (mode == "raw_final") raw_final(); else if (mode == "late_age") late_age();
+     else if (mode == "renewal") renewal(); else if (mode == "owner_close") owner_close();
++    else if (mode == "clock_order") clock_order();
++    else if (mode == "clock_age") clock_age();
+     else if (mode == "capacity") capacity(); else if (mode == "held_tail") held_tail();
+     else if (mode == "handback_collision") handback_collision(); else if (mode == "handback_partial") handback_partial();
+     else if (mode == "handback_race") handback_race(); else if (mode == "post_ack") post_ack();
+diff --git a/Engine/Game/Input/Test/input_lease_source_tests.cpp b/Engine/Game/Input/Test/input_lease_source_tests.cpp
+index 6fafaeb..2fbc3b3 100644
+--- a/Engine/Game/Input/Test/input_lease_source_tests.cpp
++++ b/Engine/Game/Input/Test/input_lease_source_tests.cpp
+@@ -176,6 +176,11 @@ void lifetime() {
+     --facts.now_ms;
+     check(state(handle).reason == lease::Reason::stale_epoch, "wall clock regression closes");
+     close(handle);
++    facts.now_ms += 2;
++    setup(); handle = request(); report();
++    facts.now_ms = 0;
++    check(state(handle).reason == lease::Reason::stale_epoch, "an unavailable clock closes an active lease");
++    close(handle);
+ }
+ void overlap() {
+     setup(); auto handle = request(); lease::Reason reason; lease::Snapshot sample;
+@@ -228,6 +233,7 @@ void policy() {
+ }
+ namespace dingosdk::native_input_source::environment {
+ Facts sample() noexcept { return facts; }
++std::uint64_t publication_ms() noexcept { return facts.now_ms; }
+ bool trusted_capture() noexcept { return false; }
+ bool preview_report_valid(std::uint64_t, std::uint64_t) noexcept { return false; }
+ }
+diff --git a/Extension/Input/input_source_environment.cpp b/Extension/Input/input_source_environment.cpp
+index 72ab551..1292e15 100644
+--- a/Extension/Input/input_source_environment.cpp
++++ b/Extension/Input/input_source_environment.cpp
+@@ -17,6 +17,7 @@ Facts sample() noexcept {
+     SetLastError(error);
+     return result;
+ }
++std::uint64_t publication_ms() noexcept { return GetTickCount64(); }
+ bool trusted_capture() noexcept { return overlay::detail::trusted_capture_flags(); }
+ bool preview_report_valid(std::uint64_t epoch, std::uint64_t now_ms) noexcept {
+     return overlay::preview_report_valid(epoch, now_ms);
+diff --git a/Extension/Input/input_source_environment.h b/Extension/Input/input_source_environment.h
+index c40b82b..413d9aa 100644
+--- a/Extension/Input/input_source_environment.h
++++ b/Extension/Input/input_source_environment.h
+@@ -9,6 +9,8 @@ struct Facts {
+ // Platform leaves run before acquiring the publication gate. Their revision
+ // witness is checked after acquisition; no external leaf runs while held.
+ Facts sample() noexcept;
++// A clock read only. Like the classifiers below this runs under the gate.
++std::uint64_t publication_ms() noexcept;
+ // Current host-owned UI capture flags only. This bounded classifier runs under
+ // the publication gate and must not call originals, plugins or a UI-model lock.
+ bool trusted_capture() noexcept;
+diff --git a/Extension/Input/native_input_source.cpp b/Extension/Input/native_input_source.cpp
+index 0904f3d..bafc8d5 100644
+--- a/Extension/Input/native_input_source.cpp
++++ b/Extension/Input/native_input_source.cpp
+@@ -91,7 +91,8 @@ struct State {
+     std::uint64_t pulse_owner{}, pulse_sequence{};
+     std::uint32_t pulse_user{4};
+     std::uint64_t next_ticket{1}, next_epoch{1}, next_ordinal{1};
+-    std::uint64_t context{}, last_now{}, eligible_at{};
++    std::atomic<std::uint64_t> last_now{};
++    std::uint64_t context{}, eligible_at{};
+     std::uintptr_t base{}, client{};
+     std::uint32_t client_thread{};
+     bool ready{}, failed{}, menu_closed{}, menu_known{};
+@@ -121,24 +122,32 @@ void advance_revision() noexcept {
+     else s.revision.store(revision + 1, std::memory_order_release);
+ }
+ struct Sample {
+-    std::uint64_t revision{};
++    std::uint64_t revision{}, before_ms{};
+     environment::Facts facts{};
+ };
+ Sample sample() noexcept {
+     Sample result;
+     result.revision = publication_revision();
++    result.before_ms = state().last_now.load(std::memory_order_acquire);
+     result.facts = environment::sample();
+     return result;
+ }
+ lease::Guard guard(const Sample& sample) noexcept {
+     auto& s = state();
+-    const auto now = sample.facts.now_ms;
++    // A poll and a client tick can reach the gate in the opposite order
++    // to their samples. Compare publications in gate order, but keep the
++    // original timestamps for reports and the start of each poll. A sample
++    // already behind when its call began is still a clock regression.
++    const auto stamp = sample.facts.now_ms;
++    auto now = environment::publication_ms();
+     const bool stable = sample.revision == s.revision.load(std::memory_order_relaxed);
+-    if (!now || now < s.last_now) {
++    if (!stamp || stamp < sample.before_ms || now < stamp || now < s.last_now.load(std::memory_order_relaxed)) {
+         invalidate(lease::Reason::stale_epoch);
+         s.ready = false;
+-    } else s.last_now = now;
++        now = 0;
++    } else s.last_now.store(now, std::memory_order_release);
+     const bool ready = !s.failed && stable && s.ready && s.base && s.client && s.context &&
++        now - stamp <= lease::maximum_age_ms &&
+         s.eligible_at && now >= s.eligible_at && now - s.eligible_at <= lease::lifetime_ms;
+     const bool menu_closed = sample.facts.menu_closed && native_menu_closed(now);
+     if (!ready || !sample.facts.focused || !sample.facts.gameplay ||
+@@ -592,7 +601,7 @@ std::uint32_t finalize(std::uint64_t ticket, std::uint32_t fallback_user,
+     const bool trusted_capture = environment::trusted_capture();
+     const bool preview_report = authorship.source == input::PadSource::preview_hold;
+     const bool preview_current = preview_report && authorship.preview_axis < 4 && environment::preview_report_valid(
+-        authorship.preview_epoch, sampled.facts.now_ms);
++        authorship.preview_epoch, current.now_ms);
+     const bool sdk_navigation = authorship.source == input::PadSource::sdk_navigation;
+     const auto restore_menu_input = [&]() {
+         // A plugin filter may have run just before the menu opened. Restore its
+@@ -649,7 +658,7 @@ std::uint32_t finalize(std::uint64_t ticket, std::uint32_t fallback_user,
+         observation_updated = true;
+         const bool eligible = equal && current.ready && current.focused && current.gameplay &&
+             current.menu_closed && current.interference_clear &&
+-            sampled.facts.now_ms - copied.started_ms <= lease::maximum_age_ms;
++            current.now_ms - copied.started_ms <= lease::maximum_age_ms;
+         source.observation = {copied.user, raw_packet, source.epoch, copied.ordinal,
+             sampled.facts.now_ms, s.context, raw, connected, eligible};
+         s.leases.observe(copied.handle, source.observation, current);
+diff --git a/Extension/UI/Overlay/Test/grind_input_publication_tests.cpp b/Extension/UI/Overlay/Test/grind_input_publication_tests.cpp
+index 7dcb3d3..fc1099a 100644
+--- a/Extension/UI/Overlay/Test/grind_input_publication_tests.cpp
++++ b/Extension/UI/Overlay/Test/grind_input_publication_tests.cpp
+@@ -137,6 +137,7 @@ void changes(Setter setter) {
+ }
+ namespace dingosdk::native_input_source::environment {
+ Facts sample() noexcept { return {fixture_now, 1, true, true, true, true}; }
++std::uint64_t publication_ms() noexcept { return fixture_now; }
+ bool trusted_capture() noexcept { return false; }
+ bool preview_report_valid(std::uint64_t, std::uint64_t) noexcept { return false; }
+ }
+diff --git a/Extension/UI/Overlay/Test/scripted_pad_source_unavailable.cpp b/Extension/UI/Overlay/Test/scripted_pad_source_unavailable.cpp
+index b800b8c..f61fbd1 100644
+--- a/Extension/UI/Overlay/Test/scripted_pad_source_unavailable.cpp
++++ b/Extension/UI/Overlay/Test/scripted_pad_source_unavailable.cpp
+@@ -11,6 +11,7 @@ void set_sdk_capture(bool active) noexcept { sdk_capture.store(active); }
+ Facts sample() noexcept {
+     return {GetTickCount64(), GetCurrentThreadId(), true, true, !sdk_capture.load(), true};
+ }
++std::uint64_t publication_ms() noexcept { return GetTickCount64(); }
+ bool trusted_capture() noexcept { return sdk_capture.load(); }
+ bool preview_report_valid(std::uint64_t epoch, std::uint64_t now_ms) noexcept {
+     return overlay::preview_report_valid(epoch, now_ms);

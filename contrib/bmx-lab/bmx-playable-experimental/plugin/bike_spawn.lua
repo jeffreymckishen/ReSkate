@@ -4,6 +4,7 @@
 local M=require("./force_math")
 local G=require("./bike_geometry")
 local Visual=require("./bike_visual")
+local MountSurface=require("./mount_surface")
 local S={} local Runtime={} Runtime.__index=Runtime
 -- Legacy and unmounted visuals stay within 512 m of the original spawn COM.
 -- Explicit session Follow visuals bound each step from the last accepted sample.
@@ -36,6 +37,23 @@ local CREATE_REFUSALS=table.freeze({body_preallocation_unavailable="retry",body_
     ["partial native body creation retained and parked; allocation retry prohibited"]="change_level",
     body_reactivation_failed="change_level"})
 function S.create_refusal(why) return type(why)=="string" and CREATE_REFUSALS[why] or nil end
+-- Whether the runtime offers the "camera" collision preset: its limits() lists it in collision_presets. The SDK gives
+-- an owned body the static world alone to collide with (mask 0x101) unless asked; traffic shapes carry categories
+-- that share no bit with it (rays in trial t33), and in t29 the bike rode through a pickup truck that stopped the
+-- rider. "camera" is the game's camera query filter (0x40080303), which takes in traffic. Anything but a list naming
+-- "camera", a missing limits or one that raises included, is no: the body is then asked for as before the preset.
+local function camera_preset(api)
+    local limits=api.world.physics.limits
+    if type(limits)~="function" then return false end
+    local read,offered=pcall(function()
+        local row=limits()
+        local presets=type(row)=="table" and row.collision_presets
+        if type(presets)~="table" then return false end
+        for _,name in ipairs(presets) do if name=="camera" then return true end end
+        return false
+    end)
+    return read and offered==true
+end
 -- Core binds the optional floor API from this same private literal. There is
 -- no caller option and no second activation flag that can drift from Spawn.
 function S.floor_spawn_qualified() return FLOOR_SPAWN_QUALIFIED end
@@ -81,7 +99,9 @@ local function same_pose(a,b)
     for key,value in NEUTRAL do
         if (a and a[key] or value)~=(b and b[key] or value) then return false end
     end
-    return true
+    -- These optional angles rotate the whole frame. A handoff that changes only one of them must redraw.
+    return (a and a.trick_roll or 0)==(b and b.trick_roll or 0)
+        and (a and a.trick_pitch or 0)==(b and b.trick_pitch or 0)
 end
 local function valid(sample) return valid_matrices(sample)~=nil end
 local function floor_root(api,root,actor_y)
@@ -115,6 +135,10 @@ local function floor_root(api,root,actor_y)
 end
 local GRADE_POLICY="measured_plane_grade_v1"
 local GRADE_EDGE_M=.003
+local SURFACE_POLICY="wheel_support_v2"
+local LONG_PLATFORM_POLICY="long_platform_support_v3"
+local SURFACE_EDGE_M=.30
+local SURFACE_SLOPE_DEG=35
 local function plain(v) return type(v)=="table" and getmetatable(v)==nil end
 local function grade_clock(self)
     local time=type(self.api.time)=="table" and self.api.time or nil
@@ -130,44 +154,166 @@ function Runtime:set_playable_grade(raw)
         return false,"Unused closed playable floor owner required"
     end
     if not plain(raw) then return false,"Measured grade packet required" end
-    local allowed={policy=true,origin=true,actor_position=true,b=true,c=true,residual=true,heading=true,at_ms=true,expires_ms=true}
+    local long_platform=raw.surface==LONG_PLATFORM_POLICY
+    local allowed={policy=true,surface=true,origin=true,actor_position=true,b=true,c=true,residual=true,heading=true,at_ms=true,expires_ms=true,
+        support=long_platform or nil}
     for name in pairs(raw) do if not allowed[name] then return false,"Unknown grade field" end end
+    local surface=raw.surface==SURFACE_POLICY or long_platform
+    if raw.surface~=nil and not surface then return false,"Unknown wheel support policy" end
     if raw.policy~=GRADE_POLICY or not M.vec(raw.origin,99900) or not M.vec(raw.actor_position,99900)
-        or not M.finite(raw.b) or not M.finite(raw.c) or not M.finite(raw.residual) or raw.residual<0 or raw.residual>GRADE_EDGE_M
+        or not M.finite(raw.b) or not M.finite(raw.c) or not M.finite(raw.residual) or raw.residual<0
+        or raw.residual>(surface and SURFACE_EDGE_M or GRADE_EDGE_M)
         or not M.finite(raw.heading) or not M.finite(raw.at_ms) or not M.finite(raw.expires_ms)
         or raw.at_ms<0 or math.abs(raw.expires_ms-raw.at_ms-45000)>1e-6 then
         return false,"Malformed or unqualified measured grade"
     end
     local slope=math.deg(math.atan(math.sqrt(raw.b*raw.b+raw.c*raw.c)))
+    local support
+    if long_platform then
+        local function evidence_vector(v)
+            if not plain(v) or #v~=3 or not M.vec(v,99900) then return false end
+            for key in pairs(v) do if key~=1 and key~=2 and key~=3 then return false end end
+            return true
+        end
+        if not evidence_vector(raw.origin) or not evidence_vector(raw.actor_position) then
+            return false,"Long-platform origin and actor position must be plain measured vectors"
+        end
+        if raw.origin[1]~=raw.actor_position[1] or raw.origin[3]~=raw.actor_position[3] then
+            return false,"Long-platform origin does not match the surveyed actor position"
+        end
+        local plane={a=raw.origin[2],b=raw.b,c=raw.c,residual=raw.residual}
+        if not MountSurface.validate_support(raw.support,raw.actor_position,raw.heading,plane) then
+            return false,"Long-platform support observations are missing or inconsistent"
+        end
+        -- Keep our own frozen copy: later caller changes cannot rewrite the accepted survey.
+        support=MountSurface.support_packet(raw.support.floor,raw.support.closing,raw.actor_position,raw.heading,
+            plane,raw.support.clearance_count)
+        if not support then return false,"Long-platform support snapshot unavailable" end
+    end
     local now=grade_clock(self)
-    if not now or now<raw.at_ms or now>raw.expires_ms or slope>GRADE_SLOPE_DEG or self.phase~="idle" then
+    if not now or now<raw.at_ms or now>raw.expires_ms or slope>(surface and SURFACE_SLOPE_DEG or GRADE_SLOPE_DEG) or self.phase~="idle" then
         return false,"Grade slope, clock or owner unavailable"
     end
     self.grade=table.freeze({policy=GRADE_POLICY,origin=table.freeze(M.copy(raw.origin)),
         actor_position=table.freeze(M.copy(raw.actor_position)),b=raw.b,c=raw.c,residual=raw.residual,
-        heading=raw.heading,at_ms=raw.at_ms,expires_ms=raw.expires_ms,slope_deg=slope})
+        heading=raw.heading,at_ms=raw.at_ms,expires_ms=raw.expires_ms,slope_deg=slope,surface=raw.surface,support=support})
     return true
 end
+-- Whether the rider is still where the survey measured the grade, and if not, by how much they moved and turned. The
+-- amounts go into the stop's reason: the user's session of 2026-11-16 (22:20:32.507) logged a Spawn stop whose cause
+-- could not be read, and this is one of the stops it can have been.
 local function grade_actor(self,actor)
     local g=self.grade
-    if not grade_clock(self) or not actor or not vec(actor.position) or not M.finite(actor.heading) then return false end
+    local now=grade_clock(self)
+    if not now then return false,"measured grade expired" end
+    if not actor or not vec(actor.position) or not M.finite(actor.heading) then return false,"rider unreadable" end
+    -- main.lua's tick cost dates this check by the clock just read (Core's reading of this tick), whether it finds the
+    -- rider still or moved; a check that expired or could not read the rider returned above and is not dated. The
+    -- last one dated before the floor query is the end of the window the rider must stay put in (tick_cost.lua).
+    if self.tick_cost then self.tick_cost:rider_checked(now) end
     local dx,dz=actor.position.x-g.actor_position[1],actor.position.z-g.actor_position[3]
     local turn=(actor.heading-g.heading+math.pi)%(2*math.pi)-math.pi
-    return dx*dx+dz*dz<=.25*.25 and math.abs(turn)<=math.rad(5)
+    if dx*dx+dz*dz<=.25*.25 and math.abs(turn)<=math.rad(5) then return true end
+    return false,string.format("rider moved %.2f m and turned %.1f deg since the survey (at most 0.25 m and 5 deg)",
+        math.sqrt(dx*dx+dz*dz),math.deg(math.abs(turn)))
 end
 local function on_grade(g,hit)
     local expected=g.origin[2]+g.b*(hit.x-g.origin[1])+g.c*(hit.z-g.origin[3])
     return math.abs(hit.y-expected)<=GRADE_EDGE_M
 end
+local function surface_rotation(b,c,heading)
+    local normal=M.unit({-b,1,-c})
+    local tilt=M.normalized({normal[3],0,-normal[1],1+normal[2]})
+    local sy,cy=math.sin(heading*.5),math.cos(heading*.5)
+    return M.normalized({tilt[1]*cy-tilt[3]*sy,tilt[4]*sy,tilt[1]*sy+tilt[3]*cy,tilt[4]*cy}),normal
+end
+local function surface_place(self,floor_y)
+    local g=self.grade
+    local fx,fz=math.sin(self.floor_heading),math.cos(self.floor_heading)
+    local rx,rz=fz,-fx
+    local bank=g.b*rx+g.c*rz
+    local rotation,normal=surface_rotation(g.b,g.c,self.floor_heading)
+    local root={self.root[1],floor_y,self.root[3]}
+    local gaps,turn_error
+    -- Tilting moves the hubs horizontally. Three bounded passes measure the
+    -- resulting positions instead of treating a distant ring as wheel contact.
+    for pass=1,3 do
+        local hits={}
+        for i,axle in ipairs({G.front_axle,G.rear_axle}) do
+            if self.phase~="loading_assets" or not grade_clock(self) then return nil,"Wheel placement cancelled or expired" end
+            local at=M.add(root,M.turn(rotation,axle))
+            local from=vector.create(at[1],self.floor_actor_y+.5,at[3])
+            local to=vector.create(at[1],self.floor_actor_y-FLOOR_RAY_DOWN_M,at[3])
+            local row=table.pack(pcall(self.api.world.raycast,from,to))
+            local hit=row[2]
+            if self.phase~="loading_assets" then return nil,"Wheel placement cancelled during measurement" end
+            if not row[1] or row.n~=2 or not vec(hit) or math.abs(hit.x-from.x)>.025 or math.abs(hit.z-from.z)>.025
+                or hit.y>from.y or hit.y<to.y or self.floor_actor_y-hit.y>FLOOR_MAX_DROP_M then
+                return nil,"No ground under both wheels. Move a little and try mounting again."
+            end
+            local expected=g.origin[2]+g.b*(hit.x-g.origin[1])+g.c*(hit.z-g.origin[3])
+            if math.abs(hit.y-expected)>.5 then return nil,"The ground changed while mounting. Try again." end
+            hits[i]=xyz(hit)
+        end
+        local delta=M.sub(hits[1],hits[2])
+        local span=delta[1]*fx+delta[3]*fz
+        if span<.5 then return nil,"Not enough room for both wheels here." end
+        local along=(delta[2]-bank*(delta[1]*rx+delta[3]*rz))/span
+        local b,c=along*fx+bank*rx,along*fz+bank*rz
+        if math.deg(math.atan(math.sqrt(b*b+c*c)))>SURFACE_SLOPE_DEG then
+            return nil,"The wheel supports are too steep. Move a little and try again."
+        end
+        local next_rotation,next_normal=surface_rotation(b,c,self.floor_heading)
+        turn_error=M.length(M.sub(normal,next_normal))
+        rotation,normal=next_rotation,next_normal
+        local heights={}
+        for i,axle in ipairs({G.front_axle,G.rear_axle}) do
+            local local_hub=M.turn(rotation,axle)
+            local offset={root[1]+local_hub[1]-hits[i][1],local_hub[2]-hits[i][2],root[3]+local_hub[3]-hits[i][3]}
+            heights[i]=(G.wheel_radius+.01-M.dot(offset,normal))/normal[2]
+        end
+        root[2]=math.max(heights[1],heights[2])
+        gaps={.01+(root[2]-heights[1])*normal[2],.01+(root[2]-heights[2])*normal[2]}
+    end
+    if turn_error>.005 or gaps[1]>.04 or gaps[2]>.04 then
+        return nil,"The wheels cannot settle here. Move a little and try again."
+    end
+    if g.surface==LONG_PLATFORM_POLICY then
+        -- The narrow patch supplies ground, not a larger clear area. Keep the final
+        -- tilted frame/rider and both full wheels inside the existing checked radius.
+        local function inside(point,radius)
+            local at=M.add(root,M.turn(rotation,point))
+            local dx,dz=at[1]-g.origin[1],at[3]-g.origin[3]
+            return M.finite(radius) and radius>=0 and M.vec(at,99900) and math.sqrt(dx*dx+dz*dz)+radius<=1.25
+        end
+        for _,capsule in ipairs(G.capsules) do
+            if not inside(capsule.a,capsule.radius) or not inside(capsule.b,capsule.radius) then
+                return nil,"Tilted capsule leaves the checked mounting area"
+            end
+        end
+        for _,axle in ipairs({G.front_axle,G.rear_axle}) do
+            if not inside(axle,G.wheel_radius) then return nil,"Tilted wheel leaves the checked mounting area" end
+        end
+    end
+    self.grade_receipt=table.freeze({policy=g.surface,normal=table.freeze(normal),clearances=table.freeze(gaps),
+        center_hit_y=floor_y,queries=7,residual_m=g.residual,
+        slope_deg=math.deg(math.acos(normal[2])),native_collision_contact=false,
+        support=g.support and table.freeze({version=3,known_floor_queries=16,required_hits=6,closing_queries=15,
+            clearance_count=g.support.clearance_count}) or nil})
+    return root,nil,floor_y,rotation
+end
 local function grade_place(self)
     local got,actor=pcall(self.api.skater.get)
-    if not got or self.phase~="loading_assets" or not grade_actor(self,actor) then return nil,"Grade actor/heading/freshness changed" end
+    if not got or self.phase~="loading_assets" then return nil,"Grade actor/heading/freshness changed" end
+    local still,moved=grade_actor(self,actor)
+    if not still then return nil,"Grade actor/heading/freshness changed: "..moved end
     -- Keep the original center ray, above-actor/drop/segment checks and scalar
     -- floor_height meaning. It is not a globally level floor.
     local center,why,floor_y=floor_root(self.api,self.root,self.floor_actor_y)
     if self.phase~="loading_assets" then return nil,"Grade cancelled during center query" end
     if not center then return nil,why end
     local g=self.grade
+    if g.surface==SURFACE_POLICY or g.surface==LONG_PLATFORM_POLICY then return surface_place(self,floor_y) end
     if not on_grade(g,vector.create(self.root[1],floor_y,self.root[3])) then return nil,"Center hit disagrees with measured plane by over 3 mm" end
     local normal=M.unit({-g.b,1,-g.c})
     local tilt=M.normalized({normal[3],0,-normal[1],1+normal[2]})
@@ -216,6 +362,8 @@ end
 function S.new(api,options)
     local session_renewable=type(options)=="table" and options.session_renewable==true
     return setmetatable({api=api or reskate,phase="idle",detail="No Lua bike spawned.",used=false,session_renewable=session_renewable,
+        parked_bike=type(options)=="table" and options.parked_bike or nil,
+        tick_cost=type(options)=="table" and type(options.tick_cost)=="table" and options.tick_cost or nil,
         wall=0,phase_wall=0,read_wall=0,updates=0,body_release_attempted=false,
         visual_remove_requested=false,body_release_accepted=false,cleanup_unknown=false,posed_updates=0,
         creation_attempts=0,creation_unknown=false,clock_retried=false,asset_part=1},Runtime)
@@ -234,6 +382,9 @@ function Runtime:status()
         body_release_owner=self.follow_handed_off and "external_follow_trial" or "spawn",
         body_release_scope="Spawn release acceptance only; external handoff cleanup and park are not observed here",
         follow_visual_error=self.follow_visual_error,posed_updates=self.posed_updates,
+        -- Whether any visual was asked for, so a stop that drew none owes no removal (bike_runtime_core.lua
+        -- spawn_closed_clean). A readiness retry clears it with the visuals it removed.
+        visual_requested=self.visual_requested==true,
         visual_remove_requested=self.visual_remove_requested,cleanup_unknown=self.cleanup_unknown,
         creation_attempts=self.creation_attempts,creation_unknown=self.creation_unknown,
         creation_refusal=self.creation_refusal,origin=self.origin,reuse_miss=self.reuse_miss,
@@ -276,6 +427,7 @@ function Runtime:stop(reason)
         self.body_release_accepted=called and released==true
         if self.body_release_accepted then self.body=nil else self.cleanup_unknown=true self.detail..="; release="..tostring(why or released) end
     end
+    if self.parked_bike and not self.follow_handed_off and not self.cleanup_unknown then self.parked_bike:resume() end
     self.phase=self.cleanup_unknown and "cleanup_unknown" or "closed"
 end
 function Runtime:owned_measurement() return self.body,self.sample end
@@ -352,11 +504,52 @@ function Runtime:follow_visual(sample,now_ms,pose)
     self.follow_visual_error=tostring(why or "Follow visual update refused")
     return false,self.follow_visual_error
 end
+-- The parked bike's held set of the model's boxes (parked_bike.lua held_box), forgotten. A parked bike from before
+-- the held set has none of these, and every Mount then checks every part.
+local function forget_bounds(self)
+    local parked=self.parked_bike
+    if parked and type(parked.forget_bounds)=="function" then parked:forget_bounds() end
+end
 function Runtime:_assets()
     -- Exact names avoid a cold walk of the complete native asset registry.
     -- One lookup per tick keeps the eight-part preflight inside one deadline.
     local part=self.asset_part
     if part>#G.blueprints then return true end
+    local parked=self.parked_bike
+    -- A later Mount: the parked bike holds the eight boxes an earlier Mount's whole check passed, whether or not it is
+    -- open (parked_bike.lua; it forgets them on the level's unloading, which main.lua passes to it). All
+    -- eight are read again in this tick and each compared with its held box exactly; the same, the whole check would
+    -- pass them as it did, and the Mount goes on in this tick. The first that is missing or different forgets the set
+    -- and the whole check runs from part 1 on the next tick, with its words and the 5 s bound from the arm. Reading
+    -- one wheel alone (58d4df00) let a later Mount ride another part's changed box, the front wheel off its hub among
+    -- them, which the whole check refuses (review fixture verify-mesh, 'another part changed'). The eight reads in
+    -- one tick go against the line above: the SDK answers a name it found in the last 5 s from its cache, and searches
+    -- for it otherwise (world_entities.cpp blueprint_bounds), so a later Mount more than 5 s after the last check
+    -- can make eight searches in this tick. Trial t162 (2026-11-18, a trial copy whose parked bike held the set while
+    -- closed; it now holds it whether or not it is open) took this path on two later Mounts, 27 s and 30 s after the last check: all eight boxes
+    -- read equal, spawning took 18 and 20 ms in one tick where the whole check took eight, and the longest mounting
+    -- tick was 4.2 and 4.5 ms, against 4.0 to 4.7 ms for later Mounts without it (t158 to t160).
+    -- The verdict below on each part depends only on its index, its two corners and constants: so eight boxes equal to
+    -- eight that passed it pass it again.
+    if part==1 and not self.assets_whole and parked and type(parked.held_box)=="function" and parked:held_box(1) then
+        for held_part,name in ipairs(G.blueprints) do
+            local box=parked:held_box(held_part)
+            local low,high
+            if box then low,high=self.api.entities.bounds(name) end
+            if not (box and vec(low) and vec(high) and low.x==box[1][1] and low.y==box[1][2] and low.z==box[1][3]
+                and high.x==box[2][1] and high.y==box[2][2] and high.z==box[2][3]) then
+                self.assets_whole=true
+                forget_bounds(self)
+                if box and low==nil and high==nil then
+                    self.asset_missing=name
+                    return false,"waiting for loaded mesh bounds: "..name
+                end
+                return false,"loaded mesh bounds differ from the last check: "..name
+            end
+        end
+        self.asset_part=#G.blueprints+1
+        return true
+    end
     local name=G.blueprints[part]
     local low,high=self.api.entities.bounds(name)
     -- The bike's model comes with the mod's own native pack, which the game loads with its data: a mod turned on
@@ -379,8 +572,11 @@ function Runtime:_assets()
                 .." Remove or turn off an old BMX_Prototype pack, then apply mods or restart the game"
         end
     end
+    if self.parked_bike then self.parked_bike:set_bounds(part,low,high) end
     self.asset_part+=1
     if self.asset_part<=#G.blueprints then return false,"checked loaded mesh bounds: "..name end
+    -- All eight passed in this Spawn, from part 1: the parked bike holds them for the next Mount.
+    if parked and type(parked.bounds_checked)=="function" then parked:bounds_checked() end
     return true
 end
 function Runtime:_place(matrices)
@@ -416,19 +612,23 @@ function Runtime:_update(dt)
             -- +Z along the rider's facing; only the private trial moves under P.
             self.root={actor.position.x,actor.position.y+.5,actor.position.z}
             self.floor_actor_y=actor.position.y;self.floor_heading=actor.heading
-            if self.grade and not grade_actor(self,actor) then self:stop("Grade actor/heading/freshness changed before assets") return end
+            if self.grade then
+                local still,moved=grade_actor(self,actor)
+                if not still then self:stop("Grade actor/heading/freshness changed before assets: "..moved) return end
+            end
         end
         self.phase="loading_assets" self.phase_wall=self.wall
     end
     if not ready then self:stop("focus/menu/gameplay changed") return end
     if self.phase=="loading_assets" then
         if self.wall-self.phase_wall>5000 then
+            forget_bounds(self)
             self:stop(self.asset_missing and "the bike's model is not loaded ("..self.asset_missing.."): apply mods or restart the game"
                 or "bike asset preflight timed out")
             return
         end
         local assets,why=self:_assets()
-        if assets==nil then self:stop(why) return end
+        if assets==nil then forget_bounds(self) self:stop(why) return end
         if not assets then
             self.detail=why
             return
@@ -458,9 +658,9 @@ function Runtime:_update(dt)
         end
         for id=1,8 do
             local state=self.api.entities.status(id)
-            if state=="missing" or state=="hidden" then self:stop("bike part is unavailable: "..id) return end
+            if state=="missing" or state=="hidden" then forget_bounds(self) self:stop("bike part is unavailable: "..id) return end
             if state~="ready" then
-                if self.wall-self.phase_wall>5000 then self:stop("bike entity readiness timed out") end
+                if self.wall-self.phase_wall>5000 then forget_bounds(self) self:stop("bike entity readiness timed out") end
                 return
             end
         end
@@ -474,6 +674,12 @@ function Runtime:_update(dt)
             end
         end
         local definition=assert(Visual.definition(self.root,self.rotation))
+        -- Asked for here and not in Visual.definition: that is the bike's shape alone, and whether the runtime offers
+        -- the preset is read through this owner's api, once for each create. It needs "world.physics.collide".
+        if camera_preset(self.api) then definition.collision_preset="camera" end
+        -- Entity removals precede native allocation so they cannot invalidate
+        -- the new body's first lifetime sample. A refused mount restores the prop.
+        if self.parked_bike then self.parked_bike:suspend() end
         self.creation_attempts+=1 self.creation_unknown=true
         -- Ask the SDK to re-activate this VM's own parked bike rather than spend another of its eight body slots.
         -- One that can returns body, nil, origin ("reused" or "allocated") and, when it allocated after all, why
@@ -530,6 +736,7 @@ function Runtime:_update(dt)
         local placed,why=self:_place(assert(measured))
         if not placed then self:stop(why) return end
         self.sample=sample self.read_wall=self.wall self.updates+=1
+        if self.parked_bike and self.phase~="spawned" then self.parked_bike:clear() end
         self.phase="spawned" self.detail="Lua bike parts follow the measured chassis. Rider and controls remain untouched."
     end
 end

@@ -25,6 +25,14 @@ local function fixture()
     function f.mapping:controls(...)
         local out=controls(self,...);f.mapped_actions=out.actions;return out
     end
+    -- The controls Ride hands the kernel, and what the kernel made of them.
+    local preview=f.force.preview
+    function f.force:preview(...)
+        f.sent_controls=select(5,...)
+        local model,candidate=preview(self,...)
+        f.sent_model=model
+        return model,candidate
+    end
     local decode=f.contact.decode
     function f.contact.decode(...)
         local out=decode(...)
@@ -270,7 +278,9 @@ end
 local function normal(pose)
     return {barspin=0,tailwhip=0,movement_bike_pitch=0,movement_bike_roll=0,barspin_release=0,
         tailwhip_release=0,release_left_hand=0,release_right_hand=0,release_left_foot=0,release_right_foot=0,
-        steer=pose.steer or 0,crank_phase=pose.crank_phase or 0}
+        steer=pose.steer or 0,crank_phase=pose.crank_phase or 0,
+        -- Slice 3: Core's pose step sends the Crankflip's turn, 0 at rest (bike_runtime_core.lua POSE_RELEASED).
+        crankflip=0}
 end
 function Tests.run()
     local assertions=0
@@ -278,6 +288,7 @@ function Tests.run()
     local f=fixture()
     local neutral=f.tick(true)
     check(not neutral.stop_requested and fields(neutral.presentation_pose)==8,"normal riding keeps eight fields")
+    check(f.sent_controls.trick_rotation==false,"normal riding holds no trick rotation")
     f.tick(false)
     local prior=f.ride:status()
     f.refusal="force_pipeline_full"
@@ -296,7 +307,16 @@ function Tests.run()
     local selected=f.tick(false,"tail_right")
     check(not selected.stop_requested and selected.model.accepted_barspin.rotation_reserved
         and selected.presentation_pose.tailwhip==0,"fresh neutral then selection starts tail at sample end")
+    -- The tailwhip rotates the visual frame. This fixture rolls off the ground
+    -- without a hop, so the kernel should still leave the air turn unarmed.
+    check(not f.sent_controls.trick_rotation and f.sent_controls.rotation_reserved==true,
+        "the tailwhip reserves the joint without taking control of body yaw")
+    f.pad.left_x=1
     local turning=f.tick(false)
+    f.pad.left_x=0
+    check(not f.sent_controls.trick_rotation and f.sent_controls.air_yaw>.99 and f.sent_model.valid and f.sent_model.balance_support_mask==0
+        and not f.sent_model.air_turn_active and f.sent_model.air_turn_couple==0,
+        "a tailwhip alone cannot arm an air turn: "..tostring(f.sent_controls.air_yaw).." "..tostring(f.sent_model.air_turn_active))
     check(not turning.stop_requested and turning.presentation_pose.tailwhip>0,"next accepted step publishes authored right tail motion")
     check(turning.presentation_pose.barspin==0 and turning.presentation_pose.barspin_release==nil
         and turning.presentation_pose.release_left_hand==nil and turning.presentation_pose.release_right_hand==nil,

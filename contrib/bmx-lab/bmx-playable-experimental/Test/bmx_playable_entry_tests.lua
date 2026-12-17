@@ -90,10 +90,13 @@ function Tests.run()
         local Runtime={}
         function Runtime.new(services,config)
             f.new_calls+=1;check(services==R and config.qualification_only==true,"existing private lifecycle contract is preserved")
+            f.ride_settings=config.ride_settings
             return owner
         end
         f.R=R;f.owner=owner
-        f.entry=Entry.new(R,Runtime,Survey,{admitted=options.admitted~=false,slot=0,settings_key=options.settings_key})
+        Runtime.new_experimental_two_cycle=Runtime.new
+        f.entry=Entry.new(R,Runtime,Survey,{admitted=options.admitted~=false,slot=0,settings_key=options.settings_key,
+            ride_settings=options.ride_settings,experimental_two_cycle=options.two==true})
         function f.tick(count)
             for _=1,count or 1 do f.now+=16;f.probe_tick=0;f.entry:step(16) end
         end
@@ -457,14 +460,29 @@ function Tests.run()
         for _,ms in {300,500,700,900,1100,1299} do at(b,ms) end
         returning(b,"999 ms on the board is still Returning")
         at(b,1349);finished(b,"the next read past a second ends it")
-        -- (c) A pending flag never read true counts only 5.1 s after the send: the SDK may not have taken the request.
+        -- (c) A flag never read pending counts at 600 ms; the held second starts there, not before.
         local c=after_stock();c.pending=false
-        for ms=200,5000,200 do at(c,ms) end
-        returning(c,"4.8 s on the board with the placement never read pending is still Returning")
-        check((c.entry:status().return_position.settled_samples or 0)==0,"no read before 5.1 s counts")
-        for _,ms in {5100,5300,5500,5700,5900,6000} do at(c,ms) end
-        returning(c,"900 ms past 5.1 s is not yet a second, so the read at 5 s did not count")
-        at(c,6100);finished(c,"a second from 5.1 s after the send ends it")
+        for _,ms in {200,400,550} do at(c,ms) end
+        returning(c,"550 ms with no pending read is still Returning")
+        check((c.entry:status().return_position.settled_samples or 0)==0,"no read before 600 ms counts")
+        at(c,600)
+        check(c.entry:status().return_position.first_settled==c.placed_at+600,"the first settled read is at 600 ms")
+        for _,ms in {800,1000,1200,1400,1550} do at(c,ms) end
+        returning(c,"950 ms after the first settled read is not a second")
+        at(c,1600);finished(c,"a held second from 600 ms after the send ends it")
+        -- A placement still read pending at 600 ms and for seconds after starts no held second; the second starts
+        -- once it reads false.
+        local long=after_stock();at(long,100)
+        at(long,600)
+        check(long.entry:status().phase=="returning" and (long.entry:status().return_position.settled_samples or 0)==0,
+            "a flag still pending at 600 ms starts no held second")
+        for _,ms in {2000,5000} do at(long,ms) end
+        returning(long,"a placement still read pending after 5 s cannot count as done")
+        check((long.entry:status().return_position.settled_samples or 0)==0,"pending never starts the held second")
+        long.pending=false
+        for _,ms in {5100,5350,5600,5850} do at(long,ms) end
+        returning(long,"750 ms after pending clears is not a second")
+        at(long,6100);finished(long,"a held second after pending clears ends it")
         -- (d) A read in the air, ragdolled, off the board or after another crash starts the second over, as does one that
         -- cannot say the rider is there, the watch is valid, or whether they are ragdolled: a stale state 100 or a rider
         -- the game cannot call out of ragdoll may be one who is down.
@@ -560,19 +578,30 @@ function Tests.run()
         check(x.entry:cancel(),"cancel during the second");at(x,1100);at(x,1300)
         check(x.entry:status().phase=="cancelled" and x.placements==1 and x.toggles==1,"a cancelled Return never settles")
         -- A pending flag read unreadable, never true, is not a read of true (as while the game rebuilt the skater at 17.3
-        -- in loop7): an early false still waits for 5.1 s, or a queued placement could land after the Return is over.
+        -- in loop7): a later false still waits for 600 ms from the send when no true was read. A queued request reads
+        -- pending in the live SDK flag, even if it remains queued until the 5 s drop.
         local nn=after_stock();nn.pending=nil;at(nn,100);nn.pending=false
         check(nn.entry:status().return_position.pending_seen==false,"an unreadable pending flag is not seen pending")
-        for ms=300,2500,200 do at(nn,ms) end
-        returning(nn,"a pending flag read unreadable, then false, at 2.5 s is still Returning")
-        for ms=2700,5000,200 do at(nn,ms) end
-        check((nn.entry:status().return_position.settled_samples or 0)==0,"no read before 5.1 s counts")
-        for _,ms in {5100,5300,5500,5700,5900} do at(nn,ms) end
-        returning(nn,"800 ms past 5.1 s is not yet a second")
-        at(nn,6100);finished(nn,"a second from 5.1 s after the send ends it")
+        for _,ms in {300,500,550} do at(nn,ms) end
+        check((nn.entry:status().return_position.settled_samples or 0)==0,"an unreadable read starts no second before 600 ms")
+        at(nn,600)
+        check(nn.entry:status().return_position.first_settled==nn.placed_at+600,"the later false starts the second at 600 ms")
+        for _,ms in {800,1000,1200,1400,1550} do at(nn,ms) end
+        returning(nn,"950 ms after the first settled read is not a second")
+        at(nn,1600);finished(nn,"a held second after the later false ends it")
     end)
-    case("24 the bike mode setting is the one key a load keeps, and the lines name the controls main.lua picks",function()
+    case("24 the rider settings are the one key a load keeps, and the lines name the controls main.lua picks",function()
         local KEY="bmx_settings_v1"
+        local live={manual_unassisted=false}
+        local saved=fixture({settings_key=KEY,keys={KEY},values={[KEY]={schema=1,bike_mode=false,manual_unassisted=true}},
+            ride_settings=live})
+        check(#saved.keys==1 and saved.values[KEY].manual_unassisted==true,"the load preserves a manual preference")
+        live.manual_unassisted=true
+        check(rawequal(saved.ride_settings,live) and saved.ride_settings.manual_unassisted,"a subsequent change reaches the runtime")
+        for _,value in {1,"true",{}} do
+            local bad=fixture({settings_key=KEY,keys={KEY},values={[KEY]={schema=1,bike_mode=true,manual_unassisted=value}}})
+            check(#bad.keys==0 and bad.values[KEY]==nil,"balance must be a boolean")
+        end
         local good={schema=1,bike_mode=true}
         local f=fixture({settings_key=KEY,keys={"bmx_bike_lifecycle_v1",KEY,"bmx_equipment_terminal_v1"},values={[KEY]=copy(good)}})
         check(#f.keys==1 and f.keys[1]==KEY and f.values[KEY].bike_mode==true,"the setting is kept and every other key cleared")
@@ -604,7 +633,49 @@ function Tests.run()
         f.await_mount();f.tick()
         check(f.entry:status().phase=="riding" and f.entry:next_start_state()==nil,"nor while riding")
     end)
-    check(cases==24,"exactly24 focused entry groups authored")
+    case("25 a clean ride clears the prior stop, and the same fall on another ride is reported again",function()
+        local f=fixture({two=true})
+        local reason="measured tilt 120.0 deg over the 55 deg Ride stop"
+        local reports=0
+        function f.R.log(line)
+            if line:find("Ride ended: "..reason,1,true) then reports+=1 end
+        end
+        function f.R.input.gamepad()
+            local p={left_x=0,left_y=0,right_x=0,right_y=0,left_trigger=0,right_trigger=0,buttons={}}
+            for _,key in {"up","down","left","right","start","back","left_stick","right_stick","lb","rb","a","b","x","y"} do
+                p.buttons[key]=false
+            end
+            return p
+        end
+        function f.R.skater.get() return {position=f.position,heading=0,airborne=false} end
+        function f.R.skater.telemetry()
+            return {skater=true,airborne=false,teleport_pending=false,watch={valid=true,state=f.stock,ragdoll_known=true,ragdoll=false}}
+        end
+        function f.owner:status() return copy(f.latest) end
+        function f.owner:can_prepare_next_mount() return true end
+        function f.owner:prepare_next_mount() f.stock=504;return true end
+        function f.owner:next_mount_ready() return true,f.mounts+1 end
+        f.riding()
+        for i=1,2 do
+            f.latest.stop_latched=true
+            f.latest.ride={stop_requested=true,issue=reason}
+            f.tick(3)
+            check(f.entry:status().last_stop==reason and reports==i,"each distinct ride reports its fall once")
+            check(f.entry:return_to_skateboard(),"return after a fall")
+            f.latest=cleaned();f.stock=100;f.tick()
+            check(f.entry:status().phase=="skateboard" and f.entry:status().last_stop==reason,"the last reason survives the return")
+            check(f.entry:mount(),"mount again")
+            f.await_mount()
+            check(f.mounts==i+1 and f.entry:status().last_stop==reason,"a request alone leaves the last reason visible")
+            f.tick()
+            local s=f.entry:status()
+            check(s.phase=="riding" and s.last_stop==nil and s.fall_reason==nil,"a confirmed new ride clears both lines")
+        end
+        check(f.entry:return_to_skateboard(),"clean return after two falls")
+        f.latest=cleaned();f.stock=100;f.tick(3)
+        check(f.entry:status().phase=="skateboard" and f.entry:status().last_stop==nil and reports==2,"the old fall stays cleared")
+    end)
+    check(cases==25,"exactly 25 focused entry groups authored")
     return {cases=cases,assertions=assertions,game_evidence=false,native_actions=0}
 end
 return table.freeze(Tests)

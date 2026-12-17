@@ -7,11 +7,12 @@ function Controller:reset()
     self.direct_armed=false self.supported_seen=false self.previous_supported=false self.flight=false
     self.direct_elapsed=0 self.automatic_remaining=0 self.air_seconds=0
 end
+local SAMPLE_NUMBERS=table.freeze({"input","manual","nose_manual","world_upward_speed","pedal"})
 function Controller:step(h,s)
     if self.direct_elapsed==nil then self:reset() end
     local out={valid=false,applied=false,automatic_armed=false,status="disabled",down_acceleration=0,direct_input=0,automatic_input=0,direct_seconds=0,automatic_remaining=0,air_seconds=0}
     if not M.finite(h) or h<=0 or h>.1 then self:reset() out.status="invalid_sample" return out end
-    for _,name in {"input","manual","nose_manual","world_upward_speed","pedal"} do
+    for _,name in SAMPLE_NUMBERS do
         if not M.finite(s[name]) then self:reset() out.status="invalid_sample" return out end
     end
     out.valid=true if not s.enabled or not s.operator_available then self:reset() return out end

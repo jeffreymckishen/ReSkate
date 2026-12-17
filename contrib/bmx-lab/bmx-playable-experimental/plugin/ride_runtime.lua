@@ -10,13 +10,24 @@ local InFlight = require("./ride_inflight")
 local TrickAdapter = require("./trick_adapter")
 local ModScore = require("./score_runtime")
 local MeasuredLanding = require("./measured_landing")
+local HeldScore = require("./held_score")
+local GrindProbe = require("./grind_probe")
+local Grind = require("./grind_runtime")
 local Ride, Object = {}, {}
+Ride.controller_input = table.freeze({settle_full_flick=true})
 -- Each Ride's state, which the Ride keeps through its own metatable (HOLDER). Luau's weak keys are not ephemerons:
 -- the table would still mark a state, and a state reaches its own Ride (its api leads back to the Core that holds it),
 -- so with weak keys alone every Ride of the launch stayed, with its Core. Weak both ways, the table keeps nothing.
 local states = setmetatable({}, {__mode="kv"})
 local HOLDER = {}
 local MAX_SAFE = 9007199254740991
+-- The most commands Ride holds whose receipts it has not acknowledged. The SDK's receipt ring has four rows, queued
+-- ones included, and Core takes no fourth of its own (bike_runtime_core.lua FORCE_PIPELINE_CAPACITY), so with three
+-- here no submit meets a full ring. In ride_fall_tests' model of the SDK's inbox a steady ride holds two after each
+-- submit, whichever way its frames run: the command just sent and the one before it, whose receipt cannot be
+-- acknowledged before the sample after its step has been read. The game's logs do not count what Ride holds. In
+-- trials t21 and t22 (2026-11-14) none of ten rides had a step held back for this or for anything else, the four
+-- that sent behind a queued command among them (backpressure_steps 0 on the trial copy's line every 120 steps).
 local MAX_PENDING = 3
 -- The rider tripwire's cadence in measured epochs: every second one.
 local TRIPWIRE_EVERY = 2
@@ -52,6 +63,62 @@ local HELD_DEPTH, HELD_FLOOR, HELD_FLAT_FLOOR = .095, .19, .24
 -- up; LIFT_TILT bounds that direction, past any manual. The direction turns no faster than LIFT_TURN, in rad/s:
 -- 2.5 degrees a step, which moves a hub drawn 23 cm up, the most Ride draws, under 1 cm along the ground.
 local LIFT_SLACK, LIFT_RATE, LIFT_LEAST, LIFT_TILT, LIFT_TURN = .01, 3, .005, math.rad(45), math.rad(150)
+-- A wheel whose ray has crossed a kerb's face from beside it is not on that kerb. Rolled slowly off a kerb, the body's
+-- front hub, 64 cm under its centre of mass, swings back toward the kerb as the nose goes down, and its ray, straight
+-- down, finds the top again with the tyre under it; drawn up out of that, the bike was lifted, pitched and set down
+-- within three ticks: in game trial t82 TRIAL_KERB n=587 to 589 published pitch -0.054, -0.108, -0.054 rad and lift
+-- 0.040, 0.078, 0.040 m, and t79 and t81 logged the rider's hips stepping 4.5 to 4.8 cm a tick (TRIAL_BODY hipjump,
+-- t79 n=587 to 590, t81 n=586 to 589). Asking only whether the hub was falling, as before, let go of a hub the kernel's
+-- held row bounced up while its ray was still over the top (kerb_fit_tests, closed loop: 0.2 m/s off 20 cm, the hub
+-- coming down at 0.6 m/s, then up at 0.14, drew pitch -0.054 for a tick), and held a wheel that came down onto the top
+-- from above (a hop landed just past the edge, drawn sunk 2 to 6 cm into it for three ticks).
+-- So the reading is judged once, on the step the ray first finds ground more than FIT_JUMP, in metres, higher than the
+-- step before's (its gap closing by more than its hub came down), by where the tyre was the step before. A tyre that
+-- was no more than FIT_ABOVE under that ground's level came onto it from above, a landing, and is drawn as always. One
+-- further under it, whose hub was falling faster than FIT_FALL in m/s against gravity and moving across the ground
+-- against the bike's travel, came past the face from beside it: it is drawn where the body has it for as long as its ray
+-- stays on that ground and its tyre more than FIT_ABOVE under it, and no longer than FIT_HOLD seconds, after which it
+-- is drawn up from its ray again, at LIFT_RATE. A wheel meeting a kerb's face to climb it is not falling, or, just
+-- landed in front of one, moves with the bike, and is drawn as before; so is a wheel at a kerb's foot whose ray finds
+-- the top every other step, which is not falling. A 2 mm bob on the kernel's 100000 N/m spring under half the bike's
+-- mass moves a hub about 0.09 m/s, under FIT_FALL. FIT_JUMP, 2.5 cm, lets a seam of 2 cm on a kerb's top through and
+-- is under the lowest kerb ridden: at 3 cm, ground exactly FIT_JUMP higher was not judged, and a crawl off a 3 cm
+-- top drew the wheel 2 cm up and down again (kerb_fit_tests, closed loop).
+-- Falling alone misses a crawl. Off a 15 cm top at 0.02 m/s the front hub swings back over it at under 0.2 m/s, and a
+-- rear hub crawling off moves with the bike; both were drawn up 10 to 15 cm out of the top for a tick or more
+-- (kerb_fit_tests, the review's rides A1 to A3, B1 and B2, closed loop). So each hub also remembers the ground its tyre
+-- last stood on, within ON_GROUND of it on the same ground two steps running, from the step its ray leaves that ground
+-- (by more than FIT_JUMP, or onto nothing): that ground's point and normal, where the hub was, and which way it went
+-- across the ground. A ray that comes back onto that ground, within FIT_JUMP of its level, with the tyre more than
+-- FIT_ABOVE under it the step before, is beside the kerb the tyre left if the hub is moving against the bike's travel,
+-- or still out along the way it left and no further out than it was then: it is held as above. What is remembered is
+-- forgotten once the hub is more than a wheel radius across the ground from where it left, so a tyre that rolled on
+-- and comes onto other ground of the same height is drawn as before. A hub that moves more than FIT_LEAP, in metres,
+-- from where its own velocity takes it in a step (a teleport, a respawn) forgets it all and is not held; so do both
+-- hubs when both rays find ground more than FIT_JUMP higher on one step, the ground coming up under the whole bike (a
+-- level change) rather than a kerb under one wheel.
+-- A wheel stalled at a kerb's lip is neither falling nor clearly going either way. Game trials t95 and t98 saw the
+-- drawn bike pop there, and t112 recorded it (TRIAL_FIT: every input of this function, every tick): the front crept
+-- over a kerb's lip under short taps of the pedal, stalled and rolled back, for 1.8 s its hub within 1.3 cm, across
+-- the ground, of where its tyre left the top, and its tyre touching nothing (n=2250 to 2356). Its ray found the top for
+-- three ticks about every twelve. Most were held as falling, but at n=2327, 2336 and 2343 the hub came down at 0.21
+-- and 0.09 m/s, then went up at 0.09, and its travel along the bike, under 0.3 mm a step, was noise with its step back
+-- along the way it left. f95c455c drew each as a climb: the bike lifted 8.8 and 7.5 cm and set down within six ticks,
+-- then 5.6 cm and let down over 14 (published lift, n=2329, 2337 and 2344). So a hub also keeps whether its tyre is away from the ground it left: from the step that ground is
+-- remembered until its ray finds ground within ON_GROUND of its tyre on a step it is not held. While it is away it
+-- keeps where its hub was last held beside that top (flick); a ray that comes back onto the top's level is then held
+-- whichever way the hub goes, and the top is forgotten only past a wheel radius both from where the tyre left it and
+-- from where the hub was last held. A tyre that has touched down since is judged by its travel, as above.
+-- A hold lasts no longer than FIT_HOLD seconds, the most of the kernel's climb out of a kerb (.25 to .6 s): t112's
+-- last ran 16 steps (0.267 s) as its tyre came up to the top, past the quarter second this was, and a stall that
+-- sits longer at the lip is held as long as the slowest climb. A hold that runs out is not let go at once, which
+-- drew the wheel up out of the top at LIFT_RATE, 5 cm a step: it is eased up toward its ray at FIT_EASE, in m/s, 5 mm
+-- a step, about the rate the kernel lifted t112's front tyre there (5.4 to 5.8 mm a tick at n=2346 to 2352), while
+-- its ray stays on that top with its tyre under it, then drawn as before. A held tyre is drawn at most 0.24 m inside
+-- the top, where the body has it (HELD_FLAT_FLOOR bounds a held row).
+local FIT_FALL, FIT_JUMP, FIT_ABOVE, FIT_HOLD = .25, .025, .01, .6
+local FIT_EASE = .3
+local FIT_LEAP = .25
 -- A tyre that strikes a kerb loses speed to it, where the held row alone lifted the wheel and let it roll on as if
 -- the kerb were not there. A wheel whose gap closes by CURB_STEP or more onto a flat top (normal up at least
 -- CURB_FLAT), rolled or hopped into it, has struck a step that high: the least of how far its gap closed, how far
@@ -244,6 +311,14 @@ end
 local NEUTRAL_POSE = table.freeze({steer=0,front_wheel_phase=0,rear_wheel_phase=0,crank_phase=0,
     barspin=0,tailwhip=0,movement_bike_pitch=0,movement_bike_roll=0})
 local TRICK_RELEASES = table.freeze({"barspin_release","release_left_hand","release_right_hand","tailwhip_release","release_left_foot","release_right_foot"})
+-- Names are set only while a limb lets go. Keep the fields here so every
+-- target is cleared on landing, with the allowed names in MP.POSE_TARGETS.
+local TRICK_TARGETS = table.freeze({left_hand_target=true,right_hand_target=true,
+    left_foot_target=true,right_foot_target=true})
+-- The most an adopted target may roll the drawing (pose.trick_roll, part I): the Invert's INVERT_ROLL, pi/2
+-- (trick_adapter.lua), with 1e-9 for the rounding of pi/2 times a phase of 1. bike_visual draws up to pi; Ride is
+-- the stricter.
+local INVERT_ROLL_LIMIT=math.pi/2+1e-9
 -- How far a wheel is drawn up out of the ground its row measured: its true
 -- depth (ray_separation on a held row) less LIFT_SLACK, along the ground's
 -- normal as the bike's own pitch sees it (rise_tilt). A row's depth is a
@@ -256,7 +331,11 @@ local function ground_rise(row)
     local depth=row.ray_separation or row.separation
     if not M.finite(depth) then return 0 end
     local rise=math.min(-depth-LIFT_SLACK,HELD_FLAT_FLOOR-LIFT_SLACK)
-    return rise>=LIFT_LEAST and rise or 0
+    if rise<=LIFT_LEAST then return 0 end
+    -- Spring deflection stays undrawn. Ease into the correction above it so a
+    -- tiny change in a fresh ray cannot lift the whole bike by five millimetres.
+    local u=math.min(1,(rise-LIFT_LEAST)/LIFT_LEAST)
+    return rise*(u*u*(3-2*u))
 end
 -- How far a row's tyre stands off the ground its ray found, or math.huge for a ray that found none. A wheel no more
 -- than ON_GROUND off it is on the ground, as fall() and ahead() count one.
@@ -426,6 +505,12 @@ local function crank_off_level(phase,level,motion)
     return math.min(off,math.pi-off)
 end
 local NO_MOTION=table.freeze({})
+-- How far a wheel's tyre is from the ground its ray found, the true depth of a held row; huge with nothing found.
+local function wheel_gap(row)
+    if type(row)~="table" or type(row.contact)~="table" or row.contact.status~="hit" then return math.huge end
+    local gap=row.ray_separation or row.separation
+    return M.finite(gap) and gap or math.huge
+end
 -- The presentation pose after an accepted step: the front steer angle the
 -- kernel commanded, each wheel turned by its accepted angular speed over the
 -- step, and the cranks turned by the rear wheel through CRANK_RATIO only while
@@ -443,8 +528,11 @@ local NO_MOTION=table.freeze({})
 -- the second result is this step's, for the next. motion is how the drawn
 -- cranks and rider were moving after the last accepted step, nil at first, and
 -- the third result is this step's: Ride keeps it beside the pose, so the pose
--- keeps ordinary riding's eight fields.
-local function presentation(previous,model,wheels,h,samples,geometry,orientation,up,ground,motion)
+-- keeps ordinary riding's eight fields. It also keeps where each hub was and
+-- its gap to its ground (fit, below). body is the measured body, for how fast
+-- each hub moves and which way the bike travels. centers are the two hubs this
+-- step's rays were cast from, front then rear.
+local function presentation(previous,model,wheels,h,samples,geometry,orientation,up,ground,motion,body,centers)
     motion=motion or NO_MOTION
     local steer,pedaling=model.front_steer_angle,model.pedaling
     if steer==nil then steer=previous.steer
@@ -455,7 +543,12 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
     local crank_phase,crank_motion=cranks(previous.crank_phase,pedaling,wheels[2].angular_speed,h,level,motion.cranks)
     local pose={steer=steer,front_wheel_phase=wrap(previous.front_wheel_phase+wheels[1].angular_speed*h),
         rear_wheel_phase=wrap(previous.rear_wheel_phase+rear),crank_phase=crank_phase,
-        barspin=previous.barspin,tailwhip=previous.tailwhip,movement_bike_pitch=0,movement_bike_roll=0}
+        barspin=previous.barspin,tailwhip=previous.tailwhip,movement_bike_pitch=0,movement_bike_roll=0,
+        crankflip=previous.crankflip,left_hand_target=previous.left_hand_target,right_hand_target=previous.right_hand_target,
+        left_foot_target=previous.left_foot_target,right_foot_target=previous.right_foot_target,
+        -- The Invert's drawn roll, kept like the crankflip so an air step with no candidate does not stand the bike
+        -- up; on a grounded step observe's grounded clear has taken it out of previous before this.
+        trick_roll=previous.trick_roll}
     -- A refused candidate holds the same accepted hand releases as its angle.
     -- Omitted zero releases keep ordinary riding's eight-field pose unchanged.
     for _,name in ipairs(TRICK_RELEASES) do pose[name]=previous[name] end
@@ -476,7 +569,66 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
     -- moves at the 2 cm line. Turned about the wheel on the ground instead, a level bike with its rear in a kerb was
     -- drawn 1.1 cm along itself back and forth every step its front hovered about that line.
     local front_down,back_down=on_ground(samples[1]),on_ground(samples[2])
-    local want_front,want_back=ground_rise(samples[1]),ground_rise(samples[2])
+    local want={ground_rise(samples[1]),ground_rise(samples[2])}
+    -- A wheel whose ray came past a kerb's face from beside it is drawn where the body has it (FIT_FALL to FIT_HOLD,
+    -- above). Its hub is centers[i], where its ray was cast from (wheel_plan, the steered front hub), there
+    -- whether its ray hit or not, and gap - moved is how far its tyre stood off this step's ground the step before.
+    -- Falling is coming down against
+    -- gravity, not along the ground's normal: a manual's rear hub rolling at 4 m/s into a kerb's 45 degree bevel comes
+    -- 2.8 m/s along that normal, and is a wheel meeting a kerb (ride_fall_tests). Against the bike's travel is across
+    -- the ground, so a hub that is falling does not count its fall as travel. fit keeps each hub, its true gap, the
+    -- point and normal its ray found, how long it has been held, whether its tyre stood on its ground and the ground it
+    -- last left (left), whether its tyre has stayed off that ground since (away) and where its hub was last held
+    -- meanwhile (flick), and how far a hold run out has been eased up (eased), for the next step.
+    local fit=motion.fit or NO_MOTION
+    local hubs,step={},{}
+    for i=1,2 do
+        local row,gap,last=samples[i],wheel_gap(samples[i]),fit[i]
+        local went=last and M.sub(centers[i],last.at)
+        if went and M.length(M.sub(went,M.mul(M.point_velocity(body,centers[i]),h)))>FIT_LEAP then last=nil end
+        local moved=last and gap~=math.huge and M.dot(went,row.contact.normal) or nil
+        step[i]={last=last,went=went,gap=gap,moved=moved,came=moved and last.gap and last.gap+moved}
+    end
+    local a,b=step[1],step[2]
+    if a.came and b.came and a.gap<a.came-FIT_JUMP and b.gap<b.came-FIT_JUMP then a.last,b.last=nil,nil end
+    for i=1,2 do
+        local row,at,t=samples[i],centers[i],step[i]
+        local last,went,gap,moved,came=t.last,t.went,t.gap,t.moved,t.came
+        local beside,eased,left=nil,nil,last and last.left
+        if left then
+            local function across(p) local off=M.sub(at,p) return M.length(M.sub(off,M.mul(left.normal,M.dot(off,left.normal)))) end
+            if across(left.at)>geometry.wheel_radius and not (last.flick and across(last.flick)<=geometry.wheel_radius) then left=nil end
+        end
+        if last and moved then
+            if last.beside or last.eased then
+                if math.abs(gap-came)<=FIT_JUMP and gap< -FIT_ABOVE then
+                    if last.beside and last.beside+h<=FIT_HOLD then beside=last.beside+h
+                    else
+                        eased=(last.eased or 0)+FIT_EASE*h
+                        if eased<want[i] then want[i]=eased else eased=nil end
+                    end
+                end
+            elseif (not came or gap<came-FIT_JUMP) and gap-moved< -FIT_ABOVE then
+                local v=body.linear_velocity
+                local along=M.dot(went,v)-M.dot(went,up)*M.dot(v,up)
+                if came and along<=0 and M.dot(M.point_velocity(body,at),up)< -FIT_FALL then beside=h
+                elseif left and math.abs(M.dot(M.sub(row.ray_point or row.contact.point,left.point),left.normal))<=FIT_JUMP
+                    and (along<=0 or last.flick~=nil or M.dot(went,left.out)>=0 and M.dot(M.sub(at,left.at),left.out)<=M.dot(left.out,left.out)) then beside=h end
+            end
+            if beside then want[i]=0 end
+        end
+        local away=left~=nil and last.away
+        if last and last.on and (not moved or gap>came+FIT_JUMP) then
+            left={point=last.point,normal=last.normal,at=last.at,out=M.sub(went,M.mul(last.normal,M.dot(went,last.normal)))}
+            away=true
+        end
+        local hit=gap~=math.huge
+        local on=came~=nil and math.abs(gap)<=ON_GROUND and math.abs(gap-came)<=FIT_JUMP
+        hubs[i]={at=at,gap=hit and gap or nil,point=hit and (row.ray_point or row.contact.point) or nil,
+            normal=hit and row.contact.normal or nil,beside=beside,eased=eased,left=left,on=on}
+        if away and (beside or not (hit and math.abs(gap)<=ON_GROUND)) then hubs[i].away,hubs[i].flick=true,beside and at or last.flick end
+    end
+    local want_front,want_back=want[1],want[2]
     if front_down and not back_down then want_back=math.min(want_front,clearance(samples[2])-ON_GROUND)
     elseif back_down and not front_down then want_front=math.min(want_back,clearance(samples[1])-ON_GROUND) end
     local was=previous.movement_bike_pitch~=0 or previous.movement_bike_lift~=nil
@@ -563,7 +715,7 @@ local function presentation(previous,model,wheels,h,samples,geometry,orientation
     pose.rider_nose=shift~=nil and nose>0 and nose or nil
     pose.rider_over=shift~=nil and nose>0 and over>0 and over or nil
     local rider=shift~=nil and {shift_rate=shift_rate,stand_rate=stand_rate,nose_rate=nose_rate,over_rate=over_rate,held=held} or nil
-    return pose,followed,(crank_motion or rider) and {cranks=crank_motion,rider=rider} or nil
+    return pose,followed,{cranks=crank_motion,rider=rider,fit=hubs}
 end
 -- The measured tilt of the body's up axis from world up, in degrees, and its
 -- roll rate about its own forward axis, in rad/s; nil when either is unknown.
@@ -606,11 +758,28 @@ local function fall(s,body,tilt,contact)
 end
 -- The torque a bike that has hit something gets this step: nose down, or tail
 -- down if it hit rolling backward, because the rider's weight carries on the
--- way the bike was going.
-local function crash_torque(s,body)
+-- way the bike was going. For each step the command stands for (command_steps,
+-- below): in a ride whose commands go every other step the kernel's answer to
+-- the pitch came for both steps and this for one, and in ride_fall_tests'
+-- harness the nose stopped 28 degrees down and the ride ended on CRASH_STEPS,
+-- from 4.5 to 11 m/s. Two steps' torque is kept to the room the kernel's own
+-- torque (sent) leaves in the 4000 N*m a packet may carry, and never under one
+-- step's: hit in a manual, the kernel brings the nose down as well with all
+-- its 2000, and packet() refused the whole command, once or twice a hit.
+-- Harness only: no game trial has had this torque for two steps. And head-on
+-- only: of 27 hits on a face turned 30 to 65 degrees, at 6 to 12 m/s in that
+-- harness, 13 ended more than 6 steps apart between the two cadences, 4 with
+-- the every-other-step bike left nose down on CRASH_STEPS where the other went
+-- over the bars and 3 the other way about.
+local function crash_torque(s,body,steps,sent)
     local over=M.mul(M.turn(M.normalized(body.orientation),{1,0,0}),s.crash.way)
     local rate=math.min(s.crash.speed*CRASH_RATE,CRASH_RATE_LIMIT)
-    return M.mul(over,M.dot(body.angular_velocity,over)<rate and CRASH_TORQUE or 0)
+    local torque=CRASH_TORQUE*steps
+    if steps>1 and M.vec(sent) then
+        local along=M.dot(sent,over)
+        torque=math.clamp(math.sqrt(math.max(3999*3999-M.dot(sent,sent)+along*along,0))-along,CRASH_TORQUE,torque)
+    end
+    return M.mul(over,M.dot(body.angular_velocity,over)<rate and torque or 0)
 end
 -- The speed and velocity this step's body had when it hit something, or nil.
 local function hit(s,body)
@@ -700,16 +869,22 @@ local function score_number(v,lo,hi) return M.finite(v) and v>=lo and v<=hi end
 local function score_count(v,hi) return score_number(v,0,hi) and v%1==0 end
 -- Project the bounded mod view before putting it in status. A scoring fault
 -- must not introduce callback tables, cycles or unbounded data into Ride.
+-- Key lists the checks below walk, made once rather than on every call.
+local SCORE_TOTALS=table.freeze({"pending_points","pending_score","eligible_pending_score","banked_total","best_combo","landed_combos"})
+local SCORE_TRICK_COUNTS=table.freeze({"tricks","observed_command_tricks"})
+-- The channels score_runtime.lua banks (its channels table); a row on any other turns the score view off.
+local SCORE_CHANNELS=table.freeze({barspin=true,tailwhip=true,one_hander=true,one_footer=true,crankflip=true,no_hander=true,
+    invert=true})
 local function score_snapshot(v)
     if not score_plain(v) or v.scope~="authored_mod_score_only" or v.calibration~="C0_UNRUN"
         or v.native_score~=false or type(v.active)~="boolean" or type(v.stopped)~="boolean"
         or type(v.issue)~="string" or #v.issue>180 then return nil end
     local out={scope=v.scope,calibration=v.calibration,native_score=false,active=v.active,stopped=v.stopped,issue=v.issue}
-    for _,name in ipairs({"pending_points","pending_score","eligible_pending_score","banked_total","best_combo","landed_combos"}) do
+    for _,name in ipairs(SCORE_TOTALS) do
         if not score_count(v[name],999999999) then return nil end
         out[name]=v[name]
     end
-    for _,name in ipairs({"tricks","observed_command_tricks"}) do
+    for _,name in ipairs(SCORE_TRICK_COUNTS) do
         if not score_count(v[name],16) then return nil end
         out[name]=v[name]
     end
@@ -724,7 +899,7 @@ local function score_snapshot(v)
     for i=1,n do
         local r=v.rows[i]
         if not score_plain(r) or type(r.name)~="string" or #r.name==0 or #r.name>80
-            or (r.channel~="barspin" and r.channel~="tailwhip" and r.channel~="one_hander" and r.channel~="one_footer")
+            or not SCORE_CHANNELS[r.channel]
             or not Identity.is_nonzero_u64(r.body_serial) or not Identity.is_nonzero_u64(r.accepted_sequence)
             or (r.state~="prediction_only" and r.state~="force_applied_observed") then return nil end
         out.rows[i]={name=r.name,channel=r.channel,body_serial=r.body_serial,accepted_sequence=r.accepted_sequence,state=r.state}
@@ -750,7 +925,7 @@ local function score_snapshot(v)
             for i=1,count do
                 local r=c.rows[i]
                 if not score_plain(r) or type(r.name)~="string" or #r.name==0 or #r.name>80
-                    or (r.channel~="barspin" and r.channel~="tailwhip" and r.channel~="one_hander" and r.channel~="one_footer")
+                    or not SCORE_CHANNELS[r.channel]
                     or not Identity.is_nonzero_u64(r.body_serial) or not Identity.is_nonzero_u64(r.accepted_sequence)
                     or (r.state~="prediction_only" and r.state~="force_applied_observed") then return nil end
                 -- Only these scalar fields may survive the display boundary.
@@ -774,6 +949,8 @@ local function score_disable(s,why)
     s.score_disabled=true;s.score_stopped=true;s.score_issue=detail(why);s.score_sequences={}
     if s.score_ledger then pcall(s.score_ledger.cancel,s.score_ledger,s.score_issue) end
     if s.score_landing then pcall(s.score_landing.cancel,s.score_landing,s.score_issue) end
+    -- Held points go with the air points: what was held is lost, and the held ledger is off for the ride.
+    if s.held then pcall(s.held.lose,s.held,s.score_issue);s.held=nil end
     local old=s.mod_score
     s.mod_score=freeze({scope="authored_mod_score_only",calibration="C0_UNRUN",native_score=false,
         active=false,stopped=true,issue=s.score_issue,pending_points=0,pending_score=0,eligible_pending_score=0,
@@ -793,6 +970,7 @@ local function score_stop(s,why)
     s.score_stopped=true;s.score_sequences={};s.score_accept_catches=false;s.score_frame_serial=nil
     if s.score_ledger then pcall(s.score_ledger.cancel,s.score_ledger,detail(why)) end
     if s.score_landing then pcall(s.score_landing.cancel,s.score_landing,detail(why)) end
+    if s.held then pcall(s.held.lose,s.held,detail(why)) end
     score_refresh(s)
 end
 local function score_action(s,name,...)
@@ -820,6 +998,33 @@ local function score_queue(s,frame,presentation)
         s.score_sequences[presentation.accepted_sequence]=true
     end
 end
+-- One measured frame for the held ledger (held_score.lua), under score_frame's gate. Each wheel's support is the
+-- same measured test the landing producer uses (measured_landing.lua contact_facts). The manual flags and the peg
+-- facts are the last accepted step's, used only while that step is at most 2 serials old, so a ride whose steps go
+-- unsent cannot keep a manual or a grind going. Touch is the accepted grind result's own reason, not its phase:
+-- support_steps starts again after any skipped serial (grind_runtime.lua), so a ride that runs every other step
+-- would stay in peg_contact. A held ledger that raises is off for the rest of the ride; the air points go on.
+local function held_frame(s,frame,contact,verdict)
+    local samples=contact.samples
+    local front_sample=type(samples)=="table" and samples[1] or nil
+    local rear_sample=type(samples)=="table" and samples[2] or nil
+    local front=type(front_sample)=="table" and type(front_sample.contact)=="table"
+        and Forces.eligible_support(frame.body,front_sample,.005,.10) or false
+    local rear=type(rear_sample)=="table" and type(rear_sample.contact)=="table"
+        and Forces.eligible_support(frame.body,rear_sample,.005,.10) or false
+    local fresh_model=Identity.bounded_delta(frame.serial,s.held_model_serial,2)
+    fresh_model=fresh_model==1 or fresh_model==2
+    local fresh_grind=Identity.bounded_delta(frame.serial,s.held_grind_serial,2)
+    fresh_grind=fresh_grind==1 or fresh_grind==2
+    local velocity=type(frame.body)=="table" and frame.body.linear_velocity
+    local vx,vz=type(velocity)=="table" and velocity[1] or 0,type(velocity)=="table" and velocity[3] or 0
+    local ground_speed=M.finite(vx) and M.finite(vz) and math.clamp(math.sqrt(vx*vx+vz*vz),0,12) or 0
+    local rail_speed=M.finite(s.held_rail_speed) and math.clamp(s.held_rail_speed,0,12) or 0
+    local ok=pcall(s.held.step,s.held,frame.time,frame.seconds,contact.grounded==true,front==true,rear==true,ground_speed,
+        fresh_model and s.manual_active==true,fresh_model and s.nose_manual_active==true,
+        fresh_grind and s.held_touch==true,rail_speed,fresh_grind and s.held_peg_hop==true,s.crash~=nil,verdict)
+    if not ok then s.held=nil end
+end
 local function score_frame(s,frame,contact,proofs,authored_steer)
     if not s.score_ledger or s.score_disabled or s.score_stopped or s.stopped or not frame or not contact then return end
     s.score_frame_serial=frame.serial;s.score_accept_catches=false
@@ -831,6 +1036,8 @@ local function score_frame(s,frame,contact,proofs,authored_steer)
             if s.score_disabled or s.score_stopped or s.stopped then return end
         end
     end
+    -- The held ledger's landing verdict this frame: 0 none, 1 qualified, 2 any other.
+    local verdict=0
     if s.score_landing then
         local generation=s.generation
         local out=table.pack(pcall(s.score_landing.step,s.score_landing,frame,contact,{applied_successors=proofs or {},authored_steer=authored_steer}))
@@ -847,6 +1054,11 @@ local function score_frame(s,frame,contact,proofs,authored_steer)
             end
             s.score_sequences={}
         end
+        -- The producer answers landed on every frame while its air observations have failed, airborne ones too
+        -- (measured_landing.lua), so only a grounded frame's answer is a landing.
+        if value.landed and contact.grounded==true then
+            verdict=type(value.quality)=="table" and value.quality.qualified==true and 1 or 2
+        end
     else
         -- Pending HUD facts may still be shown without a landing producer.
         -- Known recontact discards them; missing quality never becomes credit.
@@ -854,22 +1066,27 @@ local function score_frame(s,frame,contact,proofs,authored_steer)
         if s.score_grounded==false and contact.grounded==true then
             if s.mod_score and s.mod_score.active then score_action(s,"land",frame,{available=false}) end
             s.score_sequences={}
+            verdict=2
         end
     end
+    if s.held and not pcall(held_frame,s,frame,contact,verdict) then s.held=nil end
     s.score_grounded=contact.grounded
 end
 local pad_keys={left_x=true,left_y=true,right_x=true,right_y=true,left_trigger=true,right_trigger=true,playstation=true,buttons=true}
 local button_keys={up=true,down=true,left=true,right=true,start=true,back=true,left_stick=true,right_stick=true,
     lb=true,rb=true,a=true,b=true,x=true,y=true}
+local PAD_STICKS=table.freeze({"left_x","left_y","right_x","right_y"})
+local PAD_TRIGGERS=table.freeze({"left_trigger","right_trigger"})
+local PAD_REQUIRED_BUTTONS=table.freeze({"a","b","right_stick","lb","rb"})
 local function pad_copy(pad)
     if type(pad)~="table" or getmetatable(pad)~=nil or type(pad.buttons)~="table" or getmetatable(pad.buttons)~=nil then return nil end
     for name in pairs(pad) do if not pad_keys[name] then return nil end end
     local out={buttons={}}
-    for _,name in ipairs({"left_x","left_y","right_x","right_y"}) do
+    for _,name in ipairs(PAD_STICKS) do
         if not M.finite(pad[name]) or math.abs(pad[name])>1 then return nil end
         out[name]=pad[name]
     end
-    for _,name in ipairs({"left_trigger","right_trigger"}) do
+    for _,name in ipairs(PAD_TRIGGERS) do
         if not M.finite(pad[name]) or pad[name]<0 or pad[name]>1 then return nil end
         out[name]=pad[name]
     end
@@ -879,16 +1096,19 @@ local function pad_copy(pad)
         if not button_keys[name] or type(value)~="boolean" then return nil end
         out.buttons[name]=value
     end
-    for _,name in ipairs({"a","b","right_stick","lb","rb"}) do if type(out.buttons[name])~="boolean" then return nil end end
+    for _,name in ipairs(PAD_REQUIRED_BUTTONS) do if type(out.buttons[name])~="boolean" then return nil end end
     return out
 end
+local SOURCE_KEY_U64=table.freeze({"sequence","source_epoch","context_generation","observation_serial","observed_ms"})
+local SAME_SOURCE_KEYS=table.freeze({"lease_handle","generation","user","sequence","source_epoch","context_generation"})
+local OBSERVATION_KEYS=table.freeze({"observation_serial","observed_ms","packet"})
 local function source_key(frame)
     if type(frame) ~= "table" or getmetatable(frame)~=nil or frame.input_ok ~= true or type(frame.lease_handle) ~= "userdata"
         or type(frame.generation) ~= "number" or frame.generation < 0 or frame.generation > MAX_SAFE
         or frame.generation % 1 ~= 0 or type(frame.sample) ~= "table" or getmetatable(frame.sample)~=nil then return nil end
     local sample = frame.sample
     if type(sample.user) ~= "number" or sample.user < 0 or sample.user > 3 or sample.user % 1 ~= 0 then return nil end
-    for _, name in ipairs({"sequence","source_epoch","context_generation","observation_serial","observed_ms"}) do
+    for _, name in ipairs(SOURCE_KEY_U64) do
         if not Identity.is_nonzero_u64(sample[name]) then return nil end
     end
     if not M.finite(sample.packet) or sample.packet<0 or sample.packet>4294967295 or sample.packet%1~=0 then return nil end
@@ -900,26 +1120,26 @@ local function source_key(frame)
 end
 local function same_source(a, b)
     if not a or not b then return false end
-    for _, name in ipairs({"lease_handle","generation","user","sequence","source_epoch","context_generation"}) do
+    for _, name in ipairs(SAME_SOURCE_KEYS) do
         if a[name] ~= b[name] then return false end
     end
     return true
 end
+local function equal_tree(x,y)
+    if type(x)~=type(y) then return false end
+    if type(x)~="table" then return x==y end
+    for key,value in pairs(x) do if not equal_tree(value,y[key]) then return false end end
+    for key in pairs(y) do if x[key]==nil then return false end end
+    return true
+end
 local function same_input(a,b)
     if not same_source(a,b) then return false end
-    for _,name in ipairs({"observation_serial","observed_ms","packet"}) do if a[name]~=b[name] then return false end end
-    local function equal(x,y)
-        if type(x)~=type(y) then return false end
-        if type(x)~="table" then return x==y end
-        for key,value in pairs(x) do if not equal(value,y[key]) then return false end end
-        for key in pairs(y) do if x[key]==nil then return false end end
-        return true
-    end
-    return equal(a.pad,b.pad)
+    for _,name in ipairs(OBSERVATION_KEYS) do if a[name]~=b[name] then return false end end
+    return equal_tree(a.pad,b.pad)
 end
 local function same_observation(a,b)
     if not same_source(a,b) then return false end
-    for _,name in ipairs({"observation_serial","observed_ms","packet"}) do if a[name]~=b[name] then return false end end
+    for _,name in ipairs(OBSERVATION_KEYS) do if a[name]~=b[name] then return false end end
     return true
 end
 local function stage_input(s,frame,key)
@@ -1057,8 +1277,11 @@ end
 -- Fixed first report-backed support-classification edge, not collision evidence.
 -- V2: at most 96 value slots, depth 3, SDK JSON bound 2948 bytes
 -- (2970 including its metrics member). The unchanged 48000-byte ledger owns admission.
+local function support_vec(v) return v and {v[1],v[2],v[3]} or nil end
+local SUPPORT_SCALARS=table.freeze({"physics_time","front_gap","rear_gap","body_height","front_normal_load","rear_normal_load"})
+local SUPPORT_VECTORS=table.freeze({"rear_hub_position","rear_hit_position","rear_hit_normal"})
 local function metric_support_row(row,facts)
-    local function vec(v) return v and {v[1],v[2],v[3]} or nil end
+    local vec=support_vec
     local out={serial=row.serial,physics_time=facts.physics_time,report=row.report,grounded=row.grounded,
         input_observed_ms=facts.input_observed_ms,rear_hub_position=vec(facts.measured_rear_hub),
         rear_hit_position=vec(facts.measured_rear_hit),rear_hit_normal=vec(facts.measured_rear_normal),
@@ -1069,11 +1292,11 @@ local function metric_support_row(row,facts)
     -- SDK JSON converts integral -0 to 0. Keep its sign in a six-bit mask:
     -- time, front gap, rear gap, height, front load, rear load, in that order.
     local negative_zero=0
-    for i,name in ipairs({"physics_time","front_gap","rear_gap","body_height","front_normal_load","rear_normal_load"}) do
+    for i,name in ipairs(SUPPORT_SCALARS) do
         if out[name]==0 and 1/out[name]==-math.huge then negative_zero+=2^(i-1) end
     end
     -- Preserve the v1 bits 0..5; append hub XYZ, hit XYZ, normal XYZ at bits 6..14.
-    for i,name in ipairs({"rear_hub_position","rear_hit_position","rear_hit_normal"}) do
+    for i,name in ipairs(SUPPORT_VECTORS) do
         local value=out[name]
         if value then for axis=1,3 do
             if value[axis]==0 and 1/value[axis]==-math.huge then negative_zero+=2^(5+(i-1)*3+axis) end
@@ -1177,8 +1400,12 @@ local function stop(s, reason)
     count_stop(s,text)
     s.manual_active=false
     s.nose_manual_active=false
+    s.balance_notice,s.balance_meter=nil,nil
     if not s.stopped then
         s.stopped=true;s.generation+=1;s.issue=detail(text)
+        s.grind:reset()
+        s.grind_state={active=false,phase="none",reason="stopped",native_grind=false,wheel_grounded=false}
+        s.held_touch=false;s.held_peg_hop=false
         score_stop(s,text)
         if s.accepted_barspin then
             pcall(s.accepted_barspin.cancel,s.accepted_barspin,text)
@@ -1186,11 +1413,15 @@ local function stop(s, reason)
             if ok then s.barspin_state=row end
             s.barspin_candidate,s.barspin_preview,s.barspin_presentation=nil,nil,nil;s.barspin_issue="stopped"
             if s.pose then
-                local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0
+                -- A crankflip or a target name left behind would draw the cranks half turned or the hands behind
+                -- the back after the stop, and an Invert's roll the bike laid over on a body nothing measures.
+                local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0 or s.pose.crankflip~=nil or s.pose.trick_roll~=nil or s.pose.trick_pitch~=nil
                 for _,name in ipairs(TRICK_RELEASES) do changed=changed or s.pose[name]~=nil end
+                for name in next,TRICK_TARGETS do changed=changed or s.pose[name]~=nil end
                 if changed then
-                    local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0
+                    local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0;pose.crankflip=nil;pose.trick_roll=nil;pose.trick_pitch=nil
                     for _,name in ipairs(TRICK_RELEASES) do pose[name]=nil end
+                    for name in next,TRICK_TARGETS do pose[name]=nil end
                     s.pose=freeze(pose)
                 end
             end
@@ -1285,6 +1516,12 @@ local function force_refusal(s,issue,d,sample,measured,folded,contact)
     end
     s.last_force_refusal=freeze(out)
 end
+-- The held ledger's frozen view for status, or nil with no held ledger or one whose view raises.
+local function held_view(s)
+    if not s.held then return nil end
+    local ok,view=pcall(s.held.view,s.held)
+    return ok and type(view)=="table" and view or nil
+end
 local function status(s)
     metrics_inflight(s)
     local p=s.pending[1]
@@ -1299,6 +1536,7 @@ local function status(s)
         pending_sequence=p and p.sequence,ack_attempted=p and p.ack_attempted==true or false,
         pending_count=#s.pending,pending_commands=sequences,pending_limit=MAX_PENDING,
         backpressure=s.backpressure,backpressure_steps=s.backpressure_steps,last_backpressure_serial=s.last_backpressure_serial,
+        inbox_depth=s.inbox_depth,sent_behind_queued=s.sent_behind_queued,
         continuity={pending=s.continuity_pending,skipped_steps=s.continuity_skipped_steps,
             invalidations=s.continuity_invalidations,body_read_recoveries=s.body_read_recoveries,
             gap_wheels="torque_free_coast",native_wheel_state_known=false},
@@ -1308,9 +1546,19 @@ local function status(s)
         model_history=s.model_history,hop_disposition=s.hop_disposition,metrics=s.metrics,
         last_force_refusal=s.last_force_refusal,
         presentation_pose=s.pose,presentation_trick=s.barspin_presentation,
+        -- The rider's body cue of the same accepted step (body_cue), beside the pose: Core poses the rider from both.
+        presentation_body=s.body_cue,
+        grind=s.grind_state,
         mod_score=s.mod_score,mod_score_issue=s.score_issue,mod_landing_phase=s.score_landing_phase,
+        held_score=held_view(s),
+        -- The air tricks' counts and last logged flight: frozen whole, so shared, and made again only when they change.
+        air_tricks=s.air_tricks,
+        spin_notice=s.spin_notice,
+        balance_notice=s.balance_notice,
+        trick_notice=s.trick_notice,
+        -- The adapter's status is frozen all through; shared, it is not copied each step with its counts.
         model={trick_status=s.trick_status,trick_fallbacks=s.trick_fallbacks,
-            accepted_barspin=s.barspin_state,barspin_issue=s.barspin_issue,
+            accepted_barspin=frozen_whole(s.barspin_state) or s.barspin_state,barspin_issue=s.barspin_issue,
             alignment_status=s.alignment_status,recovery_status=s.recovery_status}})
 end
 local function receipt_valid(row,p)
@@ -1437,12 +1685,39 @@ local function mark_backpressure(s,reason,serial)
     -- The absent command applies no modeled axle torque. Keep virtual wheel
     -- spin as an explicit coast assumption; this is not native wheel evidence.
 end
-local function command_backpressure(s)
+-- Why this step's command must wait, or nil when it may go; with nil, true as well when it goes behind a command
+-- that is still queued.
+-- A queued command is one the SDK has not yet produced. With an inbox of one (inbox_depth 1) any queued command
+-- holds this step's back, as it always has. With an inbox of two the SDK also takes the command for exactly the next
+-- sample behind one queued command, so this step's goes when one receipt alone reads queued and its command was made
+-- from the sample one serial before this one. Two queued, or one queued from further back (a tick that saw two body
+-- steps), still wait: the SDK refuses a third pending command and one that skips a step, and a refused submit ends
+-- the ride. The receipts are this tick's, read by poll_pending just before; the SDK can only have produced or
+-- expired a command since, which leaves room and never takes it. A command the SDK expires still ends the ride,
+-- each on its own receipt (poll_pending, "force command expired"), as with an inbox of one.
+-- In game, 2026-11-14 (the fuller account is in the README, What to expect): of ten rides in trials t21, on the
+-- two-deep runtime's SYNC_PHASE diagnostic build (93233262), and t22, on its clean build (2764ab39), four sent
+-- every command after their first behind a queued one, as far as each ride's last log line of 120 steps (the last
+-- 0.4 to 0.8 s of each ride has no count): 4792 commands in 80 s, one for every step, none held back, and no ride
+-- ended by a command. In t21's three the runtime counted 120 accepted behind a pending command and 120 consumed in
+-- every window of 120 steps after a ride's first, none refused, expired or rejected. The plugin was a trial copy
+-- of this one: main.lua with EXPERIMENTAL_ADMITTED and SESSION_RENEWABLE true and ticking trial_rail and
+-- trial_down, a manifest also asking for world.physics.follow.session and world.objects, this file with trial log
+-- lines, a count of the commands that stand for two steps and a call to trial_box, score_line.lua logging
+-- TRIAL_LINE, and the three trial helper files.
+-- Not seen in game in such a ride, and still only in ride_fall_tests' model of the inbox (written from the SDK's
+-- Mailbox header, runtime a6f6f1ea): a command expired or refused, a tick that saw two body steps, a frame order
+-- that changed in mid ride. In that model the frames that expire a command of such a ride are the ones that
+-- expire a full-rate ride's: a frame with no synchronizer call, two clock steps with no call between, 100 ms.
+local function command_backpressure(s,serial)
     if #s.pending>=MAX_PENDING then return "receipt_capacity" end
+    local queued,last=0,nil
     for _,p in ipairs(s.pending) do
-        if not p.acknowledged and p.outcome=="queued" then return "native_inbox_queued" end
+        if not p.acknowledged and p.outcome=="queued" then queued+=1;last=p end
     end
-    return nil
+    if queued==0 then return nil end
+    if s.inbox_depth==2 and queued==1 and Identity.bounded_delta(serial,last.serial,1)==1 then return nil,true end
+    return "native_inbox_queued"
 end
 local function companion_result(s,frame,contact,actions)
     local out = {rotation_reserved=false,requests={},events={}}
@@ -1516,6 +1791,7 @@ local function wheel_plan(frame,geometry,gravity,probe_extra,steer)
     end
     return freeze(rays),centers
 end
+local BINDING_SOURCE_KEYS=table.freeze({"generation","user","sequence","source_epoch","context_generation","observation_serial","observed_ms","packet"})
 local function contact_binding(s,frame,decoded,count)
     if type(decoded)~="table" or decoded.valid~=true or type(decoded.binding)~="table"
         or decoded.binding.body_handle~=frame.body_handle or decoded.binding.physics_epoch~=frame.physics_epoch
@@ -1527,7 +1803,7 @@ local function contact_binding(s,frame,decoded,count)
         or decoded.query.owned_bodies_excluded~=true or decoded.query.budget_exhausted~=false then
         return nil,"contact decode binding or native exclusions unavailable"
     end
-    for _,name in ipairs({"generation","user","sequence","source_epoch","context_generation","observation_serial","observed_ms","packet"}) do
+    for _,name in ipairs(BINDING_SOURCE_KEYS) do
         if decoded.frame.source[name]~=frame.source[name] then return nil,"contact selected source identity mismatch" end
     end
     local qualified=invoke(s,s.contact.actor_lane_qualified,decoded.query)
@@ -1608,12 +1884,14 @@ local function wheel_contacts(s,frame,decoded,centers,geometry)
             actor_tripwire=decoded.query.actor_lane=="identity" and "not_required_identity_lane" or nil,
             landing_quality_available=false,reason="landing_quality_not_qualified"}}
 end
+-- The authored capsule points below, read only.
+local TRIPWIRE_POINTS=table.freeze({table.freeze({0,.89,-.305}),table.freeze({0,1.085,-.225}),table.freeze({0,1.40,.135})})
 local function rider_tripwire_plan(frame,geometry)
     -- These authored capsule crossings require P2 before a private trial may
     -- qualify them. Clear rows only avoid this refusal; they grant no identity.
     local lateral=M.mul(M.turn(frame.body.orientation,{1,0,0}),.6)
     local rays={}
-    for i,point in ipairs({{0,.89,-.305},{0,1.085,-.225},{0,1.40,.135}}) do
+    for i,point in ipairs(TRIPWIRE_POINTS) do
         local center=M.add(frame.body.center_of_mass,M.turn(frame.body.orientation,M.sub(point,geometry.com)))
         local a,b=M.sub(center,lateral),M.add(center,lateral)
         if not M.vec(a,100000) or not M.vec(b,100000) then return nil end
@@ -1636,8 +1914,131 @@ local function rider_tripwire(s,frame,options)
     end
     return true
 end
--- The nearest face ahead of a body and what it asks of it, {gap, closing, face, force}, or nil when the rays
--- found none. Ride passes the forecast this step's command acts on, so last step's push is already in its speed.
+-- Round eighteen: the landing rays. The trick adapter predicted the touch from the take-off sample alone, right on a
+-- flat hop and wrong off a drop, a roll-off or onto a kerb (round 18's contract, "The problem"). On air steps one more
+-- read-only batch is cast along the path the tyres will fly, and the adapter turns its first hit into steps to touch.
+-- The path is each tyre's bottom under gravity alone, from now until it has fallen LANDING_REACH metres, as
+-- LANDING_SEGMENTS chords a hub: 16 rays, front hub's chords first. Nothing else reads them; Forces never does.
+-- Amendment 2: chord k runs from p(T*c[k]/16) to p(T*c[k+1]/16) for the cumulative weights below, four chords of
+-- T/16, two of T/8 and two of T/4, short where the touch usually is. With four even chords a chord sagged up to
+-- 0.15 m under the arc on a full hop, so the landing tyre's first row was often a kerb's face, or ground the arc
+-- clears (round18-20261129 contract-amend-2, from 2946 walked flights); the first four now sag under 0.01 m and the
+-- next two under 0.04 m. One table, so that a trial can change the layout in one place.
+local LANDING_REACH=5
+local LANDING_WEIGHTS=table.freeze({0,1,2,3,4,6,8,12,16})
+local LANDING_SEGMENTS=#LANDING_WEIGHTS-1
+-- Core stops the ride on a fifth batch in one native serial (bike_runtime_core.lua PROBE_BATCHES_PER_SERIAL = 4), and
+-- an air step may already ask for four: the wheels, the rider tripwire (every TRIPWIRE_EVERY serials), the pegs (when
+-- GrindProbe.plan gives a plan) and the faces ahead, cast later in the step. The landing batch is cast only while
+-- the wheel batch and those of the tripwire and the pegs asked for this step number at most this many, so the ahead
+-- batch keeps the fourth. On the others the last serial's rows are carried (landing_step).
+local LANDING_BATCH_ROOM=2
+local function landing_plan(s,body,centers)
+    local gravity=s.force.tuning.gravity
+    local down=M.unit(gravity)
+    local v=body.linear_velocity
+    if not down or not M.vec(v,100000) then return nil end
+    local g=M.length(gravity)
+    local up=-M.dot(v,down)
+    local T=(up+math.sqrt(up*up+2*g*LANDING_REACH))/g
+    if not M.finite(T) or T<=0 then return nil end
+    local r=s.geometry.wheel_radius
+    local rays,meta={},{}
+    local whole=LANDING_WEIGHTS[LANDING_SEGMENTS+1]
+    for hub=1,2 do
+        local p0=M.add(centers[hub],M.mul(down,r))
+        local from=p0
+        for k=1,LANDING_SEGMENTS do
+            local t1=T*LANDING_WEIGHTS[k+1]/whole
+            local to=M.add(M.add(p0,M.mul(v,t1)),M.mul(gravity,.5*t1*t1))
+            if not M.vec(from,100000) or not M.vec(to,100000) then return nil end
+            rays[#rays+1]={from=native(from),to=native(to)}
+            meta[#rays]={hub=hub,t0=T*LANDING_WEIGHTS[k]/whole,t1=t1}
+            from=to
+        end
+    end
+    return freeze(rays),meta,T
+end
+-- This step's contact.landing (round 18's contract R4), or nil when the step must end here as the peg block's does.
+-- With no room, the last serial's rows are carried one serial only: still ground is a plane, so a hit one step old,
+-- seen from the hubs now, still says where the tyre meets it; carried_seconds is the step since it was cast. Any
+-- other failure costs only the landing data: 'refused' when the native query or its binding said no, 'unread' when
+-- nothing could be read (a callback error, an invalid decode, the wrong row count, a path off the world).
+-- wheel_clear (amendment 1, R4'): for each hub, whether this step's wheel batch row came back natively clear, before
+-- wheel_contacts turns a hit it cannot read into a clear sample. With wheel_extra, this step's s.wheel_probe_extra,
+-- it goes on every 'available' table, a carried one too (both this step's, as the centres are): the adapter reads a
+-- clear wheel ray whose reach takes in the path's floor as that floor not being under the hub (a kerb's top).
+local function landing_step(s,frame,sample,body,centers,query_options,room,wheel_clear)
+    local r=s.geometry.wheel_radius
+    if not room then
+        local last=s.landing_last
+        if last and last.landing.status=="available" and Identity.bounded_delta(sample.serial,last.serial,2)==1 then
+            local carried,rows=table.clone(last.landing),{}
+            for i,row in ipairs(last.landing.rows) do
+                local seen=table.clone(row);seen.center=copy(centers[row.hub]);rows[i]=seen
+            end
+            carried.carried,carried.carried_seconds,carried.rows=true,sample.seconds,rows
+            carried.wheel_extra,carried.wheel_clear=s.wheel_probe_extra,wheel_clear
+            return freeze(carried)
+        end
+        return freeze({status="skipped",carried=false,reach=LANDING_REACH,radius=r})
+    end
+    local plan,meta,T=landing_plan(s,body,centers)
+    if not plan then return freeze({status="unread",carried=false,reach=LANDING_REACH,radius=r}) end
+    local probed=invoke(s,s.api.probe_batch,sample.epoch,plan,query_options)
+    if probed.current==false or s.stopped then return nil end
+    local landing={status="unread",carried=false,reach=LANDING_REACH,radius=r,T=T}
+    if probed[1] and probed.n==2 then
+        local decoded=invoke(s,s.contact.decode,frame,plan,probed[2])
+        if decoded.current==false or s.stopped then return nil end
+        local d=decoded[1] and decoded.n==2 and decoded[2] or nil
+        if type(d)=="table" and d.valid==true and type(d.rays)=="table" and #d.rays==#plan then
+            local bound=contact_binding(s,frame,d,#plan)
+            if s.stopped then return nil end
+            if not bound or d.status~="available" then landing.status="refused"
+            else
+                local rows={}
+                for i,row in ipairs(d.rays) do
+                    local m=meta[i]
+                    if row.status=="hit" and row.normal_available==true and row.surface_velocity_available==true then
+                        rows[i]={hit=true,position=copy(row.position),normal=copy(row.normal),
+                            surface_velocity=copy(row.surface_velocity),fraction=row.fraction,
+                            hub=m.hub,t0=m.t0,t1=m.t1,center=copy(centers[m.hub])}
+                    elseif row.status=="clear" then rows[i]={hit=false,hub=m.hub,t0=m.t0,t1=m.t1,center=copy(centers[m.hub])}
+                    else rows[i]={unknown=true,hub=m.hub,t0=m.t0,t1=m.t1,center=copy(centers[m.hub])} end
+                end
+                landing.status,landing.rows="available",rows
+                landing.wheel_extra,landing.wheel_clear=s.wheel_probe_extra,wheel_clear
+            end
+        end
+    end
+    landing=freeze(landing)
+    s.landing_last={serial=sample.serial,landing=landing}
+    return landing
+end
+-- The flight's landing steps by what they had (round 18's contract R6), kept in s.landing_rays from the flight's
+-- first air step (flight_step has not yet set air_time0 on it) and handed to the flight record at the touch.
+-- landing nil: an air step the landing block did not reach (a wheel reread or a crash, R1), counted skipped so that
+-- the five counts are the flight's air steps; without it a reread step was in none of them (round 18's review).
+local function landing_count(s,landing)
+    local counts=s.landing_rays
+    if s.air_time0==nil or counts==nil then
+        counts={fresh=0,carried=0,refused=0,unread=0,skipped=0};s.landing_rays=counts
+    end
+    local name=landing==nil and "skipped" or landing.carried and "carried" or landing.status=="available" and "fresh"
+        or landing.status
+    counts[name]+=1
+end
+-- A hit's remembered speed belongs to its own measured plane and motion, never the next obstacle in view.
+local function same_ahead_face(a,b)
+    local elapsed=b.time-a.time
+    if elapsed<0 or elapsed>.1 and not (a.stationary and b.stationary)
+        or M.dot(a.normal,b.normal)<.99999 or M.length(M.sub(a.surface_velocity,b.surface_velocity))>1e-6 then return false end
+    local point=M.add(a.point,M.mul(a.surface_velocity,elapsed))
+    return math.abs(M.dot(M.sub(b.point,point),a.normal))<=.025
+end
+-- The face asking for the strongest bounded stop, {gap, closing, face, force}, or nil when the rays found none.
+-- Ride passes the forecast this step's command acts on, so last step's push is already in its speed.
 -- A batch the lane cannot read stops nothing, and says so: nil, "unread".
 local function ahead(s,frame,body,options,contact)
     local q=M.normalized(body.orientation)
@@ -1751,11 +2152,17 @@ local function ahead(s,frame,body,options,contact)
         return row.status=="hit" and row.normal_available==true and M.vec(row.position,100000) and M.vec(row.normal,1)
             and M.length(row.normal)>.5
     end
-    local low,ramp=decoded.rays[4],nil
-    if usable(low) and math.abs(M.dot(M.unit(low.normal),up))>=AHEAD_FACE_UP then
-        ramp=M.dot(M.sub(low.position,parts[4]),travel)
+    local function motion_known(row)
+        return row.surface_velocity_available==true and row.motion=="measured" and M.vec(row.surface_velocity,50)
     end
-    local face,pressing=nil,nil
+    local low,ramp=decoded.rays[4],nil
+    if usable(low) and motion_known(low) and math.abs(M.dot(M.unit(low.normal),up))>=AHEAD_FACE_UP then
+        local along=M.dot(travel,low.normal)
+        if math.abs(along)>1e-6 then
+            ramp=M.dot(M.sub(M.add(low.position,M.mul(low.surface_velocity,h)),parts[4]),low.normal)/along
+        end
+    end
+    local faces,unknown_motion,moving_face_seen={},false,false
     for i=1,#AHEAD_RAYS do
         local row=decoded.rays[i]
         if usable(row) then
@@ -1764,28 +2171,55 @@ local function ahead(s,frame,body,options,contact)
             -- From the part of the bike in that lane to the face, along the travel and then square to the face.
             local reached=M.dot(M.sub(row.position,parts[i]),travel)
             if math.abs(M.dot(n,up))<AHEAD_FACE_UP and (not under or math.abs(M.dot(n,under))<AHEAD_FACE_UP)
-                and facing>AHEAD_FACING and not (ramp and ramp<reached) then
-                local gap=reached*facing
-                if not face or gap<face.gap then face={gap=gap,normal=n,point=copy(row.position)} end
-                if turning then
-                    local g=s.geometry
-                    local at=M.turn(q,M.sub(g[AHEAD_LANE_PARTS[i]],g.com))
-                    local lane=-M.dot(M.add(mass_velocity,M.cross(turning,at)),n)
-                    pressing=math.max(pressing or lane,lane)
+                and facing>AHEAD_FACING then
+                if not motion_known(row) then unknown_motion=true
+                else
+                    local velocity=row.surface_velocity
+                    -- The bike is forecast one step ahead. Move the measured plane through that same step,
+                    -- along its normal: sliding along a face must not change the gap to it.
+                    local gap=reached*facing-M.dot(velocity,n)*h
+                    local forecast_reached=reached-M.dot(velocity,n)*h/facing
+                    local stationary=M.length(velocity)<=1e-6
+                    moving_face_seen=moving_face_seen or not stationary
+                    if ramp and ramp<forecast_reached then continue end
+                    local closing=-M.dot(M.sub(mass_velocity,velocity),n)
+                    local pressing=closing
+                    if turning then
+                        local at=M.turn(q,M.sub(s.geometry[AHEAD_LANE_PARTS[i]],s.geometry.com))
+                        pressing=math.max(pressing,-M.dot(M.sub(M.add(mass_velocity,M.cross(turning,at)),velocity),n))
+                    end
+                    local face={gap=gap,normal=n,point=M.add(row.position,M.mul(velocity,h)),surface_velocity=copy(velocity),
+                        stationary=stationary,time=frame.time,closing=closing,pressing=pressing}
+                    -- A tyre and bar can press the same face at different speeds. Other faces, or moving
+                    -- surfaces with different velocities, cannot lend their speed to that face's response.
+                    local joined=false
+                    for _,other in ipairs(faces) do
+                        if same_ahead_face(other,face) then
+                            other.gap=math.min(other.gap,gap)
+                            other.pressing=math.max(other.pressing,pressing)
+                            joined=true;break
+                        end
+                    end
+                    if not joined then faces[#faces+1]=face end
                 end
             end
         end
     end
-    if not face then return nil end
-    local closing=-M.dot(mass_velocity,face.normal)
-    local out={gap=face.gap,closing=closing,face=face}
-    pressing=math.max(closing,pressing or closing)
-    if pressing<=0 then return out end
-    local allowed=face.gap>0 and math.sqrt((AHEAD_DECEL*h)^2+2*AHEAD_DECEL*face.gap)-AHEAD_DECEL*h or -AHEAD_REBOUND*pressing
-    if pressing>allowed then out.force=M.mul(face.normal,math.min(body.mass*(pressing-allowed)/h,AHEAD_FORCE)) end
-    return out
+    local out,strongest=nil,-1
+    for _,face in ipairs(faces) do
+        local pressing,force=face.pressing,0
+        if pressing>0 then
+            local allowed=face.gap>0 and math.sqrt((AHEAD_DECEL*h)^2+2*AHEAD_DECEL*face.gap)-AHEAD_DECEL*h or -AHEAD_REBOUND*pressing
+            force=math.clamp(body.mass*(pressing-allowed)/h,0,AHEAD_FORCE)
+        end
+        if force>strongest or force==strongest and face.gap<out.gap then
+            out={gap=face.gap,closing=face.closing,face=face,force=force>0 and M.mul(face.normal,force) or nil}
+            strongest=force
+        end
+    end
+    return out,unknown_motion and "motion" or nil,moving_face_seen
 end
-local function packet(model,companions,h,crash,push)
+local function packet(model,companions,h,crash,push,peg_response)
     if type(model) ~= "table" or model.valid ~= true or not M.vec(model.force) or not M.vec(model.torque)
         or not M.vec(model.hop_impulse) then return nil end
     local torque = crash and M.add(model.torque,crash) or copy(model.torque)
@@ -1800,6 +2234,9 @@ local function packet(model,companions,h,crash,push)
         torque = M.add(torque,request.torque)
     end
     local force,impulse = push and M.add(model.force,push) or model.force,model.hop_impulse
+    if peg_response and (M.length(force)>Grind.force_limit or M.length(torque)>Grind.torque_limit) then
+        return nil,"combined peg force limit"
+    end
     if M.length(force)>40000 or M.length(torque)>4000 or M.length(impulse)>600
         or M.length(M.add(force,M.mul(impulse,1/h)))>40000 then return nil end
     local command = {force=native(force),torque=native(torque)}
@@ -1809,6 +2246,431 @@ local function packet(model,companions,h,crash,push)
         command.impulse,command.impulse_id = native(impulse),model.hop_event_id
     elseif M.length(impulse) ~= 0 then return nil end
     return freeze(command)
+end
+local function invalidate_authored_tricks(s,frame,reason,failure)
+    s.flip,s.flip_done,s.ramp_flip=nil,nil,nil
+    if not s.accepted_barspin then return true end
+    local adapter=s.accepted_barspin
+    local invalidated=invoke(s,adapter.invalidate_support,adapter,frame,reason)
+    if invalidated.current==false or s.stopped then return false end
+    local qualified=invalidated[1] and invalidated.n==3 and invalidated[2]==true and invalidated[3]=="support_invalidated"
+    local status=qualified and invoke(s,adapter.status,adapter) or nil
+    if status and (status.current==false or s.stopped) then return false end
+    if not status or not status[1] or status.n~=2 or type(status[2])~="table" then qualified=false end
+    if not qualified then
+        -- Authored proof is optional to riding. If its own chronology cannot
+        -- be reset, fence those channels until a new Ride instead of turning
+        -- a presentation refusal into a new force or fall stop.
+        local cancelled=invoke(s,adapter.cancel,adapter,failure)
+        if cancelled.current==false or s.stopped then return false end
+        status=invoke(s,adapter.status,adapter)
+        if status.current==false or s.stopped then return false end
+        s.accepted_barspin=nil
+        s.barspin_state=status[1] and status.n==2 and type(status[2])=="table" and status[2].stopped==true and status[2] or nil
+    else s.barspin_state=status[2] end
+    s.barspin_candidate,s.barspin_preview,s.barspin_presentation=nil,nil,nil
+    s.barspin_issue=qualified and reason or failure
+    -- Interrupted support revokes the authored release even when no force command
+    -- can be admitted. It must not leave hands or feet frozen off the bike.
+    if s.pose then
+        local changed=s.pose.barspin~=0 or s.pose.tailwhip~=0 or s.pose.crankflip~=nil or s.pose.trick_roll~=nil or s.pose.trick_pitch~=nil
+        for _,name in ipairs(TRICK_RELEASES) do changed=changed or s.pose[name]~=nil end
+        for name in next,TRICK_TARGETS do changed=changed or s.pose[name]~=nil end
+        if changed then
+            local pose=table.clone(s.pose);pose.barspin=0;pose.tailwhip=0;pose.crankflip=nil;pose.trick_roll=nil;pose.trick_pitch=nil
+            for _,name in ipairs(TRICK_RELEASES) do pose[name]=nil end
+            for name in next,TRICK_TARGETS do pose[name]=nil end
+            s.pose=freeze(pose)
+        end
+    end
+    return true
+end
+-- The air tricks' flights, for the flight line bike_runtime_core writes (air_tricks in status). A flight runs from
+-- the first observed step off the ground to the next one on it, as Input and the trick adapter read support. Its
+-- take-off and landing read the adapter's and Input's counts; the steps between keep only scalars, so a flight
+-- with no hop and no trick input makes no table but Mapping's status read at its landing.
+local NO_TRICKS=freeze({})
+-- R3 leaves the ground 2 steps after its command and a flick the same (bike_physics_tests full_hop).
+local HOP_TAKEOFF_SECONDS=.1
+local function count_change(after,before,name)
+    local a=type(after)=="table" and after[name] or 0
+    local b=type(before)=="table" and before[name] or 0
+    if type(a)~="number" or type(b)~="number" or not (a>=b) then return 0 end
+    return a-b
+end
+-- The adapter's frozen counts and this flight's tricks, read without a status (trick_adapter.lua counts, flight).
+local function adapter_read(s)
+    local adapter=s.accepted_barspin
+    if type(adapter)~="table" or type(adapter.counts)~="function" or type(adapter.flight)~="function" then return nil,nil end
+    local ok,counts=pcall(adapter.counts,adapter)
+    local done,flight=pcall(adapter.flight,adapter)
+    return ok and type(counts)=="table" and counts or nil,done and type(flight)=="table" and flight or nil
+end
+-- Round eighteen: the adapter's landing record for this flight (trick_adapter.lua landing: the air steps each source
+-- decided, the air steps whose path estimate came from a face, and the first path hit's step), copied for the landing
+-- line; nil from an adapter without one.
+local function adapter_landing(s)
+    local adapter=s.accepted_barspin
+    if type(adapter)~="table" or type(adapter.landing)~="function" then return nil end
+    local ok,landing=pcall(adapter.landing,adapter)
+    if not ok or type(landing)~="table" then return nil end
+    local out={}
+    for _,name in ipairs({"flat","path","bound","wheel","face","first_path_step"}) do
+        local v=landing[name]
+        out[name]=type(v)=="number" and v or nil
+    end
+    return out
+end
+-- Input's frozen counts through Mapping's status (ride_input_mapping.lua), which passes Input's own table on.
+local function input_counts(s)
+    local mapping=s.mapping
+    if type(mapping)~="table" or type(mapping.status)~="function" then return nil end
+    local ok,row=pcall(mapping.status,mapping)
+    return ok and type(row)=="table" and type(row.trick_counts)=="table" and row.trick_counts or nil
+end
+local function air_tricks_view(s,last)
+    s.air_tricks=freeze({flights=s.air_flights,landed_mid_turn=s.landed_mid_turn,
+        committed_not_started=s.committed_not_started,input=s.input_counts,adapter=s.air_counts,
+        last_flight=last or (s.air_tricks and s.air_tricks.last_flight)})
+end
+-- Round nineteen (R1-S0): the body cue, what the rider's body is drawn from (rider_body.lua, in Core's pose step), made
+-- on each accepted step from facts Ride already has. It is kept beside the pose (s.body_cue, published as the status's
+-- presentation_body) and never in it: the walk tests' TRACE line hashes the pose's numeric fields, and nothing the
+-- bike is drawn with, the physics or a decision reads the cue. Fields: serial and h, the accepted step's; charge, how
+-- far the hop is charged (Input's preload, 0 to 1); popped, true on the step whose command pops a hop; airborne, the
+-- absence of wheel or load-bearing peg support; air_steps, the accepted air steps so far this flight, and on the first
+-- grounded step after a flight that flight's count; touch_steps, the adapter's safe time left over the step, on an
+-- adopted air step where it has one (nil otherwise: no candidate, the pegs, or no rule knew); vy_touch, on that first
+-- grounded step, the body's least (fastest down) vertical speed over the flight's accepted air steps (R1-S2; it was
+-- the last air step's, which reads the touch already under way); speed, the body's speed along the
+-- bike (either way); pedalling, the kernel's; strength, on the popped step, the hop's (R1-S2).
+local function body_cue(s,sample,body,grounded,model,controls,safe)
+    local h,v=sample.seconds,body.linear_velocity
+    local forward=M.turn(M.normalized(body.orientation),{0,0,1})
+    local speed=math.abs(M.dot(v,forward))
+    local actions=type(controls)=="table" and type(controls.actions)=="table" and controls.actions or nil
+    local preload=actions and actions.preload
+    local cue={serial=sample.serial,h=h,charge=M.finite(preload) and math.clamp(preload,0,1) or 0,
+        popped=model.hop_applied==true,airborne=not grounded,air_steps=0,
+        speed=M.finite(speed) and speed or 0,pedalling=model.pedaling==true}
+    -- R1-S2: the popped hop's strength (Mapping's, 1 for R3 and the flick's for a flick), on the popped step only.
+    if cue.popped then
+        local hop=type(controls)=="table" and controls.hop or nil
+        local strength=type(hop)=="table" and hop.strength or nil
+        cue.strength=M.finite(strength) and math.clamp(strength,0,1) or 1
+    end
+    if not grounded then
+        s.body_air_steps=(s.body_air_steps or 0)+1
+        -- R1-S2: the fastest the body came down over the flight's air steps, not the last one's: on the walker's flights
+        -- the body is already slowing for 4 to 6 steps before the measured rays read the touch (a flat R3 hop peaks at
+        -- -2.82 m/s and its last air step reads -0.76), so the last step's speed would size every landing alike.
+        if M.finite(v[2]) then s.body_air_vy=math.min(s.body_air_vy or v[2],v[2]) end
+        cue.air_steps=s.body_air_steps
+        if M.finite(safe) and safe>=0 and M.finite(h) and h>0 then cue.touch_steps=safe/h end
+    elseif (s.body_air_steps or 0)>0 then
+        cue.air_steps,cue.vy_touch=s.body_air_steps,s.body_air_vy
+        s.body_air_steps,s.body_air_vy=0,nil
+    end
+    return freeze(cue)
+end
+local BALANCE_TUNING=Forces.tuning()
+-- Follow the angle the rider sees, including a changing grade. The old
+-- rate measured the sine of the angle and called even a tip near 90
+-- degrees steady. Give a correction only after a sustained drift and
+-- after the first throw. Releasing or switching wheels needs no prompt.
+local function balance_line(s,sample,lift,model,c,body)
+    local nose=s.nose_manual_active
+    local m=s.balance_meter
+    if not m or m.nose~=nose or sample.time-m.time>2*sample.seconds+1e-6 then
+        m={nose=nose,start=sample.time,time=sample.time,lift=lift,drift=0}
+        s.balance_meter=m
+    end
+    local dt=sample.time-m.time
+    local rate=dt>0 and (lift-m.lift)/dt or 0
+    local way=rate>.03 and 1 or rate<-.03 and -1 or 0
+    m.drift=way*dt+(way*m.drift>0 and m.drift or 0)
+    m.time,m.lift=sample.time,lift
+    local motion=way>0 and "rising" or way<0 and "lowering" or "steady"
+    local amount=nose and c.nose_manual or c.manual
+    local d=nose and model.nose_manual_offset or model.manual_offset
+    local t=BALANCE_TUNING
+    local limit=nose and t.nose_hold_back or t.manual_hold_forward
+    local reach=nose and t.nose_hold_forward or t.manual_hold_back
+    if lift>math.rad(60) or M.finite(d) and d< -limit and way>=0 then
+        motion="tipping"
+    elseif M.finite(d) and M.finite(amount) and amount>0 and c.brake==0 and d<reach
+        and sample.time-m.start>=.75 and math.abs(m.drift)>=.08 and M.length(body.linear_velocity)>=t.manual_min_speed then
+        if way>0 then motion="ease off"
+        elseif d>0 and amount<.95 then motion=nose and "push forward" or "pull back" end
+    end
+    return string.format("%s  %d deg  %s  /  Free balance",nose and "Nose manual" or "Manual",math.round(math.deg(lift)),motion)
+end
+-- Measure the frame's actual heading through touchdown. Unwrap each step
+-- so that crossing north and turns beyond a full revolution both work.
+local function spin_step(s,sample,body)
+    if s.spin_angle==nil then return end
+    local nose=M.turn(M.normalized(body.orientation),{0,0,1})
+    if math.abs(nose[2])>.97 or s.crash or (s.spin_time and sample.time-s.spin_time>.1) then
+        s.spin_angle=nil
+        return
+    end
+    local heading=math.atan2(-nose[1],nose[3])
+    if s.spin_heading then
+        local delta=(heading-s.spin_heading+math.pi)%(2*math.pi)-math.pi
+        s.spin_angle+=delta
+    end
+    s.spin_heading,s.spin_time=heading,sample.time
+end
+-- Like the Invert, pitch the complete rider and bike around a shared pivot.
+-- The measured wheels still own contacts. Only an accepted air step can
+-- start a turn, and it needs enough measured flight left to get upright.
+local function flip_step(s,sample,pose,actions,safe,blocked,rising_front)
+    -- A front tyre can brush the ramp again after R3. Preserve a fresh
+    -- vertical push across that touch only while the rider holds it.
+    local carry=s.ramp_flip
+    if carry and (s.crash or not s.accepted_barspin or sample.time-carry.start>.24
+        or type(actions)~="table" or carry.side and actions.flip_held~=carry.side) then
+        s.ramp_flip=nil
+        carry=nil
+    end
+    if blocked or s.crash or not s.air_time0 or not s.accepted_barspin then
+        if carry and rising_front then carry.touched=true else s.ramp_flip=nil end
+        s.flip,s.flip_done=nil,nil
+        return
+    end
+    local left=M.finite(safe) and safe>=0 and safe or nil
+    local intent=type(actions)=="table" and actions.flip
+    local now=sample.time
+    if carry and (intent==1 or intent==-1) then carry.side=intent end
+    local continued=carry and carry.touched and carry.side and s.air_vy0>0
+    if continued then intent=carry.side end
+    if not s.flip and not s.flip_used and (intent==1 or intent==-1)
+        and left and left>=.55 and (s.air_flip_lift>=2.7 or continued) and now-s.air_time0<=.24 then
+        s.ramp_flip=nil
+        -- When the landing comes up sooner than a full roll, leave a
+        -- little more room for the tyre swinging down ahead of contact.
+        local margin=.05+math.clamp(.66-left,0,.05)
+        s.flip={side=intent,start=now-sample.seconds,finish=now+math.min(.66,left-margin)}
+        s.flip_used=true
+    end
+    local f=s.flip
+    if f then
+        -- A rising landing can shorten the turn. A later estimate must never
+        -- wind it backwards. Leave the last two ticks for the tyre contact.
+        if left then f.finish=math.min(f.finish,now+math.max(0,left-.035)) end
+        local u=math.clamp((now-f.start)/(f.finish-f.start),0,1)
+        local angle=2*math.pi*u
+        if u>=1 then
+            s.flip=nil
+            s.flip_done=f.side>0 and "Frontflip" or "Backflip"
+        else
+            pose.trick_pitch=f.side*(angle-.55*math.sin(angle))
+        end
+    elseif not s.flip_used and left and type(actions)=="table" and M.finite(actions.air_pitch) then
+        -- Gentle nose adjustment away from the lip. Ease out before contact.
+        local blend=math.clamp(math.min(now-s.air_time0,left-.06)/.14,0,1)
+        local previous=s.pose.trick_pitch or 0
+        local limit=math.rad(120)*sample.seconds
+        local desired=math.clamp(actions.air_pitch,-1,1)*math.rad(11)*blend
+        local pitch=previous+math.clamp(desired-previous,-limit,limit)
+        if left<=.035 then pitch=0 end
+        if pitch~=0 then pose.trick_pitch=pitch end
+    end
+end
+-- The turn survives up to two steps of wheel contact (forces.lua
+-- AIR_TURN_TOUCH). Let a kerb interrupt the flight record and scoring
+-- normally, but keep measuring heading until the wheels stay down.
+local SPIN_TOUCH_STEPS=2
+local function flight_step(s,sample,body,grounded)
+    s.flight_touched=nil
+    if s.spin_notice and (not grounded or sample.time>=s.spin_until) then s.spin_notice=nil end
+    if s.trick_notice and (not grounded or s.crash or sample.time>=s.trick_until) then s.trick_notice=nil end
+    if s.spin_pending then
+        if not grounded or s.crash then s.spin_pending=nil
+        elseif sample.time-s.spin_time>=SPIN_TOUCH_STEPS*sample.seconds-2e-6 then
+            s.spin_notice,s.spin_pending=s.spin_pending,nil
+        end
+    end
+    local y=body.center_of_mass[2]
+    if not grounded then
+        if s.air_time0==nil then
+            s.air_time0,s.air_vy0,s.air_top=sample.time,body.linear_velocity[2],y
+            local continuing=s.spin_armed and s.spin_angle and not s.hop_popped_time
+                and sample.time-s.spin_time<=SPIN_TOUCH_STEPS*sample.seconds+2e-6
+            if not continuing then s.spin_heading,s.spin_time,s.spin_angle,s.spin_armed=nil,nil,0,false end
+            s.flip,s.flip_used,s.flip_done=nil,false,nil
+            local popped=s.hop_popped_time
+            s.air_flip_lift=s.air_vy0
+            s.air_side=nil
+            if popped and sample.time-popped>=0 and sample.time-popped<=HOP_TAKEOFF_SECONDS+1e-9 then
+                s.air_side=s.hop_popped_side
+                s.air_hop_kind,s.air_hop_strength,s.air_hop_early=s.hop_popped_kind,s.hop_popped_strength,s.hop_popped_early
+                s.air_hop_back=s.hop_popped_back
+                -- A full hop on a descent clears the road as fast as one on the flat.
+                -- Keep world-up speed for the flight log and the landing estimate.
+                if s.hop_popped_floor and s.air_vy0>0 then
+                    s.air_flip_lift=math.max(s.air_vy0,M.dot(body.linear_velocity,s.hop_popped_floor))
+                end
+                if s.air_hop_kind=="quick" and s.air_hop_strength==1 and s.air_flip_lift>=2.7 then
+                    s.ramp_flip={start=sample.time}
+                end
+                -- The bike's pitch on this take-off sample, nose down negative, in degrees: half of round 16's plaza
+                -- hops were made astride a 0.2 m step, pitched about -12 (the study's modes probe), and the line says
+                -- so (bike_runtime_core.lua flight_line). Read once a flight, for a hop only.
+                local along=M.dot(M.turn(M.normalized(body.orientation),{0,0,1}),M.unit(M.mul(s.force.tuning.gravity,-1)))
+                s.air_hop_pitch=M.finite(along) and math.deg(math.asin(math.clamp(along,-1,1))) or nil
+            else s.air_hop_kind,s.air_hop_strength,s.air_hop_early,s.air_hop_back,s.air_hop_pitch=nil,nil,nil,nil,nil end
+            s.hop_popped_time,s.hop_popped_side,s.hop_popped_floor=nil,nil,nil
+            s.air_counts0,s.air_flight0=adapter_read(s)
+        elseif y>s.air_top then s.air_top=y end
+        spin_step(s,sample,body)
+        return
+    end
+    -- The rise is taken from the last grounded sample, where the hop was made, as bike_physics_tests' full_hop
+    -- measures it: from the first air sample, already 5.7 cm up, a full hop read 0.56 m against its 0.61.
+    local ground_y=s.air_ground_y
+    s.air_ground_y=y
+    if s.air_time0==nil then return end
+    spin_step(s,sample,body)
+    local spin
+    local flip=not s.crash and s.flip_done or nil
+    s.flip,s.flip_done=nil,nil
+    -- A light deliberate nudge turns the bike about ten degrees on a
+    -- flat hop. Leave smaller heading noise out of the landing readout.
+    if s.spin_armed and s.spin_angle and math.abs(s.spin_angle)>=math.rad(5) then
+        spin=math.deg(s.spin_angle)
+        s.spin_notice=string.format("Spin  %d deg %s",math.round(math.abs(spin)),spin<0 and "left" or "right")
+        s.spin_until=sample.time+1.1
+    end
+    if flip then
+        s.spin_notice=spin and (flip.."  +  "..s.spin_notice) or flip
+        s.spin_until=sample.time+1.1
+    end
+    if spin then s.spin_pending,s.spin_notice=s.spin_notice,nil end
+    -- A wheel back on the ground zeroes a turn still going (trick_adapter.lua Model.advance on a grounded sample):
+    -- the last accepted state the adapter reported was still rotating.
+    local mid=s.barspin_state~=nil and s.barspin_state.rotation_reserved==true
+    if mid then s.landed_mid_turn+=1 end
+    local counts,tricks=adapter_read(s)
+    local before,input=s.input_counts,input_counts(s)
+    if input then s.input_counts=input end
+    local counts0,flight0=s.air_counts0,s.air_flight0
+    s.air_counts=counts or s.air_counts
+    -- The adapter empties its list at the take-off's adopt, after flight0 was read, so an empty list is this flight
+    -- having none: taken by identity alone, a quiet flight after a trick flight was given a record and a line.
+    if tricks==nil or #tricks==0 or rawequal(tricks,flight0) then tricks=NO_TRICKS end
+    local trick_input=not rawequal(counts,counts0) or tricks~=NO_TRICKS
+        or count_change(input,before,"fired")>0 or count_change(input,before,"held")>0
+    if s.air_hop_kind~=nil or trick_input or spin or flip then
+        local started=count_change(counts,counts0,"started_barspin")+count_change(counts,counts0,"started_tailwhip")
+            +count_change(counts,counts0,"started_one_hander")+count_change(counts,counts0,"started_one_footer")
+            +count_change(counts,counts0,"started_crankflip")+count_change(counts,counts0,"started_no_hander")
+            +count_change(counts,counts0,"started_invert")
+        local too_late,busy=count_change(counts,counts0,"too_late"),count_change(counts,counts0,"busy")
+        local unprimed=count_change(counts,counts0,"unprimed")
+        -- Selections Input sent that no channel started and no refusal counted: lost unseen, as a pulse on a step
+        -- whose command was not admitted, or on a sample the adapter never previewed (a peg candidate).
+        local not_started=math.max(0,count_change(input,before,"committed")-started-too_late-busy-unprimed)
+        s.committed_not_started+=not_started
+        s.air_flights+=1
+        -- Project the actual displacement onto the rider's right at take-off.
+        -- A turn in the air must not rotate the axis used to measure the hop.
+        local side=s.air_side
+        air_tricks_view(s,freeze({number=s.air_flights,air=sample.time-s.air_time0,
+            spin_degrees=spin,flip=flip,
+            rise=ground_y and s.air_top-ground_y or nil,
+            across=side and M.dot(M.sub(body.center_of_mass,side.origin),side.right) or nil,
+            up=s.air_vy0,hop=s.air_hop_kind or "none",hop_strength=s.air_hop_strength,tricks=tricks,
+            too_late=too_late,no_modifier=count_change(input,before,"no_modifier"),
+            unbuilt=count_change(input,before,"unbuilt"),same=count_change(input,before,"same"),busy=busy,
+            unprimed=unprimed,invalidated=count_change(counts,counts0,"invalidated"),not_started=not_started,
+            mid_turn=mid and 1 or 0,
+            -- Slice 2: the early hop's age (input.lua hop_early_seconds), the landing manuals and early tricks Input
+            -- counted, and the poses the adapter let go by themselves; a count a side does not have reads 0.
+            hop_early=s.air_hop_early,land_manual=count_change(input,before,"land_manual"),
+            early=count_change(input,before,"early"),released=count_change(counts,counts0,"released"),
+            -- Slice 3: the m/s an early or landing R3 hop got back (forces.lua hop_give_back, 0 for any other hop)
+            -- and the bike's pitch on the take-off sample in degrees; both nil for a flight with no hop.
+            hop_give_back=s.air_hop_back,takeoff_pitch=s.air_hop_pitch,
+            -- Round 18: the flight's air steps by what the landing rays had (landing_count), for the landing line
+            -- written beside the flight line; nil when no air step reached them. The flight line does not read it.
+            landing_rays=s.landing_rays and table.clone(s.landing_rays) or nil,
+            -- and the adapter's sources for those steps, read before this touch step's adopt (adapter_landing).
+            landing_decided=adapter_landing(s)}))
+        s.flight_touched=s.air_tricks.last_flight
+    elseif mid then air_tricks_view(s) end
+    s.air_time0,s.air_counts0,s.air_flight0,s.landing_rays=nil,nil,nil,nil
+end
+-- The record is made before the adapter adopts the touch step, and that adopt marks a turn still re-gripping
+-- "late" (trick_adapter.lua). Read after it on the same step, the list is taken whole: without this a turn the
+-- adapter called late went to the log as "caught". A touch step whose command was not admitted keeps the record.
+local function flight_touch(s,sample)
+    local last=s.flight_touched
+    s.flight_touched=nil
+    if last==nil or not s.air_tricks or not rawequal(s.air_tricks.last_flight,last) then return end
+    local _,tricks=adapter_read(s)
+    if type(tricks)~="table" or #tricks~=#last.tricks then return end
+    if not rawequal(tricks,last.tricks) then
+        local record=table.clone(last)
+        record.tricks=tricks
+        air_tricks_view(s,freeze(record))
+    end
+    -- Name the linked moves after the catch verdict, without awarding a
+    -- landing. The score still depends on the measured ride-out.
+    if s.crash then return end
+    local notice
+    if last.too_late>0 then
+        notice=#tricks>0 and "Start the next trick sooner" or "Start the trick sooner"
+    elseif last.busy>0 then
+        notice="Let the first trick finish"
+    elseif #tricks>=2 or #tricks==1 and (last.flip or last.spin_degrees) then
+        local names={}
+        for _,move in ipairs(tricks) do
+            if type(move)~="table" or type(move.name)~="string" then return end
+            if move.outcome~="caught" and move.outcome~="done" then
+                notice="Start the trick sooner"
+                break
+            end
+            names[#names+1]=move.name
+        end
+        notice=notice or table.concat(names," + ")
+    end
+    s.trick_notice,s.trick_until=notice,sample.time+1.3
+end
+-- A low kerb can leave both tyres clear for two ticks between rolling
+-- off the rear wheel and picking up the front. Require the measured step
+-- down before the gap, then two consecutive contacts on the lower road.
+-- A lip, rail, bounce or deep wheel correction breaks this sequence.
+local function kerb_phase(s,body,contact,front_only,tilt,roll,rail)
+    local steps=s.kerb_steps
+    s.kerb_steps=nil
+    local vy=body.linear_velocity[2]
+    -- On the 20 cm kerb by the crossing, a measured drop of 20.01 cm
+    -- tipped the bike to 11.34 degrees before the front tyre settled.
+    -- Allow a millimetre of ray error and the pitch of the wheelbase.
+    if rail or s.crash or tilt>=13 or math.abs(roll)>=1 or vy>=0 or vy< -1.5 then return end
+    local front,rear=contact.samples[1],contact.samples[2]
+    if front.contact.status~="hit" or rear.contact.status~="hit" or front.ray_point or rear.ray_point
+        or front.contact.normal[2]<.98 or rear.contact.normal[2]<.98 then return end
+    local drop=rear.contact.point[2]-front.contact.point[2]
+    if contact.grounded and not front_only and front.separation>.005 and drop>=.04 and drop<=.201 then
+        s.kerb_steps=0
+        return
+    end
+    if not steps or math.abs(drop)>.04 or front.separation>.20 or rear.separation>.20 then return end
+    local left=M.turn(M.normalized(body.orientation),{1,0,0})
+    if math.abs(M.dot(body.linear_velocity,left))>=1.8 then return end
+    if not contact.grounded then
+        if steps>=0 and steps<8 then
+            s.kerb_steps=steps+1
+            return "gap"
+        end
+    elseif steps>0 then
+        s.kerb_steps=-1
+        return "touch"
+    elseif steps==-1 then
+        return "settled"
+    end
 end
 local function observe(s,source_frame,raw,context)
     if not ACTIVATION_QUALIFIED or s.stopped then return end
@@ -1901,6 +2763,7 @@ local function observe(s,source_frame,raw,context)
         serial=sample.serial,time=sample.time,seconds=sample.seconds,body=body,sample=sample,source=model_source,
         owner={body_handle=s.body,lease_handle=model_source.lease_handle},gates={focused=true,menu_open=false},
         now_ms=s.now,active=true,loaded=true,telemetry=copy(context.telemetry),observed=copy(context.observed)})
+    s.grind_state={active=false,phase="none",reason="awaiting_acceptance",native_grind=false,wheel_grounded=false}
     local authored_steer=s.pose.steer
     local plan,centers=wheel_plan(frame,s.geometry,s.force.tuning.gravity,s.wheel_probe_extra,authored_steer)
     if not plan then stop(s,"authored wheel geometry unavailable");return end
@@ -1915,29 +2778,48 @@ local function observe(s,source_frame,raw,context)
     if not contacted[1] or contacted.n~=2 or not contacted.current or s.stopped then stop(s,"contact decode unavailable");return end
     local contact,issue=wheel_contacts(s,frame,contacted[2],centers,s.geometry)
     if not contact then stop(s,issue);return end
+    -- THE GROUNDED CLEAR. The user allowed the Invert's drawn roll in the air only ("Yes, in the air"): on a step the
+    -- wheels measure grounded the drawing is the physics, whatever then happens to the step's command. Made here,
+    -- before anything below can return, because a refused, backpressured or candidate-less step keeps s.pose, and
+    -- without this a touch on such a step drew the bike laid over on the ground. Every later return either keeps
+    -- this cleared pose or stops; the pose built further down for a grounded step takes no roll either. A step with
+    -- no roll pays one table read.
+    if contact.grounded and (s.pose.trick_roll~=nil or s.pose.trick_pitch~=nil) then
+        local pose=table.clone(s.pose);pose.trick_roll=nil;pose.trick_pitch=nil
+        s.pose=freeze(pose)
+    end
     local fallen,fall_limit=fall(s,body,tilt,contact)
     if fallen then
         stop(s,string.format("measured tilt %.1f deg over the %d deg Ride stop",fallen,fall_limit));return
     end
+    -- Which of this step's optional batches were asked for, whatever came back: the landing batch below may only
+    -- take a slot that leaves the ahead batch its own (LANDING_BATCH_ROOM).
+    local tripped,pegged=false,false
     if category_lane then
         -- The tripwire is cast on the first wheel batch and then every
-        -- TRIPWIRE_EVERY measured epochs (S1b in game: 0.34 ms a batch). A
-        -- refusal still stops Ride before any model or command; in between it
-        -- lags by one epoch (16.7 ms at 60 Hz, 5 cm at the S1 3 m/s cap), and
-        -- the support record says so.
+        -- TRIPWIRE_EVERY measured epochs. Only a clear query qualifies authored
+        -- catch and landing facts, including its one-epoch cache. A hit or an
+        -- unread query revokes that proof while the wheel lane may keep riding.
         local since=s.tripwire_serial and Identity.bounded_delta(sample.serial,s.tripwire_serial,TRIPWIRE_EVERY-1)
         if since and since>0 then
-            contact.support.actor_tripwire="authored_rider_crossings_clear_previous_epoch_v1"
+            contact.support.actor_tripwire=s.tripwire_clear and "authored_rider_crossings_clear_previous_epoch_v1"
+                or "authored_rider_crossings_not_clear_previous_epoch_v1"
         else
-            -- Something beside the rider is scenery to ride past. The wheel lane's own answer decides support.
-            rider_tripwire(s,frame,query_options)
-            s.tripwire_serial=sample.serial
-            contact.support.actor_tripwire="authored_rider_crossings_clear_v1"
+            -- Scenery need not stop the wheel force path, but only a complete
+            -- clear crossing may qualify this frame or the next frame's cache.
+            tripped=true
+            local clear,why=rider_tripwire(s,frame,query_options)
+            if s.stopped then return end
+            s.tripwire_serial,s.tripwire_clear=sample.serial,clear==true
+            contact.support.actor_tripwire=clear==true and "authored_rider_crossings_clear_v1"
+                or why=="rider tripwire hit" and "authored_rider_crossings_hit_v1"
+                or "authored_rider_crossings_unavailable_v1"
         end
+        if not s.tripwire_clear and not invalidate_authored_tricks(s,frame,"actor_support_continuity_lost","actor_support_history_unavailable") then return end
     end
     s.ahead=nil
-    -- Contact diagnostics exist only after the complete wheel binding and,
-    -- where required, the independent rider tripwire have passed.
+    -- Wheel diagnostics follow the complete wheel binding. The independent
+    -- tripwire marker separately says whether authored actor proof is clear.
     s.metrics_step.contact={serial=sample.serial,body_height=body.center_of_mass[2],
         front_hit=contact.samples[1].contact.status=="hit",rear_hit=contact.samples[2].contact.status=="hit",
         front_separation=contact.samples[1].separation,rear_separation=contact.samples[2].separation,
@@ -1946,25 +2828,78 @@ local function observe(s,source_frame,raw,context)
     s.metrics_step.measured_rear_hit=contact.samples[2].contact.point
     s.metrics_step.measured_rear_normal=contact.samples[2].contact.normal
     curb_strike(s,body,contact)
+    -- Wheel support already owns ordinary rolling. Airborne peg checks use
+    -- the one remaining batch beside wheel, rider and ahead queries; the
+    -- wheel fallback has spent that allowance and cannot borrow another.
+    local peg_facts
+    if not contact.grounded and not s.crash and s.wheel_rereads==rereads then
+        local peg_plan=GrindProbe.plan(frame,s.pose)
+        if peg_plan then
+            pegged=true
+            local queried=invoke(s,s.api.probe_batch,sample.epoch,peg_plan.rays,query_options)
+            if queried.current==false or s.stopped then return end
+            if queried[1] and queried.n==2 then
+                local decoded=invoke(s,s.contact.decode,frame,peg_plan.rays,queried[2])
+                if decoded.current==false or s.stopped then return end
+                if decoded[1] and decoded.n==2 then peg_facts=GrindProbe.decode(peg_plan,decoded[2]) end
+            end
+        end
+    end
+    local peg_supported=GrindProbe.supported(peg_facts,frame)
+    local peg_candidate=peg_facts~=nil and peg_facts.available and peg_facts.pair~=nil
+    -- Peg candidates interrupt the authored air interval. Observe that boundary
+    -- without advancing a trick, so leaving the rail cannot keep old releases
+    -- or strand the next preview behind a permanent body-serial gap.
+    if peg_candidate and not invalidate_authored_tricks(s,frame,"peg_support_interrupts_air_tricks","peg_support_history_unavailable") then return end
+    -- The landing rays (landing_step), read by the trick adapter as contact.landing. Not on a step whose wheels took
+    -- the slow path, which may have spent the serial's batches; never on the ground, where the last cast is dropped.
+    if not contact.grounded and not s.crash and s.wheel_rereads==rereads and category_lane then
+        -- The decoded wheel batch wheel_contacts read (its binding held there: 2 rows), for each row's native status.
+        local wheel_rays=contacted[2].rays
+        local landing=landing_step(s,frame,sample,body,centers,query_options,
+            1+(tripped and 1 or 0)+(pegged and 1 or 0)<=LANDING_BATCH_ROOM,
+            freeze({wheel_rays[1].status=="clear",wheel_rays[2].status=="clear"}))
+        if landing==nil then return end
+        contact.landing=landing
+        landing_count(s,landing)
+    elseif contact.grounded then s.landing_last=nil
+    elseif category_lane then landing_count(s,nil) end
     -- The frame is frozen whole, so a shallow copy shares everything in it.
     local enriched=table.clone(frame)
     -- contact is complete here and only read from now on (the fold and the
     -- kernel copy what they change), so it is frozen in place.
     enriched.contact,enriched.support=freeze(contact),detached(contact.support)
     frame=freeze(enriched)
+    -- The front wheel alone on the ground, as in a nose-first landing: Input cannot pop an early hop there (input.lua
+    -- hop_early_seconds). Off a 35 degree, 0.5 m kicker at 6 m/s the bike comes down 39 degrees nose down on its
+    -- front wheel, and a hop sent there threw it over the bars (tilt 155 degrees, the Ride stop).
+    local rear_sample=contact.samples[2]
+    local front_only=contact.grounded==true and not (type(rear_sample)=="table" and type(rear_sample.contact)=="table"
+        and Forces.eligible_support(frame.body,rear_sample,.005,.10))
+    local front_first=s.front_only
+    s.front_only=front_only
+    local kerb=kerb_phase(s,body,contact,front_only,tilt,roll,peg_supported or peg_candidate)
     if input_frame then
         table.remove(s.input_queue,1)
         s.input_consumed+=1
         metrics_report(s,model_source)
-        local mapped=invoke(s,s.mapping.observe,s.mapping,input_frame,{grounded=contact.grounded,
-            focused=true,menu_open=false,rotation_reserved=false})
+        -- Only let a held R3 follow a front-first touch on two measured
+        -- tyres, nearly upright and below the sideways skid threshold.
+        local pair=false
+        if front_first and contact.grounded and not front_only and not peg_supported and not s.crash and tilt<10
+            and Forces.eligible_support(body,contact.samples[1],.005,.10) then
+            local left=M.turn(M.normalized(body.orientation),{1,0,0})
+            pair=math.abs(M.dot(body.linear_velocity,left))<1.8
+        end
+        local mapped=invoke(s,s.mapping.observe,s.mapping,input_frame,{grounded=contact.grounded,hop_supported=peg_supported,
+            front_only=front_only,paired_hop=pair,kerb=kerb,focused=true,menu_open=false,rotation_reserved=false})
         if not mapped[1] or mapped.n~=2 or not mapped.current or s.stopped or type(mapped[2])~="table" then
             stop(s,"input mapping unavailable");return
         end
         s.model_source=detached(model_source)
     end
     local controlled=invoke(s,s.mapping.controls,s.mapping,{physics_epoch=sample.epoch,h=sample.seconds,
-        grounded=contact.grounded,rotation_reserved=false})
+        grounded=contact.grounded,hop_supported=peg_supported,front_only=front_only,rotation_reserved=false})
     local controls=controlled[1] and controlled.n==2 and controlled[2] or nil
     if not controlled.current or s.stopped then return end
     if type(controls)~="table" or controls.valid~=true or controls.submission_allowed~=true then
@@ -1981,13 +2916,13 @@ local function observe(s,source_frame,raw,context)
     -- its earlier projection. Remember its owner before consuming receipts.
     local hop_owned=controls.hop and accepted_hop_owner(s,controls.hop.id) or false
     if controls.hop and (s.hop_policy=="suppress"
-        or s.hop_policy=="grounded_once" and not contact.grounded and not hop_owned) then
+        or s.hop_policy=="grounded_once" and not contact.grounded and not peg_supported and not hop_owned) then
         local id=controls.hop.id
         if not suppress_hop(s,id) then return end
         -- Refresh the same pure action projection after local retirement. No
         -- source observation, body step, force receipt or native hop is made.
         local refreshed=invoke(s,s.mapping.controls,s.mapping,{physics_epoch=sample.epoch,h=sample.seconds,
-            grounded=contact.grounded,rotation_reserved=false})
+            grounded=contact.grounded,hop_supported=peg_supported,front_only=front_only,rotation_reserved=false})
         local next_controls=refreshed[1] and refreshed.n==2 and refreshed[2] or nil
         if not refreshed.current or s.stopped or type(next_controls)~="table" or next_controls.valid~=true
             or next_controls.submission_allowed~=true or next_controls.physics_epoch~=sample.epoch
@@ -2008,6 +2943,7 @@ local function observe(s,source_frame,raw,context)
     if not companions then stop(s,companion_issue);return end
     if s.stopped then return end
     s.model_steps+=1
+    flight_step(s,sample,body,contact.grounded)
     s.trick_status=companions.trick and companions.trick.issue or companions.trick_fallback
     if companions.trick_fallback then s.trick_fallbacks+=1 end
     s.alignment_status=companions.alignment and companions.alignment.status or nil
@@ -2015,7 +2951,7 @@ local function observe(s,source_frame,raw,context)
     -- This new path observes the already qualified ray frame before the gate,
     -- while the existing companions above retain their observed-step policy.
     -- It changes no accepted trick state until the command is admitted below.
-    if s.accepted_barspin then
+    if s.accepted_barspin and not peg_candidate then
         local prepared=invoke(s,s.accepted_barspin.preview,s.accepted_barspin,frame,controls.actions)
         if prepared.current==false or s.stopped then return end
         local value=prepared[1] and type(prepared[2])=="table" and prepared[2] or nil
@@ -2026,7 +2962,8 @@ local function observe(s,source_frame,raw,context)
     -- Every coherent observed model step happens before the command gate.
     poll_pending(s,frame,contact,authored_steer)
     if s.stopped or s.unknown then return end
-    s.backpressure=command_backpressure(s)
+    local behind_queued
+    s.backpressure,behind_queued=command_backpressure(s,sample.serial)
     if s.backpressure then
         -- This measured step is visible but uncommanded. Never replay it or
         -- advance a force preview as though a packet had been accepted.
@@ -2041,13 +2978,20 @@ local function observe(s,source_frame,raw,context)
         s.continuity_pending=false;s.continuity_invalidations+=1
     end
     local force_controls=copy(controls.force_controls)
+    force_controls.manual_unassisted=s.manual_unassisted
     -- Going over the bars the rider lets go of everything: the front is left to the ordinary spring and the crash
     -- torque, never held up by a manual. The stick is let go too, or the nose manual's air hold could keep the
-    -- bike's angle while it goes over the bars.
+    -- bike's angle while it goes over the bars, and the kernel is told, so the air turn does not stop the bike's
+    -- turn as a rider letting go of the stick would (forces.lua air_turn_rate).
     if s.crash then
         force_controls.pedal,force_controls.manual,force_controls.nose_manual,force_controls.nose_manual_held=0,0,0,false
+        force_controls.air_yaw,force_controls.crash=0,true
     end
-    force_controls.rotation_reserved=force_controls.rotation_reserved or companions.rotation_reserved==true
+    -- Bars and tail rotate relative to the frame. Keep their joint reservation
+    -- through the catch, but let the left stick turn and brake the whole bike.
+    -- A companion that controls body rotation still has priority.
+    force_controls.trick_rotation=companions.rotation_reserved==true
+    force_controls.rotation_reserved=force_controls.rotation_reserved or force_controls.trick_rotation
         or (s.barspin_preview~=nil and s.barspin_preview.requests.rotation_reserved==true)
     -- Solve from the state this command will act on. Accepted commands
     -- younger than InFlight.VISIBLE_STEPS are not in the sample yet; fold them in first.
@@ -2075,9 +3019,14 @@ local function observe(s,source_frame,raw,context)
     -- Faces ahead of the forecast. One batch more, but not on a step whose wheels already took the slow path:
     -- a serial allows four.
     local looked=s.wheel_rereads==rereads
-    local unread
-    if looked then s.ahead,unread=ahead(s,frame,folded[2],query_options,contact) end
+    local unread,moving_face_seen
+    if looked then s.ahead,unread,moving_face_seen=ahead(s,frame,folded[2],query_options,contact) end
     if s.stopped then return end
+    -- Cached holds have a stationary point. Fresh motion, or a face whose motion is unknown, cannot keep one.
+    if unread=="motion" or moving_face_seen then
+        s.ahead_stall=nil
+        if s.crash then s.crash.face=nil end
+    end
     -- Brought to rest at a face in a nose manual, the rider stalls there on the brakes while the rear comes down. The
     -- body is rigid, so as it levels about the front hub held at the face its centre of mass has to go back .34 m, the
     -- rider's weight going back over the bike, and the push that does that left it rolling back at 1.2 to 1.5 m/s once
@@ -2090,7 +3039,7 @@ local function observe(s,source_frame,raw,context)
     do
         local b,g=folded[2],s.geometry
         local q=M.normalized(b.orientation)
-        if not s.crash and s.nose_manual_active and s.ahead and s.ahead.force and s.ahead.gap<=AHEAD_STALL_GAP
+        if not s.crash and s.nose_manual_active and s.ahead and s.ahead.face.stationary and s.ahead.force and s.ahead.gap<=AHEAD_STALL_GAP
             and math.abs(M.dot(b.linear_velocity,M.turn(q,{0,0,1})))<AHEAD_STALL_SPEED then
             s.ahead_stall=s.ahead_stall or {face=s.ahead.face,steps=0}
         end
@@ -2116,14 +3065,22 @@ local function observe(s,source_frame,raw,context)
         end
     end
     local closing_face=s.ahead~=nil and s.ahead.closing>0
-    if s.ahead and s.ahead.force and s.ahead.closing>=HIT_DROP then s.ahead_hit=math.max(s.ahead_hit or 0,s.ahead.closing)
-    elseif looked and not unread and not closing_face then s.ahead_hit=nil end
+    if s.ahead and s.ahead_hit_face and not same_ahead_face(s.ahead_hit_face,s.ahead.face) then
+        s.ahead_hit,s.ahead_hit_face=nil,nil
+    end
+    if s.ahead and s.ahead.force and s.ahead.closing>=HIT_DROP then
+        s.ahead_hit=math.max(s.ahead_hit or 0,s.ahead.closing)
+        s.ahead_hit_face=s.ahead.face
+    elseif looked and not unread and not closing_face then s.ahead_hit,s.ahead_hit_face=nil,nil
+    elseif s.ahead and s.ahead_hit then s.ahead_hit_face=s.ahead.face end
     if s.ahead_hit and not s.crash and closing_face and s.ahead.gap<AHEAD_PEDAL_GAP then
         local forward=M.turn(M.normalized(body.orientation),{0,0,1})
-        s.crash={speed=s.ahead_hit,steps=0,way=M.dot(body.linear_velocity,forward)<0 and -1 or 1,face=s.ahead.face}
+        s.crash={speed=s.ahead_hit,steps=0,way=M.dot(body.linear_velocity,forward)<0 and -1 or 1,
+            face=s.ahead.face.stationary and s.ahead.face or nil}
         -- The rider lets go from this first step too, as for a crash already running. Set after that was done
         -- above, the step still sent the manual that holds the front up.
         force_controls.pedal,force_controls.manual,force_controls.nose_manual,force_controls.nose_manual_held=0,0,0,false
+        force_controls.air_yaw,force_controls.crash=0,true
     end
     -- Going over the bars tips the rays off the face. The tyre jammed at it stops the bike there: its travel
     -- along the ground is taken out while it is near the face, and only that, so it still falls.
@@ -2141,20 +3098,100 @@ local function observe(s,source_frame,raw,context)
     if s.metrics_step.contact and s.ahead then
         s.metrics_step.contact.ahead_gap,s.metrics_step.contact.ahead_closing=s.ahead.gap,s.ahead.closing
     end
-    local preview=invoke(s,s.force.preview,s.force,sample.seconds,folded[2],s.wheels,folded[3],force_controls)
+    local peg_controls=copy(force_controls)
+    if s.crash then peg_controls.enabled=false end
+    -- With the hop taken away the give-back goes too: Stage refuses a true with no hop (invalid_hop_give_back).
+    if hop_owned then
+        peg_controls.hop_event_id,peg_controls.hop_strength,peg_controls.hop_side=0,0,0
+        peg_controls.hop_give_back=false
+    end
+    local grind_result,grind_candidate=s.grind:preview(frame,peg_facts,folded[2],peg_controls,contact.grounded)
+    local peg_response=grind_result.valid and (grind_result.active or grind_result.hop_applied)
+    local force_samples=folded[3]
+    if peg_response then
+        -- Pegs own this contact. The tire solver sees no wheel support and
+        -- cannot add its separate landing cushion or air steering to it.
+        force_samples={{contact={status="clear"}},{contact={status="clear"}}}
+        force_controls.pedal,force_controls.brake,force_controls.steer=0,0,0
+        force_controls.manual,force_controls.nose_manual=0,0
+        force_controls.manual_held,force_controls.nose_manual_held=false,false
+        force_controls.air_yaw,force_controls.ground_pump=0,0
+        force_controls.rotation_reserved=true
+        -- Keep measured contact ownership separate from the raw/operator rotation flag.
+        force_controls.contact_rotation_reserved=true
+        force_controls.hop_event_id,force_controls.hop_strength,force_controls.hop_give_back=0,0,false
+        force_controls.hop_side=0
+    end
+    -- The steps this command stands for: itself, and the step before it when that one had no command. This is
+    -- now the fallback. On a runtime whose inbox holds two commands (inbox_depth 2, command_backpressure above) a
+    -- command goes on every step whichever way the frame runs, and this is 1 throughout: that is what
+    -- ride_fall_tests' model of that inbox shows, and what game trials t21 and t22 (2026-11-14) showed on such a
+    -- runtime: the trial copy's count of commands standing for two steps read 0 on every 120-step line of all ten
+    -- rides, the four that sent each command behind a queued one included. This still counts on a runtime whose
+    -- inbox holds one, where some rides go every other step, and on either for a single step that went unsent.
+    -- On an inbox of one, in some rides the receipt of the last command still reads queued when this tick reads
+    -- the next sample; the gate above then sends nothing (native_inbox_queued), every second step goes without a
+    -- command, and each command's force acts for one step in two. In game t14 (2026-11-14) the third ride ran
+    -- like that from its mount: its commands came 30 a second where the first two rides' came 60, A gave 1.1
+    -- m/s2 where it gave 2.2 to 2.4, and the bike, hands off, rolled over at 0.46 a second and fell 13.6 s after
+    -- the mount.
+    -- What the game has shown with command_steps, the same day. In t18 two rides of seven ran like that from
+    -- mount to end: 60 commands in every 120 samples, each applied a step after it was made, and no tick that saw
+    -- two body steps, so the step without a command is this gate's and not a slow tick's. Both stood hands off,
+    -- 12.5 and 13 s, with no lean. One press of A for a second took the second from a standstill, 0.08 to 2.27
+    -- m/s. A later press of 2 s, on ground rising 2.7 to 8.8 percent and after a drop in speed the log does not
+    -- explain, gave only about 0.7 m/s2. Stopped leaning 0.18, full lock held for the first 1.5 s, it was back
+    -- to 0.01 in 6 s, where a ride with a command every step in the same trial came back from 0.11 in 1 s:
+    -- slower, and the log does not say why. Of the five rides with a command every step two went through pedal,
+    -- full-lock turn and brake; one was knocked down standing and two hit something before the brake. In t19,
+    -- on the committed files, one more ride ran every other step, 26 s from its mount to an explicit return, and
+    -- the cause was seen directly: in such a ride no synchronizer call comes between the clock edge and the tick.
+    -- That ride had two more clean presses of A from a standstill, 0.08 to 1.77 m/s in 1 s up a 7 percent rise
+    -- and 0.08 to 3.39 m/s in 2 s up an 8 percent rise, and a full-lock turn up the same rise: held 1.5 s from
+    -- 2.98 m/s, it swung the heading about 58 degrees and took the speed down to 0.20 m/s, the y of the bike's
+    -- left axis reading 0.10, 0.19 and then 0.03 on the log's half-second lines. (Coasting up that rise after
+    -- the first press the bike lost 0.8 m/s a second, 1.77 to 0.16 m/s in 2 s.)
+    -- Not seen in game in a ride that runs every other step: B above a standstill (both trials pressed it
+    -- stopped), a turn entered above 3 m/s, and the crash torque for both steps, which is newer than both trials.
+    -- The kernel takes the rider's couple on the ground, the pedal and the brake twice for such a command
+    -- (forces.lua command_steps), and Ride the crash torque (crash_torque above). Nothing else: air drag, the
+    -- pump, a stop's or a kerb's push, the pegs' force and the air turn still act one step in two there.
+    -- Known in that harness and left as they are. A coasting full-lock weave loses speed faster than with a
+    -- command every step, the cause not found: from 5 m/s over 6 s, 1.45 times the speed with the stick flipped
+    -- every 2 s and 1.96 times every second, and flipped every half or quarter second the bike is stopped after
+    -- 6 s or 4 s, where the other still rolls at 3.2 and 3.8 m/s; from 7.5 m/s flipped every second it is
+    -- stopped after 14 s, and from 3 m/s it is at 0.17 m/s after 6 s; at half lock, 1.0 to 1.4 times. A hop
+    -- popped from a manual has its one-step shove counted twice and kept to ForceStage's 2000 N*m, and lands a
+    -- few degrees flatter. Pedalling into a wall goes about 6 cm deeper, the pedal counted twice and the stop's
+    -- push once. A glancing hit can end differently (crash_torque above).
+    -- Two samples from the last accepted command any other way count the same: after a command the SDK refused,
+    -- or on a tick that saw two body steps, which neither trial showed. Three or more are a hitch, and count once.
+    do
+        local gap=s.commanded_serial and Identity.bounded_delta(sample.serial,s.commanded_serial,64)
+        force_controls.command_steps=gap==2 and 2 or 1
+    end
+    local preview=invoke(s,s.force.preview,s.force,sample.seconds,folded[2],s.wheels,force_samples,force_controls)
     local model,candidate=preview[2],preview[3]
     if not preview[1] or preview.n~=3 or not preview.current or s.stopped or type(candidate)~="table" then
         stop(s,"force preview unavailable");return
+    end
+    if peg_response and type(model)=="table" and model.valid==true then
+        model=table.clone(model)
+        model.force=M.add(model.force,grind_result.force)
+        model.torque=M.add(model.torque,grind_result.torque)
+        model.hop_impulse=copy(grind_result.hop_impulse)
+        model.hop_applied=grind_result.hop_applied;model.hop_event_id=grind_result.hop_event_id
     end
     -- A kerb's push rides with a stop's, added to it: both are the world taking speed off the bike.
     local push=s.ahead and s.ahead.force
     local curb,curb_paid=curb_push(s,folded[2],sample.seconds)
     if curb then push=push and M.add(push,curb) or curb end
-    local command=packet(model,companions,sample.seconds,s.crash and crash_torque(s,body) or nil,push)
+    local command,packet_issue=packet(model,companions,sample.seconds,
+        s.crash and crash_torque(s,body,force_controls.command_steps,type(model)=="table" and model.torque) or nil,push,peg_response)
     if not command then -- Name the ForceStage refusal and the unsent magnitudes.
         local d=type(model)=="table" and (type(model.diagnostic)=="table" and model.diagnostic or model) or {}
         local b=folded[2]
-        local why=type(model)=="table" and tostring(model.issue) or "no model"
+        local why=packet_issue or (type(model)=="table" and tostring(model.issue) or "no model")
         force_refusal(s,why,d,sample,body,b,contact)
         if M.vec(d.force) and M.vec(d.torque) then why..=string.format(" |F| %.0f N |T| %.0f N*m",M.length(d.force),M.length(d.torque)) end
         if M.vec(b.linear_velocity) and M.vec(b.angular_velocity) then
@@ -2168,8 +3205,16 @@ local function observe(s,source_frame,raw,context)
     local wheels=wheel_copy(model.wheels,s.wheels)
     if not wheels then stop(s,"bounded wheel model unavailable");return end
     local pose,ground,motion=presentation(s.pose,model,wheels,sample.seconds,contact.samples,s.geometry,body.orientation,
-        M.unit(M.mul(s.force.tuning.gravity,-1)),s.drawn_ground,s.drawn_motion)
+        M.unit(M.mul(s.force.tuning.gravity,-1)),s.drawn_ground,s.drawn_motion,body,centers)
     if not pose then stop(s,"bounded presentation model unavailable");return end
+    if peg_response then
+        -- Preserve the exact fork/frame articulation that the fresh rays
+        -- measured. The body's measured rotation still moves the whole bike.
+        for _,name in ipairs({"steer","barspin","tailwhip","crankflip","movement_bike_pitch","movement_bike_roll",
+            "movement_bike_lift","movement_bike_shift","movement_bike_normal"}) do pose[name]=s.pose[name] end
+        -- Not the Invert's roll: on the pegs the drawing is the physics, as on the wheels.
+        pose.trick_roll=nil
+    end
     local p={serial=sample.serial,time=sample.time,seconds=sample.seconds,submitted_at=s.now,
         hop_id=model.hop_applied and model.hop_event_id or nil,wheels=wheels,
         force=array(command.force),torque=array(command.torque),impulse=array(command.impulse),impulse_id=command.impulse_id}
@@ -2186,6 +3231,8 @@ local function observe(s,source_frame,raw,context)
             stop(s,"force admission sequence did not advance");return
         end
         p.sequence=sequence;s.last_sequence=sequence;s.submitted+=1
+        if behind_queued then s.sent_behind_queued+=1 end
+        s.commanded_serial=p.serial
         if curb_paid then s.curb_loss-=curb_paid end
         metrics_serial(s,"submitted",p.serial)
         -- The returned sequence is command admission, not application or consumption.
@@ -2206,6 +3253,22 @@ local function observe(s,source_frame,raw,context)
         if not submitted.current or not adopted.current or s.stopped then
             stop(s,"stopped during force admission");return
         end
+        if grind_candidate then
+            s.grind:adopt(grind_candidate,sequence)
+            s.grind_state={active=grind_result.active,phase=grind_result.phase,side=grind_result.side,
+                reason=grind_result.reason,speed=grind_result.speed,support_steps=grind_result.support_steps,
+                class=grind_result.class,front_separation=grind_result.front_separation,rear_separation=grind_result.rear_separation,
+                forecast_front_separation=grind_result.forecast_front_separation,forecast_rear_separation=grind_result.forecast_rear_separation,
+                serial=sample.serial,accepted_sequence=sequence,hop_applied=grind_result.hop_applied,
+                native_grind=false,wheel_grounded=false,prediction_only=true,scope="measured_peg_support"}
+            -- The next frames' held ledger reads these, as the reset at the top of the step replaces grind_state
+            -- before score_frame runs.
+            s.held_touch=grind_result.active==true and grind_result.reason=="measured_double_peg_support"
+            s.held_rail_speed=math.abs(grind_result.speed or 0)
+            s.held_peg_hop=grind_result.hop_applied==true
+            s.held_grind_serial=sample.serial
+        end
+        local safe_left=nil
         if s.barspin_candidate then
             local accepted=invoke(s,s.accepted_barspin.adopt,s.accepted_barspin,s.barspin_candidate,sequence)
             local value=accepted[1] and accepted.n==3 and accepted[2]==true and accepted[3] or nil
@@ -2214,9 +3277,21 @@ local function observe(s,source_frame,raw,context)
                 or value.accepted_sequence~=sequence or value.realized~=false or value.completion_qualified~=false
                 or type(target)~="table" or target.realized~=false or target.completion_qualified~=false
                 or not M.finite(target.barspin) or math.abs(target.barspin)>math.pi
-                or not M.finite(target.tailwhip) or math.abs(target.tailwhip)>math.pi then
+                or not M.finite(target.tailwhip) or math.abs(target.tailwhip)>math.pi
+                or not M.finite(target.crankflip) or math.abs(target.crankflip)>math.pi
+                or not M.finite(target.trick_roll) or math.abs(target.trick_roll)>INVERT_ROLL_LIMIT then
                 stop(s,"accepted barspin adoption unavailable");return
             end
+            -- Forward the adapter's names. mounted_pose refuses unknown targets, and
+            -- bike_visual reads none. Written out rather than looped, as this runs on every accepted step.
+            pose.left_hand_target,pose.right_hand_target=target.left_hand_target,target.right_hand_target
+            pose.left_foot_target,pose.right_foot_target=target.left_foot_target,target.right_foot_target
+            pose.crankflip=target.crankflip~=0 and target.crankflip or nil
+            -- The Invert's roll, nil when 0 so ordinary riding keeps its eight fields, and never on a grounded step or
+            -- on the pegs: the adapter's is 0 on the ground already (it resets there), and the drawing must be the
+            -- physics whatever an adapter reports.
+            local roll=target.trick_roll
+            pose.trick_roll=roll~=0 and not contact.grounded and not peg_response and roll or nil
             for _,name in ipairs(TRICK_RELEASES) do
                 local release=target[name]
                 if not M.finite(release) or release<0 or release>1 then
@@ -2225,18 +3300,74 @@ local function observe(s,source_frame,raw,context)
                 pose[name]=release~=0 and release or nil
             end
             pose.barspin=target.barspin;pose.tailwhip=target.tailwhip
+            safe_left=value.safe_left
             s.barspin_presentation=freeze(value);s.barspin_state=s.accepted_barspin:status()
+            flight_touch(s,sample)
             score_queue(s,frame,value)
             s.barspin_issue="predictive_accepted"
             s.barspin_candidate,s.barspin_preview=nil,nil
         end
         s.wheels=wheels
+        if s.air_time0 then
+            if grind_result.active then s.spin_angle=nil end
+            if model.air_turn_active then s.spin_armed=true end
+        end
+        -- The hop this admitted command pops, R3 or a flick and its strength, for the flight line.
+        if model.hop_applied==true and type(controls.hop)=="table" then
+            s.hop_popped_kind,s.hop_popped_strength,s.hop_popped_time=controls.hop.kind,controls.hop.strength,sample.time
+            s.hop_popped_early=controls.hop.early
+            -- Stage's result is a copy of Forces' output: the m/s given back on the step the hop is applied.
+            s.hop_popped_back=model.hop_give_back
+            s.ramp_flip=nil
+            local normal=M.vec(model.balance_reference_up) and M.unit(model.balance_reference_up)
+            s.hop_popped_floor=controls.hop.kind=="quick" and controls.hop.strength==1
+                and model.balance_support_mask==3 and normal and normal[2]>=.95 and normal or nil
+            s.hop_popped_side=nil
+            if M.finite(model.hop_side) and model.hop_side~=0 then
+                local along=M.turn(M.normalized(body.orientation),{0,0,1})
+                local right=M.unit(M.cross(along,{0,1,0}))
+                if right then s.hop_popped_side={origin=table.clone(body.center_of_mass),right=right} end
+            end
+        end
         -- The accepted step's manual, which the next step's look ahead reads.
         s.manual_active=model.manual_active==true
         s.nose_manual_active=model.nose_manual_active==true
+        s.balance_notice=nil
+        local look_down=0
+        if (s.manual_active or s.nose_manual_active) and not s.crash then
+            -- A grade alone is not a wheel lift. Read pitch and its rate
+            -- against the same support normal as the balance forces.
+            local up=M.vec(model.balance_reference_up) and M.unit(model.balance_reference_up) or {0,1,0}
+            local forward=M.turn(M.normalized(body.orientation),{0,0,s.nose_manual_active and -1 or 1})
+            local along=M.dot(forward,up)
+            local lift=math.asin(math.clamp(along,0,1))
+            if not s.nose_manual_active then look_down=math.min(lift,math.pi/6) end
+            if s.manual_unassisted and not model.hop_applied then
+                s.balance_notice=balance_line(s,sample,lift,model,force_controls,body)
+            end
+        end
+        if not s.balance_notice then s.balance_meter=nil end
+        -- Keep looking down the road through a rear lift. Ease out on release
+        -- or a hop, and let the poser reuse a held angle through small vibrations.
+        local previous=s.pose.rider_pitch or 0
+        if look_down>0 or previous>0 then
+            local limit=math.pi*sample.seconds
+            local pitch=previous+math.clamp((look_down-previous)*.5,-limit,limit)
+            if math.abs(look_down-pitch)<math.rad(.25) then pitch=look_down end
+            pitch=math.min(math.pi/6,math.rad(math.round(math.deg(pitch)*4)/4))
+            pose.rider_pitch=pitch>0 and pitch or nil
+        end
+        s.held_model_serial=sample.serial
         -- The pose follows the accepted prediction, with the wheels it adopts;
         -- model_history names that step.
+        flip_step(s,sample,pose,controls.actions,safe_left,contact.grounded or peg_response or grind_result.active,
+            front_only and body.linear_velocity[2]>0 and not peg_response and not grind_result.active)
         s.pose=freeze(pose);s.drawn_ground=ground;s.drawn_motion=motion
+        -- The rider absorbs a landing on the pegs even while both wheels are clear. Require measured
+        -- support and an accepted response, since an approach alone can miss the rail. A peg hop
+        -- starts from that same support. Wheel physics and scoring still use contact.grounded.
+        local rider_supported=contact.grounded or (peg_supported and peg_response)
+        s.body_cue=body_cue(s,sample,body,rider_supported,model,controls,safe_left)
         s.model_history=freeze({kind="predictive_accepted",serial=p.serial,sequence=sequence,
             reason="exact_force_admission",native_wheel_state_known=false})
         if s.hop_policy=="grounded_once" then
@@ -2265,23 +3396,45 @@ local function observe(s,source_frame,raw,context)
     end
 end
 
+-- How many commands the SDK's inbox holds for a body: 2 on a runtime whose reskate.world.physics has limits and
+-- whose limits() answers {pending_commands = 2}, and 1 otherwise. Core hands the SDK's limits over as the force
+-- api's (bike_runtime_core.lua create_ride) and Ride reads it here, once for the ride. A runtime before the
+-- two-deep inbox (the beta's 8eb8cb00) has no limits at all, and there a second command behind a queued one is
+-- refused, which ends the ride: so anything but exactly the number 2, and a limits that throws or answers no
+-- table, is 1, the gate as it was. In game it has read 2 on the two-deep runtime, on every 120-step line of all
+-- ten rides of trials t21 (the diagnostic build, 93233262) and t22 (the clean build, 2764ab39), 2026-11-14. It
+-- has not run in the game on a runtime without limits.
+local function inbox_depth(force_api)
+    local ok,depth=pcall(function()
+        local limits=force_api.limits
+        return type(limits)=="function" and limits().pending_commands or 1
+    end)
+    return ok and depth==2 and 2 or 1
+end
 function Ride.new(force_api,models,options)
     models,options=models or {},options or {}
-    local accepted_barspin=TrickAdapter.new()
+    -- A test may hand in its own adapter as it does the mapping and the force model: the adapter always wraps its
+    -- angles, so only an injected one reaches the adoption guard's range checks (round 17's reviews).
+    local accepted_barspin=type(models.accepted_barspin)=="table" and models.accepted_barspin or TrickAdapter.new()
     if models.accepted_barspin==false then accepted_barspin=nil end
     local meta={__index=Object}
     local object=setmetatable({},meta)
     local s={api=force_api,body=options.body_handle,incarnation=options.incarnation,
+        manual_unassisted=options.manual_unassisted==true,
         mapping=models.mapping or Mapping.new(options.input),force=models.force or Forces.new(options.force),
+        grind=Grind.new(),grind_state={active=false,phase="none",reason="unobserved",native_grind=false,wheel_grounded=false},
         contact=models.contact,tricks=models.tricks,recovery=models.recovery,alignment=models.alignment,
         accepted_barspin=accepted_barspin,barspin_state=accepted_barspin and accepted_barspin:status() or nil,
         alignment_options=detached(options.alignment),geometry=detached(options.geometry or Geometry),
         wheels=Forces.proposed_wheels(),phase="inert",issue="native qualification required",generation=0,
         pose=freeze(NEUTRAL_POSE),trick_fallbacks=0,manual_active=false,nose_manual_active=false,
         submitted=0,acknowledged=0,pending={},metrics=new_metrics(),backpressure_steps=0,
+        inbox_depth=1,sent_behind_queued=0,
         continuity_pending=false,continuity_skipped_steps=0,continuity_invalidations=0,body_read_recoveries=0,
         input_queue={},input_staged=0,input_consumed=0,observed_steps=0,model_steps=0,
+        air_flights=0,landed_mid_turn=0,committed_not_started=0,
         score_sequences={},score_issue=models.scoring==false and "disabled" or "waiting_for_mod_catch",score_landing_phase="unavailable"}
+    air_tricks_view(s)
     -- Pure optional services. Failure disables only local points; it never
     -- grants or withholds force, body, Source, Follow or cleanup authority.
     if models.scoring~=false then
@@ -2309,6 +3462,16 @@ function Ride.new(force_api,models,options)
                         or type(s.score_landing.cancel)~="function" then
                         s.score_landing=nil;s.score_issue="measured mod landing unavailable"
                     end
+                end
+                -- Held tricks keep a ledger of their own beside the air points, and only beside them. false: none.
+                if models.held_score~=false then
+                    s.held=models.held_score
+                    if s.held==nil then
+                        local held=table.pack(pcall(HeldScore.new))
+                        s.held=held[1] and held.n==2 and held[2] or nil
+                    end
+                    if type(s.held)~="table" or type(s.held.step)~="function" or type(s.held.lose)~="function"
+                        or type(s.held.view)~="function" then s.held=nil end
                 end
                 score_refresh(s)
             end
@@ -2338,7 +3501,9 @@ function Ride.new(force_api,models,options)
                 if type(force_api[name])~="function" then valid=false end
             end
         end
-        if valid then s.phase,s.issue="observing","waiting for exact Core samples"
+        if valid then
+            s.inbox_depth=inbox_depth(force_api)
+            s.phase,s.issue="observing","waiting for exact Core samples"
         else stop(s,"restricted force capability or private binding unavailable") end
     end
     states[object]=s;meta[HOLDER]=s

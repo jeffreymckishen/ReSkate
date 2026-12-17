@@ -111,7 +111,13 @@ function Admission.bind(T,R,qualification_only)
     end
     return api
 end
-function Admission.facts(call,lookup,diagnostic)
+-- diagnostic, when given, is filled with which of the game's answers could be read and in what shape. The first
+-- ride's is kept in the stored startup record (api.facts above, Admission.snapshot), which stays as it was. noted,
+-- when given, gets the two things Core's on-foot gate needs beyond that of a read that stops at the shapes
+-- (rider_not_ready in bike_runtime_core.lua): whether skater.get answered nil, which is what the SDK answers while
+-- the game has no live skater where any other answer that is no table is one out of its shape, and the level's
+-- name, which is read whether or not there is a skater.
+function Admission.facts(call,lookup,diagnostic,noted)
     local f=call("input.focus",lookup("input.focus"))
     local a=call("input.allowed",lookup("input.allowed"))
     local m=call("menu.game",lookup("menu.game"))
@@ -137,6 +143,10 @@ function Admission.facts(call,lookup,diagnostic)
         diagnostic.watch_table=type(w)=="table" and type(w.watch)=="table"
         diagnostic.level_table=type(l)=="table"
         diagnostic.level_name_valid=type(l)=="table" and type(l.name)=="string" and #l.name>0 and #l.name<=200
+    end
+    if noted then
+        noted.skater_nil=p==nil
+        noted.level_name=type(l)=="table" and type(l.name)=="string" and #l.name>0 and #l.name<=200 and l.name or nil
     end
     if type(f)~="table" or type(a)~="boolean" or type(m)~="table" or type(m.open)~="boolean"
         or type(p)~="table" or type(w)~="table" or type(w.watch)~="table" or type(l)~="table"
@@ -165,6 +175,9 @@ function Admission.facts(call,lookup,diagnostic)
         interface_closed=f.interface_open==false,game_menu_closed=m.open==false,input_allowed=a,
         upright_stock=upright,upright_onfoot=upright and watch.state==504,
         grounded=p.airborne==false and w.airborne==false,wipeouts=wipeouts,
+        -- Metres a second up or down, or nil when it cannot be read. The airborne flags do not show a jump on foot
+        -- (bike_runtime_core.lua, the armed stage).
+        vertical=finite(w.vertical) and w.vertical or nil,
         state=watch.state,ragdoll_known=watch.ragdoll_known,ragdoll=watch.ragdoll,teleport_pending=w.teleport_pending,
         -- Whether the skater is there and its watch readable, so a state that left 504 can be told from no skater.
         skater=w.skater==true,watch_valid=watch.valid==true,

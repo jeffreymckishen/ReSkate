@@ -3,3 +3,5 @@
 /package/icon.png binary
 /tests/**/*.lua -text
 /tests/**/*.py text eol=lf
+/experiments/**/*.patch -text whitespace=-blank-at-eol,-space-before-tab
+/experiments/**/*.lua -text

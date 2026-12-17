@@ -1,0 +1,106 @@
+--- a/contrib/bmx-lab/stock/package/plugin/forces.lua
++++ b/contrib/bmx-lab/stock/package/plugin/forces.lua
+@@ -351,6 +351,9 @@
+         t.maximum_penetration<=.15 and t.recovery_fraction<=1 and t.recovery_speed_limit<=1 and t.pedal_fade_start<t.pedal_cutoff and
+         t.pedal_cutoff<=50 and t.pedal_resume_speed<t.pedal_top_speed and t.pedal_top_speed<=t.pedal_cutoff and t.curvature_rate_limit<=10 and t.curvature_step_limit<=.35 and t.curvature_min_speed<=5 and t.neutral_air_damping_rate<=10
+ end
++local function across_bank(up,rise)
++    return up>=.8 and up<.9 and math.abs(rise)<.2
++end
+ function F.eligible_support(body,sample,tolerance,maximum_penetration)
+     tolerance=tolerance or .005 maximum_penetration=maximum_penetration or .10
+     if not M.valid_body(body) or not M.vec(body.linear_velocity,50) or not M.vec(body.angular_velocity,40) then return false end
+@@ -359,7 +362,17 @@
+         maximum_penetration<0 or maximum_penetration>.15 or not M.finite(sample.separation) or sample.separation < -maximum_penetration or
+         sample.separation>tolerance or not M.vec(c.point) or not M.vec(c.surface_velocity,50) then return false end
+     local basis=M.basis(c.normal,c.forward) if not basis then return false end
+-    local relative=M.sub(M.point_velocity(body,c.point),c.surface_velocity)
++    -- On a bank the gravity ray strikes downhill of the tyre. Rolling
++    -- about the frame moves that point even when the wheel stays loaded.
++    -- Check the rate of the measured hub clearance during compression.
++    local point=c.point
++    if sample.separation<0 and across_bank(basis.normal[2],basis.forward[2])
++        and not sample.ray_separation and M.length(c.surface_velocity)<=landing.stationary_speed
++        and M.vec(sample.wheel_center) and M.finite(sample.wheel_radius) and sample.wheel_radius>0
++        and math.abs(M.dot(M.sub(sample.wheel_center,c.point),basis.normal)-sample.wheel_radius-sample.separation)<=1e-6 then
++        point=sample.wheel_center
++    end
++    local relative=M.sub(M.point_velocity(body,point),c.surface_velocity)
+     -- The contact below pushes a deep wheel back out. A wheel rising no faster than that is still on the ground:
+     -- reading it as lifted took balance away for half a second over any small step, with the tyres still cornering.
+     local recovering=math.min(defaults.recovery_speed_limit,defaults.recovery_fraction*math.max(0,-sample.separation)/F.native_seconds)
+@@ -2370,6 +2383,28 @@
+         local spring=t.recovery_fraction/(landing.stiffness*h*h)
+         contacts[1].normal_softness=math.max(contacts[1].normal_softness or 0,fast_bank*spring)
+     end
++    -- The brakes solve slip and load together. Switching to that solve
++    -- with both tyres compressed can kick the rider off the bank. Let
++    -- both springs share the rebound until the first tyre unloads.
++    if braking and speed>0 and landing_selected and support_mask~=0 and balance_frame
++        and contacts[1].status=="hit" and contacts[2].status=="hit"
++        and not manual_engaged and not nose_engaged and not c.manual_held and not c.nose_manual_held
++        and not popping and not c.crash
++        and not c.trick_rotation and not c.rotation_reserved
++        and across_bank(M.dot(up,world_up),M.dot(forward,world_up))
++        and M.dot(contacts[1].normal,contacts[2].normal)>.995
++        and M.length(samples[1].contact.surface_velocity)<=landing.stationary_speed
++        and M.length(samples[2].contact.surface_velocity)<=landing.stationary_speed then
++        local compression=-math.max(samples[1].separation,samples[2].separation)
++        if compression>0 then
++            local spring=t.recovery_fraction/(landing.stiffness*h*h)
++            local softness=spring*2*math.min(1,compression/.01)
++            for i=1,2 do
++                local tyre=contacts[i]
++                tyre.normal_softness=math.max(tyre.normal_softness or 0,softness)
++            end
++        end
++    end
+     -- On a bank the first tyre can switch from the impact cushion
+     -- to a rigid contact while the far wheel is still in the air.
+     -- Keep some compliance on that tyre as the frame pitches
+@@ -2475,17 +2510,23 @@
+         end
+         brace=alignment*math.clamp((cross_slope-.08)/.2,0,1)
+     end
++    -- A last-moment steering input can start an air turn just before
++    -- contact. Keep resisting the downhill push while the bike is still
++    -- lined up. Leave the bars and the air turn under the rider's control.
++    local steering_in=same_bank and steer~=0 and prior_turn.heading
++        and M.dot(body_forward,prior_turn.heading)>.98 and speed>0 and math.abs(prior_turn.turned)<math.rad(5)
++        and across_bank(M.dot(contacts[1].normal,world_up),M.dot(contacts[1].forward,world_up))
+     -- A landing cushion pushing normal to a bank also shoves the rider downhill.
+     -- Have the rider resist that slip through the same centre of mass.
+     -- On an angled landing, use the remaining grip to soften the first
+     -- tyre bite. Stop at zero slip and leave normal and angular impulses alone.
+     if out.landing_approach_mask~=0 and prior_turn.flying and not prior_turn.wall
+         and M.dot(measured.linear_velocity,world_up)<-landing.settle_speed
+-        and (brace>0 or not turn_active and not prior_turn.active)
++        and (steering_in or steer==0 and (brace>0 or not turn_active and not prior_turn.active))
+         and not c.crash and not c.air_turn_released and not c.rotation_reserved and not c.trick_rotation
+         and not c.manual_held and not c.nose_manual_held and not manual_engaged and not nose_engaged
+-        and steer==0 and not popping then
+-        if brace>0 then
++        and not popping then
++        if not steering_in and brace>0 then
+             bank_fakie=heading_error>math.pi/2
+             bank_gain=bank_fakie and brace or math.clamp((math.rad(30)-heading_error)/math.rad(5),0,1)
+             if bank_gain>0 and M.dot(contacts[1].normal,world_up)>.89 then
+@@ -2494,7 +2535,7 @@
+         end
+         -- Only brace straight drops and settled half turns across one
+         -- steep face. Leave angled slides and the rider's steering alone.
+-        if same_bank and (not prior_turn.active or brace>0 and bank_fakie) then
++        if same_bank and not steering_in and (not prior_turn.active or brace>0 and bank_fakie) then
+             local slope=M.dot(contacts[1].normal,world_up)
+             local rise=M.dot(contacts[1].forward,world_up)
+             if slope>.8 and slope<=.89 and math.abs(rise)<.105 then
+@@ -2511,7 +2552,8 @@
+                 local uphill=M.mul(across,math.sign(bank))
+                 local slip=-M.dot(M.add(actuated.linear_velocity,M.mul(contact_linear,1/measured.mass)),uphill)
+                 if slip>0 then
+-                    local grip=prior_turn.active and brace*t.friction.lateral_friction
++                    local grip=steering_in and t.friction.lateral_friction
++                        or prior_turn.active and brace*t.friction.lateral_friction
+                         or math.min(t.friction.lateral_friction,math.abs(bank)/M.dot(contact.normal,world_up))
+                     contact_linear=M.add(contact_linear,M.mul(uphill,math.min(slip*measured.mass,load*grip)))
+                 end

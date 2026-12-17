@@ -20,13 +20,18 @@ with TemporaryDirectory(prefix='drop_turn-bmx-') as tmp:
     change(w,'            else error("unexpected query count "..tostring(#rays)) end','            elseif #rays~=1 then error("unexpected query count "..tostring(#rays)) end')
     change(z/'ride_runtime_tests.lua','f.mapping=Mapping.new()','f.mapping=Mapping.new(Ride.controller_input)')
     (z/'drop_turn.lua').write_bytes((here/'drop_turn.lua').read_bytes())
-    if sys.argv[2:] not in ([], ['--slide'], ['--hill'], ['--grade'], ['--runout'], ['--lip'], ['--steer'], ['--reverse'], ['--exit']):
-        sys.exit("Usage: drop_turn.py PACKAGE [--slide|--hill|--grade|--runout|--lip|--steer|--reverse|--exit]")
+    if sys.argv[2:] not in ([], ['--slide'], ['--hill'], ['--grade'], ['--runout'], ['--lip'], ['--steer'], ['--reverse'], ['--exit'], ['--steep'], ['--sweep']):
+        sys.exit("Usage: drop_turn.py PACKAGE [--slide|--hill|--grade|--runout|--lip|--steer|--reverse|--exit|--steep|--sweep]")
     name='drop_turn'
     if sys.argv[2:] in (['--steer'], ['--reverse'], ['--exit']):
         name={'--steer':'bank_steer','--reverse':'reverse_slide','--exit':'bank_exit'}[sys.argv[2]]
         for file in ('runout.lua',name+'.lua'):
             (z/file).write_bytes((here/file).read_bytes())
+    elif sys.argv[2:] in (['--steep'], ['--sweep']):
+        name = 'steep_bank' if sys.argv[2] == '--steep' else 'steep_sweep'
+        experiment = root / 'experiments' / 'steep-bank'
+        (z / 'runout.lua').write_bytes((here / 'runout.lua').read_bytes())
+        (z / (name + '.lua')).write_bytes((experiment / (name + '.lua')).read_bytes())
     elif sys.argv[2:]==['--lip']:
         name='bank_lip'
         (z/'bank_lip.lua').write_bytes((here/'bank_lip.lua').read_bytes())

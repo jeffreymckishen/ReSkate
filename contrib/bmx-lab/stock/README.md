@@ -4,6 +4,8 @@
 
 Version 0.2.41 targets offline Skate build 20260929 and [ReSkate main at e9391084](https://github.com/Dingo-Shenanigans/ReSkate/commit/e939108455e135c45138947133f49345204caea1) or a compatible runtime with skater follow and collision presets. The older prototype in this branch has its own runtime requirements.
 
+The [steep-bank experiment](experiments/steep-bank/) contains a separate candidate fix for brief support loss while steering or braking across a bank. The shipping modules remain at 0.2.41.
+
 ## Package contents
 
 The `package/` directory contains the 47 shipping Luau modules, manifests, icon, documentation, credits and license. The scripts handle input, pedaling, manuals, trick recognition, score lines, spins, rider attachment, landings and obstacle checks.
